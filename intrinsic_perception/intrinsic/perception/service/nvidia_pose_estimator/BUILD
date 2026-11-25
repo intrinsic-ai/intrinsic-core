@@ -336,6 +336,7 @@ python_oci_image(
     },
     extra_tars = [
         ":nvidia_pose_estimator_fp_library_layer",
+        "//bazel/rocm:machine_id_layer",
         "//bazel/rocm:rocm_site_packages_layer_py311",
     ],
     target_compatible_with = select({

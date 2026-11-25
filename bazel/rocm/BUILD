@@ -14,6 +14,8 @@
 
 load("@amd_rocm_pip_deps//:requirements.bzl", "all_whl_requirements")
 load("@amd_rocm_pip_deps_py311//:requirements.bzl", all_whl_requirements_py311 = "all_whl_requirements")
+load("@bazel_skylib//rules:write_file.bzl", "write_file")
+load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
 load("@rules_python//python:defs.bzl", "py_binary")
 load(":site_packages.bzl", "site_packages_layer")
 
@@ -46,4 +48,19 @@ site_packages_layer(
     package_dir = "/opt/amd/site-packages",
     python_version = "3.11",
     wheels = [w for w in all_whl_requirements_py311 if not w.startswith("@amd_rocm_pip_deps_py311//setuptools")],
+)
+
+# ONNX Runtime 1.29 reads /etc/machine-id at import and segfaults (fclose on a
+# null FILE*) when the file is missing, which it is in distroless images.
+write_file(
+    name = "machine_id_file",
+    out = "machine-id",
+    content = ["00000000000000000000000000000000"],
+    newline = "unix",
+)
+
+pkg_tar(
+    name = "machine_id_layer",
+    srcs = [":machine_id_file"],
+    package_dir = "/etc",
 )

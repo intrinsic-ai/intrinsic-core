@@ -193,6 +193,13 @@ and both problems it solved are handled by the two forwarding headers.
 
 Pose estimator port (added 2026-11-25):
 
+- ONNX Runtime 1.29 segfaults at `import onnxruntime` in a distroless image:
+  it opens `/etc/machine-id` during module init and calls `fclose` on the
+  null `FILE*` when the file is missing (gdb: `fclose+4` from
+  `onnxruntime_pybind11_state`). Debian-based images have the file, which is
+  why the same wheel imports fine there. Fixed by a one-file layer
+  (`//bazel/rocm:machine_id_layer`); worth an upstream ORT report.
+
 - MIGraphX's `migraphx.hpp` has two lines starting with `module ...`; with
   `-std=c++20` clang lexes them as module directives. Fixed by qualifying the
   type in a `patch_cmds` on the headers archive; worth an upstream PR.
