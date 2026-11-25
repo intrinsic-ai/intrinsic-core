@@ -64,7 +64,12 @@ intrinsic_service(
         ":asset-gzserver-image.tar",
         "//intrinsic/resources:noop_image.tar",
     ],
-    manifest = "gazebo_simulator_manifest.textproto",
+    # On AMD GPUs the simulated cameras render through Mesa's radeonsi in the
+    # image; the pod only needs the render node, which amd.com/gpu provides.
+    manifest = select({
+        "//bazel:gpu_backend_hip": "gazebo_simulator_manifest_amd.textproto",
+        "//conditions:default": "gazebo_simulator_manifest.textproto",
+    }),
     visibility = ["//visibility:public"],
     deps = [
         ":gazebo_simulator_config_proto",
