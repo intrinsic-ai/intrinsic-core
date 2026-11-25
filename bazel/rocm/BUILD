@@ -24,6 +24,8 @@ package(default_visibility = ["//visibility:public"])
 exports_files([
     "requirements_rocm_10_2.in",
     "requirements_rocm_10_2.txt",
+    "requirements_rocm_10_2_py311.in",
+    "requirements_rocm_10_2_py311.txt",
 ])
 
 py_binary(

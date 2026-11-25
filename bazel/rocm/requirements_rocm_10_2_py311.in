@@ -1,0 +1,9 @@
+# ROCm 10.2.0 inference stack for the pose estimator image (Python 3.11).
+# No torch: the service runs ONNX Runtime with the MIGraphX provider only,
+# and torch plus its kernels would add 2.7 GB to the image.
+rocm[libraries,device-gfx1151]==10.2.0
+migraphx-libs==2.19.0+rocm10.2.0
+onnxruntime==1.29.0
+onnxruntime-ep-migraphx==1.0.0+rocm10.2.0
+numpy
+onnx
