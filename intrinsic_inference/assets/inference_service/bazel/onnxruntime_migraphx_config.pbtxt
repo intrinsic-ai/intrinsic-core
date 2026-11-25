@@ -1,0 +1,10 @@
+# Example Triton config for an ONNX model served on an AMD GPU through the
+# Python-backend model onnxruntime_migraphx_model.py (copy it as model.py).
+name: "smallnet"
+backend: "python"
+max_batch_size: 0
+input [ { name: "input" data_type: TYPE_FP32 dims: [ 1, 3, 64, 64 ] } ]
+output [ { name: "output" data_type: TYPE_FP32 dims: [ 1, 10 ] } ]
+instance_group [ { kind: KIND_CPU count: 1 } ]
+parameters { key: "precision" value { string_value: "fp16" } }
+parameters { key: "device" value { string_value: "gpu" } }

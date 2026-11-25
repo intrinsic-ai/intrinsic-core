@@ -251,6 +251,7 @@ pkg_tar(
     name = "nvidia_pose_estimator_fp_library_layer",
     srcs = select({
         ":build_full_image_setting": ["@foundation_pose_inference_library//:libfoundation_pose_nvidia.so.0.1.0"],
+        "//bazel:gpu_backend_hip": ["@foundation_pose_inference_library//:libfoundation_pose_nvidia.so.0.1.0"],
         "//conditions:default": [],
     }),
     compressor_args = "--fast",
@@ -317,6 +318,48 @@ python_oci_image(
     binary = ":nvidia_service_main",
     extra_tars = [
         ":nvidia_pose_estimator_fp_library_layer",
+    ],
+)
+
+# The same service on an AMD GPU (--//bazel:gpu_backend=hip): the hermetic
+# Python image plus the ROCm 10.2 stack for Python 3.11 and the HIP build of
+# the FoundationPose library. The perception pipeline selects its ONNX Runtime
+# MIGraphX engine through FP_INFERENCE_BACKEND.
+python_oci_image(
+    name = "nvidia_pose_estimator_amd_image",
+    base = "//intrinsic/kubernetes:python3-image-oci",
+    binary = ":nvidia_service_main",
+    env = {
+        "FP_INFERENCE_BACKEND": "onnxruntime-migraphx",
+        "LD_LIBRARY_PATH": "/opt/amd/site-packages/migraphx_libs:/opt/amd/site-packages/_rocm_sdk_core/lib:/opt/amd/site-packages/_rocm_sdk_libraries/lib",
+        "PYTHONPATH": "/opt/amd/site-packages",
+    },
+    extra_tars = [
+        ":nvidia_pose_estimator_fp_library_layer",
+        "//bazel/rocm:rocm_site_packages_layer_py311",
+    ],
+    target_compatible_with = select({
+        "//bazel:gpu_backend_hip": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+)
+
+intrinsic_service(
+    name = "nvidia_pose_estimator_service_amd_asset",
+    default_config = "configs/default_config.textproto",
+    images = [":nvidia_pose_estimator_amd_image.tar"],
+    manifest = "service_manifest_amd.textproto",
+    target_compatible_with = select({
+        "//bazel:gpu_backend_hip": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = [
+        "//intrinsic_perception/intrinsic/perception/service/nvidia_pose_estimator/proto:nvidia_service_config_proto",
+        "@com_google_protobuf//:wrappers_proto",
+        "@intrinsic_apis//intrinsic/assets/proto:field_metadata_proto",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:resolved_dependency_proto",
+        "@intrinsic_apis//intrinsic/perception/proto/v1:perception_model_proto",
+        "@intrinsic_apis//intrinsic/perception/proto/v1:pose_estimation_service_proto",
     ],
 )
 

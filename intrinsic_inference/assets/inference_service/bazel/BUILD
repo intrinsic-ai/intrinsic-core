@@ -55,3 +55,11 @@ intrinsic_mlmodel(
         "minimal_triton_model.py": "1/model.py",
     },
 )
+
+# Reference Python-backend model for ONNX models on AMD GPUs (ONNX Runtime
+# with the MIGraphX execution provider). Model assets list it as their
+# model.py; see onnxruntime_migraphx_config.pbtxt.
+exports_files([
+    "onnxruntime_migraphx_config.pbtxt",
+    "onnxruntime_migraphx_model.py",
+])

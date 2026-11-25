@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:cc_macros.bzl", "cc_library", "cuda_library")
+load("//bazel:cc_macros.bzl", "cc_library", "cc_test", "cuda_library")
 
 package(default_visibility = [
     "//visibility:public",
@@ -54,5 +54,21 @@ cuda_library(
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "@cuda//:cuda_headers",
+    ],
+)
+
+# Differential test of the GPU fusion against the OpenCV CPU path. Runs on
+# whichever backend --//bazel:gpu_backend selects; skips without a GPU.
+cc_test(
+    name = "hdr_mertens_test",
+    srcs = ["hdr_mertens_test.cc"],
+    deps = [
+        ":hdr_mertens",
+        "//intrinsic_perception/intrinsic/perception/core:hdr_utils",
+        "//intrinsic_perception/intrinsic/perception/core:image",
+        "//intrinsic_perception/intrinsic/perception/core:image_traits",
+        "//intrinsic_perception/intrinsic/perception/gpu/cuda_utils",
+        "@abseil-cpp//absl/status:statusor",
+        "@com_google_googletest//:gtest_main",
     ],
 )

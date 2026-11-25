@@ -1,0 +1,315 @@
+diff --git a/src/foundationpose_perception_pipeline/inference/backend.py b/src/foundationpose_perception_pipeline/inference/backend.py
+new file mode 100644
+index 0000000..9fe6c3a
+--- /dev/null
++++ b/src/foundationpose_perception_pipeline/inference/backend.py
+@@ -0,0 +1,40 @@
++# SPDX-FileCopyrightText: Copyright (c) 2026 Intrinsic Innovation LLC
++# SPDX-License-Identifier: Apache-2.0
++"""Selects the inference engine of the build's GPU backend.
++
++`FP_INFERENCE_BACKEND=tensorrt` (default) uses `trt.TRTEngine` on NVIDIA GPUs;
++`FP_INFERENCE_BACKEND=onnxruntime-migraphx` uses `ort_engine.OrtEngine` on
++AMD GPUs. The module of the other backend is never imported, so its native
++libraries need not be installed.
++"""
++from __future__ import annotations
++
++import os
++
++BACKEND_ENV = "FP_INFERENCE_BACKEND"
++TENSORRT = "tensorrt"
++ONNXRUNTIME_MIGRAPHX = "onnxruntime-migraphx"
++
++
++def backend_name() -> str:
++    return os.environ.get(BACKEND_ENV, TENSORRT)
++
++
++def _engine_class():
++    name = backend_name()
++    if name == TENSORRT:
++        from foundationpose_perception_pipeline.inference.trt import TRTEngine
++
++        return TRTEngine
++    if name == ONNXRUNTIME_MIGRAPHX:
++        from foundationpose_perception_pipeline.inference.ort_engine import OrtEngine
++
++        return OrtEngine
++    raise ValueError(f"Unknown {BACKEND_ENV}={name!r}; expected {TENSORRT!r} or {ONNXRUNTIME_MIGRAPHX!r}")
++
++
++class TRTEngine:
++    """Engine of the selected backend, under the name the processors import."""
++
++    def __new__(cls, *args, **kwargs):
++        return _engine_class()(*args, **kwargs)
+diff --git a/src/foundationpose_perception_pipeline/inference/ort_engine.py b/src/foundationpose_perception_pipeline/inference/ort_engine.py
+new file mode 100644
+index 0000000..e4902cf
+--- /dev/null
++++ b/src/foundationpose_perception_pipeline/inference/ort_engine.py
+@@ -0,0 +1,237 @@
++# SPDX-FileCopyrightText: Copyright (c) 2026 Intrinsic Innovation LLC
++# SPDX-License-Identifier: Apache-2.0
++"""ONNX Runtime engine with the `TRTEngine` interface, for AMD GPUs.
++
++Runs the ONNX models through ONNX Runtime's MIGraphX plugin execution
++provider (ROCm 10.2). Same constructor, `infer`, `input_names`,
++`output_names`, `engine.get_tensor_shape`, `engine.get_tensor_profile_shape`
++and `release` as `trt.TRTEngine`, so the SAM 3 and FoundationStereo
++processors do not change. Compiled programs are cached as ONNX Runtime
++EP-context files next to the TensorRT plans, keyed like `trt_build` keys
++them.
++"""
++from __future__ import annotations
++
++import hashlib
++import json
++import logging
++import os
++from dataclasses import dataclass
++from pathlib import Path
++from typing import Any
++
++import numpy as np
++
++from foundationpose_perception_pipeline.inference.trt_build import (
++    DEFAULT_DEVICE_ID,
++    DEFAULT_PRECISION,
++    SUPPORTED_PRECISIONS,
++)
++
++logger = logging.getLogger(__name__)
++
++MIGRAPHX_EP = "MIGraphXExecutionProvider"
++CPU_EP = "CPUExecutionProvider"
++# Overrides the precision of every ONNX Runtime engine (fp32, fp16, bf16).
++PRECISION_ENV = "FP_ORT_PRECISION"
++
++_ONNX_TO_NUMPY = {
++    "tensor(float)": np.float32,
++    "tensor(float16)": np.float16,
++    "tensor(double)": np.float64,
++    "tensor(int64)": np.int64,
++    "tensor(int32)": np.int32,
++    "tensor(int8)": np.int8,
++    "tensor(uint8)": np.uint8,
++    "tensor(bool)": np.bool_,
++}
++
++_ep_registered = False
++
++
++def _register_migraphx_ep() -> list[Any]:
++    """Registers AMD's MIGraphX plugin EP once and returns its GPU devices."""
++    global _ep_registered
++    import onnxruntime as ort
++
++    if not _ep_registered:
++        import onnxruntime_ep_migraphx as ep
++
++        ort.register_execution_provider_library(MIGRAPHX_EP, ep.get_library_path())
++        _ep_registered = True
++    devices = [d for d in ort.get_ep_devices() if d.ep_name == MIGRAPHX_EP]
++    if not devices:
++        raise RuntimeError("No MIGraphX device found; is ROCm set up and /dev/kfd accessible?")
++    return devices
++
++
++def _pin_free_dimensions(
++    options: Any, onnx_path: Path, input_shapes: dict[str, tuple[int, ...]] | None
++) -> bool:
++    """Fixes symbolic input dimensions from `input_shapes`; True if none remain."""
++    import onnx
++
++    graph = onnx.load(str(onnx_path), load_external_data=False).graph
++    pinned: dict[str, int] = {}
++    dynamic = False
++    initializers = {t.name for t in graph.initializer}
++    for value in graph.input:
++        if value.name in initializers:
++            continue
++        shape = (input_shapes or {}).get(value.name)
++        for index, dim in enumerate(value.type.tensor_type.shape.dim):
++            if dim.HasField("dim_value"):
++                continue
++            if shape is not None and index < len(shape) and dim.dim_param:
++                pinned[dim.dim_param] = int(shape[index])
++            else:
++                dynamic = True
++    for name, size in pinned.items():
++        options.add_free_dimension_override_by_name(name, size)
++    return not dynamic
++
++
++@dataclass(frozen=True)
++class DeviceTensor:
++    """Engine output handed to another engine without a copy by the caller.
++
++    ONNX Runtime owns the device memory, so the data is held on the host; the
++    producer-generation contract of `trt.DeviceTensor` is kept.
++    """
++
++    array: np.ndarray
++    shape: tuple[int, ...]
++    dtype: np.dtype
++    owner: OrtEngine
++    generation: int
++
++    def validate(self) -> None:
++        if self.generation != self.owner._generation:
++            raise ValueError("DeviceTensor expired after its producer ran again or was released")
++
++
++class _EngineInfo:
++    """`engine.get_tensor_shape` / `get_tensor_profile_shape` of a TensorRT engine."""
++
++    def __init__(self, session: Any):
++        self._shapes = {
++            t.name: tuple(d if isinstance(d, int) else -1 for d in t.shape)
++            for t in list(session.get_inputs()) + list(session.get_outputs())
++        }
++
++    def get_tensor_shape(self, name: str) -> tuple[int, ...]:
++        return self._shapes[name]
++
++    def get_tensor_profile_shape(self, name: str, profile_index: int = 0):
++        del profile_index
++        shape = self._shapes[name]
++        return shape, shape, shape
++
++
++class OrtEngine:
++    """Sequential ONNX Runtime executor on the MIGraphX EP; see module docstring."""
++
++    def __init__(
++        self, engine_path: Path | str, device_id: int = DEFAULT_DEVICE_ID, *,
++        input_shapes: dict[str, tuple[int, ...]] | None = None,
++        models_dir: Path | str | None = None,
++        precision: str | None = None,
++    ):
++        import onnxruntime as ort
++
++        onnx_path = Path(engine_path).expanduser().resolve()
++        if onnx_path.suffix.lower() != ".onnx":
++            raise RuntimeError(
++                f"{onnx_path} is not an ONNX model; TensorRT plans do not run on AMD GPUs. "
++                "Remove plan overrides from the models directory."
++            )
++        precision = precision or os.environ.get(PRECISION_ENV, DEFAULT_PRECISION)
++        if precision not in SUPPORTED_PRECISIONS:
++            raise ValueError(f"Unsupported precision {precision!r}; expected one of {SUPPORTED_PRECISIONS}")
++        self.device_id = device_id
++        self.precision = precision
++        self._generation = 0
++        self.stream = 0  # ONNX Runtime owns its stream.
++
++        devices = _register_migraphx_ep()
++        options = ort.SessionOptions()
++        options.add_provider_for_devices(
++            devices,
++            {
++                "device_id": str(device_id),
++                "migraphx_fp16_enable": "1" if precision in ("fp16", "bf16") else "0",
++            },
++        )
++        self.engine_path = self._context_path(onnx_path, input_shapes, models_dir)
++        source = self.engine_path if self.engine_path.is_file() else onnx_path
++        if source is onnx_path:
++            # The compiled program can only be cached for a static graph; pin
++            # the free dimensions from `input_shapes` like a TensorRT profile.
++            static = _pin_free_dimensions(options, onnx_path, input_shapes)
++            if static:
++                self.engine_path.parent.mkdir(parents=True, exist_ok=True)
++                options.add_session_config_entry("ep.context_enable", "1")
++                options.add_session_config_entry("ep.context_file_path", str(self.engine_path))
++                options.add_session_config_entry("ep.context_embed_mode", "1")
++            else:
++                logger.warning("%s keeps dynamic dimensions; compiled program is not cached", onnx_path.name)
++        self.session = ort.InferenceSession(str(source), options)
++        if MIGRAPHX_EP not in self.session.get_providers():
++            # ONNX Runtime falls back to the CPU provider silently; a GPU model
++            # must not run there unnoticed.
++            raise RuntimeError(f"{onnx_path} did not load on {MIGRAPHX_EP}: {self.session.get_providers()}")
++        self.engine = _EngineInfo(self.session)
++        self.input_names: list[str] = [t.name for t in self.session.get_inputs()]
++        self.output_names: list[str] = [t.name for t in self.session.get_outputs()]
++        self._input_dtypes = {t.name: np.dtype(_ONNX_TO_NUMPY[t.type]) for t in self.session.get_inputs()}
++
++    @staticmethod
++    def _context_path(
++        onnx_path: Path, input_shapes: dict[str, tuple[int, ...]] | None, models_dir: Path | str | None,
++    ) -> Path:
++        """Fingerprinted cache file, like `trt_build._destination`."""
++        import onnxruntime as ort
++
++        key = {
++            "source": str(onnx_path),
++            "size": onnx_path.stat().st_size,
++            "mtime_ns": onnx_path.stat().st_mtime_ns,
++            "input_shapes": {k: list(v) for k, v in sorted((input_shapes or {}).items())},
++            "onnxruntime": ort.__version__,
++            "ep": MIGRAPHX_EP,
++        }
++        fingerprint = hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()[:16]
++        directory = Path(models_dir).expanduser().resolve() / "engine_cache" if models_dir else onnx_path.parent / "engine_cache"
++        return directory / f"{onnx_path.stem}__{fingerprint}.ctx.onnx"
++
++    def infer(
++        self, feed_dict: dict[str, np.ndarray | DeviceTensor], *, device_outputs: bool = False
++    ) -> dict[str, np.ndarray | DeviceTensor]:
++        if self.session is None:
++            raise RuntimeError("ONNX Runtime engine has been released")
++        missing = set(self.input_names) - feed_dict.keys()
++        if missing:
++            raise ValueError(f"Missing engine inputs: {sorted(missing)}")
++        self._generation += 1
++        feed: dict[str, np.ndarray] = {}
++        for name in self.input_names:
++            value = feed_dict[name]
++            if isinstance(value, DeviceTensor):
++                value.validate()
++                value = value.array
++            feed[name] = np.ascontiguousarray(value, dtype=self._input_dtypes[name])
++        results = self.session.run(self.output_names, feed)
++        outputs: dict[str, np.ndarray | DeviceTensor] = {}
++        for name, array in zip(self.output_names, results):
++            outputs[name] = (
++                DeviceTensor(array, tuple(array.shape), array.dtype, self, self._generation)
++                if device_outputs else array
++            )
++        return outputs
++
++    def release(self) -> None:
++        self._generation += 1
++        self.session = None
++
++    def __del__(self) -> None:
++        self.release()
+diff --git a/src/foundationpose_perception_pipeline/inference/sam3/trt_processor.py b/src/foundationpose_perception_pipeline/inference/sam3/trt_processor.py
+index cee25e9..1f2f8a2 100644
+--- a/src/foundationpose_perception_pipeline/inference/sam3/trt_processor.py
++++ b/src/foundationpose_perception_pipeline/inference/sam3/trt_processor.py
+@@ -19,7 +19,7 @@ from foundationpose_perception_pipeline.inference.sam3.tokenizer import (
+     DEFAULT_CONTEXT_LENGTH,
+     Sam3TextTokenizer,
+ )
+-from foundationpose_perception_pipeline.inference.trt import TRTEngine
++from foundationpose_perception_pipeline.inference.backend import TRTEngine
+ 
+ DEFAULT_SAM3_IMAGE_SIZE: int = 1008
+ DEFAULT_DEVICE_ID: int = 0
+diff --git a/src/foundationpose_perception_pipeline/inference/stereo/trt_processor.py b/src/foundationpose_perception_pipeline/inference/stereo/trt_processor.py
+index ff4ade9..1434df3 100644
+--- a/src/foundationpose_perception_pipeline/inference/stereo/trt_processor.py
++++ b/src/foundationpose_perception_pipeline/inference/stereo/trt_processor.py
+@@ -13,7 +13,7 @@ import cv2
+ import numpy as np
+ 
+ from foundationpose_perception_pipeline.inference.models import STEREO_MODEL, ModelPaths
+-from foundationpose_perception_pipeline.inference.trt import TRTEngine
++from foundationpose_perception_pipeline.inference.backend import TRTEngine
+ 
+ DEFAULT_STEREO_MAX_WIDTH: int = 800
+ DEFAULT_DEVICE_ID: int = 0

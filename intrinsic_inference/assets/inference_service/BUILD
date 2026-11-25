@@ -126,3 +126,37 @@ container_image(
         "TRITON_TEMP_DIR": "/tmp",
     },
 )
+
+# Same service on an AMD GPU: the proxy image is shared; the Triton image is
+# the repository's CPU Triton base plus a layer with the ROCm 10.2 Python
+# inference stack (ONNX Runtime 1.29 with the MIGraphX plugin provider,
+# MIGraphX 2.19, PyTorch 2.15 ROCm). Models run as Triton Python-backend
+# models whose model.py selects the MIGraphX execution provider.
+intrinsic_service(
+    name = "inference_service_amd_asset",
+    default_config = "//intrinsic_inference/assets/inference_service/v1:default_inference_service_config_values.textproto",
+    images = [
+        ":inference_service_image.tar",
+        ":triton_inference_server_amd_image.tar",
+    ],
+    manifest = "inference_service_amd.manifest.textproto",
+    visibility = ["//visibility:public"],
+    deps = [
+        "//intrinsic_inference/assets/inference_service/v1:inference_service_config_proto",
+        "@intrinsic_apis//intrinsic/assets/services/proto/v1:service_state_proto",
+        "@open_inference_protocol//:open_inference_grpc_proto",
+    ],
+)
+
+container_image(
+    name = "triton_inference_server_amd_image",
+    # Upstream Triton (no ROCm user space inside; its CUDA libraries stay
+    # unused) plus the ROCm 10.2 Python stack. The repository's CPU-only
+    # Triton base would be slimmer but its registry needs credentials.
+    base = "@tritonserver-onprem",
+    env = {
+        "PYTHONPATH": "/opt/amd/site-packages",
+        "TRITON_TEMP_DIR": "/tmp",
+    },
+    tars = ["//bazel/rocm:rocm_site_packages_layer"],
+)

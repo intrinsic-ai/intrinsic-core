@@ -62,6 +62,10 @@ def _non_module_deps_impl(
     http_archive(
         name = "foundation_pose_inference_library",
         build_file = Label("//intrinsic/production/external:foundation_pose_inference_library.BUILD.bazel"),
+        # AMD GPU support: pluggable inference runner factory and a MIGraphX
+        # runner next to the TensorRT one. Offered upstream.
+        patch_args = ["-p1"],
+        patches = [Label("//intrinsic/production/external/patches:foundation_pose_inference_library_amd.patch")],
         sha256 = "de217d2c4e1f2526f3d156c69c20bcc11afaca961a11b844703a86f4f79b21ae",
         strip_prefix = "foundation-pose-inference-library-32d1122bf819b4db5b6d823aaa4092e27a562091",
         urls = ["https://github.com/intrinsic-opensource/foundation-pose-inference-library/archive/32d1122bf819b4db5b6d823aaa4092e27a562091.tar.gz"],
@@ -70,9 +74,37 @@ def _non_module_deps_impl(
     http_archive(
         name = "foundationpose_perception_pipeline",
         build_file = Label("//intrinsic/production/external:foundationpose_perception_pipeline.BUILD.bazel"),
+        # AMD GPU support: ONNX Runtime MIGraphX engine behind the TRTEngine
+        # interface, selected with FP_INFERENCE_BACKEND. Offered upstream.
+        patch_args = ["-p1"],
+        patches = [Label("//intrinsic/production/external/patches:foundationpose_perception_pipeline_amd.patch")],
         sha256 = "bfac90173ecd7578117043b6883398cc7ce24610924b35231ee7bb025c8d201a",
         strip_prefix = "foundationpose_perception_pipeline-4d79cf040a981d9375f1e8c8b0d71306b968ed67",
         urls = ["https://github.com/intrinsic-opensource/foundationpose_perception_pipeline/archive/4d79cf040a981d9375f1e8c8b0d71306b968ed67.tar.gz"],
+    )
+
+    # MIGraphX for the HIP build of the FoundationPose library: the C API
+    # headers from the MIGraphX sources and the ROCm 10.2 libraries from AMD's
+    # wheel (ROCm 10.2 ships MIGraphX only as a wheel).
+    http_archive(
+        name = "migraphx_headers",
+        build_file = Label("//bazel/migraphx:migraphx_headers.BUILD"),
+        integrity = "sha256-3KsfiylKMtrHWW9XdSwBK4OH5EBhPskxnXqbuJ8KgzQ=",
+        # Two member functions return the type `module` at the start of a
+        # line, which C++20 lexes as a module directive. Qualify the type.
+        patch_cmds = [
+            "sed -i -E 's/^(\\s+)module (get_main_module|create_module)\\(/\\1migraphx::module \\2(/' src/api/include/migraphx/migraphx.hpp",
+        ],
+        strip_prefix = "AMDMIGraphX-00262adf08ed84c1ab816dd7fb011147be6f5e94",
+        urls = ["https://github.com/ROCm/AMDMIGraphX/archive/00262adf08ed84c1ab816dd7fb011147be6f5e94.tar.gz"],
+    )
+
+    http_archive(
+        name = "migraphx",
+        build_file = Label("//bazel/migraphx:migraphx.BUILD"),
+        sha256 = "0d5074016bfb2e54dbef2dbaa8992ae3448c769e734fa9fdfda588ae2faa3623",
+        type = "zip",
+        urls = ["https://stable.repo.amd.com/rocm/migraphx/whl-next/migraphx-libs/migraphx_libs-2.19.0%2Brocm10.2.0-py3-none-manylinux_2_28_x86_64.whl"],
     )
 
     # foundationpose_refine_onnx, foundationpose_score_onnx, and

@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:cc_macros.bzl", "cc_library", "cuda_library")
+load("//bazel:cc_macros.bzl", "cc_library", "cc_test", "cuda_library")
 
 package(default_visibility = [
     "//visibility:public",
@@ -120,5 +120,27 @@ cuda_library(
     hdrs = ["smooth_device.h"],
     deps = [
         "@cuda//:cuda_headers",
+    ],
+)
+
+# Differential tests of the pixelwise, resize, smoothing, and pyramid kernels
+# against exact host references. Runs on whichever backend
+# --//bazel:gpu_backend selects; skips without a GPU.
+cc_test(
+    name = "image_proc_test",
+    srcs = ["image_proc_test.cc"],
+    deps = [
+        ":border_extrapolation",
+        ":pixelwise",
+        ":pyramid",
+        ":resize",
+        ":smooth",
+        "//intrinsic_perception/intrinsic/perception/core:dimensions",
+        "//intrinsic_perception/intrinsic/perception/core:image",
+        "//intrinsic_perception/intrinsic/perception/core:image_traits",
+        "//intrinsic_perception/intrinsic/perception/gpu/cuda_utils",
+        "//intrinsic_perception/intrinsic/perception/gpu/cuda_utils:cuda_image_utils",
+        "@abseil-cpp//absl/status:statusor",
+        "@com_google_googletest//:gtest_main",
     ],
 )

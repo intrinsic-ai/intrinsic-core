@@ -15,8 +15,9 @@
 # Shared Bazel macros for use in external workspaces and general Bazel helpers.
 
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
-load("@bazel_skylib//rules:common_settings.bzl", "bool_flag")
+load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_flag")
 load("@io_bazel_rules_go//proto:compiler.bzl", "go_proto_compiler")
+load("@rules_cc//cc:defs.bzl", "cc_library")
 load("//bazel:go_macros.bzl", "go_binary", "go_test")
 load("//bazel:sh_macros.bzl", "sh_binary")
 load(":exec_properties.bzl", "DEFAULT")
@@ -178,4 +179,75 @@ bzl_library(
     deps = [
         "@rules_shell//shell:rules_bzl",
     ],
+)
+
+# GPU backend selection for cuda_library targets:
+#   "cuda"  (default) rules_cuda with the NVIDIA toolkit;
+#   "hip"   hipify-clang at build time, compiled with ROCm's hipcc;
+#   "scale" the unmodified CUDA sources compiled by SCALE for AMD GPUs,
+#           the CUDA reference build for validating the HIP port.
+string_flag(
+    name = "gpu_backend",
+    build_setting_default = "cuda",
+    values = [
+        "cuda",
+        "hip",
+        "scale",
+    ],
+)
+
+config_setting(
+    name = "gpu_backend_hip",
+    flag_values = {":gpu_backend": "hip"},
+)
+
+config_setting(
+    name = "gpu_backend_scale",
+    flag_values = {":gpu_backend": "scale"},
+)
+
+# Comma-separated --offload-arch list for the HIP build.
+string_flag(
+    name = "hip_offload_archs",
+    build_setting_default = "gfx1151",
+)
+
+# CUDA toolkit root that hipify-clang parses against. TODO: replace with a
+# repository rule that assembles it from the rules_cuda component repositories.
+string_flag(
+    name = "hipify_cuda_path",
+    build_setting_default = "/mnt/models/opt/cuda-12.8.1-merged",
+)
+
+cc_library(
+    name = "hip_shims",
+    hdrs = ["hip_shims/device_types.h"],
+    includes = ["hip_shims"],
+)
+
+# Link-time interposition of hipMallocManaged/hipFree with a pool, for HIP
+# builds only. alwayslink keeps the interposing symbols in the binary.
+cc_library(
+    name = "hip_managed_pool",
+    srcs = ["hip_shims/managed_pool.cc"],
+    linkopts = ["-ldl"],
+    target_compatible_with = select({
+        ":gpu_backend_hip": [],
+        "//conditions:default": ["@platforms//:incompatible"],
+    }),
+    deps = ["@rocm//:hip_headers"],
+    alwayslink = True,
+)
+
+cc_library(
+    name = "scale_shims",
+    hdrs = ["scale_shims/channel_descriptor.h"],
+    includes = ["scale_shims"],
+)
+
+# SCALE per-GPU toolkit directory passed as --cuda-path; SCALE's driver cannot
+# locate it from the sandboxed path of its own symlink. Matches @scale.
+string_flag(
+    name = "scale_toolkit_path",
+    build_setting_default = "/opt/scale/targets/gfx1151",
 )

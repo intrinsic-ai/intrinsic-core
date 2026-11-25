@@ -30,6 +30,7 @@ load(
     _native_cc_test = "cc_test",
 )
 load("@rules_cuda//cuda:defs.bzl", _native_cuda_library = "cuda_library")
+load("//bazel:hip.bzl", "hip_library", "scale_library")
 load("//bazel:migration_locations.bzl", _GOOGLE3_OR_IOC_LOCATIONS_FROM_FILE = "GOOGLE3_OR_IOC_LOCATIONS")
 load("//bazel:python.bzl", "py_library")
 load("//bazel/cpp:linters.bzl", "cc_tidy_rule")
@@ -257,7 +258,12 @@ def cc_test(name, **kwargs):
         )
 
 def cuda_library(name, hdrs = None, deps = None, visibility = None, testonly = None, **kwargs):
-    """Dynamically strips prefixes for CUDA targets by delegating headers to cc_library.
+    """CUDA library with HIP and SCALE builds selected by --//bazel:gpu_backend.
+
+    Headers are delegated to a cc_library so that the location prefix of the
+    google3/IOC tree is stripped, and so that the hipified headers of the HIP
+    build can be exported under the same include paths. Usable from external
+    repositories' BUILD files as well: labels resolve relative to this file.
 
     Args:
       name: Target name of the CUDA library.
@@ -265,39 +271,32 @@ def cuda_library(name, hdrs = None, deps = None, visibility = None, testonly = N
       deps: Dependencies for the library.
       visibility: Target visibility.
       testonly: Whether target is testonly.
-      **kwargs: Additional keyword arguments passed to _native_cuda_library.
+      **kwargs: Additional keyword arguments passed to _native_cuda_library;
+        `srcs`, `copts`, `includes` and `alwayslink` also feed the HIP and
+        SCALE variants.
     """
     pkg = native.package_name()
     hdrs = hdrs or []
     deps = deps or []
+    includes = kwargs.get("includes", [])
 
-    strip_prefix = None
-    for location in _GOOGLE3_OR_IOC_LOCATIONS:
-        if pkg.startswith(location + "/") or pkg == location:
-            strip_prefix = "/" + location
-            break
-
-    # If we are in the inner workspace (pre-cutover), do nothing special.
-    if not strip_prefix:
-        _native_cuda_library(
-            name = name,
-            hdrs = hdrs,
-            deps = deps,
-            visibility = visibility,
-            testonly = testonly,
-            **kwargs
-        )
-        return
+    strip_prefix = ""
+    if native.repository_name() in ("@", "@@"):
+        for location in _GOOGLE3_OR_IOC_LOCATIONS:
+            if pkg.startswith(location + "/") or pkg == location:
+                strip_prefix = "/" + location
+                break
 
     # Split the target to get the strip_include_prefix magic
     hdrs_name = name + "_hdrs_internal"
+    hdrs_kwargs = {"strip_include_prefix": strip_prefix} if strip_prefix else {"includes": includes}
     _native_cc_library(
         name = hdrs_name,
         hdrs = hdrs,
-        strip_include_prefix = strip_prefix,
         deps = deps,
         testonly = testonly,
         visibility = ["//visibility:private"],
+        **hdrs_kwargs
     )
 
     cuda_name = name + "_cu_internal"
@@ -306,13 +305,56 @@ def cuda_library(name, hdrs = None, deps = None, visibility = None, testonly = N
         deps = deps + [hdrs_name],
         testonly = testonly,
         visibility = ["//visibility:private"],
+        target_compatible_with = select({
+            str(Label("//bazel:gpu_backend_hip")): ["@platforms//:incompatible"],
+            str(Label("//bazel:gpu_backend_scale")): ["@platforms//:incompatible"],
+            "//conditions:default": [],
+        }),
         **kwargs
+    )
+
+    # HIP build of the same sources (--//bazel:gpu_backend=hip): hipify-clang at
+    # build time, compiled with ROCm's hipcc. Exports the hipified headers under
+    # the same include paths, so dependents are unchanged.
+    hip_name = name + "_hip_internal"
+    hip_library(
+        name = hip_name,
+        srcs = kwargs.get("srcs", []),
+        hdrs = hdrs,
+        deps = deps,
+        strip_prefix = strip_prefix,
+        includes = includes,
+        copts = kwargs.get("copts", []),
+        alwayslink = kwargs.get("alwayslink"),
+        testonly = testonly,
+        visibility = ["//visibility:private"],
+    )
+
+    # CUDA reference build on AMD (--//bazel:gpu_backend=scale): the unmodified
+    # sources compiled by SCALE, with the original CUDA headers.
+    scale_name = name + "_scale_internal"
+    scale_library(
+        name = scale_name,
+        srcs = kwargs.get("srcs", []),
+        hdrs = hdrs,
+        hdrs_target = hdrs_name,
+        deps = deps,
+        strip_prefix = strip_prefix,
+        includes = includes,
+        copts = kwargs.get("copts", []),
+        alwayslink = kwargs.get("alwayslink"),
+        testonly = testonly,
+        visibility = ["//visibility:private"],
     )
 
     # Bundle back together for downstream consumers
     _native_cc_library(
         name = name,
-        deps = [cuda_name, hdrs_name],
+        deps = select({
+            str(Label("//bazel:gpu_backend_hip")): [hip_name, hip_name + "_hdrs_internal"],
+            str(Label("//bazel:gpu_backend_scale")): [scale_name, hdrs_name],
+            "//conditions:default": [cuda_name, hdrs_name],
+        }),
         visibility = visibility,
         testonly = testonly,
     )

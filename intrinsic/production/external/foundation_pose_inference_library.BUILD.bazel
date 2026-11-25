@@ -28,7 +28,7 @@
 
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_import")
-load("@rules_cuda//cuda:defs.bzl", "cuda_library")
+load("@intrinsic-core//bazel:cc_macros.bzl", "cuda_library")
 load("@rules_python//python:defs.bzl", "py_library")
 
 package(default_visibility = ["//visibility:public"])
@@ -99,13 +99,25 @@ cc_import(
     shared_library = ":libnvonnxparser.so.10",
 )
 
+# GPU code. On the HIP build (--@intrinsic-core//bazel:gpu_backend=hip) the
+# sources are converted with hipify-clang at build time, the TensorRT runner
+# is replaced by the MIGraphX runner, and the host files that call the CUDA
+# runtime are converted with them.
+_HOST_CUDA_SRCS = [
+    "src/c_api.cpp",
+    "src/device_buffer.cpp",
+    "src/foundation_pose.cpp",
+]
+
 cuda_library(
     name = "foundation_pose_cuda",
     srcs = [
         "src/builtin_raster_renderer.cu",
         "src/cuda_pipeline.cu",
-        "src/tensorrt_runner.cu",
-    ],
+    ] + select({
+        "@intrinsic-core//bazel:gpu_backend_hip": ["src/migraphx_runner.cu"] + _HOST_CUDA_SRCS,
+        "//conditions:default": ["src/tensorrt_runner.cu"],
+    }),
     hdrs = glob([
         "include/foundation_pose_nvidia/*.h",
         "include/foundation_pose_nvidia/*.hpp",
@@ -119,22 +131,25 @@ cuda_library(
         "include",
         "src",
     ],
-    deps = [
-        ":tensorrt_headers",
-        "@cuda//:cuda_headers",
-    ],
+    deps = select({
+        "@intrinsic-core//bazel:gpu_backend_hip": ["@migraphx//:migraphx_c"],
+        "//conditions:default": [
+            ":tensorrt_headers",
+            "@cuda//:cuda_headers",
+        ],
+    }),
     alwayslink = True,
 )
 
 cc_binary(
     name = "libfoundation_pose_nvidia.so.0.1.0",
     srcs = [
-        "src/c_api.cpp",
-        "src/device_buffer.cpp",
-        "src/foundation_pose.cpp",
         "src/mesh.cpp",
         "src/pipeline_utils.cpp",
-    ] + glob([
+    ] + select({
+        "@intrinsic-core//bazel:gpu_backend_hip": [],
+        "//conditions:default": _HOST_CUDA_SRCS,
+    }) + glob([
         "include/foundation_pose_nvidia/*.h",
         "include/foundation_pose_nvidia/*.hpp",
         "src/*.hpp",
@@ -153,10 +168,14 @@ cc_binary(
     linkshared = True,
     deps = [
         ":foundation_pose_cuda",
-        ":nvinfer_stub",
-        ":nvonnxparser_stub",
-        ":tensorrt_headers",
-        "@cuda//:cuda_runtime_static",
         "@libpng",
-    ],
+    ] + select({
+        "@intrinsic-core//bazel:gpu_backend_hip": [],
+        "//conditions:default": [
+            ":nvinfer_stub",
+            ":nvonnxparser_stub",
+            ":tensorrt_headers",
+            "@cuda//:cuda_runtime_static",
+        ],
+    }),
 )

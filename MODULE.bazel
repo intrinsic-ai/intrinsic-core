@@ -271,6 +271,30 @@ pip.parse(
 )
 use_repo(pip, "ai_intrinsic_sdks_pip_deps")
 
+# ROCm 10.2 Python inference stack for the AMD GPU images (ONNX Runtime with
+# the MIGraphX plugin provider, MIGraphX, PyTorch ROCm). Python 3.12 is the
+# interpreter of the Triton base image these wheels are layered onto.
+python.toolchain(
+    python_version = "3.12",
+)
+pip.parse(
+    hub_name = "amd_rocm_pip_deps",
+    python_version = "3.12",
+    requirements_lock = "//bazel/rocm:requirements_rocm_10_2.txt",
+    target_platforms = ["linux_x86_64"],
+)
+use_repo(pip, "amd_rocm_pip_deps")
+
+# Same stack for the pose estimator service image, whose interpreter is the
+# repository's hermetic Python 3.11.
+pip.parse(
+    hub_name = "amd_rocm_pip_deps_py311",
+    python_version = PYTHON_VERSION,
+    requirements_lock = "//bazel/rocm:requirements_rocm_10_2_py311.txt",
+    target_platforms = ["linux_x86_64"],
+)
+use_repo(pip, "amd_rocm_pip_deps_py311")
+
 #################
 # C++ toolchain #
 #################
@@ -673,6 +697,8 @@ use_repo(
     "foundationpose_refine_onnx",  
     "foundationpose_score_onnx",  
     "foundationstereo_onnx",  
+    "migraphx",
+    "migraphx_headers",
     "kubebuilder_test_tools",
     "kubernetes_json_schema",
     "nvidia_pose_estimator_models",  # TODO(b/572956581): Remove NVIDIA Pose Estimator out of insrc
@@ -927,6 +953,24 @@ use_repo(
 ############
 # Copybara #
 ############
+
+new_local_repository = use_repo_rule("@bazel_tools//tools/build_defs/repo:local.bzl", "new_local_repository")
+
+# System ROCm installation for the HIP build of the GPU libraries
+# (--//bazel:gpu_backend=hip). Only resolved when a HIP target is built.
+new_local_repository(
+    name = "rocm",
+    build_file = "//bazel/rocm:rocm.BUILD",
+    path = "/opt/rocm",
+)
+
+# SCALE (CUDA toolchain for AMD GPUs) for the CUDA reference build of the GPU
+# libraries (--//bazel:gpu_backend=scale). Only resolved when such a target is built.
+new_local_repository(
+    name = "scale",
+    build_file = "//bazel/scale:scale.BUILD",
+    path = "/opt/scale",
+)
 
 http_jar = use_repo_rule("@bazel_tools//tools/build_defs/repo:http.bzl", "http_jar")
 

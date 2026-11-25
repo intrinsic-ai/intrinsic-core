@@ -1,0 +1,525 @@
+diff --git a/include/foundation_pose_nvidia/foundation_pose.hpp b/include/foundation_pose_nvidia/foundation_pose.hpp
+index 27ff62f..79e5941 100644
+--- a/include/foundation_pose_nvidia/foundation_pose.hpp
++++ b/include/foundation_pose_nvidia/foundation_pose.hpp
+@@ -16,7 +16,6 @@
+ #include "foundation_pose_nvidia/inference_runner.hpp"
+ #include "foundation_pose_nvidia/mesh.hpp"
+ #include "foundation_pose_nvidia/renderer.hpp"
+-#include "foundation_pose_nvidia/tensorrt_runner.hpp"
+ #include "foundation_pose_nvidia/types.hpp"
+ 
+ namespace foundation_pose_nvidia {
+diff --git a/include/foundation_pose_nvidia/inference_runner.hpp b/include/foundation_pose_nvidia/inference_runner.hpp
+index c5d82ce..cad4f1f 100644
+--- a/include/foundation_pose_nvidia/inference_runner.hpp
++++ b/include/foundation_pose_nvidia/inference_runner.hpp
+@@ -5,10 +5,15 @@
+ 
+ #pragma once
+ 
++#include <memory>
++
+ #include <cuda_runtime_api.h>
+ 
+ namespace foundation_pose_nvidia {
+ 
++struct Config;
++struct RuntimeOptions;
++
+ class IInferenceRunner {
+  public:
+   virtual ~IInferenceRunner() = default;
+@@ -29,4 +34,11 @@ class IInferenceRunner {
+                             cudaStream_t stream) = 0;
+ };
+ 
++// Creates the inference runner of the build's GPU backend (TensorRT on CUDA,
++// MIGraphX on HIP). `max_batch` is the largest hypothesis batch the runner
++// must accept.
++std::unique_ptr<IInferenceRunner> makeInferenceRunner(const RuntimeOptions& options,
++                                                      const Config& config,
++                                                      int max_batch);
++
+ }  // namespace foundation_pose_nvidia
+diff --git a/include/foundation_pose_nvidia/migraphx_runner.hpp b/include/foundation_pose_nvidia/migraphx_runner.hpp
+new file mode 100644
+index 0000000..2b4afa8
+--- /dev/null
++++ b/include/foundation_pose_nvidia/migraphx_runner.hpp
+@@ -0,0 +1,58 @@
++/*
++ * SPDX-FileCopyrightText: Copyright (c) 2026 Intrinsic Innovation LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++#pragma once
++
++#include <memory>
++
++#include <cuda_runtime_api.h>
++
++#include "foundation_pose_nvidia/config.hpp"
++#include "foundation_pose_nvidia/device_buffer.hpp"
++#include "foundation_pose_nvidia/inference_runner.hpp"
++
++namespace foundation_pose_nvidia {
++
++// IInferenceRunner on AMD GPUs through MIGraphX. Written against the CUDA
++// runtime API like the rest of the library and converted to HIP at build time.
++//
++// MIGraphX programs have static shapes, so one program is compiled per
++// (model, batch size, precision) on first use and cached as `.mxr` in the
++// engine cache directory, where the TensorRT runner keeps its plans.
++class MigraphxRunner final : public IInferenceRunner {
++ public:
++  MigraphxRunner(RuntimeOptions options, Config config, int max_batch);
++  ~MigraphxRunner() override;
++
++  MigraphxRunner(const MigraphxRunner&) = delete;
++  MigraphxRunner& operator=(const MigraphxRunner&) = delete;
++
++  void prepareForBatch(int batch_size) override;
++
++  void enqueueRefine(const float* rendered,
++                     const float* observed,
++                     float* delta_translation,
++                     float* delta_rotation,
++                     int batch_size,
++                     cudaStream_t stream) override;
++
++  void enqueueScore(const float* rendered,
++                    const float* observed,
++                    float* scores,
++                    int batch_size,
++                    cudaStream_t stream) override;
++
++ private:
++  class Engine;
++
++  RuntimeOptions options_;
++  Config config_;
++  int max_batch_ = 0;
++  int engine_batch_ = 0;
++  DeviceBuffer combined_refine_output_;
++  std::unique_ptr<Engine> refine_;
++  std::unique_ptr<Engine> score_;
++};
++
++}  // namespace foundation_pose_nvidia
+diff --git a/src/foundation_pose.cpp b/src/foundation_pose.cpp
+index 57f7f8e..1e1bc53 100644
+--- a/src/foundation_pose.cpp
++++ b/src/foundation_pose.cpp
+@@ -188,8 +188,7 @@ FoundationPose::FoundationPose(PreprocessedMesh mesh,
+                                Config config)
+     : FoundationPose(std::move(mesh),
+                      runtime_options,
+-                     std::make_unique<TensorRtRunner>(runtime_options, config,
+-                                                      maxHypothesesFor(config)),
++                     makeInferenceRunner(runtime_options, config, maxHypothesesFor(config)),
+                      makeDefaultRenderer(config, runtime_options.device_id,
+                                          maxHypothesesFor(config)),
+                      config) {}
+diff --git a/src/migraphx_runner.cu b/src/migraphx_runner.cu
+new file mode 100644
+index 0000000..5a3b1df
+--- /dev/null
++++ b/src/migraphx_runner.cu
+@@ -0,0 +1,382 @@
++/*
++ * SPDX-FileCopyrightText: Copyright (c) 2026 Intrinsic Innovation LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++#include "foundation_pose_nvidia/migraphx_runner.hpp"
++
++#include <algorithm>
++#include <cstdint>
++#include <cstdio>
++#include <filesystem>
++#include <fstream>
++#include <memory>
++#include <mutex>
++#include <sstream>
++#include <string>
++#include <unordered_map>
++#include <utility>
++#include <vector>
++
++#include <migraphx/migraphx.hpp>
++
++#include "foundation_pose_nvidia/exception.hpp"
++
++namespace foundation_pose_nvidia {
++namespace {
++
++enum class EngineKind { Refine, Score };
++
++// MIGraphX quantizes to FP16; BF16 and TF32 requests map to the nearest
++// available precision. The tag is part of the cache filename.
++bool useFp16(TensorrtPrecision precision) {
++  return precision == TensorrtPrecision::kFP16 || precision == TensorrtPrecision::kBF16;
++}
++
++const char* precisionTag(TensorrtPrecision precision) {
++  return useFp16(precision) ? "fp16" : "fp32";
++}
++
++std::vector<char> readFile(const std::filesystem::path& path) {
++  std::ifstream in(path, std::ios::binary | std::ios::ate);
++  if (!in) {
++    throw FoundationPoseError("Failed to open file: " + path.string());
++  }
++  const std::streamsize size = in.tellg();
++  in.seekg(0, std::ios::beg);
++  std::vector<char> data(static_cast<std::size_t>(size));
++  in.read(data.data(), size);
++  if (!in) {
++    throw FoundationPoseError("Failed to read file: " + path.string());
++  }
++  return data;
++}
++
++std::uint64_t fnv1a64(const std::vector<char>& data) {
++  std::uint64_t hash = 1469598103934665603ull;
++  for (unsigned char c : data) {
++    hash ^= c;
++    hash *= 1099511628211ull;
++  }
++  return hash;
++}
++
++std::string hex64(std::uint64_t value) {
++  std::ostringstream out;
++  out << std::hex << value;
++  return out.str();
++}
++
++std::vector<std::size_t> inputLengths(int batch, int channels, const Config& config) {
++  return {static_cast<std::size_t>(batch), static_cast<std::size_t>(channels),
++          static_cast<std::size_t>(config.input_height),
++          static_cast<std::size_t>(config.input_width)};
++}
++
++// One compiled program: a model at one batch size and precision. Shared across
++// runners in the process, like the TensorRT runner's engines.
++class SharedProgram {
++ public:
++  SharedProgram(EngineKind kind,
++                const std::filesystem::path& onnx_path,
++                const RuntimeOptions& options,
++                const Config& config,
++                int batch)
++      : kind_(kind), config_(config), batch_(batch) {
++    if (onnx_path.empty()) {
++      throw FoundationPoseError(kind == EngineKind::Refine
++                                    ? "RuntimeOptions.refine_model_path is empty"
++                                    : "RuntimeOptions.score_model_path is empty");
++    }
++    loadOrCompile(onnx_path, options);
++    collectParameterNames();
++  }
++
++  migraphx::program& program() { return program_; }
++  int batch() const { return batch_; }
++  bool hasParameter(const std::string& name) const {
++    return std::find(inputs_.begin(), inputs_.end(), name) != inputs_.end();
++  }
++  const std::vector<std::string>& outputParameters() const { return outputs_; }
++  migraphx::shape parameterShape(const std::string& name) {
++    return program_.get_parameter_shapes()[name.c_str()];
++  }
++
++ private:
++  void loadOrCompile(const std::filesystem::path& onnx_path, const RuntimeOptions& options) {
++    const std::vector<char> onnx = readFile(onnx_path);
++    const std::string hash = hex64(fnv1a64(onnx));
++    const std::filesystem::path cache_dir =
++        options.engine_cache_dir.empty() ? std::filesystem::path("engine_cache")
++                                         : std::filesystem::path(options.engine_cache_dir);
++    std::filesystem::create_directories(cache_dir);
++    const char* prefix = kind_ == EngineKind::Refine ? "refine" : "score";
++    const std::filesystem::path cache_path =
++        cache_dir / (std::string(prefix) + "_" + precisionTag(config_.tensorrt_precision) +
++                     "_b" + std::to_string(batch_) + "_" + std::to_string(config_.input_height) +
++                     "x" + std::to_string(config_.input_width) + "_" + hash + ".mxr");
++    if (std::filesystem::is_regular_file(cache_path)) {
++      program_ = migraphx::load(cache_path.c_str());
++      return;
++    }
++    migraphx::onnx_options onnx_options;
++    const std::vector<std::size_t> lengths = inputLengths(batch_, config_.n_channels, config_);
++    onnx_options.set_input_parameter_shape(options.rendered_input_name, lengths);
++    onnx_options.set_input_parameter_shape(options.observed_input_name, lengths);
++    program_ = migraphx::parse_onnx(onnx_path.c_str(), onnx_options);
++    if (useFp16(config_.tensorrt_precision)) {
++      migraphx::quantize_fp16(program_);
++    }
++    migraphx::compile_options compile_options;
++    // Buffers are device pointers owned by the caller; no host staging.
++    compile_options.set_offload_copy(false);
++    program_.compile(migraphx::target("gpu"), compile_options);
++    migraphx::save(program_, cache_path.c_str());
++  }
++
++  // Compiled programs expose outputs as parameters named "#output_<i>" (with an
++  // optional module prefix), in the order of the ONNX graph outputs.
++  void collectParameterNames() {
++    std::vector<std::pair<int, std::string>> outputs;
++    for (const char* name : program_.get_parameter_shapes().names()) {
++      const std::string s(name);
++      const std::size_t marker = s.rfind("#output_");
++      if (marker == std::string::npos) {
++        inputs_.push_back(s);
++      } else {
++        outputs.emplace_back(std::stoi(s.substr(marker + 8)), s);
++      }
++    }
++    std::sort(outputs.begin(), outputs.end());
++    for (auto& [index, name] : outputs) {
++      outputs_.push_back(std::move(name));
++    }
++    if (outputs_.empty()) {
++      throw FoundationPoseError("MIGraphX program has no output parameters");
++    }
++  }
++
++  EngineKind kind_;
++  Config config_;
++  int batch_ = 0;
++  migraphx::program program_;
++  std::vector<std::string> inputs_;
++  std::vector<std::string> outputs_;
++};
++
++std::string sharedProgramKey(EngineKind kind,
++                             const std::filesystem::path& onnx_path,
++                             const RuntimeOptions& options,
++                             const Config& config,
++                             int batch) {
++  const std::filesystem::path cache_dir =
++      options.engine_cache_dir.empty() ? std::filesystem::path("engine_cache")
++                                       : std::filesystem::path(options.engine_cache_dir);
++  return std::string(kind == EngineKind::Refine ? "refine" : "score") + "|" +
++         std::filesystem::absolute(onnx_path).lexically_normal().string() + "|" +
++         std::filesystem::absolute(cache_dir).lexically_normal().string() + "|" +
++         precisionTag(config.tensorrt_precision) + "|" + std::to_string(batch) + "|" +
++         std::to_string(config.input_height) + "x" + std::to_string(config.input_width);
++}
++
++std::shared_ptr<SharedProgram> sharedProgramFor(EngineKind kind,
++                                                const std::filesystem::path& onnx_path,
++                                                const RuntimeOptions& options,
++                                                const Config& config,
++                                                int batch) {
++  // Kept alive until process exit, like the TensorRT engine cache.
++  static auto* programs = new std::unordered_map<std::string, std::shared_ptr<SharedProgram>>();
++  static std::mutex mutex;
++  const std::string key = sharedProgramKey(kind, onnx_path, options, config, batch);
++  std::lock_guard<std::mutex> lock(mutex);
++  auto it = programs->find(key);
++  if (it != programs->end()) {
++    return it->second;
++  }
++  auto program = std::make_shared<SharedProgram>(kind, onnx_path, options, config, batch);
++  programs->emplace(key, program);
++  return program;
++}
++
++}  // namespace
++
++// Runs one model at any batch size up to `max_batch`, compiling a program per
++// batch size on first use.
++class MigraphxRunner::Engine {
++ public:
++  Engine(EngineKind kind, RuntimeOptions options, Config config, int max_batch)
++      : kind_(kind), options_(std::move(options)), config_(config), max_batch_(max_batch) {}
++
++  void prepare(int batch_size) { (void)programFor(batch_size); }
++
++  void enqueueRefine(const float* rendered,
++                     const float* observed,
++                     float* delta_translation,
++                     float* delta_rotation,
++                     float* combined_refine_output,
++                     int batch_size,
++                     cudaStream_t stream) {
++    SharedProgram& shared = programFor(batch_size);
++    migraphx::program_parameters params;
++    bindInputs(shared, params, rendered, observed, batch_size);
++    const auto& outputs = shared.outputParameters();
++    const bool split_outputs = outputs.size() >= 2;
++    if (split_outputs) {
++      bind(shared, params, outputs[0], delta_translation);
++      bind(shared, params, outputs[1], delta_rotation);
++    } else {
++      bind(shared, params, outputs[0], combined_refine_output);
++    }
++    shared.program().run_async(params, stream);
++    if (!split_outputs) {
++      // A single [batch, 6] output: translation in the first three columns,
++      // rotation in the last three. Strided copies split it.
++      const std::size_t row = 6 * sizeof(float);
++      checkCuda(cudaMemcpy2DAsync(delta_translation, 3 * sizeof(float), combined_refine_output,
++                                  row, 3 * sizeof(float), batch_size,
++                                  cudaMemcpyDeviceToDevice, stream),
++                "cudaMemcpy2DAsync translation");
++      checkCuda(cudaMemcpy2DAsync(delta_rotation, 3 * sizeof(float), combined_refine_output + 3,
++                                  row, 3 * sizeof(float), batch_size,
++                                  cudaMemcpyDeviceToDevice, stream),
++                "cudaMemcpy2DAsync rotation");
++    }
++  }
++
++  void enqueueScore(const float* rendered,
++                    const float* observed,
++                    float* scores,
++                    int batch_size,
++                    cudaStream_t stream) {
++    SharedProgram& shared = programFor(batch_size);
++    migraphx::program_parameters params;
++    bindInputs(shared, params, rendered, observed, batch_size);
++    bind(shared, params, shared.outputParameters()[0], scores);
++    shared.program().run_async(params, stream);
++  }
++
++ private:
++  SharedProgram& programFor(int batch_size) {
++    if (batch_size <= 0 || batch_size > max_batch_) {
++      throw FoundationPoseError("MIGraphX batch size exceeds configured maximum");
++    }
++    auto it = programs_.find(batch_size);
++    if (it == programs_.end()) {
++      const std::filesystem::path& path =
++          kind_ == EngineKind::Refine ? options_.refine_model_path : options_.score_model_path;
++      it = programs_.emplace(batch_size, sharedProgramFor(kind_, path, options_, config_, batch_size))
++               .first;
++    }
++    return *it->second;
++  }
++
++  void bindInputs(SharedProgram& shared,
++                  migraphx::program_parameters& params,
++                  const float* rendered,
++                  const float* observed,
++                  int batch_size) {
++    const migraphx::shape shape(migraphx_shape_float_type,
++                                inputLengths(batch_size, config_.n_channels, config_));
++    bind(shared, params, options_.rendered_input_name, rendered, shape);
++    bind(shared, params, options_.observed_input_name, observed, shape);
++  }
++
++  void bind(SharedProgram& shared,
++            migraphx::program_parameters& params,
++            const std::string& name,
++            const void* ptr) {
++    bind(shared, params, name, ptr, shared.parameterShape(name));
++  }
++
++  void bind(SharedProgram& shared,
++            migraphx::program_parameters& params,
++            const std::string& name,
++            const void* ptr,
++            const migraphx::shape& shape) {
++    (void)shared;
++    if (name.empty()) {
++      throw FoundationPoseError("MIGraphX parameter name is empty");
++    }
++    params.add(name.c_str(), migraphx::argument(shape, const_cast<void*>(ptr)));
++  }
++
++  EngineKind kind_;
++  RuntimeOptions options_;
++  Config config_;
++  int max_batch_ = 0;
++  std::unordered_map<int, std::shared_ptr<SharedProgram>> programs_;
++};
++
++MigraphxRunner::MigraphxRunner(RuntimeOptions options, Config config, int max_batch)
++    : options_(std::move(options)),
++      config_(config),
++      max_batch_(max_batch),
++      engine_batch_([&]() {
++        const int bs = config.batch_size > 0 ? config.batch_size : max_batch;
++        const int effective_bs = std::min(max_batch, bs);
++        if (effective_bs > 0 && max_batch % effective_bs != 0) {
++          throw FoundationPoseError("max_batch (" + std::to_string(max_batch) +
++                                    ") must be divisible by effective_bs (" +
++                                    std::to_string(effective_bs) + ")");
++        }
++        return effective_bs;
++      }()) {
++  if (max_batch_ <= 0 || engine_batch_ <= 0) {
++    throw FoundationPoseError("MIGraphX runner requires a positive batch size");
++  }
++  checkCuda(cudaSetDevice(options_.device_id), "cudaSetDevice");
++  combined_refine_output_.allocate(static_cast<std::size_t>(max_batch_) * 6 * sizeof(float));
++  refine_ = std::make_unique<Engine>(EngineKind::Refine, options_, config_, engine_batch_);
++  // ScoreNet attends across hypotheses; it always sees the full batch.
++  score_ = std::make_unique<Engine>(EngineKind::Score, options_, config_, max_batch_);
++}
++
++MigraphxRunner::~MigraphxRunner() = default;
++
++void MigraphxRunner::prepareForBatch(int batch_size) {
++  if (batch_size <= 0 || batch_size > max_batch_) {
++    throw FoundationPoseError("MIGraphX prepare batch size exceeds configured maximum");
++  }
++  refine_->prepare(std::min(batch_size, engine_batch_));
++  score_->prepare(batch_size);
++}
++
++void MigraphxRunner::enqueueRefine(const float* rendered,
++                                   const float* observed,
++                                   float* delta_translation,
++                                   float* delta_rotation,
++                                   int batch_size,
++                                   cudaStream_t stream) {
++  if (batch_size <= 0 || batch_size > max_batch_) {
++    throw FoundationPoseError("MIGraphX refine batch size exceeds configured maximum");
++  }
++  const int input_stride = config_.n_channels * config_.input_height * config_.input_width;
++  for (int offset = 0; offset < batch_size; offset += engine_batch_) {
++    const int chunk = std::min(engine_batch_, batch_size - offset);
++    refine_->enqueueRefine(
++        rendered + static_cast<std::size_t>(offset) * input_stride,
++        observed + static_cast<std::size_t>(offset) * input_stride,
++        delta_translation + static_cast<std::size_t>(offset) * 3,
++        delta_rotation + static_cast<std::size_t>(offset) * 3,
++        combined_refine_output_.as<float>() + static_cast<std::size_t>(offset) * 6, chunk,
++        stream);
++  }
++}
++
++void MigraphxRunner::enqueueScore(const float* rendered,
++                                  const float* observed,
++                                  float* scores,
++                                  int batch_size,
++                                  cudaStream_t stream) {
++  if (batch_size <= 0 || batch_size > max_batch_) {
++    throw FoundationPoseError("MIGraphX score batch size exceeds configured maximum");
++  }
++  score_->enqueueScore(rendered, observed, scores, batch_size, stream);
++}
++
++std::unique_ptr<IInferenceRunner> makeInferenceRunner(const RuntimeOptions& options,
++                                                      const Config& config,
++                                                      int max_batch) {
++  return std::make_unique<MigraphxRunner>(options, config, max_batch);
++}
++
++}  // namespace foundation_pose_nvidia
+diff --git a/src/tensorrt_runner.cu b/src/tensorrt_runner.cu
+index ff3e97a..9a79d4b 100644
+--- a/src/tensorrt_runner.cu
++++ b/src/tensorrt_runner.cu
+@@ -531,4 +531,10 @@ void TensorRtRunner::enqueueScore(const float* rendered,
+   scoreEngine().enqueueScore(rendered, observed, scores, batch_size, stream);
+ }
+ 
++std::unique_ptr<IInferenceRunner> makeInferenceRunner(const RuntimeOptions& options,
++                                                      const Config& config,
++                                                      int max_batch) {
++  return std::make_unique<TensorRtRunner>(options, config, max_batch);
++}
++
+ }  // namespace foundation_pose_nvidia

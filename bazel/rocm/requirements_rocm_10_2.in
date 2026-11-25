@@ -1,0 +1,8 @@
+# ROCm 10.2.0 inference stack for the AMD inference service image (Python 3.12).
+rocm[libraries,device-gfx1151]==10.2.0
+migraphx==2.19.0+rocm10.2.0
+migraphx-libs==2.19.0+rocm10.2.0
+onnxruntime==1.29.0
+onnxruntime-ep-migraphx==1.0.0+rocm10.2.0
+torch[device-gfx1151]==2.15.0+rocm10.2.0
+numpy
