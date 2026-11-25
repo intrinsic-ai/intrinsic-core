@@ -59,7 +59,7 @@ stage shows activity in `amd-smi`.
 | 8 | Demo M1: download `intrinsic-base-linux-amd64.tar` and `inctl` of release 20261022.0 (commands in 7.2) | **user** | **done** |
 | 9 | Demo M1: deploy Intrinsic Core, deploy OMTS in `sim`, grid-mode patch, one cycle | agent | **done 2026-11-25 19:10**: OMTS deployed in `sim` from the pinned worktree; grid mode wired in OMTS (`AMD_acceleration` branch of `~/GitHub/intrinsic-omts`, commit `5f7177f`: `main.py`, `pick.py`, `vision.py`, `dynamic_frame_calculator.py`, `app_config_grid.yaml`); one full cycle pick, load, machining, unload, place back: `Execution successful`, 2 min 11 s. Pose estimator pod stays Pending as expected |
 | 10 | Demo M2: capture script and CPU-only baseline run | agent | **done**: frozen baseline after the cluster recovery = `/mnt/models/opt/runs/` single-cycle run, success, 132.7 s wall, host CPU mean 5.3 % / p95 9.6 %, GPU busy 0 % (grid mode uses none). Earlier single-cycle runs: 130.6, 163.3, 126.9 s. Multi-cycle grid loops fail at cycle 2 (part displaced in Gazebo; OMTS sim-physics item) |
-| 11 | Gazebo camera rendering on `radeonsi` in the OMTS deployment | agent | after 9 |
+| 11 | Gazebo camera rendering on `radeonsi` in the OMTS deployment | agent | manifest done: the gzserver image already ships Mesa with `radeonsi_dri.so`, `libdrm_amdgpu`, `libgbm`, `libEGL_mesa`, `libGLX_mesa`; `gazebo_simulator_manifest_amd.textproto` requests `amd.com/gpu` and is selected by `--//bazel:gpu_backend=hip`. The deployed sim today has no GPU device at all (pod resources `{}`), i.e. renders in software. Verification (renderer string, camera image) needs the M3 redeploy |
 | 12 | Demo M3: vision-guided OMTS cycle on the AMD GPU, before-and-after table | agent | after 5, 7, 11 |
 | 12a | **Disk budget on this machine (binding).** k3s, Bazel output bases and all images share the 425 GB `/mnt/models`. Two disk-pressure evictions on 2026-11-25 wiped the cluster (kubelet GC removed every image; recovery = re-run the Core deployer, then redeploy the solution). Rules: keep at least 60 GB free before any image build; one copy of each image tar (import, then delete the intermediate tars); never leave rejected image pulls in the Bazel external tree; kubelet thresholds are at 5 % (`/etc/rancher/k3s/config.yaml`) | agent | in force |
 | 13 | Kernel workstream leftovers: device-event benchmark mode, repository rules for the toolkit paths, buildifier | agent | any time |
@@ -1043,11 +1043,14 @@ three times in a row after `inctl solution stop` and redeploy.
   `radeonsi`, pose estimator on MIGraphX.
 
 **Branch note for M3.** OMTS HEAD targets Intrinsic Core at `50927e35`
-(release 20261022.0). The `AMD_acceleration` branch is based on a newer
-`main` where `incode/motion_planning` moved, so OMTS cannot build against it
-unchanged. Before M3, either rebase the AMD branch onto `50927e35` (the
-AMD changes are additive and should rebase cleanly) or bump OMTS's pin and
-labels to the newer `main`; the first keeps the demo on the released Core.
+(release 20261022.0); the `AMD_acceleration` branch is based on a newer
+`main` (636 commits later) where `incode/motion_planning` and other labels
+moved, so OMTS cannot build against it. Resolution (done 2026-11-25): the AMD
+branch is squashed onto the pin as branch `AMD_acceleration-20261022`
+(worktree `/mnt/models/opt/src/intrinsic-core-amd-20261022`, commit
+`60a1275a`; two conflicts resolved, the perception pipeline keeps the
+release's pin `4d79cf04` with the AMD patch). OMTS builds for M3 with
+`--override_module=intrinsic-core=<that worktree> --@intrinsic-core//bazel:gpu_backend=hip`.
 
 **M3: vision-guided mode on the AMD GPU.** This is the demo's end state,
 not an option: the unmodified `app_config.yaml` (`infeed_mode: "perception"`)
