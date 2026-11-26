@@ -15,12 +15,15 @@
 
 # Brings the OMTS demo cluster up on an AMD GPU workstation, or back up after
 # an eviction: Intrinsic Core, the OMTS solution in simulation, the pose
-# estimator model assets, the AMD pose estimator asset, and its service
-# instance. Run as the user who owns the checkouts.
+# estimator model assets, the AMD pose estimator and simulator assets, and the
+# pose estimator's service instance. Run as the user who owns the checkouts.
 #
 # Environment (defaults match the development machine):
 #   CORE_DIR        intrinsic-core checkout on the AMD branch
 #   CORE_PIN_DIR    intrinsic-core worktree at the commit OMTS pins, LFS pulled
+#   CORE_AMD_PIN_DIR  the AMD port on that same commit (the pose estimator must
+#                   match the release of the train service that registers
+#                   estimators, or their text prompt is not read)
 #   OMTS_DIR        intrinsic-omts checkout
 #   CORE_DEPLOYER   unpacked `intrinsic-base` release binary
 #   SAM3_MODELS_DIR directory with the exported SAM 3 ONNX files
@@ -31,6 +34,7 @@ set -u
 readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly CORE_DIR="${CORE_DIR:-${HOME}/GitHub/intrinsic-core}"
 readonly CORE_PIN_DIR="${CORE_PIN_DIR:-/mnt/models/opt/src/intrinsic-core-20261022}"
+readonly CORE_AMD_PIN_DIR="${CORE_AMD_PIN_DIR:-/mnt/models/opt/src/intrinsic-core-amd-20261022}"
 readonly OMTS_DIR="${OMTS_DIR:-${HOME}/GitHub/intrinsic-omts}"
 readonly CORE_DEPLOYER="${CORE_DEPLOYER:-/mnt/models/opt/intrinsic-base-20261022/intrinsic-base}"
 readonly SAM3_MODELS_DIR="${SAM3_MODELS_DIR:-/mnt/models/opt/sam3_models}"
@@ -96,18 +100,42 @@ for asset in foundationpose foundationstereo sam3; do
 done
 rm -f "bazel-bin/${PE}/sam3_model_data_asset.bundle.tar"
 
-say "4/5 AMD pose estimator asset"
-bazel build --//bazel:gpu_backend=hip \
-  "//${PE}:nvidia_pose_estimator_service_amd_asset" > "${LOG_DIR}/recover-pe.log" 2>&1
+say "4/5 AMD pose estimator and simulator assets"
+# Packaging holds the image three times (layer, tarball, bundle: 15 GB); with
+# less headroom the kubelet's disk-pressure eviction wipes the cluster.
+readonly FREE_GB="$(df --output=avail -BG "${OMTS_DIR}/bazel-bin/" | tail -1 | tr -dc 0-9)"
+if (( FREE_GB < 45 )); then
+  say "only ${FREE_GB} GB free on the Bazel output disk, need 45: stopping"
+  exit 1
+fi
+readonly PE_BIN="${OMTS_DIR}/bazel-bin/external/intrinsic-core+/${PE}"
+(cd "${OMTS_DIR}" && bazel build -c opt \
+  "--override_module=intrinsic-core=${CORE_AMD_PIN_DIR}" \
+  --@intrinsic-core//bazel:gpu_backend=hip \
+  "@intrinsic-core//${PE}:nvidia_pose_estimator_service_amd_asset") \
+  > "${LOG_DIR}/recover-pe.log" 2>&1
 say "pose estimator build exit $?"
+# The tarball and the wheel layer are not needed once the bundle exists.
+rm -f "${PE_BIN:?}/_nvidia_pose_estimator_amd_image_tarball/tarball.tar" \
+  "${OMTS_DIR:?}/bazel-bin/external/intrinsic-core+/bazel/rocm/rocm_site_packages_layer_py311.tar"
 inctl asset install "--address=${ADDRESS}" \
-  "bazel-bin/${PE}/nvidia_pose_estimator_service_amd_asset.bundle.tar" 2>&1 \
+  "${PE_BIN}/nvidia_pose_estimator_service_amd_asset.bundle.tar" 2>&1 \
   | grep -E "Finished|rror|Report" | tail -2 | cut -c1-200 | tee -a "${LOG}"
-# Each image exists as a layer tar, an image tarball and a bundle; none is
-# needed once the asset is installed.
-rm -f "bazel-bin/${PE}/nvidia_pose_estimator_service_amd_asset.bundle.tar" \
-  "bazel-bin/${PE}/_nvidia_pose_estimator_amd_image_tarball/tarball.tar" \
-  bazel-bin/bazel/rocm/rocm_site_packages_layer_py311.tar
+rm -f "${PE_BIN:?}/nvidia_pose_estimator_service_amd_asset.bundle.tar"
+
+# The solution deploy of step 2 installs the stock simulator, whose Mesa does
+# not know the Ryzen AI iGPUs and whose GPU request a local cluster drops.
+# Replace it with the AMD build: Mesa 25 and a required amd.com/gpu.
+readonly GZ=intrinsic/simulation/gazebo/asset
+(cd "${OMTS_DIR}" && bazel build -c opt \
+  "--override_module=intrinsic-core=${CORE_AMD_PIN_DIR}" \
+  --@intrinsic-core//bazel:gpu_backend=hip \
+  "@intrinsic-core//${GZ}:gazebo_simulator_type") \
+  > "${LOG_DIR}/recover-gz.log" 2>&1
+say "simulator build exit $?"
+inctl asset install "--address=${ADDRESS}" \
+  "${OMTS_DIR}/bazel-bin/external/intrinsic-core+/${GZ}/gazebo_simulator_type.bundle.tar" 2>&1 \
+  | grep -E "Finished|rror" | tail -1 | cut -c1-200 | tee -a "${LOG}"
 # An idle Bazel server holds several GB that the model compilation needs.
 bazel shutdown >/dev/null 2>&1
 (cd "${OMTS_DIR}" && bazel shutdown >/dev/null 2>&1)

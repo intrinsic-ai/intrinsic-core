@@ -101,7 +101,8 @@ service_def {
           value: "0.0.0.0:12476"
         }
         resource_requirements {
-          requests { key: "amd.com/gpu" value: "0" }
+          # Required, not optional: a zero request marks the GPU as optional,
+          # and a local cluster (HasGpu is false there) then drops it.
           limits { key: "amd.com/gpu" value: "1" }
           requests { key: "memory" value: "0" }
           limits { key: "memory" value: "12Gi" }
