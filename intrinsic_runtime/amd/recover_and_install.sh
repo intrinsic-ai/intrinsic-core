@@ -55,6 +55,17 @@ done
 kubectl delete pods -A --field-selector=status.phase=Failed >/dev/null 2>&1
 kubectl delete pods -A --field-selector=status.phase=Succeeded >/dev/null 2>&1
 
+# After a kubelet stall (eviction, out-of-memory) the node can keep advertising
+# zero GPUs although the device plugin is running; restarting it re-registers.
+if [[ "$(kubectl get node -o jsonpath='{.items[0].status.allocatable.amd\.com/gpu}')" == "0" ]]; then
+  say "amd.com/gpu is 0: restarting the device plugin"
+  kubectl get pods -n kube-system --no-headers | awk '/device-plugin/{print $1}' \
+    | xargs -r kubectl delete pod -n kube-system --wait=false >/dev/null 2>&1
+  until [[ "$(kubectl get node -o jsonpath='{.items[0].status.allocatable.amd\.com/gpu}')" != "0" ]]; do
+    sleep 5
+  done
+fi
+
 say "1/5 Intrinsic Core"
 (cd "$(dirname "${CORE_DEPLOYER}")" && sg containerd -c "${CORE_DEPLOYER}") \
   > "${LOG_DIR}/recover-core.log" 2>&1
