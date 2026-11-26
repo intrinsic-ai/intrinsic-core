@@ -334,6 +334,9 @@ python_oci_image(
         # FP16 is 5x faster than FP32 on RDNA 3.5 and compiling the SAM 3
         # encoders in FP32 needs more host memory than a 32 GB machine has.
         "FP_ORT_PRECISION": "fp16",
+        # The SAM 3 box decoder faults in MIGraphX 2.19 (ROCm/AMDMIGraphX#5603);
+        # until that is fixed it is the one graph on the CPU provider.
+        "FP_ORT_CPU_MODELS": "sam3_box_decoder",
         "LD_LIBRARY_PATH": "/opt/amd/site-packages/migraphx_libs:/opt/amd/site-packages/_rocm_sdk_core/lib:/opt/amd/site-packages/_rocm_sdk_libraries/lib",
         "PYTHONPATH": "/opt/amd/site-packages",
     },

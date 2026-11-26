@@ -46,10 +46,10 @@ index 0000000..9fe6c3a
 +        return _engine_class()(*args, **kwargs)
 diff --git a/src/foundationpose_perception_pipeline/inference/ort_engine.py b/src/foundationpose_perception_pipeline/inference/ort_engine.py
 new file mode 100644
-index 0000000..e4902cf
+index 0000000..89418c8
 --- /dev/null
 +++ b/src/foundationpose_perception_pipeline/inference/ort_engine.py
-@@ -0,0 +1,237 @@
+@@ -0,0 +1,252 @@
 +# SPDX-FileCopyrightText: Copyright (c) 2026 Intrinsic Innovation LLC
 +# SPDX-License-Identifier: Apache-2.0
 +"""ONNX Runtime engine with the `TRTEngine` interface, for AMD GPUs.
@@ -86,6 +86,10 @@ index 0000000..e4902cf
 +CPU_EP = "CPUExecutionProvider"
 +# Overrides the precision of every ONNX Runtime engine (fp32, fp16, bf16).
 +PRECISION_ENV = "FP_ORT_PRECISION"
++# Comma-separated model file stems that run on the CPU provider instead of
++# MIGraphX, for graphs MIGraphX cannot run yet (e.g. "sam3_box_decoder", see
++# ROCm/AMDMIGraphX#5603). Everything else must load on the GPU or fail.
++CPU_MODELS_ENV = "FP_ORT_CPU_MODELS"
 +
 +_ONNX_TO_NUMPY = {
 +    "tensor(float)": np.float32,
@@ -205,6 +209,14 @@ index 0000000..e4902cf
 +        self._generation = 0
 +        self.stream = 0  # ONNX Runtime owns its stream.
 +
++        cpu_models = {m.strip() for m in os.environ.get(CPU_MODELS_ENV, "").split(",") if m.strip()}
++        if onnx_path.stem in cpu_models:
++            logger.warning("%s runs on %s (%s)", onnx_path.name, CPU_EP, CPU_MODELS_ENV)
++            self.engine_path = onnx_path
++            self.session = ort.InferenceSession(str(onnx_path), providers=[CPU_EP])
++            self._finish_init()
++            return
++
 +        devices = _register_migraphx_ep()
 +        options = ort.SessionOptions()
 +        options.add_provider_for_devices(
@@ -232,6 +244,9 @@ index 0000000..e4902cf
 +            # ONNX Runtime falls back to the CPU provider silently; a GPU model
 +            # must not run there unnoticed.
 +            raise RuntimeError(f"{onnx_path} did not load on {MIGRAPHX_EP}: {self.session.get_providers()}")
++        self._finish_init()
++
++    def _finish_init(self) -> None:
 +        self.engine = _EngineInfo(self.session)
 +        self.input_names: list[str] = [t.name for t in self.session.get_inputs()]
 +        self.output_names: list[str] = [t.name for t in self.session.get_outputs()]
