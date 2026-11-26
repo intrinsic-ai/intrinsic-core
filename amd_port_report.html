@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Intrinsic Core on AMD Ryzen AI: port status</title>
+<style>
+  :root { --bg:#fff; --fg:#1b1f24; --muted:#5b6470; --line:#dfe3e8; --card:#f6f7f9;
+          --ok:#1a7f37; --okbg:#e6f4ea; --wip:#9a6700; --wipbg:#fff4d6; --no:#57606a; --nobg:#eceff2; --link:#0b5fd1; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg:#12151a; --fg:#e6e9ee; --muted:#9aa4b1; --line:#2a3038; --card:#1a1f26;
+            --ok:#56d364; --okbg:#12301c; --wip:#e3b341; --wipbg:#3a2e0a; --no:#9aa4b1; --nobg:#242a32; --link:#6cb0ff; }
+  }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.55 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  main { max-width:860px; margin:0 auto; padding:32px 20px 56px; }
+  h1 { font-size:1.7rem; margin:0 0 4px; }
+  h2 { font-size:1.15rem; margin:36px 0 10px; }
+  p { margin:8px 0; }
+  .sub { color:var(--muted); margin:0 0 20px; }
+  a { color:var(--link); }
+  .cards { display:grid; grid-template-columns:repeat(auto-fit, minmax(230px, 1fr)); gap:12px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:14px 16px; }
+  .card h3 { margin:0 0 6px; font-size:1rem; }
+  .card p { margin:4px 0; font-size:.93rem; }
+  .wrap { overflow-x:auto; }
+  table { border-collapse:collapse; width:100%; font-size:.94rem; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { color:var(--muted); font-weight:600; }
+  td.n, th.n { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
+  .pill { display:inline-block; padding:1px 9px; border-radius:999px; font-size:.82rem; font-weight:600; white-space:nowrap; }
+  .ok { color:var(--ok); background:var(--okbg); }
+  .wip { color:var(--wip); background:var(--wipbg); }
+  .no { color:var(--no); background:var(--nobg); }
+  code { font-size:.88em; background:var(--card); border:1px solid var(--line); border-radius:4px; padding:0 4px; }
+  footer { margin-top:40px; color:var(--muted); font-size:.85rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Intrinsic Core on AMD Ryzen AI</h1>
+  <p class="sub">Port status, 26 November 2026. Workstation: Ryzen AI Max+ PRO 395, Radeon 8060S iGPU, ROCm 10.2.</p>
+
+  <p><strong>Where it stands:</strong> the machine-tending digital twin runs a full simulated cycle on the workstation
+  (pick a part, load the CNC, unload, place it back). That cycle uses the CPU only. The perception models that needed an
+  NVIDIA GPU have been ported and measured on the AMD iGPU on their own; running them inside the demo is the next step.</p>
+
+  <h2>Code</h2>
+  <div class="cards">
+    <div class="card">
+      <h3><a href="https://github.com/ThomasGmeinder/intrinsic-core/tree/AMD_acceleration">intrinsic-core fork</a></h3>
+      <p>Branch <code>AMD_acceleration</code>. The port itself: build support for the AMD GPU, the pose estimator on MIGraphX, cluster helpers.</p>
+      <p><a href="https://github.com/ThomasGmeinder/intrinsic-core/blob/AMD_acceleration/PORTING_TO_AMD.md">Porting notes</a> ·
+         <a href="https://github.com/ThomasGmeinder/intrinsic-core/blob/AMD_acceleration/intrinsic_inference_amd_ryzen_ai_porting_plan.md">Plan</a></p>
+    </div>
+    <div class="card">
+      <h3><a href="https://github.com/ThomasGmeinder/intrinsic-omts/tree/AMD_acceleration">intrinsic-omts fork</a></h3>
+      <p>Branch <code>AMD_acceleration</code>. The demo: blind grid pick mode, benchmark capture, headless video recording.</p>
+      <p><a href="https://github.com/ThomasGmeinder/intrinsic-omts/blob/AMD_acceleration/docs/omts_cycle_amd_workstation.mp4">Video, real time (141 s)</a> ·
+         <a href="https://github.com/ThomasGmeinder/intrinsic-omts/blob/AMD_acceleration/docs/omts_cycle_amd_workstation_5x.mp4">5x time-lapse (28 s)</a></p>
+    </div>
+  </div>
+
+  <h2>What runs on which part of the APU</h2>
+  <div class="wrap">
+  <table>
+    <tr><th>Subsystem</th><th>In the recorded demo cycle</th><th>Port status</th></tr>
+    <tr><td><strong>CPU</strong></td>
+        <td>Everything: cluster and Intrinsic Core services, Behavior Tree executive, motion planning, robot control, Gazebo physics. About 5 % busy on average.</td>
+        <td><span class="pill ok">Working</span></td></tr>
+    <tr><td><strong>iGPU</strong></td>
+        <td>Nothing (0 % busy). Blind grid mode needs no perception.</td>
+        <td><span class="pill wip">Models verified, not yet in the demo</span></td></tr>
+    <tr><td><strong>NPU</strong></td>
+        <td>Nothing.</td>
+        <td><span class="pill no">Deferred to a separate plan</span></td></tr>
+  </table>
+  </div>
+
+  <h2>Perception models on the iGPU</h2>
+  <p>Measured standalone at FP16 through MIGraphX, against the same model on the CPU.</p>
+  <div class="wrap">
+  <table>
+    <tr><th>Model</th><th class="n">iGPU</th><th class="n">CPU</th><th class="n">Speed-up</th></tr>
+    <tr><td>FoundationPose refiner</td><td class="n">34 ms</td><td class="n">580 ms</td><td class="n">17x</td></tr>
+    <tr><td>FoundationPose scorer</td><td class="n">151 ms</td><td class="n">2.2 s</td><td class="n">15x</td></tr>
+    <tr><td>FoundationStereo</td><td class="n">646 ms</td><td class="n">22.5 s</td><td class="n">35x</td></tr>
+    <tr><td>SAM 3 vision encoder</td><td class="n">274 ms</td><td class="n">9.9 s</td><td class="n">36x</td></tr>
+    <tr><td>SAM 3 text encoder</td><td class="n">5 ms</td><td class="n">47 ms</td><td class="n">9x</td></tr>
+    <tr><td>SAM 3 mask decoder</td><td class="n">52 ms</td><td class="n">515 ms</td><td class="n">10x</td></tr>
+    <tr><td>SAM 3 box decoder</td><td class="n" colspan="3">Stays on the CPU: MIGraphX crashes in RoiAlign
+        (<a href="https://github.com/ROCm/AMDMIGraphX/issues/5603">ROCm/AMDMIGraphX#5603</a>)</td></tr>
+  </table>
+  </div>
+
+  <h2>Milestones</h2>
+  <div class="wrap">
+  <table>
+    <tr><th>Step</th><th>Status</th><th>Note</th></tr>
+    <tr><td>Digital twin runs one full cycle in simulation</td><td><span class="pill ok">Done</span></td><td>Blind grid pick, 127 to 170 s per cycle.</td></tr>
+    <tr><td>Benchmark capture of a run</td><td><span class="pill ok">Done</span></td><td>CPU-only baseline recorded.</td></tr>
+    <tr><td>Video of the cycle</td><td><span class="pill ok">Done</span></td><td>Recorded headless; hand rendering fixed.</td></tr>
+    <tr><td>Pose estimator service on the iGPU in the cluster</td><td><span class="pill wip">In progress</span></td><td>Pod is crash-looping; the fix is committed but the image is not rebuilt and installed yet.</td></tr>
+    <tr><td>Vision-guided cycle on the iGPU</td><td><span class="pill no">Not started</span></td><td>Needs the pose estimator service.</td></tr>
+    <tr><td>Gazebo camera rendering on the iGPU</td><td><span class="pill no">Not deployed</span></td><td>AMD manifest exists.</td></tr>
+    <tr><td>Inference service (Triton with MIGraphX)</td><td><span class="pill no">Not built</span></td><td>Asset is defined, untested.</td></tr>
+  </table>
+  </div>
+
+  <h2>Known behaviour in the video</h2>
+  <p>On the way into the CNC the arm turns almost a full revolution and flips its elbow. This is the motion the planner
+  chooses, confirmed in the joint data, not a display error. The upstream demo GIF shows the same move, and upstream has not changed it.</p>
+
+  <footer>Upstream projects:
+    <a href="https://github.com/intrinsic-ai/intrinsic-core">intrinsic-ai/intrinsic-core</a>,
+    <a href="https://github.com/intrinsic-ai/intrinsic-omts">intrinsic-ai/intrinsic-omts</a>.
+  </footer>
+</main>
+</body>
+</html>
