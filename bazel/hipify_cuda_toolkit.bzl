@@ -16,6 +16,7 @@
 
 def _hipify_cuda_toolkit_impl(rctx):
     components = {
+        "cccl": rctx.attr.cccl,
         "cudart": rctx.attr.cudart,
         "curand": rctx.attr.curand,
         "nvcc": rctx.attr.nvcc,
@@ -42,6 +43,7 @@ def _hipify_cuda_toolkit_impl(rctx):
 hipify_cuda_toolkit = repository_rule(
     implementation = _hipify_cuda_toolkit_impl,
     attrs = {
+        "cccl": attr.label(mandatory = True, doc = "BUILD file of the cccl component repository (Thrust, CUB)."),
         "cudart": attr.label(mandatory = True, doc = "BUILD file of the cudart component repository."),
         "curand": attr.label(mandatory = True, doc = "BUILD file of the curand component repository."),
         "nvcc": attr.label(mandatory = True, doc = "BUILD file of the nvcc component repository."),
