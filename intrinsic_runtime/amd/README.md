@@ -8,7 +8,7 @@ workstation (developed on a Ryzen AI Max+ PRO 395 with ROCm 10.2). See
 |---|---|---|
 | `k3s_disk_thresholds.sh` | root, once | Lowers the kubelet eviction and image-GC thresholds to 5 % |
 | `containerd_lease_gc.sh` | root, after installs | Reclaims image content pinned by finished ingests |
-| `recover_and_install.sh` | user | Core, OMTS in simulation, model assets, AMD pose estimator, service instance |
+| `recover_and_install.sh` | user | Core, the OMTS solution in simulation built for the AMD GPU, model assets, pose estimator instance, workpiece estimator registration |
 | `tests/run_regression.sh` | user | Regression suite: GPU kernels, per-model GPU-against-CPU parity, cluster checks (see `tests/README.md`) |
 
 Why they exist: on one disk shared by k3s, Bazel and model files, repeated
