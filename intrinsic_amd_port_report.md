@@ -1,0 +1,174 @@
+# Intrinsic Core on AMD Ryzen AI
+
+Port status, 26 November 2026, evening. Workstation: Ryzen AI Max+ PRO 395, Radeon 8060S iGPU, ROCm 10.2.
+
+**Where it stands:** the machine-tending digital twin runs a full vision-guided cycle in simulation. The camera image is analysed by SAM 3 and FoundationPose on the AMD iGPU, and the robot, a Universal Robots UR5e, picks the part where the models found it, loads the CNC, unloads, and places the part back. Everything else runs on the CPU. The NPU is not used. The Triton inference service, which this demo does not need, was tested separately on the iGPU. A regression suite re-runs all of these checks with one command; all ten pass. One caveat about the simulation itself: the cycle completes in the system's world model, but in Gazebo's physics the part does not stay in the vise (see [Open points](#open-points)).
+
+## The cell
+
+| Part | What it is |
+|---|---|
+| Robot | **Universal Robots UR5e**, a 6-axis collaborative arm |
+| Gripper | Robotiq Hand-E |
+| Camera | Orbbec Gemini depth camera, mounted on the wrist |
+| Machine | CNC enclosure with a Schunk vise |
+| Workpiece | Raw stock block, 2 x 3 x 5 inches |
+
+All of it is simulated in Gazebo; this is the default cell of the Open Machine Tending Solution (OMTS).
+
+## What runs where
+
+| CPU (in use) | iGPU (in use) | NPU (not used) |
+|---|---|---|
+| Kubernetes cluster and Intrinsic Core services | SAM 3 vision encoder, text encoder, mask decoder | Nothing runs on the NPU |
+| Behavior Tree executive, motion planning, robot control | FoundationPose refiner and scorer | Deferred to a separate plan |
+| Gazebo physics | FoundationPose renderer and image pipeline (HIP) | The device and the Ryzen AI SDK are present on the machine |
+| SAM 3 box decoder (one model, upstream MIGraphX bug) | Gazebo camera rendering (Mesa 25 radeonsi) | |
+| | Models served by the inference service, when it is installed | |
+| About 24 % busy on average during a cycle | 7 % busy on average over a cycle, up to 99 % while detecting | |
+
+## Step by step through one cycle
+
+| Step | Runs on | Note |
+|---|---|---|
+| Simulate the cell (physics) | **CPU** | |
+| Render the wrist camera image | **iGPU** | New simulator image with Mesa 25; the stock image's driver predates this chip. The simulator's manifest requests the GPU and the platform attaches it. |
+| Find the part in the image (SAM 3) | **iGPU** | 0.3 s. With the same models on the CPU: 8.0 s. |
+| Refine detections from box prompts (SAM 3 box decoder) | **CPU** | About 1 s per candidate. Stays on the CPU until [ROCm/AMDMIGraphX#5603](https://github.com/ROCm/AMDMIGraphX/issues/5603) is fixed. |
+| Estimate the part's 6-DoF pose (FoundationPose) | **iGPU** | About 1.5 s per candidate and pass, two passes per detection, at FP16. |
+| Plan and execute pick, load, unload, place | **CPU** | Motion planning and real-time control. |
+
+One detection takes 12 to 18 s in total; one full vision-guided cycle 147 to 165 s over four runs. The blind-grid cycle without perception takes about 133 s.
+
+## What was changed to migrate to AMD
+
+The port swaps the GPU backend underneath the application. No CUDA source file, skill, behaviour or interface was edited, and the NVIDIA build stays the default. One build flag selects the AMD path: `--//bazel:gpu_backend=hip`.
+
+| Layer | On NVIDIA | On AMD | What was changed |
+|---|---|---|---|
+| GPU kernels (image processing, HDR) | CUDA, compiled by nvcc | HIP, compiled by ROCm's hipcc | Build rules only. The existing `cuda_library` macro converts the untouched CUDA sources with hipify-clang at build time. A pooled allocator, linked in for HIP builds, closes a runtime gap. Two new tests compare results with the CPU and with the original CUDA. |
+| FoundationPose engines (refiner, scorer) | TensorRT | MIGraphX, FP16 | A second inference runner next to the TensorRT one, added as a patch on the external library and chosen at build time. Compiled programs are cached per batch size. |
+| FoundationPose renderer and image pipeline | CUDA | HIP | Nothing in the sources; they go through the same build-time conversion as the kernels. |
+| SAM 3 and FoundationStereo | TensorRT engines | ONNX Runtime with the MIGraphX execution provider, FP16 | One engine class with the same interface as the TensorRT one, added as a patch on the perception pipeline and selected by an environment variable in the image. The box decoder is pinned to the CPU provider. |
+| Pose estimator image | CUDA and TensorRT base image | Plain Python base plus a ROCm 10.2 layer | A sibling image, manifest and asset target. The ROCm layer is built from AMD's Python wheels with a hashed lock file. The manifest asks for `amd.com/gpu`. |
+| Simulator image (Gazebo) | Debian bullseye Mesa, NVIDIA driver from the host; GPU optional, so a local cluster runs it in software | Debian trixie Mesa 25 with the AMD driver, plus the ROCm runtime; GPU required | A second base image selected by the same flag, and a manifest that requires `amd.com/gpu`. |
+| Cluster | NVIDIA device plugin, `nvidia.com/gpu` | Generic device plugin, `amd.com/gpu` shared by several pods | A device plugin on the k3s node, three helper scripts for a single workstation (disk thresholds, image garbage collection, recovery) and the regression suite. |
+| Inference service | Triton with NVIDIA backends | Triton with a ROCm 10.2 layer and the MIGraphX provider | Image and asset targets, a reference model script, and test models with a client. Tested on the iGPU; the demo does not use it. |
+
+**In numbers:** 59 files in the intrinsic-core fork, with more than half of the added lines in three dependency lock files; the only files touched under the perception sources are the two new tests. The OMTS fork changes 11 files: the blind-grid mode, a benchmark capture script and the headless video tools.
+
+**Not code, but different from upstream:** the workpiece estimator is registered with the prompt "block" and threshold 0.5 (see [Deviations](#deviations-from-the-upstream-demo)).
+
+## Videos
+
+| Recording | Real time | Time-lapse |
+|---|---|---|
+| Vision-guided cycle, models on the iGPU | [123 s](https://github.com/ThomasGmeinder/intrinsic-omts/blob/AMD_acceleration/docs/omts_vision_cycle_amd_igpu.mp4) | [5x, 25 s](https://github.com/ThomasGmeinder/intrinsic-omts/blob/AMD_acceleration/docs/omts_vision_cycle_amd_igpu_5x.mp4) |
+| Blind-grid cycle, CPU only | [141 s](https://github.com/ThomasGmeinder/intrinsic-omts/blob/AMD_acceleration/docs/omts_cycle_amd_workstation.mp4) | [5x, 28 s](https://github.com/ThomasGmeinder/intrinsic-omts/blob/AMD_acceleration/docs/omts_cycle_amd_workstation_5x.mp4) |
+
+The vision-guided recording was made before the FP16 fix, when pose estimation took 41 s; that wait is trimmed. A recording of the faster cycle exists on the workstation and is not published yet.
+
+## Code
+
+| Fork | Branch | Contents |
+|---|---|---|
+| [intrinsic-core](https://github.com/ThomasGmeinder/intrinsic-core/tree/AMD_acceleration) | `AMD_acceleration` | The port itself: build support for the AMD GPU, the pose estimator on MIGraphX, cluster helpers. [Porting notes](PORTING_TO_AMD.md) |
+| [intrinsic-omts](https://github.com/ThomasGmeinder/intrinsic-omts/tree/AMD_acceleration) | `AMD_acceleration` | The demo: blind grid pick mode, benchmark capture, headless video recording. |
+
+## Models on the iGPU, measured standalone
+
+FP16 through MIGraphX, against the same model on the CPU.
+
+| Model | iGPU | CPU | Speed-up |
+|---|---:|---:|---:|
+| FoundationPose refiner | 34 ms | 580 ms | 17x |
+| FoundationPose scorer | 151 ms | 2.2 s | 15x |
+| FoundationStereo (not needed by the demo) | 646 ms | 22.5 s | 35x |
+| SAM 3 vision encoder | 274 ms | 9.9 s | 36x |
+| SAM 3 text encoder | 5 ms | 47 ms | 9x |
+| SAM 3 mask decoder | 52 ms | 515 ms | 10x |
+| SAM 3 box decoder | on the CPU (see above) | | |
+
+## Inference service (Triton) on the iGPU
+
+Code: [`intrinsic_inference/assets/inference_service/`](intrinsic_inference/assets/inference_service/), tests: [`intrinsic_inference/assets/inference_service/testdata/amd/`](intrinsic_inference/assets/inference_service/testdata/amd/). The OMTS demo does not use the inference service, so it was tested with its own models: a small generated network and the FoundationPose refiner, each served once on the iGPU and once on the CPU.
+
+| Check | Result |
+|---|---|
+| Models load on the iGPU | Yes, compiled by MIGraphX; without a GPU they fail to load, with no silent CPU fallback |
+| Results, iGPU against CPU | Small network: 0.03 % difference. Refiner: 0.3 % (translation), 1.6 % (rotation), at FP16 with random inputs |
+| Refiner latency, direct to Triton | iGPU 143 ms, CPU 841 ms (5.9x) |
+| Refiner latency through the Intrinsic service | iGPU 247 ms, CPU 929 ms (3.8x) |
+| Restart of the service | Models are back 8 s after Triton starts, from the compiled-program cache |
+| Sharing the iGPU with a vision-guided cycle | Cycle succeeds in 149 s while 564 inference requests run without error |
+
+## Deviations from the upstream demo
+
+| What | Upstream | Here | Why |
+|---|---|---|---|
+| Text prompt for the workpiece | "cuboid" | "block" | On the simulated camera image SAM 3 scores "cuboid" at 0.10 to 0.14, below the threshold. The original PyTorch model gives the same score, so this is not the port. Rendering on the iGPU produces the same image and the same score. |
+| Confidence threshold | 0.15 | 0.5 | "block" matches 16 things at 0.15; at 0.5 only the strong candidates are kept. |
+
+Why upstream's "cuboid" passes in their setup is not explained yet.
+
+## Milestones
+
+| Step | Status | Note |
+|---|---|---|
+| Digital twin runs one full cycle in simulation (blind grid) | Done | CPU only, about 133 s. |
+| Pose estimator service on the iGPU in the cluster | Done | Restarts from its compiled-model cache in about 35 s. |
+| Vision-guided cycle with the models on the iGPU | Done, with a simulation caveat | Single cycles of 145 to 165 s; detected position within 1 mm of the true position. The pick is real in Gazebo; the hand-over to the vise is not (see Open points). |
+| Detection latency in the service | Fixed | 12 to 18 s per detection, down from 30 to 41 s: FoundationPose ran at FP32 in the service and now runs at FP16. |
+| Gazebo camera rendering on the iGPU | Done | Simulator image with Mesa 25; its manifest requests `amd.com/gpu` as required and the platform attaches it, no manual step. A vision-guided cycle passes. The only GPU requests in the cluster are `amd.com/gpu`. |
+| Three-cycle acceptance run | Fails at cycle 2 | Not caused by the port: after cycle 1 the part is not where the world model believes it is, so the camera does not see it (see Open points). |
+| Deployment in one step | Done | `bazel run //:omts_solution` with the AMD flags deploys the solution with the AMD pose estimator and simulator; verified by the regression suite's cluster tier. [`recover_and_install.sh`](intrinsic_runtime/amd/recover_and_install.sh) does it, then registers the workpiece estimator. |
+| Build cleanup | Done except one flag | buildifier run on the port's Bazel files; the CUDA toolkit that hipify parses against is assembled by a repository rule ([`bazel/hipify_cuda_toolkit.bzl`](bazel/hipify_cuda_toolkit.bzl)) instead of a local path. The SCALE path flag remains. |
+| Triton image for AMD | Done | Upstream Triton 2.71 plus a ROCm 10.2 Python layer, defined in [`intrinsic_inference/assets/inference_service/BUILD`](intrinsic_inference/assets/inference_service/BUILD) (`triton_inference_server_amd_image`); the layer and its hashed lock file are in [`bazel/rocm/`](bazel/rocm/). |
+| Inference service asset for AMD | Done | `inference_service_amd_asset` with [`inference_service_amd.manifest.textproto`](intrinsic_inference/assets/inference_service/inference_service_amd.manifest.textproto): requires `amd.com/gpu` and mounts a persistent cache for compiled programs. The service code in [`intrinsic_inference/core/`](intrinsic_inference/core/) is unchanged. |
+| Model script for the MIGraphX provider | Done | [`intrinsic_inference/assets/inference_service/bazel/onnxruntime_migraphx_model.py`](intrinsic_inference/assets/inference_service/bazel/onnxruntime_migraphx_model.py): serves an ONNX model on the iGPU at FP16 or on the CPU, selected in the model's config; refuses a silent CPU fallback. |
+| Test models and client | Done | [`intrinsic_inference/assets/inference_service/testdata/amd/`](intrinsic_inference/assets/inference_service/testdata/amd/): a small generated network and the FoundationPose refiner, each as a GPU and a CPU model asset, and `oip_client.py`, which compares them over the Open Inference Protocol. |
+| Triton alone on the iGPU | Passed | All four models load; iGPU and CPU results agree (0.03 % and at most 1.6 %); refiner 143 ms against 841 ms; without a GPU the GPU models fail to load. |
+| Inference service on the cluster | Passed | The platform attaches the GPU, the service loads the model assets, results through the cluster gateway match; refiner 247 ms against 929 ms. |
+| Restart and model lifecycle | Passed, one upstream bug | Models are back 8 s after Triton starts, from the program cache; uninstall unloads. Installing a new version over an installed model can leave it unloaded ([intrinsic-core issue #14](https://github.com/intrinsic-ai/intrinsic-core/issues/14)). |
+| Sharing the iGPU with the demo | Passed | A vision-guided cycle succeeds in 149 s while 564 inference requests run without error; memory is tight. |
+| Regression suite | Done, all checks pass | [`intrinsic_runtime/amd/tests/`](intrinsic_runtime/amd/tests/): `run_regression.sh` runs ten checks in three tiers and prints pass or fail for each: the two GPU kernel tests, three models on the iGPU against the CPU, and five cluster checks (pods, GPU requests, pose estimation against the expected pose, the inference service end to end, one vision-guided cycle). |
+| NPU | Deferred | Separate plan. |
+
+## Regression suite
+
+One command re-runs the checks behind this report: [`intrinsic_runtime/amd/tests/run_regression.sh`](intrinsic_runtime/amd/tests/run_regression.sh) (how to set it up: [`README.md`](intrinsic_runtime/amd/tests/README.md)).
+
+| Tier | Check | Last result |
+|---|---|---|
+| Kernels | HDR fusion against OpenCV | Pass |
+| Kernels | Image kernels against exact references | Pass |
+| Models | Small network, iGPU against CPU | Pass, 0.03 % difference |
+| Models | FoundationPose refiner, iGPU against CPU | Pass, 2.7 % difference (limit 3 %), 17x faster |
+| Models | FoundationPose scorer, iGPU against CPU | Pass, 0.2 % difference, 15x faster |
+| Cluster | All pods running | Pass |
+| Cluster | Only `amd.com/gpu` requested, by simulator and pose estimator | Pass |
+| Cluster | Pose estimation after a scene reset | Pass, score 0.998, 0.1 mm from the expected pose |
+| Cluster | Inference service end to end | Pass, refiner 325 ms on the iGPU against 931 ms on the CPU |
+| Cluster | One vision-guided cycle | Pass, 165 s |
+
+The SAM 3 encoders can be added to the model tier with `WITH_SAM3=1`; they are off by default because compiling them needs about 21 GB of memory. There is no CI: the suite needs the GPU and, for the cluster tier, the deployed demo, so it is run by hand.
+
+## Open points
+
+| Point | Detail |
+|---|---|
+| Part not held by the vise in Gazebo | Logged from the simulator during a cycle: the part is picked and carried into the CNC, but when the gripper releases it in the vise it does not stay there; it ends up on the table about 30 cm away. The world model records it as placed, so the unload and return act on a part that is not there and the Executive still reports success. A second cycle then finds no part at the believed position. This is why multi-cycle runs fail, in blind-grid mode as well. It is simulation physics in the OMTS cell, not GPU-related; whether it also happens on an NVIDIA machine is not known. |
+| Deviations from upstream | Prompt "block" and threshold 0.5. The camera view is upstream's own taught frame, so upstream's model sees the same picture; why "cuboid" at 0.15 works for them cannot be settled without an NVIDIA reference run. |
+| SAM 3 box decoder | On the CPU until the MIGraphX bug is fixed upstream. |
+| Memory | 31 GB of host RAM is tight with three GPU services: during the shared run about 4 GB stayed available and 10 GB was in swap. The machine reserves 96 GB for the GPU in the BIOS; a smaller reservation would give the system more, since the GPU can also use shared memory. Not changed. |
+| FP16 accuracy of the refiner | With random inputs the FoundationPose refiner differs from the CPU by 1.6 to 2.7 %, close to the suite's 3 % limit. Real image crops should be closer; to be rechecked with them. |
+| Release the demo runs on | OMTS pins an Intrinsic Core release older than the `AMD_acceleration` branch, and the pose estimator must match that release. The demo is built from the port applied to that release, which is a separate branch (`AMD_acceleration-20261022`). |
+| SCALE path | One build flag still names a local directory, for the optional SCALE reference build only. |
+
+## Known behaviour in the videos
+
+On the way into the CNC the arm turns almost a full revolution and flips its elbow. This is the motion the planner chooses, confirmed in the joint data, not a display error. The upstream demo GIF shows the same move.
+
+---
+
+Upstream projects: [intrinsic-ai/intrinsic-core](https://github.com/intrinsic-ai/intrinsic-core), [intrinsic-ai/intrinsic-omts](https://github.com/intrinsic-ai/intrinsic-omts).

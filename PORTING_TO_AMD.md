@@ -1,9 +1,9 @@
 # Porting Intrinsic Core to AMD GPUs: Status Report
 
-Date: 2026-11-25. Branch: `AMD_acceleration`. Machine: Ryzen AI Max+ PRO 395,
-Radeon 8060S (`gfx1151`), Ubuntu 24.04.4, kernel 7.0, ROCm 10.2.0. Full plan:
-`intrinsic_inference_amd_ryzen_ai_porting_plan.md`. NPU work is deferred to
-`intrinsic_inference_amd_npu_deferred_plan.md`.
+Date: 2026-11-26. Branch: `AMD_acceleration`. Machine: Ryzen AI Max+ PRO 395,
+Radeon 8060S (`gfx1151`), Ubuntu 24.04.4, kernel 7.0, ROCm 10.2.0. NPU work is
+deferred. A short overview for readers is in
+`intrinsic_amd_port_report.md`.
 
 ## 1. Goal
 
@@ -20,8 +20,8 @@ Nothing is optional, deferred or left on NVIDIA (the NPU is a separate plan by
 the user's decision). "CPU" only ever means an additional placement for a
 model that already runs on the AMD GPU and measures faster on the CPU. Done
 means the OMTS vision-guided cycle runs in simulation with no
-`nvidia.com/gpu` request in any pod. The plan's scope table lists every
-workload with its port status.
+`nvidia.com/gpu` request in any pod. Section 2 lists every workstream with
+its status.
 
 ## 2. Status by workstream
 
@@ -29,11 +29,11 @@ workload with its port status.
 |---|---|---|
 | Cluster GPU platform | **Validated on this machine** | k3s v1.36.2 with Istio and the Intrinsic controllers; generic device plugin advertises `amd.com/gpu` x48; two torch pods ran on the iGPU concurrently, 12.3 TFLOPS FP16 each, correct results |
 | Perception CUDA kernels | **Ported and validated against the original CUDA on the same GPU** | `--//bazel:gpu_backend=hip` and `=scale`; zero CUDA source changes; HDR fusion and all kernel differential tests pass identically on both backends; HIP within 1.0 to 1.5x of SCALE after the pooled allocator (sections 3.2, 3.3) |
-| ML inference service | **Image assembled**: upstream Triton + ROCm 10.2 wheel layer (hashed lock, Bazel pip hub, 7.5 GB layer), reference Python-backend `model.py` on the MIGraphX provider. Cluster round trip pending | Plan 2.2, 2.5 |
-| Pose estimator | **Native library and engines done; SAM 3 three of four graphs on the GPU**: FoundationPose register() 1.17 s warm, FoundationStereo 646 ms (with `MIGRAPHX_DISABLE_PASSES=simplify_reshapes`), SAM 3 vision encoder 274 ms, text 5 ms, mask decoder 52 ms (ORT MIGraphX EP). Box decoder blocked by a MIGraphX layout bug (RoiAlign fault in the fused graph only), filed as ROCm/AMDMIGraphX#5603. AMD image, manifest and asset targets added (`nvidia_pose_estimator_service_amd_asset`, `--//bazel:gpu_backend=hip`), build pending | Plan 4.6 |
-| Gazebo rendering | Not started | Mesa `radeonsi` path; verification only |
+| ML inference service | **Tested on the iGPU** (2026-11-26): upstream Triton 2.71 + ROCm 10.2 wheel layer, reference Python-backend `model.py` on the MIGraphX provider. Standalone and through the Intrinsic service on the cluster: GPU and CPU results agree, restart loads compiled programs from cache, shares the iGPU with the OMTS cycle. Not on the OMTS demo's path | `inference_service_amd_asset`, section 3.6 |
+| Pose estimator | **Running in the cluster on the iGPU.** FoundationPose refiner and scorer (MIGraphX, FP16), its renderer and image pipeline (HIP), SAM 3 vision encoder, text encoder and mask decoder (ORT MIGraphX EP, FP16). SAM 3 box decoder on the CPU provider: MIGraphX RoiAlign fault, ROCm/AMDMIGraphX#5603. One detection 12 to 16 s for 3 to 4 candidates (segmentation 0.3 s, against 8.0 s with SAM 3 on the CPU); warm restart about 35 s from the compiled-program cache. FoundationStereo compiles (646 ms per pair) but the demo uses hardware depth | `nvidia_pose_estimator_service_amd_asset`, section 3.5 |
+| Gazebo rendering | **Done on the iGPU.** New base image with Debian trixie's Mesa 25.0.7 (`trixie_mesa_with_zenoh`); the stock bullseye Mesa does not know this chip and crashes the render engine. The AMD manifest requires `amd.com/gpu` (limit only), and the platform attaches it; the simulator holds the render node and a vision-guided cycle passes. Installed after the solution deploy by `recover_and_install.sh` | section 3.5 |
 | Build and dependency cleanup | Partly done | HIP and SCALE build paths exist behind one flag; two toolkit-path flags still point at local directories; buildifier not yet run |
-| OMTS demo | **M1 done** (2026-11-25): Intrinsic Core 20261022.0 deployed on k3s, OMTS deployed in `sim`, blind-grid cycle pick, load, machine, unload, place back runs in 130 s after a scene+Gazebo reset; M2 capture tool in `/mnt/models/opt/runs/`. Multi-cycle grid loops fail at cycle 2 (part slips in the simulated gripper; OMTS sim-physics item) | Plan section 7 |
+| OMTS demo | **Vision-guided cycle done** (2026-11-26): unmodified `app_config.yaml`, pose estimator and camera rendering on the iGPU, `Execution successful`, 147 s; detected position within 1 mm of the part's pose in Gazebo. Blind-grid cycle (CPU only) about 133 s. Two deviations in the estimator registration (section 3.5). Open: three-cycle acceptance run, multi-cycle grid loops fail at cycle 2 (part slips in the simulated gripper; OMTS sim-physics item) | recordings in the OMTS fork, `docs/` |
 
 ## 3. The perception kernel port
 
@@ -135,6 +135,131 @@ per-target directory, from which it derives target and toolkit, and its
 runtime is linked by absolute path because it loads its device-code companion
 relative to its own location.
 
+### 3.5 Pose estimator and simulator in the OMTS demo (2026-11-26)
+
+What runs where in one vision-guided cycle on the Ryzen AI Max+ PRO 395:
+
+| Step | Runs on | Measured |
+|---|---|---|
+| Gazebo physics | CPU | |
+| Wrist camera rendering | iGPU (Mesa 25 radeonsi) | frame practically identical to the software rendering |
+| SAM 3 text-prompt segmentation | iGPU | 0.3 s (8.0 s on the CPU provider) |
+| SAM 3 box-prompt refinement | CPU (box decoder) | about 1 s per candidate |
+| FoundationPose | iGPU, FP16 | about 1.5 s per candidate and pass, two passes |
+| Motion planning, control, executive | CPU | |
+
+Cycle: 147.4 s, host CPU 23 % mean, GPU busy 7 % mean and up to 99 % during
+detection. The NPU is not used.
+
+How it is built and deployed:
+
+- OMTS pins Intrinsic Core 20261022.0, and the pose estimator has to be
+  built on that release: upstream renamed `IocPoseEstimatorParams` to
+  `FoundationPoseEstimatorParams` afterwards, so a newer pose estimator reads
+  an estimator saved by the release's train service without its text prompt.
+  The port is kept on the pin as a local branch and built in the OMTS
+  workspace with `--override_module=intrinsic-core=<that worktree>
+  --@intrinsic-core//bazel:gpu_backend=hip`
+  (`intrinsic_runtime/amd/recover_and_install.sh`).
+- The FoundationPose library's default precision is TF32. The MIGraphX runner
+  maps everything except an explicit FP32 to FP16; with FP32 one detection
+  took 30 to 41 s.
+- Under `gpu_backend=hip` the Gazebo server links the HIP perception kernels,
+  so its base image carries the ROCm 10.2 runtime layer
+  (`//bazel/rocm:rocm_core_layer`, 1.6 GB) next to Mesa 25.
+
+Deviations from upstream's demo, both in the estimator registration and not
+in code: text prompt "block" instead of "cuboid", confidence threshold 0.5
+instead of 0.15. On the simulated camera frame SAM 3 scores "cuboid" at 0.10
+to 0.14, below the threshold. The original PyTorch SAM 3 checkpoint scores
+the same frame at 0.097, so the ONNX export, the ONNX Runtime wrapper and
+MIGraphX are faithful; rendering on the iGPU gives the same frame and the
+same score. "block" scores 0.67 but matches 16 regions at 0.15, hence the
+higher threshold. Why "cuboid" passes in upstream's setup is not explained.
+
+### 3.6 Inference service (Triton) on the iGPU (2026-11-26)
+
+Upstream has no test that runs the inference server with a model (the
+`intrinsic-ai/intrinsic-inference` repository tests the service logic against
+a mocked Triton), so the test brings its own models and client:
+`intrinsic_inference/assets/inference_service/testdata/amd/`. Two ONNX models,
+each packaged twice with `intrinsic_mlmodel` and the reference `model.py`, on
+the MIGraphX provider (`*_gpu`) and on the CPU provider (`*_cpu`):
+`smallnet` (three convolutions, generated) and the FoundationPose refiner at
+batch 42. `oip_client.py` sends identical inputs to both variants over the
+Open Inference Protocol.
+
+| Check | Result |
+|---|---|
+| Triton image alone in a pod with `amd.com/gpu` | all four models READY; GPU variants compiled by MIGraphX |
+| Same pod without a GPU | GPU variants fail to load (`no ROCm-capable device`), no CPU fallback |
+| `smallnet`, GPU against CPU | max abs difference 4e-5 (relative 2.7e-4) |
+| Refiner, GPU against CPU (FP16, random inputs) | translation 2.9e-3, rotation 1.6e-2 relative |
+| Refiner latency, direct to Triton | GPU 143 ms p50, CPU 841 ms: 5.9x (52 MB of input per request over gRPC) |
+| Intrinsic service on the cluster | GPU attached by the platform; the service loads all four model assets |
+| Refiner latency through the cluster gateway | GPU 247 ms p50, CPU 929 ms: 3.8x |
+| Pod restart | all four loaded 8 s after Triton starts; GPU variants from the program cache (27 s to compile the refiner the first time) |
+| Sharing the iGPU with one vision-guided OMTS cycle | cycle succeeds in 149 s, pose estimation 18 s; 564 inference requests, no errors, 296 ms p50; GPU 100 % busy throughout; host memory down to 4 GB available |
+
+What the test changed in the port:
+
+- The AMD manifest requested the GPU as optional and a local cluster would
+  have dropped it; it now states the limit only.
+- `model.py` read input shapes with the `onnx` package, which the image does
+  not have; it now reads them through ONNX Runtime.
+- `model.py` cached the compiled program next to the model, which is rewritten
+  on every install and lost on a pod restart; it now uses the cache volume
+  the manifest mounts (`/models-cache`), keyed by the ONNX file's content.
+
+Upstream behaviour met on the way, not changed here: the service names a
+model by its asset id, so a Triton config must not set `name`; installing a
+new version of an installed model asset races the old version's unload
+against the new load and leaves the model unloaded (intrinsic-core issue #14)
+- uninstall first; trace export to `oc-agent` fails on a local cluster and
+only produces log noise.
+
+### 3.5a Deployment in one step, and what a cycle really does in Gazebo
+
+**One command.** Under `--//bazel:gpu_backend=hip` the solution's own targets
+yield the AMD builds: `nvidia_pose_estimator_service_asset` selects the AMD
+image and manifest, the Gazebo asset its Mesa 25 base and manifest. So
+`bazel run //:omts_solution -c opt --override_module=intrinsic-core=<port on
+the pinned release> --@intrinsic-core//bazel:gpu_backend=hip -- --address=...
+--operation_mode=sim` deploys the demo for AMD without touching OMTS.
+`recover_and_install.sh` does this, installs the model assets and registers
+the workpiece estimator (a solution deploy removes registered estimators,
+which the regression suite caught). Verified by the suite's cluster tier.
+
+**Simulation physics.** Logging `/tf` (world model) and `/tf_sim` (Gazebo)
+for the workpiece during a vision-guided cycle shows: the part is picked and
+carried into the CNC in Gazebo, but when the gripper opens at the vise the
+part leaves with it and comes to rest on the table about 0.3 m away. The
+world model records the part in the vise and later back on the infeed table;
+the unload and return move no part, and the Executive reports success. A
+second cycle fails because the camera looks at the believed position. The
+same holds for the blind-grid mode. This is the OMTS cell's simulation, not
+the port; it has not been compared with an NVIDIA machine.
+
+### 3.7 Regression suite (2026-11-26)
+
+`intrinsic_runtime/amd/tests/run_regression.sh [kernels] [models] [cluster]`
+re-runs the checks of sections 3.2 to 3.6 and prints `PASS`, `FAIL` or `SKIP`
+per check; setup in `intrinsic_runtime/amd/tests/README.md`.
+
+| Tier | Checks | Result 2026-11-26 |
+|---|---|---|
+| `kernels` | `hdr_mertens_test`, `image_proc_test` with `--//bazel:gpu_backend=hip` | both pass |
+| `models` | `model_parity.py`, MIGraphX FP16 against CPU FP32, fixed random inputs | `smallnet` 3.3e-4; FoundationPose refiner 2.7e-2 (limit 3e-2), 41.5 ms against 724 ms; scorer 1.7e-3, 36.9 ms against 537 ms |
+| `cluster` | pods; GPU requests; pose estimation against the expected pose; inference service end to end; one vision-guided cycle | all pass: score 0.998 at 0.1 mm; refiner 325 ms against 931 ms through the gateway; cycle 164.6 s |
+
+The model tier's Python environment is created from
+`bazel/rocm/requirements_rocm_10_2_py311.txt`; `uv` needs
+`--index-strategy unsafe-best-match`, because the lock mixes AMD's indexes
+with PyPI. The pose check compares against a recorded pose for the default
+OMTS cell after a scene reset. `tests/sam3_reference.py` (original PyTorch
+SAM 3 on a saved frame) is a tool, not a suite check: it needs its own
+environment. There is no CI for any of this.
+
 ## 4. Review of the changes against elegant, minimal, canonical
 
 ### 4.1 Repository changes
@@ -146,9 +271,10 @@ relative to its own location.
 | `@rocm` and `@scale` local repositories in `MODULE.bazel` | yes | yes | yes | How Bazel documents system libraries; non-hermetic by nature. SCALE's runtime is linked by absolute path because it dlopens its device-code companion next to itself |
 | `bazel/hip_shims/device_types.h`, `bazel/scale_shims/channel_descriptor.h` | yes | yes | yes | One line of substance each; keep the CUDA tree untouched |
 | `bazel/hip_shims/managed_pool.cc` (HIP-only pooled `hipMallocManaged`/`hipFree`) | yes | yes | mostly | Link-time interposition is a standard technique and confined to HIP builds; a runtime-level pool from AMD would be more canonical if one appears |
-| `//bazel:hipify_cuda_path` and `//bazel:scale_toolkit_path` string flags | **no** | yes | **no** | Point at directories on this machine. The first must become a repository rule assembling the toolkit from the `rules_cuda` components; the second should derive from `@scale` |
+| `@hipify_cuda` repository rule (`bazel/hipify_cuda_toolkit.bzl`) | yes | yes | yes | Assembles the CUDA toolkit tree hipify-clang parses against from the rules_cuda components (cccl, cudart, curand, nvcc); the component repository names follow the rules_cuda version. `//bazel:hipify_cuda_path` overrides it |
+| `//bazel:scale_toolkit_path` string flag | **no** | yes | **no** | Still names a local directory. Deriving it from `@scale` would resolve that repository in every build and fail where SCALE is not installed |
 | `cuda_hdr:hdr_mertens_test`, `cuda_image_proc:image_proc_test` | yes | yes | yes | gtest, repo conventions, synthetic inputs, exact references, backend-neutral |
-| BUILD and `.bzl` formatting | unknown | n/a | n/a | buildifier is not installed here and cannot be downloaded by the agent; must be run before review |
+| BUILD and `.bzl` formatting | yes | yes | yes | buildifier 10.2 run on the port's files; the remaining findings are on upstream's own lines in `MODULE.bazel` and four BUILD files, left untouched |
 
 A first attempt edited the CUDA sources to remove dead code and collapse
 includes. It was reverted the same day: the port must not touch the sources,
@@ -190,6 +316,33 @@ and both problems it solved are handled by the two forwarding headers.
    configuration of the same tests for the CUDA reference.
 
 ## 6. Pitfalls worth remembering
+
+OMTS demo on the iGPU (added 2026-11-26):
+
+- A version mismatch between the pose estimator and the train service does
+  not fail; the estimator's text prompt is silently dropped and SAM 3 runs
+  with the default prompt "object".
+- Comparing the GPU against the CPU provider through the same ONNX files and
+  wrapper only proves MIGraphX is faithful. The independent check is the
+  original PyTorch checkpoint on the frame the service saw
+  (`debug.artifact_dir` in the service config saves it).
+- Re-registering an estimator under an existing id does not replace it:
+  `inctl asset uninstall` the old one first, and restart the pose estimator
+  pod, which caches prompt and threshold per estimator.
+- The pose estimator answers `UNAVAILABLE` until its resident warm-up ends;
+  the first start compiles the FoundationPose programs (5 to 7 min).
+- Packaging the pose estimator holds the image three times (layer, tarball,
+  bundle, 15 GB). A build with less headroom than that above the kubelet's
+  eviction threshold wipes the cluster.
+- A GPU request with `requests: 0` and a limit is "optional" to the asset
+  renderer, which keeps it only when the cluster reports a GPU. A local
+  cluster hard-codes `HasGpu: false`, so the request is dropped without a
+  message; this is why the stock simulator renders in software there. State
+  the limit only to make the GPU required.
+- `cc_oci_image` does not take a `select` for `base`; route the choice
+  through an `alias`.
+- A `cuda_library` used from another workspace needs the location prefixes
+  of this repository; the macro compares its own repository name, not "main".
 
 Pose estimator port (added 2026-11-25):
 
@@ -240,14 +393,13 @@ Pose estimator port (added 2026-11-25):
 
 ## 7. Next steps
 
-1. Demo milestone M1 (plan section 7): deploy Intrinsic Core 20261022.0 on the
-   k3s cluster, deploy the OMTS solution in simulation with the light
-   perception image, wire the blind grid infeed in the OMTS `src/main.py`
-   (upstream only half-wires it), run one machine tending cycle.
-2. Demo milestone M2: capture a three-cycle run with GPU, CPU and cycle-time
-   samples as the CPU-only baseline for every later AMD comparison.
-3. Finish the inference service's ROCm 10.2 layer and reference model.py,
-   then install the AMD inference asset and run one ONNX model asset.
-4. Benchmark mode with device-event timing and percentiles; replace the
-   `hipify_cuda_path` and `scale_toolkit_path` flags with repository rules;
-   run buildifier once it is available.
+1. Find out why the part is not held by the vise in Gazebo; until then
+   multi-cycle runs cannot pass in either mode.
+2. An NVIDIA reference run of the same view, to settle the "cuboid" prompt
+   and drop the two registration deviations.
+3. Move the SAM 3 box decoder to the iGPU once ROCm/AMDMIGraphX#5603 is
+   fixed.
+4. Run FoundationStereo inside the pose estimator service, and the camera
+   service's HDR path in the cluster.
+5. Recheck the refiner's FP16 accuracy with real image crops.
+6. Benchmark mode with device-event timing; the SCALE path flag.
