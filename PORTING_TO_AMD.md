@@ -1,6 +1,7 @@
 # Porting Intrinsic Core to AMD GPUs: Status Report
 
-Date: 2026-11-26. Branch: `AMD_acceleration`. Machine: Ryzen AI Max+ PRO 395,
+Date: 2026-11-26. Branch: `AMD_acceleration`, based on Intrinsic Core release
+20261022.0 (`50927e35`), the release the OMTS demo pins. Machine: Ryzen AI Max+ PRO 395,
 Radeon 8060S (`gfx1151`), Ubuntu 24.04.4, kernel 7.0, ROCm 10.2.0. NPU work is
 deferred. A short overview for readers is in
 `intrinsic_amd_port_report.md`.
@@ -156,9 +157,12 @@ How it is built and deployed:
 - OMTS pins Intrinsic Core 20261022.0, and the pose estimator has to be
   built on that release: upstream renamed `IocPoseEstimatorParams` to
   `FoundationPoseEstimatorParams` afterwards, so a newer pose estimator reads
-  an estimator saved by the release's train service without its text prompt.
-  The port is kept on the pin as a local branch and built in the OMTS
-  workspace with `--override_module=intrinsic-core=<that worktree>
+  an estimator saved by the release's train service without its text prompt,
+  and OMTS does not build against newer upstream either (packages and proto
+  targets moved). This branch is therefore based on that release; until
+  2026-11-26 it was based on newer upstream (kept as the local tag
+  `amd-acceleration-on-upstream-main-20261126`). OMTS is built with
+  `--override_module=intrinsic-core=<this checkout>
   --@intrinsic-core//bazel:gpu_backend=hip`
   (`intrinsic_runtime/amd/recover_and_install.sh`).
 - The FoundationPose library's default precision is TF32. The MIGraphX runner
@@ -223,8 +227,8 @@ only produces log noise.
 **One command.** Under `--//bazel:gpu_backend=hip` the solution's own targets
 yield the AMD builds: `nvidia_pose_estimator_service_asset` selects the AMD
 image and manifest, the Gazebo asset its Mesa 25 base and manifest. So
-`bazel run //:omts_solution -c opt --override_module=intrinsic-core=<port on
-the pinned release> --@intrinsic-core//bazel:gpu_backend=hip -- --address=...
+`bazel run //:omts_solution -c opt --override_module=intrinsic-core=<this
+checkout> --@intrinsic-core//bazel:gpu_backend=hip -- --address=...
 --operation_mode=sim` deploys the demo for AMD without touching OMTS.
 `recover_and_install.sh` does this, installs the model assets and registers
 the workpiece estimator (a solution deploy removes registered estimators,
@@ -271,7 +275,7 @@ environment. There is no CI for any of this.
 | `@rocm` and `@scale` local repositories in `MODULE.bazel` | yes | yes | yes | How Bazel documents system libraries; non-hermetic by nature. SCALE's runtime is linked by absolute path because it dlopens its device-code companion next to itself |
 | `bazel/hip_shims/device_types.h`, `bazel/scale_shims/channel_descriptor.h` | yes | yes | yes | One line of substance each; keep the CUDA tree untouched |
 | `bazel/hip_shims/managed_pool.cc` (HIP-only pooled `hipMallocManaged`/`hipFree`) | yes | yes | mostly | Link-time interposition is a standard technique and confined to HIP builds; a runtime-level pool from AMD would be more canonical if one appears |
-| `@hipify_cuda` repository rule (`bazel/hipify_cuda_toolkit.bzl`) | yes | yes | yes | Assembles the CUDA toolkit tree hipify-clang parses against from the rules_cuda components (cccl, cudart, curand, nvcc); the component repository names follow the rules_cuda version. `//bazel:hipify_cuda_path` overrides it |
+| `cuda_toolkit_tree` rule in `bazel/hip.bzl` (`//bazel:hipify_cuda_toolkit`) | yes | yes | yes | Lays the rules_cuda components (cccl, cudart, curand, nvcc) out as the toolkit directory hipify-clang parses against, from the `@cuda//:*_all_files` targets, so it does not depend on component repository names. A build action with a sandbox-relative path; `//bazel:hipify_cuda_path` overrides it |
 | `//bazel:scale_toolkit_path` string flag | **no** | yes | **no** | Still names a local directory. Deriving it from `@scale` would resolve that repository in every build and fail where SCALE is not installed |
 | `cuda_hdr:hdr_mertens_test`, `cuda_image_proc:image_proc_test` | yes | yes | yes | gtest, repo conventions, synthetic inputs, exact references, backend-neutral |
 | BUILD and `.bzl` formatting | yes | yes | yes | buildifier 10.2 run on the port's files; the remaining findings are on upstream's own lines in `MODULE.bazel` and four BUILD files, left untouched |

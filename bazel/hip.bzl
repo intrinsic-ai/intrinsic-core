@@ -294,7 +294,11 @@ def _gpu_objects_impl(ctx):
     if ctx.attr.mode == "hip":
         # Converted headers live under <pkg>/_hip/<include path>.
         roots = [_hip_include_root(ctx)]
-        base_flags = ["-x", "hip"] + ["--offload-arch=" + a for a in archs]
+
+        # HIP declares hipError_t [[nodiscard]]; CUDA's cudaError_t is not, and
+        # the unmodified sources ignore some return values. Keep that a warning
+        # where the toolchain builds with -Werror.
+        base_flags = ["-x", "hip", "-Wno-error=unused-value"] + ["--offload-arch=" + a for a in archs]
     else:
         # Original CUDA headers resolve through the source roots.
         roots = _source_include_roots(ctx, ctx.attr.strip_prefix, ctx.attr.includes)

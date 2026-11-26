@@ -29,7 +29,7 @@
 # Prints one PASS/FAIL/SKIP line per check and exits non-zero on any FAIL.
 #
 # Environment (defaults match the development machine):
-#   CORE_DIR, CORE_PIN_DIR, CORE_AMD_PIN_DIR, OMTS_DIR, ADDRESS, LOG_DIR
+#   CORE_DIR, OMTS_DIR, ADDRESS, LOG_DIR
 #                     as in ../recover_and_install.sh
 #   PARITY_PYTHON     Python with bazel/rocm/requirements_rocm_10_2_py311.txt
 #                     and tritonclient[grpc] installed
@@ -43,8 +43,6 @@
 set -u
 readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly CORE_DIR="${CORE_DIR:-${HOME}/GitHub/intrinsic-core}"
-readonly CORE_PIN_DIR="${CORE_PIN_DIR:-/mnt/models/opt/src/intrinsic-core-20261022}"
-readonly CORE_AMD_PIN_DIR="${CORE_AMD_PIN_DIR:-/mnt/models/opt/src/intrinsic-core-amd-20261022}"
 readonly OMTS_DIR="${OMTS_DIR:-${HOME}/GitHub/intrinsic-omts}"
 readonly ADDRESS="${ADDRESS:-localhost:17080}"
 readonly LOG_DIR="${LOG_DIR:-/mnt/models/opt/tests/regression}"
@@ -67,9 +65,9 @@ report() {  # report PASS|FAIL|SKIP <check> [detail]
   return 0
 }
 
-omts_bazel() {  # bazel in the OMTS workspace against the release it pins
+omts_bazel() {  # bazel in the OMTS workspace against this checkout
   (cd "${OMTS_DIR}" && bazel "$1" -c opt \
-    "--override_module=intrinsic-core=${CORE_PIN_DIR}" "${@:2}")
+    "--override_module=intrinsic-core=${CORE_DIR}" "${@:2}")
 }
 
 tier_kernels() {
@@ -183,7 +181,7 @@ check_inference_service() {
     return
   fi
   (cd "${OMTS_DIR}" && bazel build -c opt \
-    "--override_module=intrinsic-core=${CORE_AMD_PIN_DIR}" \
+    "--override_module=intrinsic-core=${CORE_DIR}" \
     "@intrinsic-core//${TESTDATA}:smallnet_gpu" "@intrinsic-core//${TESTDATA}:smallnet_cpu" \
     "@intrinsic-core//${TESTDATA}:refiner_gpu" "@intrinsic-core//${TESTDATA}:refiner_cpu") \
     >> "${log}" 2>&1 || ok=0

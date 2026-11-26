@@ -72,7 +72,7 @@ The vision-guided recording was made before the FP16 fix, when pose estimation t
 
 | Fork | Branch | Contents |
 |---|---|---|
-| [intrinsic-core](https://github.com/ThomasGmeinder/intrinsic-core/tree/AMD_acceleration) | `AMD_acceleration` | The port itself: build support for the AMD GPU, the pose estimator on MIGraphX, cluster helpers. [Porting notes](PORTING_TO_AMD.md) |
+| [intrinsic-core](https://github.com/ThomasGmeinder/intrinsic-core/tree/AMD_acceleration) | `AMD_acceleration` (on release 20261022.0) | The port itself: build support for the AMD GPU, the pose estimator on MIGraphX, cluster helpers. [Porting notes](PORTING_TO_AMD.md) |
 | [intrinsic-omts](https://github.com/ThomasGmeinder/intrinsic-omts/tree/AMD_acceleration) | `AMD_acceleration` | The demo: blind grid pick mode, benchmark capture, headless video recording. |
 
 ## Models on the iGPU, measured standalone
@@ -122,7 +122,7 @@ Why upstream's "cuboid" passes in their setup is not explained yet.
 | Gazebo camera rendering on the iGPU | Done | Simulator image with Mesa 25; its manifest requests `amd.com/gpu` as required and the platform attaches it, no manual step. A vision-guided cycle passes. The only GPU requests in the cluster are `amd.com/gpu`. |
 | Three-cycle acceptance run | Fails at cycle 2 | Not caused by the port: after cycle 1 the part is not where the world model believes it is, so the camera does not see it (see Open points). |
 | Deployment in one step | Done | `bazel run //:omts_solution` with the AMD flags deploys the solution with the AMD pose estimator and simulator; verified by the regression suite's cluster tier. [`recover_and_install.sh`](intrinsic_runtime/amd/recover_and_install.sh) does it, then registers the workpiece estimator. |
-| Build cleanup | Done except one flag | buildifier run on the port's Bazel files; the CUDA toolkit that hipify parses against is assembled by a repository rule ([`bazel/hipify_cuda_toolkit.bzl`](bazel/hipify_cuda_toolkit.bzl)) instead of a local path. The SCALE path flag remains. |
+| Build cleanup | Done except one flag | buildifier run on the port's Bazel files; the CUDA toolkit that hipify parses against is assembled by a build rule in [`bazel/hip.bzl`](bazel/hip.bzl) instead of a local path. The SCALE path flag remains. |
 | Triton image for AMD | Done | Upstream Triton 2.71 plus a ROCm 10.2 Python layer, defined in [`intrinsic_inference/assets/inference_service/BUILD`](intrinsic_inference/assets/inference_service/BUILD) (`triton_inference_server_amd_image`); the layer and its hashed lock file are in [`bazel/rocm/`](bazel/rocm/). |
 | Inference service asset for AMD | Done | `inference_service_amd_asset` with [`inference_service_amd.manifest.textproto`](intrinsic_inference/assets/inference_service/inference_service_amd.manifest.textproto): requires `amd.com/gpu` and mounts a persistent cache for compiled programs. The service code in [`intrinsic_inference/core/`](intrinsic_inference/core/) is unchanged. |
 | Model script for the MIGraphX provider | Done | [`intrinsic_inference/assets/inference_service/bazel/onnxruntime_migraphx_model.py`](intrinsic_inference/assets/inference_service/bazel/onnxruntime_migraphx_model.py): serves an ONNX model on the iGPU at FP16 or on the CPU, selected in the model's config; refuses a silent CPU fallback. |
@@ -162,7 +162,7 @@ The SAM 3 encoders can be added to the model tier with `WITH_SAM3=1`; they are o
 | SAM 3 box decoder | On the CPU until the MIGraphX bug is fixed upstream. |
 | Memory | 31 GB of host RAM is tight with three GPU services: during the shared run about 4 GB stayed available and 10 GB was in swap. The machine reserves 96 GB for the GPU in the BIOS; a smaller reservation would give the system more, since the GPU can also use shared memory. Not changed. |
 | FP16 accuracy of the refiner | With random inputs the FoundationPose refiner differs from the CPU by 1.6 to 2.7 %, close to the suite's 3 % limit. Real image crops should be closer; to be rechecked with them. |
-| Release the demo runs on | OMTS pins an Intrinsic Core release older than the `AMD_acceleration` branch, and the pose estimator must match that release. The demo is built from the port applied to that release, which is a separate branch (`AMD_acceleration-20261022`). |
+| Based on a release, not on current upstream | `AMD_acceleration` is based on Intrinsic Core release 20261022.0, the one OMTS pins: OMTS does not build against newer upstream, and the pose estimator must match that release's train service. Moving the port forward waits for OMTS to adopt a newer release. |
 | SCALE path | One build flag still names a local directory, for the optional SCALE reference build only. |
 
 ## Known behaviour in the videos

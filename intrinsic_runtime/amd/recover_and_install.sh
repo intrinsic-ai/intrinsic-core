@@ -19,11 +19,10 @@
 # instance. Run as the user who owns the checkouts.
 #
 # Environment (defaults match the development machine):
-#   CORE_DIR        intrinsic-core checkout on the AMD branch
-#   CORE_PIN_DIR    intrinsic-core worktree at the commit OMTS pins, LFS pulled
-#   CORE_AMD_PIN_DIR  the AMD port on that same commit (the pose estimator must
-#                   match the release of the train service that registers
-#                   estimators, or their text prompt is not read)
+#   CORE_DIR        intrinsic-core checkout on the AMD_acceleration branch, LFS
+#                   pulled. The branch is based on the release OMTS pins: the
+#                   pose estimator must match the train service that registers
+#                   estimators, or their text prompt is not read
 #   OMTS_DIR        intrinsic-omts checkout
 #   CORE_DEPLOYER   unpacked `intrinsic-base` release binary
 #   SAM3_MODELS_DIR directory with the exported SAM 3 ONNX files
@@ -34,8 +33,6 @@
 set -u
 readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly CORE_DIR="${CORE_DIR:-${HOME}/GitHub/intrinsic-core}"
-readonly CORE_PIN_DIR="${CORE_PIN_DIR:-/mnt/models/opt/src/intrinsic-core-20261022}"
-readonly CORE_AMD_PIN_DIR="${CORE_AMD_PIN_DIR:-/mnt/models/opt/src/intrinsic-core-amd-20261022}"
 readonly OMTS_DIR="${OMTS_DIR:-${HOME}/GitHub/intrinsic-omts}"
 readonly CORE_DEPLOYER="${CORE_DEPLOYER:-/mnt/models/opt/intrinsic-base-20261022/intrinsic-base}"
 readonly SAM3_MODELS_DIR="${SAM3_MODELS_DIR:-/mnt/models/opt/sam3_models}"
@@ -89,7 +86,7 @@ if (( FREE_GB < 45 )); then
   exit 1
 fi
 (cd "${OMTS_DIR}" && sg containerd -c "bazel run //:omts_solution -c opt \
-  --override_module=intrinsic-core=${CORE_AMD_PIN_DIR} \
+  --override_module=intrinsic-core=${CORE_DIR} \
   --@intrinsic-core//bazel:gpu_backend=hip \
   -- --address=${ADDRESS} --operation_mode=sim") > "${LOG_DIR}/recover-omts.log" 2>&1
 say "omts exit $?"
@@ -133,7 +130,7 @@ lease_gc
 # "cuboid" with threshold 0.15 does not detect the workpiece in the simulated
 # camera image (PORTING_TO_AMD.md section 3.5), hence these defaults.
 say "register the workpiece pose estimator"
-(cd "${OMTS_DIR}" && bazel run -c opt "--override_module=intrinsic-core=${CORE_PIN_DIR}" \
+(cd "${OMTS_DIR}" && bazel run -c opt "--override_module=intrinsic-core=${CORE_DIR}" \
   "@intrinsic-core//intrinsic_perception/intrinsic/perception/service/ioc_train_service/tools:register_using_ioc_train_service" -- \
   "--address=${ADDRESS}" --scene_object_id=ai.intrinsic.raw_stock_2x3x5 \
   --pose_estimator_id=ai.intrinsic.raw_stock_2x3x5_estimator_text \
