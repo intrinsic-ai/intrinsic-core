@@ -67,3 +67,6 @@ Sessionx.vim
 *~
 *.un~
 .netrwhist
+
+# Agent planning files stay local.
+/intrinsic_inference_amd_*_plan.md
