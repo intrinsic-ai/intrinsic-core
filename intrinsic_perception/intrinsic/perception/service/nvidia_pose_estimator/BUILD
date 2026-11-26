@@ -331,6 +331,9 @@ python_oci_image(
     binary = ":nvidia_service_main",
     env = {
         "FP_INFERENCE_BACKEND": "onnxruntime-migraphx",
+        # FP16 is 5x faster than FP32 on RDNA 3.5 and compiling the SAM 3
+        # encoders in FP32 needs more host memory than a 32 GB machine has.
+        "FP_ORT_PRECISION": "fp16",
         "LD_LIBRARY_PATH": "/opt/amd/site-packages/migraphx_libs:/opt/amd/site-packages/_rocm_sdk_core/lib:/opt/amd/site-packages/_rocm_sdk_libraries/lib",
         "PYTHONPATH": "/opt/amd/site-packages",
     },
