@@ -19,6 +19,7 @@ load("@bazel_skylib//rules:common_settings.bzl", "bool_flag", "string_flag")
 load("@io_bazel_rules_go//proto:compiler.bzl", "go_proto_compiler")
 load("@rules_cc//cc:defs.bzl", "cc_library")
 load("//bazel:go_macros.bzl", "go_binary", "go_test")
+load("//bazel:hip.bzl", "cuda_toolkit_tree")
 load("//bazel:sh_macros.bzl", "sh_binary")
 load(":exec_properties.bzl", "DEFAULT")
 
@@ -213,11 +214,22 @@ string_flag(
 )
 
 # CUDA toolkit root that hipify-clang parses against. Empty: the tree that
-# @hipify_cuda assembles from the rules_cuda components; set it to use an
-# installed toolkit instead.
+# :hipify_cuda_toolkit assembles from the rules_cuda components; set it to
+# use an installed toolkit instead.
 string_flag(
     name = "hipify_cuda_path",
     build_setting_default = "",
+)
+
+cuda_toolkit_tree(
+    name = "hipify_cuda_toolkit",
+    components = {
+        "cccl": "@cuda//:cccl_all_files",
+        "cudart": "@cuda//:cudart_all_files",
+        "curand": "@cuda//:curand_all_files",
+        "nvcc": "@cuda//:nvcc_all_files",
+    },
+    visibility = ["//visibility:public"],
 )
 
 cc_library(

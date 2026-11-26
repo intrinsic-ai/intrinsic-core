@@ -25,7 +25,6 @@ the HIP port is validated against on the same GPU.
 """
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
-load("@hipify_cuda//:path.bzl", "HIPIFY_CUDA_PATH")
 load("@rules_cc//cc:action_names.bzl", "CPP_COMPILE_ACTION_NAME")
 load("@rules_cc//cc:defs.bzl", "cc_library")
 load("@rules_cc//cc:find_cc_toolchain.bzl", "find_cpp_toolchain", "use_cc_toolchain")
@@ -175,10 +174,64 @@ def _implicit_quote_includes(ctx):
         flags += ["-iquote" + ws, "-iquote" + _join(ctx.bin_dir.path, ws)]
     return flags
 
+# Where the files of a rules_cuda component go in an installed CUDA toolkit.
+_TOOLKIT_LAYOUT = {
+    "bin/": "bin/",
+    "include/": "include/",
+    "lib/": "lib64/",
+    "nvvm/": "nvvm/",
+}
+
+def _cuda_toolkit_tree_impl(ctx):
+    out = ctx.actions.declare_directory(ctx.label.name)
+    lines = []
+    inputs = []
+    for component, target in ctx.attr.components.items():
+        marker = "/" + component + "/"
+        for f in target[DefaultInfo].files.to_list():
+            if marker not in f.path:
+                continue
+            rel = f.path.split(marker, 1)[1]
+            dest = None
+            for source, destination in _TOOLKIT_LAYOUT.items():
+                if rel.startswith(source):
+                    dest = destination + rel[len(source):]
+            if rel == "version.json" and component == "cudart":
+                dest = rel
+            if dest:
+                lines.append(f.path + "\t" + dest)
+                inputs.append(f)
+    manifest = ctx.actions.declare_file(ctx.label.name + ".manifest")
+    ctx.actions.write(manifest, "\n".join(lines) + "\n")
+    ctx.actions.run_shell(
+        inputs = inputs + [manifest],
+        outputs = [out],
+        command = "while IFS=$'\\t' read -r src dst; do mkdir -p \"$1/${dst%/*}\" && cp -L \"$src\" \"$1/$dst\"; done < \"$2\"",
+        arguments = [out.path, manifest.path],
+        mnemonic = "CudaToolkitTree",
+        progress_message = "Assembling the CUDA toolkit tree for hipify-clang",
+    )
+    return [DefaultInfo(files = depset([out]))]
+
+cuda_toolkit_tree = rule(
+    implementation = _cuda_toolkit_tree_impl,
+    attrs = {
+        "components": attr.string_keyed_label_dict(
+            mandatory = True,
+            doc = "rules_cuda component name -> its `*_all_files` target.",
+        ),
+    },
+    doc = """Lays the rules_cuda components out as an installed CUDA toolkit.
+
+hipify-clang's --cuda-path expects one directory with bin, include, lib64 and
+nvvm; rules_cuda keeps each redistributable component in its own repository.""",
+)
+
 def _hipified_sources_impl(ctx):
     cc_infos = [d[CcInfo] for d in ctx.attr.deps if CcInfo in d]
     dep_flags, dep_headers = _compile_flags(cc_infos, drop_cuda_toolkit = False)
-    cuda_path = ctx.attr._cuda_path[BuildSettingInfo].value or HIPIFY_CUDA_PATH
+    toolkit = ctx.file._cuda_toolkit
+    cuda_path = ctx.attr._cuda_path[BuildSettingInfo].value or toolkit.path
     own_roots = _source_include_roots(ctx, ctx.attr.strip_prefix, ctx.attr.includes)
     outputs = {"srcs": [], "hdrs": []}
     for kind, src in [("srcs", f) for f in ctx.files.srcs] + [("hdrs", f) for f in ctx.files.hdrs]:
@@ -197,7 +250,7 @@ def _hipified_sources_impl(ctx):
         ctx.actions.run(
             executable = ctx.executable._hipify,
             arguments = [args],
-            inputs = depset(ctx.files.srcs + ctx.files.hdrs, transitive = [dep_headers]),
+            inputs = depset(ctx.files.srcs + ctx.files.hdrs + [toolkit], transitive = [dep_headers]),
             outputs = [out],
             mnemonic = "Hipify",
             progress_message = "Hipifying %{output}",
@@ -227,6 +280,7 @@ hipified_sources = rule(
             allow_single_file = True,
         ),
         "_cuda_path": attr.label(default = "//bazel:hipify_cuda_path"),
+        "_cuda_toolkit": attr.label(default = "//bazel:hipify_cuda_toolkit", allow_single_file = True),
     },
     doc = "Converts CUDA sources and headers to HIP with hipify-clang.",
 )
