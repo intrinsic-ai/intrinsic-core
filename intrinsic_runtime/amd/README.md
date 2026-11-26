@@ -1,0 +1,17 @@
+# AMD GPU workstation helpers
+
+Scripts for running Intrinsic Core and the OMTS demo on a single AMD GPU
+workstation (developed on a Ryzen AI Max+ PRO 395 with ROCm 10.2). See
+`PORTING_TO_AMD.md` and `intrinsic_inference_amd_ryzen_ai_porting_plan.md` at
+the repository root for the port itself.
+
+| Script | Runs as | Purpose |
+|---|---|---|
+| `k3s_disk_thresholds.sh` | root, once | Lowers the kubelet eviction and image-GC thresholds to 5 % |
+| `containerd_lease_gc.sh` | root, after installs | Reclaims image content pinned by finished ingests |
+| `recover_and_install.sh` | user | Core, OMTS in simulation, model assets, AMD pose estimator, service instance |
+
+Why they exist: on one disk shared by k3s, Bazel and model files, repeated
+asset installs pin tens of GB in containerd under expiring leases, the kubelet
+hits disk pressure, evicts every pod and garbage-collects every image.
+`recover_and_install.sh` is the way back and cleans up after each step.
