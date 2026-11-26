@@ -22,10 +22,12 @@ where the execution provider is selected. Parameters in `config.pbtxt`:
   parameters { key: "precision" value { string_value: "fp16" } }   # or fp32
   parameters { key: "device" value { string_value: "gpu" } }       # or cpu
 
-The compiled program is cached next to the model as an ONNX Runtime
-EP-context file, so later loads skip compilation.
+The compiled program is cached as an ONNX Runtime EP-context file, in
+/models-cache (or $MIGRAPHX_CACHE_DIR) when that directory exists, otherwise
+next to the model, so later loads skip compilation.
 """
 
+import hashlib
 import json
 import logging
 import os
@@ -51,23 +53,45 @@ def _gpu_devices():
 
 def _pin_free_dimensions(options, onnx_path, config):
   """Fixes symbolic input dims from the Triton config so the program can be cached."""
-  import onnx  # pylint: disable=g-import-not-at-top
-
-  graph = onnx.load(str(onnx_path), load_external_data=False).graph
+  # Read the graph inputs through ONNX Runtime itself (unoptimised, on the CPU
+  # provider) so the image needs no separate onnx package.
+  probe_options = ort.SessionOptions()
+  probe_options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_DISABLE_ALL
+  probe = ort.InferenceSession(
+      str(onnx_path), probe_options, providers=["CPUExecutionProvider"]
+  )
   dims = {i["name"]: i["dims"] for i in config.get("input", [])}
   max_batch = int(config.get("max_batch_size", 0))
   pinned = {}
-  for value in graph.input:
+  for value in probe.get_inputs():
     shape = dims.get(value.name)
     if shape is None:
       continue
     if max_batch:
       shape = [max_batch] + list(shape)
-    for index, dim in enumerate(value.type.tensor_type.shape.dim):
-      if dim.dim_param and index < len(shape) and int(shape[index]) > 0:
-        pinned[dim.dim_param] = int(shape[index])
+    for index, dim in enumerate(value.shape):
+      if isinstance(dim, str) and index < len(shape) and int(shape[index]) > 0:
+        pinned[dim] = int(shape[index])
   for name, size in pinned.items():
     options.add_free_dimension_override_by_name(name, size)
+
+
+def _cache_path(model_name, onnx_path, precision, version_dir):
+  """Where the compiled program is kept.
+
+  The model directory is rewritten whenever the model is (re)installed, and in
+  the inference service it does not survive a pod restart. If the cache
+  directory exists, the program goes there, keyed by the content of the ONNX
+  file so a changed model never picks up a stale program.
+  """
+  cache_dir = pathlib.Path(os.environ.get("MIGRAPHX_CACHE_DIR", "/models-cache"))
+  if not cache_dir.is_dir() or not os.access(cache_dir, os.W_OK):
+    return version_dir / f"model.{precision}.ctx.onnx"
+  digest = hashlib.sha256()
+  with open(onnx_path, "rb") as f:
+    for chunk in iter(lambda: f.read(1 << 20), b""):
+      digest.update(chunk)
+  return cache_dir / f"{model_name}.{precision}.{digest.hexdigest()[:16]}.ctx.onnx"
 
 
 class TritonPythonModel:
@@ -88,7 +112,7 @@ class TritonPythonModel:
           _gpu_devices(),
           {"device_id": "0", "migraphx_fp16_enable": "1" if precision == "fp16" else "0"},
       )
-      cache = version_dir / f"model.{precision}.ctx.onnx"
+      cache = _cache_path(args["model_name"], onnx_path, precision, version_dir)
       if cache.is_file():
         source = cache
       else:

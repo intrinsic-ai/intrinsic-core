@@ -1,0 +1,7 @@
+backend: "python"
+max_batch_size: 0
+input [ { name: "inputA" data_type: TYPE_FP32 dims: [ 42, 6, 160, 160 ] }, { name: "inputB" data_type: TYPE_FP32 dims: [ 42, 6, 160, 160 ] } ]
+output [ { name: "trans" data_type: TYPE_FP32 dims: [ 42, 3 ] }, { name: "rot" data_type: TYPE_FP32 dims: [ 42, 3 ] } ]
+instance_group [ { kind: KIND_CPU count: 1 } ]
+parameters { key: "precision" value { string_value: "fp16" } }
+parameters { key: "device" value { string_value: "cpu" } }

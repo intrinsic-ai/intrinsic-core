@@ -61,13 +61,11 @@ service_def {
           mount_path: "/models-cache"
         }
         resource_requirements {
+          # Required, not optional: a zero request marks the GPU as optional,
+          # and a local cluster (HasGpu is false there) then drops it.
           limits {
             key: "amd.com/gpu"
             value: "1"
-          }
-          requests {
-            key: "amd.com/gpu"
-            value: "0"
           }
         }
         args: [
@@ -138,13 +136,11 @@ service_def {
           mount_path: "/models-cache"
         }
         resource_requirements {
+          # Required, not optional: a zero request marks the GPU as optional,
+          # and a local cluster (HasGpu is false there) then drops it.
           limits {
             key: "amd.com/gpu"
             value: "1"
-          }
-          requests {
-            key: "amd.com/gpu"
-            value: "0"
           }
         }
         args: [
