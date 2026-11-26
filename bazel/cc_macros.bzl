@@ -281,7 +281,10 @@ def cuda_library(name, hdrs = None, deps = None, visibility = None, testonly = N
     includes = kwargs.get("includes", [])
 
     strip_prefix = ""
-    if native.repository_name() in ("@", "@@"):
+    # The location prefixes belong to this repository's tree, whether it is the
+    # main repository or a dependency of another workspace; other repositories
+    # that use this macro keep their own include layout.
+    if native.repository_name().lstrip("@") == Label("//bazel:cc_macros.bzl").repo_name:
         for location in _GOOGLE3_OR_IOC_LOCATIONS:
             if pkg.startswith(location + "/") or pkg == location:
                 strip_prefix = "/" + location

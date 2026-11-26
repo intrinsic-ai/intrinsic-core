@@ -52,6 +52,16 @@ site_packages_layer(
     wheels = [w for w in all_whl_requirements_py311 if not w.startswith("@amd_rocm_pip_deps_py311//setuptools")],
 )
 
+# Only the ROCm 10.2 runtime (HIP, comgr, HSA) for native binaries that link
+# the HIP perception kernels, e.g. the Gazebo server; images add
+# LD_LIBRARY_PATH=/opt/amd/site-packages/_rocm_sdk_core/lib.
+site_packages_layer(
+    name = "rocm_core_layer",
+    package_dir = "/opt/amd/site-packages",
+    python_version = "3.11",
+    wheels = [w for w in all_whl_requirements_py311 if w.endswith("//rocm_sdk_core:whl")],
+)
+
 # ONNX Runtime 1.29 reads /etc/machine-id at import and segfaults (fclose on a
 # null FILE*) when the file is missing, which it is in distroless images.
 write_file(

@@ -1002,11 +1002,16 @@ apt.install(
     manifest = "//bazel/debian_snapshot:bullseye_mesa.yaml",
 )
 apt.install(
+    name = "trixie_mesa",
+    lock = "//bazel/debian_snapshot:trixie_mesa.lock.json",
+    manifest = "//bazel/debian_snapshot:trixie_mesa.yaml",
+)
+apt.install(
     name = "weston_chromium",
     lock = "//third_party/chromium:chromium.lock.json",
     manifest = "//third_party/chromium:chromium.yaml",
 )
-use_repo(apt, "bookworm", "bullseye_mesa", "weston_chromium")
+use_repo(apt, "bookworm", "bullseye_mesa", "trixie_mesa", "weston_chromium")
 
 jq_toolchains = use_extension("@jq.bzl//jq:extensions.bzl", "toolchains")
 use_repo(jq_toolchains, "jq_toolchains")

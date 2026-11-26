@@ -61,6 +61,41 @@ container_image(
     files = ["@dumb-init"],
 )
 
+# The same base with Debian trixie's Mesa 25 (radeonsi) for AMD GPUs: the
+# bullseye Mesa predates the Ryzen AI iGPUs and cannot create a screen on them.
+oci_image(
+    name = "trixie_mesa_base_image",
+    architecture = "amd64",
+    entrypoint = [],
+    os = "linux",
+    tars = [
+        "@trixie_mesa//:packages",
+        ":gl_symlinks",
+    ],
+)
+
+container_image(
+    name = "trixie_mesa_with_zenoh",
+    base = ":trixie_mesa_base_image",
+    # The server links the HIP perception kernels in this configuration.
+    env = {"LD_LIBRARY_PATH": "/opt/amd/site-packages/_rocm_sdk_core/lib"},
+    tars = ["//bazel/rocm:rocm_core_layer"],
+    entrypoint = [
+        "/dumb-init",
+        "--",
+    ],
+    files = ["@dumb-init"],
+)
+
+# The gzserver base: the trixie Mesa on AMD GPUs, bullseye otherwise.
+alias(
+    name = "mesa_with_zenoh",
+    actual = select({
+        "//bazel:gpu_backend_hip": ":trixie_mesa_with_zenoh",
+        "//conditions:default": ":bullseye_mesa_with_zenoh",
+    }),
+)
+
 cc_oci_image(
     name = "gzserver-proxy-oci-image",
     binary = "//intrinsic/simulation/gazebo/grpc_proxy:proxy_server_main",

@@ -52,7 +52,7 @@ cc_binary(
 
 cc_oci_image(
     name = "asset-gzserver-image",
-    base = "//intrinsic/simulation/docker:bullseye_mesa_with_zenoh",
+    base = "//intrinsic/simulation/docker:mesa_with_zenoh",
     binary = ":asset_simulation_server_main",
     data_path = "/",
 )

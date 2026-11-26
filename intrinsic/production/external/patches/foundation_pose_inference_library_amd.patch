@@ -122,10 +122,10 @@ index 57f7f8e..1e1bc53 100644
                       config) {}
 diff --git a/src/migraphx_runner.cu b/src/migraphx_runner.cu
 new file mode 100644
-index 0000000..5a3b1df
+index 0000000..05fd480
 --- /dev/null
 +++ b/src/migraphx_runner.cu
-@@ -0,0 +1,382 @@
+@@ -0,0 +1,384 @@
 +/*
 + * SPDX-FileCopyrightText: Copyright (c) 2026 Intrinsic Innovation LLC
 + * SPDX-License-Identifier: Apache-2.0
@@ -154,10 +154,12 @@ index 0000000..5a3b1df
 +
 +enum class EngineKind { Refine, Score };
 +
-+// MIGraphX quantizes to FP16; BF16 and TF32 requests map to the nearest
-+// available precision. The tag is part of the cache filename.
++// MIGraphX quantizes to FP16. BF16 and TF32 (the library default: FP32 storage
++// with a 10-bit mantissa in the multiplies, which AMD GPUs do not have) map to
++// FP16, the reduced precision with the same mantissa; only an explicit FP32
++// request stays FP32. The tag is part of the cache filename.
 +bool useFp16(TensorrtPrecision precision) {
-+  return precision == TensorrtPrecision::kFP16 || precision == TensorrtPrecision::kBF16;
++  return precision != TensorrtPrecision::kFP32;
 +}
 +
 +const char* precisionTag(TensorrtPrecision precision) {

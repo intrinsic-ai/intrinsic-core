@@ -1,0 +1,5257 @@
+{
+	"packages": [
+		{
+			"arch": "amd64",
+			"dependencies": [
+				{
+					"key": "mesa-libgallium_25.0.7-2_amd64",
+					"name": "mesa-libgallium",
+					"version": "25.0.7-2"
+				},
+				{
+					"key": "zlib1g_1-1.3.dfsg-p-really1.3.1-1-p-b1_amd64",
+					"name": "zlib1g",
+					"version": "1:1.3.dfsg+really1.3.1-1+b1"
+				},
+				{
+					"key": "libc6_2.41-12-p-deb13u2_amd64",
+					"name": "libc6",
+					"version": "2.41-12+deb13u2"
+				},
+				{
+					"key": "libgcc-s1_14.2.0-19_amd64",
+					"name": "libgcc-s1",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "gcc-14-base_14.2.0-19_amd64",
+					"name": "gcc-14-base",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "libzstd1_1.5.7-p-dfsg-1_amd64",
+					"name": "libzstd1",
+					"version": "1.5.7+dfsg-1"
+				},
+				{
+					"key": "libxshmfence1_1.3.3-1_amd64",
+					"name": "libxshmfence1",
+					"version": "1.3.3-1"
+				},
+				{
+					"key": "libxcb1_1.17.0-2-p-b1_amd64",
+					"name": "libxcb1",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxdmcp6_1-1.1.5-1_amd64",
+					"name": "libxdmcp6",
+					"version": "1:1.1.5-1"
+				},
+				{
+					"key": "libxau6_1-1.0.11-1_amd64",
+					"name": "libxau6",
+					"version": "1:1.0.11-1"
+				},
+				{
+					"key": "libxcb-xfixes0_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-xfixes0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-sync1_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-sync1",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-randr0_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-randr0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-present0_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-present0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-dri3-0_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-dri3-0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libx11-xcb1_2-1.8.12-1_amd64",
+					"name": "libx11-xcb1",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libx11-6_2-1.8.12-1_amd64",
+					"name": "libx11-6",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libx11-data_2-1.8.12-1_amd64",
+					"name": "libx11-data",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libstdc-p--p-6_14.2.0-19_amd64",
+					"name": "libstdc++6",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "libsensors5_1-3.6.2-2_amd64",
+					"name": "libsensors5",
+					"version": "1:3.6.2-2"
+				},
+				{
+					"key": "libsensors-config_1-3.6.2-2_amd64",
+					"name": "libsensors-config",
+					"version": "1:3.6.2-2"
+				},
+				{
+					"key": "libllvm19_1-19.1.7-3-p-b1_amd64",
+					"name": "libllvm19",
+					"version": "1:19.1.7-3+b1"
+				},
+				{
+					"key": "libz3-4_4.13.3-1_amd64",
+					"name": "libz3-4",
+					"version": "4.13.3-1"
+				},
+				{
+					"key": "libxml2_2.12.7-p-dfsg-p-really2.9.14-2.1-p-deb13u2_amd64",
+					"name": "libxml2",
+					"version": "2.12.7+dfsg+really2.9.14-2.1+deb13u2"
+				},
+				{
+					"key": "liblzma5_5.8.1-1_amd64",
+					"name": "liblzma5",
+					"version": "5.8.1-1"
+				},
+				{
+					"key": "libffi8_3.4.8-2_amd64",
+					"name": "libffi8",
+					"version": "3.4.8-2"
+				},
+				{
+					"key": "libedit2_3.1-20250104-1_amd64",
+					"name": "libedit2",
+					"version": "3.1-20250104-1"
+				},
+				{
+					"key": "libtinfo6_6.5-p-20250216-2_amd64",
+					"name": "libtinfo6",
+					"version": "6.5+20250216-2"
+				},
+				{
+					"key": "libbsd0_0.12.2-2_amd64",
+					"name": "libbsd0",
+					"version": "0.12.2-2"
+				},
+				{
+					"key": "libmd0_1.1.0-2-p-b1_amd64",
+					"name": "libmd0",
+					"version": "1.1.0-2+b1"
+				},
+				{
+					"key": "libexpat1_2.7.1-2_amd64",
+					"name": "libexpat1",
+					"version": "2.7.1-2"
+				},
+				{
+					"key": "libelf1t64_0.192-4_amd64",
+					"name": "libelf1t64",
+					"version": "0.192-4"
+				},
+				{
+					"key": "libdrm2_2.4.124-2_amd64",
+					"name": "libdrm2",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libdrm-common_2.4.124-2_amd64",
+					"name": "libdrm-common",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libdrm-intel1_2.4.124-2_amd64",
+					"name": "libdrm-intel1",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libpciaccess0_0.17-3-p-b3_amd64",
+					"name": "libpciaccess0",
+					"version": "0.17-3+b3"
+				},
+				{
+					"key": "libdrm-amdgpu1_2.4.124-2_amd64",
+					"name": "libdrm-amdgpu1",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libxcb-shm0_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-shm0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libwayland-server0_1.23.1-3_amd64",
+					"name": "libwayland-server0",
+					"version": "1.23.1-3"
+				},
+				{
+					"key": "libwayland-client0_1.23.1-3_amd64",
+					"name": "libwayland-client0",
+					"version": "1.23.1-3"
+				},
+				{
+					"key": "libgbm1_25.0.7-2_amd64",
+					"name": "libgbm1",
+					"version": "25.0.7-2"
+				}
+			],
+			"key": "libegl-mesa0_25.0.7-2_amd64",
+			"name": "libegl-mesa0",
+			"sha256": "b6b8283d187d4ba86f297cfc6a7fa09c2d7a26b714db8730393422e3c2361482",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/m/mesa/libegl-mesa0_25.0.7-2_amd64.deb"
+			],
+			"version": "25.0.7-2"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "mesa-libgallium_25.0.7-2_amd64",
+			"name": "mesa-libgallium",
+			"sha256": "25c21a5caca617895e15846f433840572f4b7492c6563a685d932a24e67098ee",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/m/mesa/mesa-libgallium_25.0.7-2_amd64.deb"
+			],
+			"version": "25.0.7-2"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "zlib1g_1-1.3.dfsg-p-really1.3.1-1-p-b1_amd64",
+			"name": "zlib1g",
+			"sha256": "015be740d6236ad114582dea500c1d907f29e16d6db00566ca32fb68d71ac90d",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/z/zlib/zlib1g_1.3.dfsg+really1.3.1-1+b1_amd64.deb"
+			],
+			"version": "1:1.3.dfsg+really1.3.1-1+b1"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libc6_2.41-12-p-deb13u2_amd64",
+			"name": "libc6",
+			"sha256": "8f9ddeb958cec3a05c4c303d4c85fddf30cb994747b16b1eb715ac49049f6d4a",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/g/glibc/libc6_2.41-12+deb13u2_amd64.deb"
+			],
+			"version": "2.41-12+deb13u2"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libgcc-s1_14.2.0-19_amd64",
+			"name": "libgcc-s1",
+			"sha256": "3c71917b490d1a17aed43196a2787a256ecf060526cdb20216a74bedc061b150",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/g/gcc-14/libgcc-s1_14.2.0-19_amd64.deb"
+			],
+			"version": "14.2.0-19"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "gcc-14-base_14.2.0-19_amd64",
+			"name": "gcc-14-base",
+			"sha256": "5b6825de4263824b78c4c51f6476414f3b4e89c2ab63e81dc8b9b5501e867cf6",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/g/gcc-14/gcc-14-base_14.2.0-19_amd64.deb"
+			],
+			"version": "14.2.0-19"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libzstd1_1.5.7-p-dfsg-1_amd64",
+			"name": "libzstd1",
+			"sha256": "2f6a2aeacfc925eba8b00ac9139bc4bfccf8cacb09eb93de067074b26948eef9",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libz/libzstd/libzstd1_1.5.7+dfsg-1_amd64.deb"
+			],
+			"version": "1.5.7+dfsg-1"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libxshmfence1_1.3.3-1_amd64",
+			"name": "libxshmfence1",
+			"sha256": "7b339e9e5b2349723d35af4df89bcc7aa456bbdf8ba1754358f9b44c3fe1f964",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libxshmfence/libxshmfence1_1.3.3-1_amd64.deb"
+			],
+			"version": "1.3.3-1"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libxcb1_1.17.0-2-p-b1_amd64",
+			"name": "libxcb1",
+			"sha256": "5c222a72d11b866447da31693254f738430726e3e065a384e82687b2fd2f978b",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libxcb/libxcb1_1.17.0-2+b1_amd64.deb"
+			],
+			"version": "1.17.0-2+b1"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libxdmcp6_1-1.1.5-1_amd64",
+			"name": "libxdmcp6",
+			"sha256": "0740dc760916b2008b45417a42a8fd7dd5de370fb57d31373f15034cda8acf0b",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libxdmcp/libxdmcp6_1.1.5-1_amd64.deb"
+			],
+			"version": "1:1.1.5-1"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libxau6_1-1.0.11-1_amd64",
+			"name": "libxau6",
+			"sha256": "689a9f0e0ba3e2c65431f864871e303ee904de69dd28abfc462663fae030227f",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libxau/libxau6_1.0.11-1_amd64.deb"
+			],
+			"version": "1:1.0.11-1"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libxcb-xfixes0_1.17.0-2-p-b1_amd64",
+			"name": "libxcb-xfixes0",
+			"sha256": "f9c1aafc18bf9e4662e34bbaf3bb00f1f4e8c2fc1dd786fdfb6cb9cb6c64fae7",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libxcb/libxcb-xfixes0_1.17.0-2+b1_amd64.deb"
+			],
+			"version": "1.17.0-2+b1"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libxcb-sync1_1.17.0-2-p-b1_amd64",
+			"name": "libxcb-sync1",
+			"sha256": "0ce4770ed1505be9ddc6473045e4662d062aff2f3077ee684265f01cfb543559",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libxcb/libxcb-sync1_1.17.0-2+b1_amd64.deb"
+			],
+			"version": "1.17.0-2+b1"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libxcb-randr0_1.17.0-2-p-b1_amd64",
+			"name": "libxcb-randr0",
+			"sha256": "f5d9fe5fdf797918f81f0abf6cfd4270bd54659540cddb4da709ab7154523214",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libxcb/libxcb-randr0_1.17.0-2+b1_amd64.deb"
+			],
+			"version": "1.17.0-2+b1"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libxcb-present0_1.17.0-2-p-b1_amd64",
+			"name": "libxcb-present0",
+			"sha256": "db95ea4630c55bd7f3281cb60ccf75b1627ef2f4399e1939f8f6161e584a92fb",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libxcb/libxcb-present0_1.17.0-2+b1_amd64.deb"
+			],
+			"version": "1.17.0-2+b1"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libxcb-dri3-0_1.17.0-2-p-b1_amd64",
+			"name": "libxcb-dri3-0",
+			"sha256": "f446d42fb5fcebbb3e347368ba83616769fdb271d85b2f49048e337f3163d267",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libxcb/libxcb-dri3-0_1.17.0-2+b1_amd64.deb"
+			],
+			"version": "1.17.0-2+b1"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libx11-xcb1_2-1.8.12-1_amd64",
+			"name": "libx11-xcb1",
+			"sha256": "e05f94d21a932fba5b09b9b13d99df776b155d3bc792c0e294451df9ffe1ba25",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libx11/libx11-xcb1_1.8.12-1_amd64.deb"
+			],
+			"version": "2:1.8.12-1"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [
+				{
+					"key": "libx11-data_2-1.8.12-1_amd64",
+					"name": "libx11-data",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libxcb1_1.17.0-2-p-b1_amd64",
+					"name": "libxcb1",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxdmcp6_1-1.1.5-1_amd64",
+					"name": "libxdmcp6",
+					"version": "1:1.1.5-1"
+				},
+				{
+					"key": "libc6_2.41-12-p-deb13u2_amd64",
+					"name": "libc6",
+					"version": "2.41-12+deb13u2"
+				},
+				{
+					"key": "libgcc-s1_14.2.0-19_amd64",
+					"name": "libgcc-s1",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "gcc-14-base_14.2.0-19_amd64",
+					"name": "gcc-14-base",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "libxau6_1-1.0.11-1_amd64",
+					"name": "libxau6",
+					"version": "1:1.0.11-1"
+				}
+			],
+			"key": "libx11-6_2-1.8.12-1_amd64",
+			"name": "libx11-6",
+			"sha256": "b5a3fd3bf8c8fd0364bfb9bea00dcba7fc301229bd02dded084632d31f5b0fb3",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libx11/libx11-6_1.8.12-1_amd64.deb"
+			],
+			"version": "2:1.8.12-1"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libx11-data_2-1.8.12-1_amd64",
+			"name": "libx11-data",
+			"sha256": "c54f87069888f80ba4da586da6147d74c7598ccdd8b90906dbc4271fa414c738",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libx11/libx11-data_1.8.12-1_all.deb"
+			],
+			"version": "2:1.8.12-1"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libstdc-p--p-6_14.2.0-19_amd64",
+			"name": "libstdc++6",
+			"sha256": "ab1fa05837aa7a92aae748fd07a18a35f7d18bb4a71c4724fe2bbf0e32089de0",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/g/gcc-14/libstdc++6_14.2.0-19_amd64.deb"
+			],
+			"version": "14.2.0-19"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libsensors5_1-3.6.2-2_amd64",
+			"name": "libsensors5",
+			"sha256": "f0a994a6d7cfa695dea5343d0d1ba7eed796c0ad920c7282998b95f60049c4f6",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/l/lm-sensors/libsensors5_3.6.2-2_amd64.deb"
+			],
+			"version": "1:3.6.2-2"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libsensors-config_1-3.6.2-2_amd64",
+			"name": "libsensors-config",
+			"sha256": "3056da80c7d963af795dab480ab6f6f4b154ad4ac39f522dc52d17c834fea253",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/l/lm-sensors/libsensors-config_3.6.2-2_all.deb"
+			],
+			"version": "1:3.6.2-2"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libllvm19_1-19.1.7-3-p-b1_amd64",
+			"name": "libllvm19",
+			"sha256": "db0d614d61345ca710fb73e75105f1ec6e38898fa7b3aa99fa7eb7d8b0a11d57",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/l/llvm-toolchain-19/libllvm19_19.1.7-3+b1_amd64.deb"
+			],
+			"version": "1:19.1.7-3+b1"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libz3-4_4.13.3-1_amd64",
+			"name": "libz3-4",
+			"sha256": "71383373523ef62d47eccf660cf6535c3febcbb3f88e54cb7a43124014b57359",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/z/z3/libz3-4_4.13.3-1_amd64.deb"
+			],
+			"version": "4.13.3-1"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libxml2_2.12.7-p-dfsg-p-really2.9.14-2.1-p-deb13u2_amd64",
+			"name": "libxml2",
+			"sha256": "a0e9f2a7703d426c9f2f70c9b0112705cf141067ae6bb517e3faf070dcb2076f",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libxml2/libxml2_2.12.7+dfsg+really2.9.14-2.1+deb13u2_amd64.deb"
+			],
+			"version": "2.12.7+dfsg+really2.9.14-2.1+deb13u2"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "liblzma5_5.8.1-1_amd64",
+			"name": "liblzma5",
+			"sha256": "3a4b863e62478b1895909c5d3b719da0395d6fe6da46f2218db2b0436e0fe892",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/x/xz-utils/liblzma5_5.8.1-1_amd64.deb"
+			],
+			"version": "5.8.1-1"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libffi8_3.4.8-2_amd64",
+			"name": "libffi8",
+			"sha256": "0ebdc340de33333639c3c63874cd4b15ac2e83dfa1ef3053b7eefaf4919f4f68",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libf/libffi/libffi8_3.4.8-2_amd64.deb"
+			],
+			"version": "3.4.8-2"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libedit2_3.1-20250104-1_amd64",
+			"name": "libedit2",
+			"sha256": "b002ea172b9c1e34a67bc497c523c67bb74c3f0a4e98113cb083990a1f1d3bfe",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libe/libedit/libedit2_3.1-20250104-1_amd64.deb"
+			],
+			"version": "3.1-20250104-1"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libtinfo6_6.5-p-20250216-2_amd64",
+			"name": "libtinfo6",
+			"sha256": "8b9f6a7983e9418564e48a627518de4c03917b56efe68d7f3e93bd8fffa1cc10",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/n/ncurses/libtinfo6_6.5+20250216-2_amd64.deb"
+			],
+			"version": "6.5+20250216-2"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libbsd0_0.12.2-2_amd64",
+			"name": "libbsd0",
+			"sha256": "e5a85986fa6bec3307ab1bc860736b478b331882bc45e17675a7bdf88eecb43a",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libb/libbsd/libbsd0_0.12.2-2_amd64.deb"
+			],
+			"version": "0.12.2-2"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libmd0_1.1.0-2-p-b1_amd64",
+			"name": "libmd0",
+			"sha256": "7244ec3839b61fac0c1884fe08aaa040f26e8f1f35f1f5d3482eacefd30d1b44",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libm/libmd/libmd0_1.1.0-2+b1_amd64.deb"
+			],
+			"version": "1.1.0-2+b1"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libexpat1_2.7.1-2_amd64",
+			"name": "libexpat1",
+			"sha256": "f875f56675be5b074da877f9a93b09d47dc2eb4e679951d36e2943b8d4843344",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/e/expat/libexpat1_2.7.1-2_amd64.deb"
+			],
+			"version": "2.7.1-2"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libelf1t64_0.192-4_amd64",
+			"name": "libelf1t64",
+			"sha256": "94497b7e17b6f574a0605b380d454e20d3f01a9c63b70c2a2263f679d30053e1",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/e/elfutils/libelf1t64_0.192-4_amd64.deb"
+			],
+			"version": "0.192-4"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libdrm2_2.4.124-2_amd64",
+			"name": "libdrm2",
+			"sha256": "fe2276901c7cd7b8079de63072d37fe1cbeb4eb001a3bc1f1d662ad89aa0890e",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libd/libdrm/libdrm2_2.4.124-2_amd64.deb"
+			],
+			"version": "2.4.124-2"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libdrm-common_2.4.124-2_amd64",
+			"name": "libdrm-common",
+			"sha256": "9a8a6c65c165e9964f106fb4ac710959b5d33e0790227e3ab6b27c4742d1254a",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libd/libdrm/libdrm-common_2.4.124-2_all.deb"
+			],
+			"version": "2.4.124-2"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libdrm-intel1_2.4.124-2_amd64",
+			"name": "libdrm-intel1",
+			"sha256": "188ab1fd74c838b3c8055d62107351e16a4bb7a25d39c30bbb9aac30ddd37238",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libd/libdrm/libdrm-intel1_2.4.124-2_amd64.deb"
+			],
+			"version": "2.4.124-2"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libpciaccess0_0.17-3-p-b3_amd64",
+			"name": "libpciaccess0",
+			"sha256": "d9a0091071635a84e837051e4813005ac445071731becea28fba4d9806df5252",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libp/libpciaccess/libpciaccess0_0.17-3+b3_amd64.deb"
+			],
+			"version": "0.17-3+b3"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libdrm-amdgpu1_2.4.124-2_amd64",
+			"name": "libdrm-amdgpu1",
+			"sha256": "c1d97a5e32e2bc68e833b8abeae026b6306198e87ee4396a7ffecd4779caefbf",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libd/libdrm/libdrm-amdgpu1_2.4.124-2_amd64.deb"
+			],
+			"version": "2.4.124-2"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libxcb-shm0_1.17.0-2-p-b1_amd64",
+			"name": "libxcb-shm0",
+			"sha256": "d1777a813f484e89f3dcaadd1d5f2b1a13e9313b6bf70eded16d8ce743208fef",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libxcb/libxcb-shm0_1.17.0-2+b1_amd64.deb"
+			],
+			"version": "1.17.0-2+b1"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libwayland-server0_1.23.1-3_amd64",
+			"name": "libwayland-server0",
+			"sha256": "2967212bd582e0dffca443fdc44f4c660e7368d41f7ee3a7f6314e0c3abfe9ea",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/w/wayland/libwayland-server0_1.23.1-3_amd64.deb"
+			],
+			"version": "1.23.1-3"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libwayland-client0_1.23.1-3_amd64",
+			"name": "libwayland-client0",
+			"sha256": "d1607e1db1a7c5378a2e5c6ae7b20f64dc6acf134f953d84a7f5204b74339f33",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/w/wayland/libwayland-client0_1.23.1-3_amd64.deb"
+			],
+			"version": "1.23.1-3"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [
+				{
+					"key": "mesa-libgallium_25.0.7-2_amd64",
+					"name": "mesa-libgallium",
+					"version": "25.0.7-2"
+				},
+				{
+					"key": "zlib1g_1-1.3.dfsg-p-really1.3.1-1-p-b1_amd64",
+					"name": "zlib1g",
+					"version": "1:1.3.dfsg+really1.3.1-1+b1"
+				},
+				{
+					"key": "libc6_2.41-12-p-deb13u2_amd64",
+					"name": "libc6",
+					"version": "2.41-12+deb13u2"
+				},
+				{
+					"key": "libgcc-s1_14.2.0-19_amd64",
+					"name": "libgcc-s1",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "gcc-14-base_14.2.0-19_amd64",
+					"name": "gcc-14-base",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "libzstd1_1.5.7-p-dfsg-1_amd64",
+					"name": "libzstd1",
+					"version": "1.5.7+dfsg-1"
+				},
+				{
+					"key": "libxshmfence1_1.3.3-1_amd64",
+					"name": "libxshmfence1",
+					"version": "1.3.3-1"
+				},
+				{
+					"key": "libxcb1_1.17.0-2-p-b1_amd64",
+					"name": "libxcb1",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxdmcp6_1-1.1.5-1_amd64",
+					"name": "libxdmcp6",
+					"version": "1:1.1.5-1"
+				},
+				{
+					"key": "libxau6_1-1.0.11-1_amd64",
+					"name": "libxau6",
+					"version": "1:1.0.11-1"
+				},
+				{
+					"key": "libxcb-xfixes0_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-xfixes0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-sync1_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-sync1",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-randr0_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-randr0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-present0_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-present0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-dri3-0_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-dri3-0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libx11-xcb1_2-1.8.12-1_amd64",
+					"name": "libx11-xcb1",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libx11-6_2-1.8.12-1_amd64",
+					"name": "libx11-6",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libx11-data_2-1.8.12-1_amd64",
+					"name": "libx11-data",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libstdc-p--p-6_14.2.0-19_amd64",
+					"name": "libstdc++6",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "libsensors5_1-3.6.2-2_amd64",
+					"name": "libsensors5",
+					"version": "1:3.6.2-2"
+				},
+				{
+					"key": "libsensors-config_1-3.6.2-2_amd64",
+					"name": "libsensors-config",
+					"version": "1:3.6.2-2"
+				},
+				{
+					"key": "libllvm19_1-19.1.7-3-p-b1_amd64",
+					"name": "libllvm19",
+					"version": "1:19.1.7-3+b1"
+				},
+				{
+					"key": "libz3-4_4.13.3-1_amd64",
+					"name": "libz3-4",
+					"version": "4.13.3-1"
+				},
+				{
+					"key": "libxml2_2.12.7-p-dfsg-p-really2.9.14-2.1-p-deb13u2_amd64",
+					"name": "libxml2",
+					"version": "2.12.7+dfsg+really2.9.14-2.1+deb13u2"
+				},
+				{
+					"key": "liblzma5_5.8.1-1_amd64",
+					"name": "liblzma5",
+					"version": "5.8.1-1"
+				},
+				{
+					"key": "libffi8_3.4.8-2_amd64",
+					"name": "libffi8",
+					"version": "3.4.8-2"
+				},
+				{
+					"key": "libedit2_3.1-20250104-1_amd64",
+					"name": "libedit2",
+					"version": "3.1-20250104-1"
+				},
+				{
+					"key": "libtinfo6_6.5-p-20250216-2_amd64",
+					"name": "libtinfo6",
+					"version": "6.5+20250216-2"
+				},
+				{
+					"key": "libbsd0_0.12.2-2_amd64",
+					"name": "libbsd0",
+					"version": "0.12.2-2"
+				},
+				{
+					"key": "libmd0_1.1.0-2-p-b1_amd64",
+					"name": "libmd0",
+					"version": "1.1.0-2+b1"
+				},
+				{
+					"key": "libexpat1_2.7.1-2_amd64",
+					"name": "libexpat1",
+					"version": "2.7.1-2"
+				},
+				{
+					"key": "libelf1t64_0.192-4_amd64",
+					"name": "libelf1t64",
+					"version": "0.192-4"
+				},
+				{
+					"key": "libdrm2_2.4.124-2_amd64",
+					"name": "libdrm2",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libdrm-common_2.4.124-2_amd64",
+					"name": "libdrm-common",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libdrm-intel1_2.4.124-2_amd64",
+					"name": "libdrm-intel1",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libpciaccess0_0.17-3-p-b3_amd64",
+					"name": "libpciaccess0",
+					"version": "0.17-3+b3"
+				},
+				{
+					"key": "libdrm-amdgpu1_2.4.124-2_amd64",
+					"name": "libdrm-amdgpu1",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libwayland-server0_1.23.1-3_amd64",
+					"name": "libwayland-server0",
+					"version": "1.23.1-3"
+				}
+			],
+			"key": "libgbm1_25.0.7-2_amd64",
+			"name": "libgbm1",
+			"sha256": "fb71f28e7afcfcaeb6abc6eef5e1780c5a31da000391d5eb1dd545c90e12a1a0",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/m/mesa/libgbm1_25.0.7-2_amd64.deb"
+			],
+			"version": "25.0.7-2"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [
+				{
+					"key": "libc6_2.41-12-p-deb13u2_amd64",
+					"name": "libc6",
+					"version": "2.41-12+deb13u2"
+				},
+				{
+					"key": "libgcc-s1_14.2.0-19_amd64",
+					"name": "libgcc-s1",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "gcc-14-base_14.2.0-19_amd64",
+					"name": "gcc-14-base",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "libvulkan1_1.4.309.0-1_amd64",
+					"name": "libvulkan1",
+					"version": "1.4.309.0-1"
+				},
+				{
+					"key": "libgbm1_25.0.7-2_amd64",
+					"name": "libgbm1",
+					"version": "25.0.7-2"
+				},
+				{
+					"key": "mesa-libgallium_25.0.7-2_amd64",
+					"name": "mesa-libgallium",
+					"version": "25.0.7-2"
+				},
+				{
+					"key": "zlib1g_1-1.3.dfsg-p-really1.3.1-1-p-b1_amd64",
+					"name": "zlib1g",
+					"version": "1:1.3.dfsg+really1.3.1-1+b1"
+				},
+				{
+					"key": "libzstd1_1.5.7-p-dfsg-1_amd64",
+					"name": "libzstd1",
+					"version": "1.5.7+dfsg-1"
+				},
+				{
+					"key": "libxshmfence1_1.3.3-1_amd64",
+					"name": "libxshmfence1",
+					"version": "1.3.3-1"
+				},
+				{
+					"key": "libxcb1_1.17.0-2-p-b1_amd64",
+					"name": "libxcb1",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxdmcp6_1-1.1.5-1_amd64",
+					"name": "libxdmcp6",
+					"version": "1:1.1.5-1"
+				},
+				{
+					"key": "libxau6_1-1.0.11-1_amd64",
+					"name": "libxau6",
+					"version": "1:1.0.11-1"
+				},
+				{
+					"key": "libxcb-xfixes0_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-xfixes0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-sync1_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-sync1",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-randr0_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-randr0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-present0_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-present0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-dri3-0_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-dri3-0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libx11-xcb1_2-1.8.12-1_amd64",
+					"name": "libx11-xcb1",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libx11-6_2-1.8.12-1_amd64",
+					"name": "libx11-6",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libx11-data_2-1.8.12-1_amd64",
+					"name": "libx11-data",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libstdc-p--p-6_14.2.0-19_amd64",
+					"name": "libstdc++6",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "libsensors5_1-3.6.2-2_amd64",
+					"name": "libsensors5",
+					"version": "1:3.6.2-2"
+				},
+				{
+					"key": "libsensors-config_1-3.6.2-2_amd64",
+					"name": "libsensors-config",
+					"version": "1:3.6.2-2"
+				},
+				{
+					"key": "libllvm19_1-19.1.7-3-p-b1_amd64",
+					"name": "libllvm19",
+					"version": "1:19.1.7-3+b1"
+				},
+				{
+					"key": "libz3-4_4.13.3-1_amd64",
+					"name": "libz3-4",
+					"version": "4.13.3-1"
+				},
+				{
+					"key": "libxml2_2.12.7-p-dfsg-p-really2.9.14-2.1-p-deb13u2_amd64",
+					"name": "libxml2",
+					"version": "2.12.7+dfsg+really2.9.14-2.1+deb13u2"
+				},
+				{
+					"key": "liblzma5_5.8.1-1_amd64",
+					"name": "liblzma5",
+					"version": "5.8.1-1"
+				},
+				{
+					"key": "libffi8_3.4.8-2_amd64",
+					"name": "libffi8",
+					"version": "3.4.8-2"
+				},
+				{
+					"key": "libedit2_3.1-20250104-1_amd64",
+					"name": "libedit2",
+					"version": "3.1-20250104-1"
+				},
+				{
+					"key": "libtinfo6_6.5-p-20250216-2_amd64",
+					"name": "libtinfo6",
+					"version": "6.5+20250216-2"
+				},
+				{
+					"key": "libbsd0_0.12.2-2_amd64",
+					"name": "libbsd0",
+					"version": "0.12.2-2"
+				},
+				{
+					"key": "libmd0_1.1.0-2-p-b1_amd64",
+					"name": "libmd0",
+					"version": "1.1.0-2+b1"
+				},
+				{
+					"key": "libexpat1_2.7.1-2_amd64",
+					"name": "libexpat1",
+					"version": "2.7.1-2"
+				},
+				{
+					"key": "libelf1t64_0.192-4_amd64",
+					"name": "libelf1t64",
+					"version": "0.192-4"
+				},
+				{
+					"key": "libdrm2_2.4.124-2_amd64",
+					"name": "libdrm2",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libdrm-common_2.4.124-2_amd64",
+					"name": "libdrm-common",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libdrm-intel1_2.4.124-2_amd64",
+					"name": "libdrm-intel1",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libpciaccess0_0.17-3-p-b3_amd64",
+					"name": "libpciaccess0",
+					"version": "0.17-3+b3"
+				},
+				{
+					"key": "libdrm-amdgpu1_2.4.124-2_amd64",
+					"name": "libdrm-amdgpu1",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libwayland-server0_1.23.1-3_amd64",
+					"name": "libwayland-server0",
+					"version": "1.23.1-3"
+				}
+			],
+			"key": "libgl1-mesa-dri_25.0.7-2_amd64",
+			"name": "libgl1-mesa-dri",
+			"sha256": "ae0fac5003a539400cb6bf62b79f438531839aba6ce51e90b24dac0c68811044",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/m/mesa/libgl1-mesa-dri_25.0.7-2_amd64.deb"
+			],
+			"version": "25.0.7-2"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libvulkan1_1.4.309.0-1_amd64",
+			"name": "libvulkan1",
+			"sha256": "f47da79cd140264fe21cceb08bc87a71bc7fec05819e4a421f3f518d21101a37",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/v/vulkan-loader/libvulkan1_1.4.309.0-1_amd64.deb"
+			],
+			"version": "1.4.309.0-1"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [
+				{
+					"key": "libgl1-mesa-dri_25.0.7-2_amd64",
+					"name": "libgl1-mesa-dri",
+					"version": "25.0.7-2"
+				},
+				{
+					"key": "libc6_2.41-12-p-deb13u2_amd64",
+					"name": "libc6",
+					"version": "2.41-12+deb13u2"
+				},
+				{
+					"key": "libgcc-s1_14.2.0-19_amd64",
+					"name": "libgcc-s1",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "gcc-14-base_14.2.0-19_amd64",
+					"name": "gcc-14-base",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "libvulkan1_1.4.309.0-1_amd64",
+					"name": "libvulkan1",
+					"version": "1.4.309.0-1"
+				},
+				{
+					"key": "libgbm1_25.0.7-2_amd64",
+					"name": "libgbm1",
+					"version": "25.0.7-2"
+				},
+				{
+					"key": "mesa-libgallium_25.0.7-2_amd64",
+					"name": "mesa-libgallium",
+					"version": "25.0.7-2"
+				},
+				{
+					"key": "zlib1g_1-1.3.dfsg-p-really1.3.1-1-p-b1_amd64",
+					"name": "zlib1g",
+					"version": "1:1.3.dfsg+really1.3.1-1+b1"
+				},
+				{
+					"key": "libzstd1_1.5.7-p-dfsg-1_amd64",
+					"name": "libzstd1",
+					"version": "1.5.7+dfsg-1"
+				},
+				{
+					"key": "libxshmfence1_1.3.3-1_amd64",
+					"name": "libxshmfence1",
+					"version": "1.3.3-1"
+				},
+				{
+					"key": "libxcb1_1.17.0-2-p-b1_amd64",
+					"name": "libxcb1",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxdmcp6_1-1.1.5-1_amd64",
+					"name": "libxdmcp6",
+					"version": "1:1.1.5-1"
+				},
+				{
+					"key": "libxau6_1-1.0.11-1_amd64",
+					"name": "libxau6",
+					"version": "1:1.0.11-1"
+				},
+				{
+					"key": "libxcb-xfixes0_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-xfixes0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-sync1_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-sync1",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-randr0_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-randr0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-present0_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-present0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-dri3-0_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-dri3-0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libx11-xcb1_2-1.8.12-1_amd64",
+					"name": "libx11-xcb1",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libx11-6_2-1.8.12-1_amd64",
+					"name": "libx11-6",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libx11-data_2-1.8.12-1_amd64",
+					"name": "libx11-data",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libstdc-p--p-6_14.2.0-19_amd64",
+					"name": "libstdc++6",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "libsensors5_1-3.6.2-2_amd64",
+					"name": "libsensors5",
+					"version": "1:3.6.2-2"
+				},
+				{
+					"key": "libsensors-config_1-3.6.2-2_amd64",
+					"name": "libsensors-config",
+					"version": "1:3.6.2-2"
+				},
+				{
+					"key": "libllvm19_1-19.1.7-3-p-b1_amd64",
+					"name": "libllvm19",
+					"version": "1:19.1.7-3+b1"
+				},
+				{
+					"key": "libz3-4_4.13.3-1_amd64",
+					"name": "libz3-4",
+					"version": "4.13.3-1"
+				},
+				{
+					"key": "libxml2_2.12.7-p-dfsg-p-really2.9.14-2.1-p-deb13u2_amd64",
+					"name": "libxml2",
+					"version": "2.12.7+dfsg+really2.9.14-2.1+deb13u2"
+				},
+				{
+					"key": "liblzma5_5.8.1-1_amd64",
+					"name": "liblzma5",
+					"version": "5.8.1-1"
+				},
+				{
+					"key": "libffi8_3.4.8-2_amd64",
+					"name": "libffi8",
+					"version": "3.4.8-2"
+				},
+				{
+					"key": "libedit2_3.1-20250104-1_amd64",
+					"name": "libedit2",
+					"version": "3.1-20250104-1"
+				},
+				{
+					"key": "libtinfo6_6.5-p-20250216-2_amd64",
+					"name": "libtinfo6",
+					"version": "6.5+20250216-2"
+				},
+				{
+					"key": "libbsd0_0.12.2-2_amd64",
+					"name": "libbsd0",
+					"version": "0.12.2-2"
+				},
+				{
+					"key": "libmd0_1.1.0-2-p-b1_amd64",
+					"name": "libmd0",
+					"version": "1.1.0-2+b1"
+				},
+				{
+					"key": "libexpat1_2.7.1-2_amd64",
+					"name": "libexpat1",
+					"version": "2.7.1-2"
+				},
+				{
+					"key": "libelf1t64_0.192-4_amd64",
+					"name": "libelf1t64",
+					"version": "0.192-4"
+				},
+				{
+					"key": "libdrm2_2.4.124-2_amd64",
+					"name": "libdrm2",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libdrm-common_2.4.124-2_amd64",
+					"name": "libdrm-common",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libdrm-intel1_2.4.124-2_amd64",
+					"name": "libdrm-intel1",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libpciaccess0_0.17-3-p-b3_amd64",
+					"name": "libpciaccess0",
+					"version": "0.17-3+b3"
+				},
+				{
+					"key": "libdrm-amdgpu1_2.4.124-2_amd64",
+					"name": "libdrm-amdgpu1",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libwayland-server0_1.23.1-3_amd64",
+					"name": "libwayland-server0",
+					"version": "1.23.1-3"
+				},
+				{
+					"key": "libxxf86vm1_1-1.1.4-1-p-b4_amd64",
+					"name": "libxxf86vm1",
+					"version": "1:1.1.4-1+b4"
+				},
+				{
+					"key": "libxext6_2-1.3.4-1-p-b3_amd64",
+					"name": "libxext6",
+					"version": "2:1.3.4-1+b3"
+				},
+				{
+					"key": "libxcb-shm0_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-shm0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-glx0_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-glx0",
+					"version": "1.17.0-2+b1"
+				}
+			],
+			"key": "libglx-mesa0_25.0.7-2_amd64",
+			"name": "libglx-mesa0",
+			"sha256": "085bd46a88cd771f8d565e2392a3c4c316802f4d1c7bc2f1d177a612c6b18e0e",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/m/mesa/libglx-mesa0_25.0.7-2_amd64.deb"
+			],
+			"version": "25.0.7-2"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libxxf86vm1_1-1.1.4-1-p-b4_amd64",
+			"name": "libxxf86vm1",
+			"sha256": "f9f8487e536293e7ecf91fe7feb14e97e02a3aa652e207c661442dce775d3b14",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libxxf86vm/libxxf86vm1_1.1.4-1+b4_amd64.deb"
+			],
+			"version": "1:1.1.4-1+b4"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libxext6_2-1.3.4-1-p-b3_amd64",
+			"name": "libxext6",
+			"sha256": "fc618ec40465e5ce48622606299cb47833efc3fb235ba15543b81f850722f443",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libxext/libxext6_1.3.4-1+b3_amd64.deb"
+			],
+			"version": "2:1.3.4-1+b3"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libxcb-glx0_1.17.0-2-p-b1_amd64",
+			"name": "libxcb-glx0",
+			"sha256": "cc59a3fa1c4ce376c3a32798179950810bd7b9be9a35bc76de1f5b5e7cc3925e",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libxcb/libxcb-glx0_1.17.0-2+b1_amd64.deb"
+			],
+			"version": "1.17.0-2+b1"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [
+				{
+					"key": "libglx0_1.7.0-1-p-b2_amd64",
+					"name": "libglx0",
+					"version": "1.7.0-1+b2"
+				},
+				{
+					"key": "libglx-mesa0_25.0.7-2_amd64",
+					"name": "libglx-mesa0",
+					"version": "25.0.7-2"
+				},
+				{
+					"key": "libgl1-mesa-dri_25.0.7-2_amd64",
+					"name": "libgl1-mesa-dri",
+					"version": "25.0.7-2"
+				},
+				{
+					"key": "libc6_2.41-12-p-deb13u2_amd64",
+					"name": "libc6",
+					"version": "2.41-12+deb13u2"
+				},
+				{
+					"key": "libgcc-s1_14.2.0-19_amd64",
+					"name": "libgcc-s1",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "gcc-14-base_14.2.0-19_amd64",
+					"name": "gcc-14-base",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "libvulkan1_1.4.309.0-1_amd64",
+					"name": "libvulkan1",
+					"version": "1.4.309.0-1"
+				},
+				{
+					"key": "libgbm1_25.0.7-2_amd64",
+					"name": "libgbm1",
+					"version": "25.0.7-2"
+				},
+				{
+					"key": "mesa-libgallium_25.0.7-2_amd64",
+					"name": "mesa-libgallium",
+					"version": "25.0.7-2"
+				},
+				{
+					"key": "zlib1g_1-1.3.dfsg-p-really1.3.1-1-p-b1_amd64",
+					"name": "zlib1g",
+					"version": "1:1.3.dfsg+really1.3.1-1+b1"
+				},
+				{
+					"key": "libzstd1_1.5.7-p-dfsg-1_amd64",
+					"name": "libzstd1",
+					"version": "1.5.7+dfsg-1"
+				},
+				{
+					"key": "libxshmfence1_1.3.3-1_amd64",
+					"name": "libxshmfence1",
+					"version": "1.3.3-1"
+				},
+				{
+					"key": "libxcb1_1.17.0-2-p-b1_amd64",
+					"name": "libxcb1",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxdmcp6_1-1.1.5-1_amd64",
+					"name": "libxdmcp6",
+					"version": "1:1.1.5-1"
+				},
+				{
+					"key": "libxau6_1-1.0.11-1_amd64",
+					"name": "libxau6",
+					"version": "1:1.0.11-1"
+				},
+				{
+					"key": "libxcb-xfixes0_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-xfixes0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-sync1_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-sync1",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-randr0_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-randr0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-present0_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-present0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-dri3-0_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-dri3-0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libx11-xcb1_2-1.8.12-1_amd64",
+					"name": "libx11-xcb1",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libx11-6_2-1.8.12-1_amd64",
+					"name": "libx11-6",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libx11-data_2-1.8.12-1_amd64",
+					"name": "libx11-data",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libstdc-p--p-6_14.2.0-19_amd64",
+					"name": "libstdc++6",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "libsensors5_1-3.6.2-2_amd64",
+					"name": "libsensors5",
+					"version": "1:3.6.2-2"
+				},
+				{
+					"key": "libsensors-config_1-3.6.2-2_amd64",
+					"name": "libsensors-config",
+					"version": "1:3.6.2-2"
+				},
+				{
+					"key": "libllvm19_1-19.1.7-3-p-b1_amd64",
+					"name": "libllvm19",
+					"version": "1:19.1.7-3+b1"
+				},
+				{
+					"key": "libz3-4_4.13.3-1_amd64",
+					"name": "libz3-4",
+					"version": "4.13.3-1"
+				},
+				{
+					"key": "libxml2_2.12.7-p-dfsg-p-really2.9.14-2.1-p-deb13u2_amd64",
+					"name": "libxml2",
+					"version": "2.12.7+dfsg+really2.9.14-2.1+deb13u2"
+				},
+				{
+					"key": "liblzma5_5.8.1-1_amd64",
+					"name": "liblzma5",
+					"version": "5.8.1-1"
+				},
+				{
+					"key": "libffi8_3.4.8-2_amd64",
+					"name": "libffi8",
+					"version": "3.4.8-2"
+				},
+				{
+					"key": "libedit2_3.1-20250104-1_amd64",
+					"name": "libedit2",
+					"version": "3.1-20250104-1"
+				},
+				{
+					"key": "libtinfo6_6.5-p-20250216-2_amd64",
+					"name": "libtinfo6",
+					"version": "6.5+20250216-2"
+				},
+				{
+					"key": "libbsd0_0.12.2-2_amd64",
+					"name": "libbsd0",
+					"version": "0.12.2-2"
+				},
+				{
+					"key": "libmd0_1.1.0-2-p-b1_amd64",
+					"name": "libmd0",
+					"version": "1.1.0-2+b1"
+				},
+				{
+					"key": "libexpat1_2.7.1-2_amd64",
+					"name": "libexpat1",
+					"version": "2.7.1-2"
+				},
+				{
+					"key": "libelf1t64_0.192-4_amd64",
+					"name": "libelf1t64",
+					"version": "0.192-4"
+				},
+				{
+					"key": "libdrm2_2.4.124-2_amd64",
+					"name": "libdrm2",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libdrm-common_2.4.124-2_amd64",
+					"name": "libdrm-common",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libdrm-intel1_2.4.124-2_amd64",
+					"name": "libdrm-intel1",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libpciaccess0_0.17-3-p-b3_amd64",
+					"name": "libpciaccess0",
+					"version": "0.17-3+b3"
+				},
+				{
+					"key": "libdrm-amdgpu1_2.4.124-2_amd64",
+					"name": "libdrm-amdgpu1",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libwayland-server0_1.23.1-3_amd64",
+					"name": "libwayland-server0",
+					"version": "1.23.1-3"
+				},
+				{
+					"key": "libxxf86vm1_1-1.1.4-1-p-b4_amd64",
+					"name": "libxxf86vm1",
+					"version": "1:1.1.4-1+b4"
+				},
+				{
+					"key": "libxext6_2-1.3.4-1-p-b3_amd64",
+					"name": "libxext6",
+					"version": "2:1.3.4-1+b3"
+				},
+				{
+					"key": "libxcb-shm0_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-shm0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-glx0_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-glx0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libglvnd0_1.7.0-1-p-b2_amd64",
+					"name": "libglvnd0",
+					"version": "1.7.0-1+b2"
+				}
+			],
+			"key": "libgl1_1.7.0-1-p-b2_amd64",
+			"name": "libgl1",
+			"sha256": "87fa2f6e5abaed4ed385fac879c8dd735af719ee2300222d901793c66e041678",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libg/libglvnd/libgl1_1.7.0-1+b2_amd64.deb"
+			],
+			"version": "1.7.0-1+b2"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libglx0_1.7.0-1-p-b2_amd64",
+			"name": "libglx0",
+			"sha256": "2721fdca0fe3bd963cb39482eabc253af52b88f4a7f6dbb69e475549daf5af3b",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libg/libglvnd/libglx0_1.7.0-1+b2_amd64.deb"
+			],
+			"version": "1.7.0-1+b2"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [
+				{
+					"key": "libc6_2.41-12-p-deb13u2_amd64",
+					"name": "libc6",
+					"version": "2.41-12+deb13u2"
+				},
+				{
+					"key": "libgcc-s1_14.2.0-19_amd64",
+					"name": "libgcc-s1",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "gcc-14-base_14.2.0-19_amd64",
+					"name": "gcc-14-base",
+					"version": "14.2.0-19"
+				}
+			],
+			"key": "libglvnd0_1.7.0-1-p-b2_amd64",
+			"name": "libglvnd0",
+			"sha256": "887f74008166549ce9e100c906aa937e95d6e5ce1c8d86efe8c95fd953359b9c",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libg/libglvnd/libglvnd0_1.7.0-1+b2_amd64.deb"
+			],
+			"version": "1.7.0-1+b2"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [
+				{
+					"key": "libegl-mesa0_25.0.7-2_amd64",
+					"name": "libegl-mesa0",
+					"version": "25.0.7-2"
+				},
+				{
+					"key": "mesa-libgallium_25.0.7-2_amd64",
+					"name": "mesa-libgallium",
+					"version": "25.0.7-2"
+				},
+				{
+					"key": "zlib1g_1-1.3.dfsg-p-really1.3.1-1-p-b1_amd64",
+					"name": "zlib1g",
+					"version": "1:1.3.dfsg+really1.3.1-1+b1"
+				},
+				{
+					"key": "libc6_2.41-12-p-deb13u2_amd64",
+					"name": "libc6",
+					"version": "2.41-12+deb13u2"
+				},
+				{
+					"key": "libgcc-s1_14.2.0-19_amd64",
+					"name": "libgcc-s1",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "gcc-14-base_14.2.0-19_amd64",
+					"name": "gcc-14-base",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "libzstd1_1.5.7-p-dfsg-1_amd64",
+					"name": "libzstd1",
+					"version": "1.5.7+dfsg-1"
+				},
+				{
+					"key": "libxshmfence1_1.3.3-1_amd64",
+					"name": "libxshmfence1",
+					"version": "1.3.3-1"
+				},
+				{
+					"key": "libxcb1_1.17.0-2-p-b1_amd64",
+					"name": "libxcb1",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxdmcp6_1-1.1.5-1_amd64",
+					"name": "libxdmcp6",
+					"version": "1:1.1.5-1"
+				},
+				{
+					"key": "libxau6_1-1.0.11-1_amd64",
+					"name": "libxau6",
+					"version": "1:1.0.11-1"
+				},
+				{
+					"key": "libxcb-xfixes0_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-xfixes0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-sync1_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-sync1",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-randr0_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-randr0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-present0_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-present0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-dri3-0_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-dri3-0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libx11-xcb1_2-1.8.12-1_amd64",
+					"name": "libx11-xcb1",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libx11-6_2-1.8.12-1_amd64",
+					"name": "libx11-6",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libx11-data_2-1.8.12-1_amd64",
+					"name": "libx11-data",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libstdc-p--p-6_14.2.0-19_amd64",
+					"name": "libstdc++6",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "libsensors5_1-3.6.2-2_amd64",
+					"name": "libsensors5",
+					"version": "1:3.6.2-2"
+				},
+				{
+					"key": "libsensors-config_1-3.6.2-2_amd64",
+					"name": "libsensors-config",
+					"version": "1:3.6.2-2"
+				},
+				{
+					"key": "libllvm19_1-19.1.7-3-p-b1_amd64",
+					"name": "libllvm19",
+					"version": "1:19.1.7-3+b1"
+				},
+				{
+					"key": "libz3-4_4.13.3-1_amd64",
+					"name": "libz3-4",
+					"version": "4.13.3-1"
+				},
+				{
+					"key": "libxml2_2.12.7-p-dfsg-p-really2.9.14-2.1-p-deb13u2_amd64",
+					"name": "libxml2",
+					"version": "2.12.7+dfsg+really2.9.14-2.1+deb13u2"
+				},
+				{
+					"key": "liblzma5_5.8.1-1_amd64",
+					"name": "liblzma5",
+					"version": "5.8.1-1"
+				},
+				{
+					"key": "libffi8_3.4.8-2_amd64",
+					"name": "libffi8",
+					"version": "3.4.8-2"
+				},
+				{
+					"key": "libedit2_3.1-20250104-1_amd64",
+					"name": "libedit2",
+					"version": "3.1-20250104-1"
+				},
+				{
+					"key": "libtinfo6_6.5-p-20250216-2_amd64",
+					"name": "libtinfo6",
+					"version": "6.5+20250216-2"
+				},
+				{
+					"key": "libbsd0_0.12.2-2_amd64",
+					"name": "libbsd0",
+					"version": "0.12.2-2"
+				},
+				{
+					"key": "libmd0_1.1.0-2-p-b1_amd64",
+					"name": "libmd0",
+					"version": "1.1.0-2+b1"
+				},
+				{
+					"key": "libexpat1_2.7.1-2_amd64",
+					"name": "libexpat1",
+					"version": "2.7.1-2"
+				},
+				{
+					"key": "libelf1t64_0.192-4_amd64",
+					"name": "libelf1t64",
+					"version": "0.192-4"
+				},
+				{
+					"key": "libdrm2_2.4.124-2_amd64",
+					"name": "libdrm2",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libdrm-common_2.4.124-2_amd64",
+					"name": "libdrm-common",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libdrm-intel1_2.4.124-2_amd64",
+					"name": "libdrm-intel1",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libpciaccess0_0.17-3-p-b3_amd64",
+					"name": "libpciaccess0",
+					"version": "0.17-3+b3"
+				},
+				{
+					"key": "libdrm-amdgpu1_2.4.124-2_amd64",
+					"name": "libdrm-amdgpu1",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libxcb-shm0_1.17.0-2-p-b1_amd64",
+					"name": "libxcb-shm0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libwayland-server0_1.23.1-3_amd64",
+					"name": "libwayland-server0",
+					"version": "1.23.1-3"
+				},
+				{
+					"key": "libwayland-client0_1.23.1-3_amd64",
+					"name": "libwayland-client0",
+					"version": "1.23.1-3"
+				},
+				{
+					"key": "libgbm1_25.0.7-2_amd64",
+					"name": "libgbm1",
+					"version": "25.0.7-2"
+				},
+				{
+					"key": "libglvnd0_1.7.0-1-p-b2_amd64",
+					"name": "libglvnd0",
+					"version": "1.7.0-1+b2"
+				}
+			],
+			"key": "libegl1_1.7.0-1-p-b2_amd64",
+			"name": "libegl1",
+			"sha256": "62e7bc8ccd47a60e55aad17f83d8d474310d782eb8589bbce2ab714c31712406",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libg/libglvnd/libegl1_1.7.0-1+b2_amd64.deb"
+			],
+			"version": "1.7.0-1+b2"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [
+				{
+					"key": "libx11-6_2-1.8.12-1_amd64",
+					"name": "libx11-6",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libx11-data_2-1.8.12-1_amd64",
+					"name": "libx11-data",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libxcb1_1.17.0-2-p-b1_amd64",
+					"name": "libxcb1",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxdmcp6_1-1.1.5-1_amd64",
+					"name": "libxdmcp6",
+					"version": "1:1.1.5-1"
+				},
+				{
+					"key": "libc6_2.41-12-p-deb13u2_amd64",
+					"name": "libc6",
+					"version": "2.41-12+deb13u2"
+				},
+				{
+					"key": "libgcc-s1_14.2.0-19_amd64",
+					"name": "libgcc-s1",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "gcc-14-base_14.2.0-19_amd64",
+					"name": "gcc-14-base",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "libxau6_1-1.0.11-1_amd64",
+					"name": "libxau6",
+					"version": "1:1.0.11-1"
+				}
+			],
+			"key": "libxrender1_1-0.9.12-1_amd64",
+			"name": "libxrender1",
+			"sha256": "9d042dfd5e613be1e02e6ddd0c5c4adef19c5eb08f6db838c2eba672c496dca4",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libxrender/libxrender1_0.9.12-1_amd64.deb"
+			],
+			"version": "1:0.9.12-1"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [
+				{
+					"key": "zlib1g_1-1.3.dfsg-p-really1.3.1-1-p-b1_amd64",
+					"name": "zlib1g",
+					"version": "1:1.3.dfsg+really1.3.1-1+b1"
+				},
+				{
+					"key": "libc6_2.41-12-p-deb13u2_amd64",
+					"name": "libc6",
+					"version": "2.41-12+deb13u2"
+				},
+				{
+					"key": "libgcc-s1_14.2.0-19_amd64",
+					"name": "libgcc-s1",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "gcc-14-base_14.2.0-19_amd64",
+					"name": "gcc-14-base",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "libselinux1_3.8.1-1_amd64",
+					"name": "libselinux1",
+					"version": "3.8.1-1"
+				},
+				{
+					"key": "libpcre2-8-0_10.46-1_deb13u1_amd64",
+					"name": "libpcre2-8-0",
+					"version": "10.46-1~deb13u1"
+				},
+				{
+					"key": "libmount1_2.41-5_amd64",
+					"name": "libmount1",
+					"version": "2.41-5"
+				},
+				{
+					"key": "libblkid1_2.41-5_amd64",
+					"name": "libblkid1",
+					"version": "2.41-5"
+				},
+				{
+					"key": "libffi8_3.4.8-2_amd64",
+					"name": "libffi8",
+					"version": "3.4.8-2"
+				},
+				{
+					"key": "libatomic1_14.2.0-19_amd64",
+					"name": "libatomic1",
+					"version": "14.2.0-19"
+				}
+			],
+			"key": "libglib2.0-0t64_2.84.4-3_deb13u2_amd64",
+			"name": "libglib2.0-0t64",
+			"sha256": "6d4c07e17b9809eca7078b49851da8e1d16e510e80897cc96681bd4c75b27353",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/g/glib2.0/libglib2.0-0t64_2.84.4-3~deb13u2_amd64.deb"
+			],
+			"version": "2.84.4-3~deb13u2"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libselinux1_3.8.1-1_amd64",
+			"name": "libselinux1",
+			"sha256": "68bb8d32bd8d6d7d2f5952a169db03d1484b46ae1e52abccdec42a19dccea5d5",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libs/libselinux/libselinux1_3.8.1-1_amd64.deb"
+			],
+			"version": "3.8.1-1"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libpcre2-8-0_10.46-1_deb13u1_amd64",
+			"name": "libpcre2-8-0",
+			"sha256": "6aa452af6a07e34498bf8e734e8789c9dd602fb34f12572e62dc1bba4889a60e",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/p/pcre2/libpcre2-8-0_10.46-1~deb13u1_amd64.deb"
+			],
+			"version": "10.46-1~deb13u1"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libmount1_2.41-5_amd64",
+			"name": "libmount1",
+			"sha256": "cd9efc7addd2556062f6d148b502e38a64e08c0ab220806219cfffd865f0f6f6",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/u/util-linux/libmount1_2.41-5_amd64.deb"
+			],
+			"version": "2.41-5"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libblkid1_2.41-5_amd64",
+			"name": "libblkid1",
+			"sha256": "bed93f11942524e5338074c46cce376197740635bf0745ccb7d259e0f6ce7117",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/u/util-linux/libblkid1_2.41-5_amd64.deb"
+			],
+			"version": "2.41-5"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libatomic1_14.2.0-19_amd64",
+			"name": "libatomic1",
+			"sha256": "212b399aae2f7299203d261a57e49372e09565a9a5ea971905f94a3960366c05",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/g/gcc-14/libatomic1_14.2.0-19_amd64.deb"
+			],
+			"version": "14.2.0-19"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [
+				{
+					"key": "libpython3-stdlib_3.13.5-1_amd64",
+					"name": "libpython3-stdlib",
+					"version": "3.13.5-1"
+				},
+				{
+					"key": "libpython3.13-stdlib_3.13.5-2_amd64",
+					"name": "libpython3.13-stdlib",
+					"version": "3.13.5-2"
+				},
+				{
+					"key": "libuuid1_2.41-5_amd64",
+					"name": "libuuid1",
+					"version": "2.41-5"
+				},
+				{
+					"key": "libc6_2.41-12-p-deb13u2_amd64",
+					"name": "libc6",
+					"version": "2.41-12+deb13u2"
+				},
+				{
+					"key": "libgcc-s1_14.2.0-19_amd64",
+					"name": "libgcc-s1",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "gcc-14-base_14.2.0-19_amd64",
+					"name": "gcc-14-base",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "libtinfo6_6.5-p-20250216-2_amd64",
+					"name": "libtinfo6",
+					"version": "6.5+20250216-2"
+				},
+				{
+					"key": "libsqlite3-0_3.46.1-7-p-deb13u1_amd64",
+					"name": "libsqlite3-0",
+					"version": "3.46.1-7+deb13u1"
+				},
+				{
+					"key": "libreadline8t64_8.2-6_amd64",
+					"name": "libreadline8t64",
+					"version": "8.2-6"
+				},
+				{
+					"key": "readline-common_8.2-6_amd64",
+					"name": "readline-common",
+					"version": "8.2-6"
+				},
+				{
+					"key": "libncursesw6_6.5-p-20250216-2_amd64",
+					"name": "libncursesw6",
+					"version": "6.5+20250216-2"
+				},
+				{
+					"key": "liblzma5_5.8.1-1_amd64",
+					"name": "liblzma5",
+					"version": "5.8.1-1"
+				},
+				{
+					"key": "libffi8_3.4.8-2_amd64",
+					"name": "libffi8",
+					"version": "3.4.8-2"
+				},
+				{
+					"key": "libdb5.3t64_5.3.28-p-dfsg2-9_amd64",
+					"name": "libdb5.3t64",
+					"version": "5.3.28+dfsg2-9"
+				},
+				{
+					"key": "libbz2-1.0_1.0.8-6_amd64",
+					"name": "libbz2-1.0",
+					"version": "1.0.8-6"
+				},
+				{
+					"key": "tzdata_2026a-0-p-deb13u1_amd64",
+					"name": "tzdata",
+					"version": "2026a-0+deb13u1"
+				},
+				{
+					"key": "debconf_1.5.91_amd64",
+					"name": "debconf",
+					"version": "1.5.91"
+				},
+				{
+					"key": "netbase_6.5_amd64",
+					"name": "netbase",
+					"version": "6.5"
+				},
+				{
+					"key": "media-types_13.0.0_amd64",
+					"name": "media-types",
+					"version": "13.0.0"
+				},
+				{
+					"key": "libpython3.13-minimal_3.13.5-2_amd64",
+					"name": "libpython3.13-minimal",
+					"version": "3.13.5-2"
+				},
+				{
+					"key": "libssl3t64_3.5.5-1_deb13u1_amd64",
+					"name": "libssl3t64",
+					"version": "3.5.5-1~deb13u1"
+				},
+				{
+					"key": "openssl-provider-legacy_3.5.5-1_deb13u1_amd64",
+					"name": "openssl-provider-legacy",
+					"version": "3.5.5-1~deb13u1"
+				},
+				{
+					"key": "zlib1g_1-1.3.dfsg-p-really1.3.1-1-p-b1_amd64",
+					"name": "zlib1g",
+					"version": "1:1.3.dfsg+really1.3.1-1+b1"
+				},
+				{
+					"key": "libzstd1_1.5.7-p-dfsg-1_amd64",
+					"name": "libzstd1",
+					"version": "1.5.7+dfsg-1"
+				},
+				{
+					"key": "python3.13_3.13.5-2_amd64",
+					"name": "python3.13",
+					"version": "3.13.5-2"
+				},
+				{
+					"key": "python3.13-minimal_3.13.5-2_amd64",
+					"name": "python3.13-minimal",
+					"version": "3.13.5-2"
+				},
+				{
+					"key": "libexpat1_2.7.1-2_amd64",
+					"name": "libexpat1",
+					"version": "2.7.1-2"
+				},
+				{
+					"key": "python3-minimal_3.13.5-1_amd64",
+					"name": "python3-minimal",
+					"version": "3.13.5-1"
+				},
+				{
+					"key": "dpkg_1.22.22_amd64",
+					"name": "dpkg",
+					"version": "1.22.22"
+				},
+				{
+					"key": "tar_1.35-p-dfsg-3.1_amd64",
+					"name": "tar",
+					"version": "1.35+dfsg-3.1"
+				},
+				{
+					"key": "libselinux1_3.8.1-1_amd64",
+					"name": "libselinux1",
+					"version": "3.8.1-1"
+				},
+				{
+					"key": "libpcre2-8-0_10.46-1_deb13u1_amd64",
+					"name": "libpcre2-8-0",
+					"version": "10.46-1~deb13u1"
+				},
+				{
+					"key": "libacl1_2.3.2-2-p-b1_amd64",
+					"name": "libacl1",
+					"version": "2.3.2-2+b1"
+				},
+				{
+					"key": "libmd0_1.1.0-2-p-b1_amd64",
+					"name": "libmd0",
+					"version": "1.1.0-2+b1"
+				}
+			],
+			"key": "python3_3.13.5-1_amd64",
+			"name": "python3",
+			"sha256": "c1388174dc7140e6c19a6dd39f8a0dcb38a835cd66c65644e0dded43d5223cb0",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/p/python3-defaults/python3_3.13.5-1_amd64.deb"
+			],
+			"version": "3.13.5-1"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libpython3-stdlib_3.13.5-1_amd64",
+			"name": "libpython3-stdlib",
+			"sha256": "7e142ed64a81ccdd39714f213467bd365736ef341adb2be11be981f638b9175f",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/p/python3-defaults/libpython3-stdlib_3.13.5-1_amd64.deb"
+			],
+			"version": "3.13.5-1"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libpython3.13-stdlib_3.13.5-2_amd64",
+			"name": "libpython3.13-stdlib",
+			"sha256": "b05308cc6697b2b93e3504c25638abc4c2b0d1293b626a265aca2dbc5bd2eea4",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/p/python3.13/libpython3.13-stdlib_3.13.5-2_amd64.deb"
+			],
+			"version": "3.13.5-2"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libuuid1_2.41-5_amd64",
+			"name": "libuuid1",
+			"sha256": "10247744737c1bb574f9667b3f06a3b43a5055c67bdfcc1945803451cc036db3",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/u/util-linux/libuuid1_2.41-5_amd64.deb"
+			],
+			"version": "2.41-5"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libsqlite3-0_3.46.1-7-p-deb13u1_amd64",
+			"name": "libsqlite3-0",
+			"sha256": "edeacbdd6a86ee82d314dccc180b740905fd7f6392b72e5c0533079fda449361",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/s/sqlite3/libsqlite3-0_3.46.1-7+deb13u1_amd64.deb"
+			],
+			"version": "3.46.1-7+deb13u1"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libreadline8t64_8.2-6_amd64",
+			"name": "libreadline8t64",
+			"sha256": "eeadf2b5e755c9f183883feea2d9b5b28560284275d5f54d3e55d0923b1d0967",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/r/readline/libreadline8t64_8.2-6_amd64.deb"
+			],
+			"version": "8.2-6"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "readline-common_8.2-6_amd64",
+			"name": "readline-common",
+			"sha256": "f77e8aa0bf0de618f11cb0b21658a4ed60f177d63b3cf26d7fc3706b6d0eaaa9",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/r/readline/readline-common_8.2-6_all.deb"
+			],
+			"version": "8.2-6"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libncursesw6_6.5-p-20250216-2_amd64",
+			"name": "libncursesw6",
+			"sha256": "47baa2e11579583654583a066b69bd5a5d2f22423081f707ed6c0c3ba6d538b7",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/n/ncurses/libncursesw6_6.5+20250216-2_amd64.deb"
+			],
+			"version": "6.5+20250216-2"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libdb5.3t64_5.3.28-p-dfsg2-9_amd64",
+			"name": "libdb5.3t64",
+			"sha256": "18d02510ee78b67e4504ba050176797a200ff24214a7cd318082ab60ad7bf3fc",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/d/db5.3/libdb5.3t64_5.3.28+dfsg2-9_amd64.deb"
+			],
+			"version": "5.3.28+dfsg2-9"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libbz2-1.0_1.0.8-6_amd64",
+			"name": "libbz2-1.0",
+			"sha256": "cba4cda04244b5e481bb15524bc3c983a7d1b6f330013b9b381706a2fcb65310",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/b/bzip2/libbz2-1.0_1.0.8-6_amd64.deb"
+			],
+			"version": "1.0.8-6"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "tzdata_2026a-0-p-deb13u1_amd64",
+			"name": "tzdata",
+			"sha256": "9fb91a8d4f4f852918d14b1379f788c1c4971cf640c4bda7f568e7601620a874",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/t/tzdata/tzdata_2026a-0+deb13u1_all.deb"
+			],
+			"version": "2026a-0+deb13u1"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "debconf_1.5.91_amd64",
+			"name": "debconf",
+			"sha256": "1ddc7e6c5925f748eefb7ca811d98e049f18c158bb21fbc7e122262ce6011e49",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/d/debconf/debconf_1.5.91_all.deb"
+			],
+			"version": "1.5.91"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "netbase_6.5_amd64",
+			"name": "netbase",
+			"sha256": "76bafa92947ebd37b0a6f9ec6570412041f56edebc1c66d323731216d318471e",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/n/netbase/netbase_6.5_all.deb"
+			],
+			"version": "6.5"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "media-types_13.0.0_amd64",
+			"name": "media-types",
+			"sha256": "0788e4b0b72db1bcf74a19cb24c3511e7770ad0b341f0f30e361701c3072f53e",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/m/media-types/media-types_13.0.0_all.deb"
+			],
+			"version": "13.0.0"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libpython3.13-minimal_3.13.5-2_amd64",
+			"name": "libpython3.13-minimal",
+			"sha256": "d4972bf4b407236b1751e2346bfdd92848c224f6117992a1b13cbffeb91ad3cb",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/p/python3.13/libpython3.13-minimal_3.13.5-2_amd64.deb"
+			],
+			"version": "3.13.5-2"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libssl3t64_3.5.5-1_deb13u1_amd64",
+			"name": "libssl3t64",
+			"sha256": "9a5d0bc0c5fcdd11e8d70bf01ab444a10aebae7d90ea6e25f93ddc797b134dbc",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/o/openssl/libssl3t64_3.5.5-1~deb13u1_amd64.deb"
+			],
+			"version": "3.5.5-1~deb13u1"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "openssl-provider-legacy_3.5.5-1_deb13u1_amd64",
+			"name": "openssl-provider-legacy",
+			"sha256": "151dad4437b13720be5c0d6b313f0b451690ca2d697c76ebea28b9d3e390f727",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/o/openssl/openssl-provider-legacy_3.5.5-1~deb13u1_amd64.deb"
+			],
+			"version": "3.5.5-1~deb13u1"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "python3.13_3.13.5-2_amd64",
+			"name": "python3.13",
+			"sha256": "cf8c5ccd792d3b43a9479029c41daea3f05901f76c9bb5b89207249e732fdfc6",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/p/python3.13/python3.13_3.13.5-2_amd64.deb"
+			],
+			"version": "3.13.5-2"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "python3.13-minimal_3.13.5-2_amd64",
+			"name": "python3.13-minimal",
+			"sha256": "d2d51b516de9e9b9fb6f7c4411deb3dd049b81eca400087c3457bc85c026eca8",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/p/python3.13/python3.13-minimal_3.13.5-2_amd64.deb"
+			],
+			"version": "3.13.5-2"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "python3-minimal_3.13.5-1_amd64",
+			"name": "python3-minimal",
+			"sha256": "a5d2371bebf3689f676e3f3bae800371bcc4392a8a51269e23d528249b399615",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/p/python3-defaults/python3-minimal_3.13.5-1_amd64.deb"
+			],
+			"version": "3.13.5-1"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "dpkg_1.22.22_amd64",
+			"name": "dpkg",
+			"sha256": "3e800c6d75e8e709007ed1c356e5fa8509a75c1694fb0a1183709abc9cfdc1f3",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/d/dpkg/dpkg_1.22.22_amd64.deb"
+			],
+			"version": "1.22.22"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "tar_1.35-p-dfsg-3.1_amd64",
+			"name": "tar",
+			"sha256": "214c02e1aa291076a3147b8a4c4cae02fadf4c67df629186e3e313726faef1de",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/t/tar/tar_1.35+dfsg-3.1_amd64.deb"
+			],
+			"version": "1.35+dfsg-3.1"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libacl1_2.3.2-2-p-b1_amd64",
+			"name": "libacl1",
+			"sha256": "08074f01e384bc07c0c2d79a58cf4a6523f71cf75d1808101c79617656c9a39d",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/a/acl/libacl1_2.3.2-2+b1_amd64.deb"
+			],
+			"version": "2.3.2-2+b1"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [
+				{
+					"key": "libsystemd0_257.9-1_deb13u1_amd64",
+					"name": "libsystemd0",
+					"version": "257.9-1~deb13u1"
+				},
+				{
+					"key": "libcap2_1-2.75-10-p-b8_amd64",
+					"name": "libcap2",
+					"version": "1:2.75-10+b8"
+				},
+				{
+					"key": "libc6_2.41-12-p-deb13u2_amd64",
+					"name": "libc6",
+					"version": "2.41-12+deb13u2"
+				},
+				{
+					"key": "libgcc-s1_14.2.0-19_amd64",
+					"name": "libgcc-s1",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "gcc-14-base_14.2.0-19_amd64",
+					"name": "gcc-14-base",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "libssl3t64_3.5.5-1_deb13u1_amd64",
+					"name": "libssl3t64",
+					"version": "3.5.5-1~deb13u1"
+				},
+				{
+					"key": "openssl-provider-legacy_3.5.5-1_deb13u1_amd64",
+					"name": "openssl-provider-legacy",
+					"version": "3.5.5-1~deb13u1"
+				},
+				{
+					"key": "zlib1g_1-1.3.dfsg-p-really1.3.1-1-p-b1_amd64",
+					"name": "zlib1g",
+					"version": "1:1.3.dfsg+really1.3.1-1+b1"
+				},
+				{
+					"key": "libzstd1_1.5.7-p-dfsg-1_amd64",
+					"name": "libzstd1",
+					"version": "1.5.7+dfsg-1"
+				},
+				{
+					"key": "libselinux1_3.8.1-1_amd64",
+					"name": "libselinux1",
+					"version": "3.8.1-1"
+				},
+				{
+					"key": "libpcre2-8-0_10.46-1_deb13u1_amd64",
+					"name": "libpcre2-8-0",
+					"version": "10.46-1~deb13u1"
+				},
+				{
+					"key": "libgmp10_2-6.3.0-p-dfsg-3_amd64",
+					"name": "libgmp10",
+					"version": "2:6.3.0+dfsg-3"
+				},
+				{
+					"key": "libattr1_1-2.5.2-3_amd64",
+					"name": "libattr1",
+					"version": "1:2.5.2-3"
+				},
+				{
+					"key": "libacl1_2.3.2-2-p-b1_amd64",
+					"name": "libacl1",
+					"version": "2.3.2-2+b1"
+				}
+			],
+			"key": "coreutils_9.7-3_amd64",
+			"name": "coreutils",
+			"sha256": "1299ab6f9389a288eb2f5f3dd222c26cc777b9a2d5ecb6ee4cbd340cebcdada2",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/c/coreutils/coreutils_9.7-3_amd64.deb"
+			],
+			"version": "9.7-3"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libsystemd0_257.9-1_deb13u1_amd64",
+			"name": "libsystemd0",
+			"sha256": "7f01e4f48904e33768dafd9ae8afe3a5c453c479d310c2a732e979b2287f2932",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/s/systemd/libsystemd0_257.9-1~deb13u1_amd64.deb"
+			],
+			"version": "257.9-1~deb13u1"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libcap2_1-2.75-10-p-b8_amd64",
+			"name": "libcap2",
+			"sha256": "8c23d266fbaa4631af62ae5afe36182321f08727efaaa668771671e0e77ef598",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libc/libcap2/libcap2_2.75-10+b8_amd64.deb"
+			],
+			"version": "1:2.75-10+b8"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libgmp10_2-6.3.0-p-dfsg-3_amd64",
+			"name": "libgmp10",
+			"sha256": "d0d0265eb01770f17afd0f7c8c0622f80479dcfbbe13653a0debeec61464e622",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/g/gmp/libgmp10_6.3.0+dfsg-3_amd64.deb"
+			],
+			"version": "2:6.3.0+dfsg-3"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "libattr1_1-2.5.2-3_amd64",
+			"name": "libattr1",
+			"sha256": "606b5ee12ea2786be607a17f40c1fb5e65c76ceaff66665bdf8f8c6c1b71d1fb",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/a/attr/libattr1_2.5.2-3_amd64.deb"
+			],
+			"version": "1:2.5.2-3"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [
+				{
+					"key": "mawk_1.3.4.20250131-1_amd64",
+					"name": "mawk",
+					"version": "1.3.4.20250131-1"
+				},
+				{
+					"key": "libc6_2.41-12-p-deb13u2_amd64",
+					"name": "libc6",
+					"version": "2.41-12+deb13u2"
+				},
+				{
+					"key": "libgcc-s1_14.2.0-19_amd64",
+					"name": "libgcc-s1",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "gcc-14-base_14.2.0-19_amd64",
+					"name": "gcc-14-base",
+					"version": "14.2.0-19"
+				}
+			],
+			"key": "base-files_13.8-p-deb13u4_amd64",
+			"name": "base-files",
+			"sha256": "819e70a077c6b94d72c1385cc18a512446ded629499f7bb7d84d727977b67ad4",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/b/base-files/base-files_13.8+deb13u4_amd64.deb"
+			],
+			"version": "13.8+deb13u4"
+		},
+		{
+			"arch": "amd64",
+			"dependencies": [],
+			"key": "mawk_1.3.4.20250131-1_amd64",
+			"name": "mawk",
+			"sha256": "ade14470c4dff8921bca6ca8b1ea20eadc0f2178b48caff3c74534b17a633292",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/m/mawk/mawk_1.3.4.20250131-1_amd64.deb"
+			],
+			"version": "1.3.4.20250131-1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [
+				{
+					"key": "mesa-libgallium_25.0.7-2_arm64",
+					"name": "mesa-libgallium",
+					"version": "25.0.7-2"
+				},
+				{
+					"key": "zlib1g_1-1.3.dfsg-p-really1.3.1-1-p-b1_arm64",
+					"name": "zlib1g",
+					"version": "1:1.3.dfsg+really1.3.1-1+b1"
+				},
+				{
+					"key": "libc6_2.41-12-p-deb13u2_arm64",
+					"name": "libc6",
+					"version": "2.41-12+deb13u2"
+				},
+				{
+					"key": "libgcc-s1_14.2.0-19_arm64",
+					"name": "libgcc-s1",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "gcc-14-base_14.2.0-19_arm64",
+					"name": "gcc-14-base",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "libzstd1_1.5.7-p-dfsg-1_arm64",
+					"name": "libzstd1",
+					"version": "1.5.7+dfsg-1"
+				},
+				{
+					"key": "libxshmfence1_1.3.3-1_arm64",
+					"name": "libxshmfence1",
+					"version": "1.3.3-1"
+				},
+				{
+					"key": "libxcb1_1.17.0-2-p-b1_arm64",
+					"name": "libxcb1",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxdmcp6_1-1.1.5-1_arm64",
+					"name": "libxdmcp6",
+					"version": "1:1.1.5-1"
+				},
+				{
+					"key": "libxau6_1-1.0.11-1_arm64",
+					"name": "libxau6",
+					"version": "1:1.0.11-1"
+				},
+				{
+					"key": "libxcb-xfixes0_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-xfixes0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-sync1_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-sync1",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-randr0_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-randr0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-present0_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-present0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-dri3-0_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-dri3-0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libx11-xcb1_2-1.8.12-1_arm64",
+					"name": "libx11-xcb1",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libx11-6_2-1.8.12-1_arm64",
+					"name": "libx11-6",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libx11-data_2-1.8.12-1_arm64",
+					"name": "libx11-data",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libstdc-p--p-6_14.2.0-19_arm64",
+					"name": "libstdc++6",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "libsensors5_1-3.6.2-2_arm64",
+					"name": "libsensors5",
+					"version": "1:3.6.2-2"
+				},
+				{
+					"key": "libsensors-config_1-3.6.2-2_arm64",
+					"name": "libsensors-config",
+					"version": "1:3.6.2-2"
+				},
+				{
+					"key": "libllvm19_1-19.1.7-3-p-b1_arm64",
+					"name": "libllvm19",
+					"version": "1:19.1.7-3+b1"
+				},
+				{
+					"key": "libz3-4_4.13.3-1_arm64",
+					"name": "libz3-4",
+					"version": "4.13.3-1"
+				},
+				{
+					"key": "libxml2_2.12.7-p-dfsg-p-really2.9.14-2.1-p-deb13u2_arm64",
+					"name": "libxml2",
+					"version": "2.12.7+dfsg+really2.9.14-2.1+deb13u2"
+				},
+				{
+					"key": "liblzma5_5.8.1-1_arm64",
+					"name": "liblzma5",
+					"version": "5.8.1-1"
+				},
+				{
+					"key": "libffi8_3.4.8-2_arm64",
+					"name": "libffi8",
+					"version": "3.4.8-2"
+				},
+				{
+					"key": "libedit2_3.1-20250104-1_arm64",
+					"name": "libedit2",
+					"version": "3.1-20250104-1"
+				},
+				{
+					"key": "libtinfo6_6.5-p-20250216-2_arm64",
+					"name": "libtinfo6",
+					"version": "6.5+20250216-2"
+				},
+				{
+					"key": "libbsd0_0.12.2-2_arm64",
+					"name": "libbsd0",
+					"version": "0.12.2-2"
+				},
+				{
+					"key": "libmd0_1.1.0-2-p-b1_arm64",
+					"name": "libmd0",
+					"version": "1.1.0-2+b1"
+				},
+				{
+					"key": "libexpat1_2.7.1-2_arm64",
+					"name": "libexpat1",
+					"version": "2.7.1-2"
+				},
+				{
+					"key": "libelf1t64_0.192-4_arm64",
+					"name": "libelf1t64",
+					"version": "0.192-4"
+				},
+				{
+					"key": "libdrm2_2.4.124-2_arm64",
+					"name": "libdrm2",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libdrm-common_2.4.124-2_arm64",
+					"name": "libdrm-common",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libdrm-amdgpu1_2.4.124-2_arm64",
+					"name": "libdrm-amdgpu1",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libxcb-shm0_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-shm0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libwayland-server0_1.23.1-3_arm64",
+					"name": "libwayland-server0",
+					"version": "1.23.1-3"
+				},
+				{
+					"key": "libwayland-client0_1.23.1-3_arm64",
+					"name": "libwayland-client0",
+					"version": "1.23.1-3"
+				},
+				{
+					"key": "libgbm1_25.0.7-2_arm64",
+					"name": "libgbm1",
+					"version": "25.0.7-2"
+				}
+			],
+			"key": "libegl-mesa0_25.0.7-2_arm64",
+			"name": "libegl-mesa0",
+			"sha256": "a5f4be03e17765669ca475b6165e28f9cbe2bb7b2315120dab3ba573edda037a",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/m/mesa/libegl-mesa0_25.0.7-2_arm64.deb"
+			],
+			"version": "25.0.7-2"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "mesa-libgallium_25.0.7-2_arm64",
+			"name": "mesa-libgallium",
+			"sha256": "624aa5a2056360582f891bd95767ddb5f0655312ef6bab59186cd7e61de6e887",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/m/mesa/mesa-libgallium_25.0.7-2_arm64.deb"
+			],
+			"version": "25.0.7-2"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "zlib1g_1-1.3.dfsg-p-really1.3.1-1-p-b1_arm64",
+			"name": "zlib1g",
+			"sha256": "209aa5cf671e97b9eb0410844fa6df4cae2e75b0c72e7802ab6c8ece13e6ddef",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/z/zlib/zlib1g_1.3.dfsg+really1.3.1-1+b1_arm64.deb"
+			],
+			"version": "1:1.3.dfsg+really1.3.1-1+b1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libc6_2.41-12-p-deb13u2_arm64",
+			"name": "libc6",
+			"sha256": "f4679f22ee71be9f79bb36c62bb0b6fed97c19f245d2afaf8a9c1d000a1d312a",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/g/glibc/libc6_2.41-12+deb13u2_arm64.deb"
+			],
+			"version": "2.41-12+deb13u2"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libgcc-s1_14.2.0-19_arm64",
+			"name": "libgcc-s1",
+			"sha256": "1108bc87879833d6d9a145f22a4a15cddb34e065b4b5f4b97bee586adbac2851",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/g/gcc-14/libgcc-s1_14.2.0-19_arm64.deb"
+			],
+			"version": "14.2.0-19"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "gcc-14-base_14.2.0-19_arm64",
+			"name": "gcc-14-base",
+			"sha256": "34ee90679b018c0e64234747a4c4c0ae6b7f63541115037465a8627c2dfbc594",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/g/gcc-14/gcc-14-base_14.2.0-19_arm64.deb"
+			],
+			"version": "14.2.0-19"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libzstd1_1.5.7-p-dfsg-1_arm64",
+			"name": "libzstd1",
+			"sha256": "924540bd59fdbfa77a0604360efdaca54411a43daf11c7e002a3c64791b67448",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libz/libzstd/libzstd1_1.5.7+dfsg-1_arm64.deb"
+			],
+			"version": "1.5.7+dfsg-1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libxshmfence1_1.3.3-1_arm64",
+			"name": "libxshmfence1",
+			"sha256": "34b494c83cebcf138d1f87c2cbdd5ee8efe9da2befbd69c2a025b0e214c64d2d",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libxshmfence/libxshmfence1_1.3.3-1_arm64.deb"
+			],
+			"version": "1.3.3-1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libxcb1_1.17.0-2-p-b1_arm64",
+			"name": "libxcb1",
+			"sha256": "d0178198e80ed4cacdececabe2c112ec88c7a9258cc11a55b8e267ab14a90d82",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libxcb/libxcb1_1.17.0-2+b1_arm64.deb"
+			],
+			"version": "1.17.0-2+b1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libxdmcp6_1-1.1.5-1_arm64",
+			"name": "libxdmcp6",
+			"sha256": "e10bbb0802181992ecf091e9425171850eee16068729c109214ba4924f81fb52",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libxdmcp/libxdmcp6_1.1.5-1_arm64.deb"
+			],
+			"version": "1:1.1.5-1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libxau6_1-1.0.11-1_arm64",
+			"name": "libxau6",
+			"sha256": "ac1061728670f4626adaa1288953a0e6fb801c9cae72ee1c3231e63e2609d23a",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libxau/libxau6_1.0.11-1_arm64.deb"
+			],
+			"version": "1:1.0.11-1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libxcb-xfixes0_1.17.0-2-p-b1_arm64",
+			"name": "libxcb-xfixes0",
+			"sha256": "19cdb8502827bc010993e69eaba09c670024976f7edd35b2b504bd646b141b0a",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libxcb/libxcb-xfixes0_1.17.0-2+b1_arm64.deb"
+			],
+			"version": "1.17.0-2+b1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libxcb-sync1_1.17.0-2-p-b1_arm64",
+			"name": "libxcb-sync1",
+			"sha256": "eb428ac77daac9e5eea8a4e9ba48d1d78cc8ca400e415c8e4628cc729c6f4749",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libxcb/libxcb-sync1_1.17.0-2+b1_arm64.deb"
+			],
+			"version": "1.17.0-2+b1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libxcb-randr0_1.17.0-2-p-b1_arm64",
+			"name": "libxcb-randr0",
+			"sha256": "dbeb78d1d032959fe65548758ab12bfc6bb5919ec2984c3d871496b52aef929a",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libxcb/libxcb-randr0_1.17.0-2+b1_arm64.deb"
+			],
+			"version": "1.17.0-2+b1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libxcb-present0_1.17.0-2-p-b1_arm64",
+			"name": "libxcb-present0",
+			"sha256": "73521d715554a2230901d1d480465d6358b3083a5ce8801639595ffde6f31441",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libxcb/libxcb-present0_1.17.0-2+b1_arm64.deb"
+			],
+			"version": "1.17.0-2+b1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libxcb-dri3-0_1.17.0-2-p-b1_arm64",
+			"name": "libxcb-dri3-0",
+			"sha256": "247bf758dd78d6c285fdd47942ddacf4a3189fd50de4f0891c9bd9aea12da3a1",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libxcb/libxcb-dri3-0_1.17.0-2+b1_arm64.deb"
+			],
+			"version": "1.17.0-2+b1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libx11-xcb1_2-1.8.12-1_arm64",
+			"name": "libx11-xcb1",
+			"sha256": "1eafaa4295e129d6a81e742ab8da43194daa6b916199923c8cef8ad358985894",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libx11/libx11-xcb1_1.8.12-1_arm64.deb"
+			],
+			"version": "2:1.8.12-1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [
+				{
+					"key": "libx11-data_2-1.8.12-1_arm64",
+					"name": "libx11-data",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libxcb1_1.17.0-2-p-b1_arm64",
+					"name": "libxcb1",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxdmcp6_1-1.1.5-1_arm64",
+					"name": "libxdmcp6",
+					"version": "1:1.1.5-1"
+				},
+				{
+					"key": "libc6_2.41-12-p-deb13u2_arm64",
+					"name": "libc6",
+					"version": "2.41-12+deb13u2"
+				},
+				{
+					"key": "libgcc-s1_14.2.0-19_arm64",
+					"name": "libgcc-s1",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "gcc-14-base_14.2.0-19_arm64",
+					"name": "gcc-14-base",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "libxau6_1-1.0.11-1_arm64",
+					"name": "libxau6",
+					"version": "1:1.0.11-1"
+				}
+			],
+			"key": "libx11-6_2-1.8.12-1_arm64",
+			"name": "libx11-6",
+			"sha256": "646f2d3f2165c8eebceb7f4aaca31e97a818bb11a045964833a9f764b738bac2",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libx11/libx11-6_1.8.12-1_arm64.deb"
+			],
+			"version": "2:1.8.12-1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libx11-data_2-1.8.12-1_arm64",
+			"name": "libx11-data",
+			"sha256": "c54f87069888f80ba4da586da6147d74c7598ccdd8b90906dbc4271fa414c738",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libx11/libx11-data_1.8.12-1_all.deb"
+			],
+			"version": "2:1.8.12-1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libstdc-p--p-6_14.2.0-19_arm64",
+			"name": "libstdc++6",
+			"sha256": "6669b0c52a2e7c6af9adfdabce3ff6e286065cdfbc7b85280862b5f799daebee",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/g/gcc-14/libstdc++6_14.2.0-19_arm64.deb"
+			],
+			"version": "14.2.0-19"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libsensors5_1-3.6.2-2_arm64",
+			"name": "libsensors5",
+			"sha256": "7469f1ccce8afdba33d3b11847d0ecdf2221805a0694dee21ee4d622e8f72145",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/l/lm-sensors/libsensors5_3.6.2-2_arm64.deb"
+			],
+			"version": "1:3.6.2-2"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libsensors-config_1-3.6.2-2_arm64",
+			"name": "libsensors-config",
+			"sha256": "3056da80c7d963af795dab480ab6f6f4b154ad4ac39f522dc52d17c834fea253",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/l/lm-sensors/libsensors-config_3.6.2-2_all.deb"
+			],
+			"version": "1:3.6.2-2"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libllvm19_1-19.1.7-3-p-b1_arm64",
+			"name": "libllvm19",
+			"sha256": "8a48e1a49f7fcc3be74e697767d72902f4b03041401d1529bcfad1849df39148",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/l/llvm-toolchain-19/libllvm19_19.1.7-3+b1_arm64.deb"
+			],
+			"version": "1:19.1.7-3+b1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libz3-4_4.13.3-1_arm64",
+			"name": "libz3-4",
+			"sha256": "29a7b924a5a38c9ac4e2a64aa11586a9c54f26b579b18e4f75adf8f7c1106e45",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/z/z3/libz3-4_4.13.3-1_arm64.deb"
+			],
+			"version": "4.13.3-1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libxml2_2.12.7-p-dfsg-p-really2.9.14-2.1-p-deb13u2_arm64",
+			"name": "libxml2",
+			"sha256": "1b31fd169ea2b70fdc251981a010ad47eaaa95cdff0d95323a2e4cea0e1cb339",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libxml2/libxml2_2.12.7+dfsg+really2.9.14-2.1+deb13u2_arm64.deb"
+			],
+			"version": "2.12.7+dfsg+really2.9.14-2.1+deb13u2"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "liblzma5_5.8.1-1_arm64",
+			"name": "liblzma5",
+			"sha256": "cf6dcb3a8ee0b86c4f021c7dc07458fe6db6686c1d4e7b12217cecd2a80a40b9",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/x/xz-utils/liblzma5_5.8.1-1_arm64.deb"
+			],
+			"version": "5.8.1-1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libffi8_3.4.8-2_arm64",
+			"name": "libffi8",
+			"sha256": "d84a783b818f2386627604e64b793eb4ac5bb9ea1ba321a194a1c9c82fe09a01",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libf/libffi/libffi8_3.4.8-2_arm64.deb"
+			],
+			"version": "3.4.8-2"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libedit2_3.1-20250104-1_arm64",
+			"name": "libedit2",
+			"sha256": "496c31df89fac9cb7e98102fcc21daf887376dcd9914f6322c86dd5bd4360ff1",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libe/libedit/libedit2_3.1-20250104-1_arm64.deb"
+			],
+			"version": "3.1-20250104-1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libtinfo6_6.5-p-20250216-2_arm64",
+			"name": "libtinfo6",
+			"sha256": "2a747f7fff3c2347c357387a7133df997410f07ba1b1df1a1461a97bd7fbc2fc",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/n/ncurses/libtinfo6_6.5+20250216-2_arm64.deb"
+			],
+			"version": "6.5+20250216-2"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libbsd0_0.12.2-2_arm64",
+			"name": "libbsd0",
+			"sha256": "6827c1b3ad8dcbf3478803f9150359433e3376a3bde01c4503888a22eb3924e3",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libb/libbsd/libbsd0_0.12.2-2_arm64.deb"
+			],
+			"version": "0.12.2-2"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libmd0_1.1.0-2-p-b1_arm64",
+			"name": "libmd0",
+			"sha256": "772e86842fd3fa1816a0cfee4833a73996aaa550461491543b886b9c8f999052",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libm/libmd/libmd0_1.1.0-2+b1_arm64.deb"
+			],
+			"version": "1.1.0-2+b1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libexpat1_2.7.1-2_arm64",
+			"name": "libexpat1",
+			"sha256": "7f6868227f4893a11123e43b9ed291950b550c7dc209905b2fb871c74678d1bf",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/e/expat/libexpat1_2.7.1-2_arm64.deb"
+			],
+			"version": "2.7.1-2"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libelf1t64_0.192-4_arm64",
+			"name": "libelf1t64",
+			"sha256": "815b4265c7d6c89c5bbad456bdeed7af893da6912c9d16cf4c581001927c0e37",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/e/elfutils/libelf1t64_0.192-4_arm64.deb"
+			],
+			"version": "0.192-4"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libdrm2_2.4.124-2_arm64",
+			"name": "libdrm2",
+			"sha256": "b535506630bb6a9a616bc07caf3b29915f980d8c3437852fb96ea64fb1a8a3f8",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libd/libdrm/libdrm2_2.4.124-2_arm64.deb"
+			],
+			"version": "2.4.124-2"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libdrm-common_2.4.124-2_arm64",
+			"name": "libdrm-common",
+			"sha256": "9a8a6c65c165e9964f106fb4ac710959b5d33e0790227e3ab6b27c4742d1254a",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libd/libdrm/libdrm-common_2.4.124-2_all.deb"
+			],
+			"version": "2.4.124-2"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libdrm-amdgpu1_2.4.124-2_arm64",
+			"name": "libdrm-amdgpu1",
+			"sha256": "e36c72774cc215818b48ee2174c7ad1d9a2bf89a09cdee7a7a128d288d8eef43",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libd/libdrm/libdrm-amdgpu1_2.4.124-2_arm64.deb"
+			],
+			"version": "2.4.124-2"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libxcb-shm0_1.17.0-2-p-b1_arm64",
+			"name": "libxcb-shm0",
+			"sha256": "e9e871dc5d2f9265eb5d3028f0d0545cb6f8b748a68997b4c43f5a9416c7ead7",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libxcb/libxcb-shm0_1.17.0-2+b1_arm64.deb"
+			],
+			"version": "1.17.0-2+b1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libwayland-server0_1.23.1-3_arm64",
+			"name": "libwayland-server0",
+			"sha256": "062702d57cf07b42ab7f0fa1aac8bc3f605eb47f2f0b9ecb1614674140d79f1b",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/w/wayland/libwayland-server0_1.23.1-3_arm64.deb"
+			],
+			"version": "1.23.1-3"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libwayland-client0_1.23.1-3_arm64",
+			"name": "libwayland-client0",
+			"sha256": "8abdc649e46470548c545f827e16f52e1bc16d05d4a3794e6dedb2d74ce58c9a",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/w/wayland/libwayland-client0_1.23.1-3_arm64.deb"
+			],
+			"version": "1.23.1-3"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [
+				{
+					"key": "mesa-libgallium_25.0.7-2_arm64",
+					"name": "mesa-libgallium",
+					"version": "25.0.7-2"
+				},
+				{
+					"key": "zlib1g_1-1.3.dfsg-p-really1.3.1-1-p-b1_arm64",
+					"name": "zlib1g",
+					"version": "1:1.3.dfsg+really1.3.1-1+b1"
+				},
+				{
+					"key": "libc6_2.41-12-p-deb13u2_arm64",
+					"name": "libc6",
+					"version": "2.41-12+deb13u2"
+				},
+				{
+					"key": "libgcc-s1_14.2.0-19_arm64",
+					"name": "libgcc-s1",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "gcc-14-base_14.2.0-19_arm64",
+					"name": "gcc-14-base",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "libzstd1_1.5.7-p-dfsg-1_arm64",
+					"name": "libzstd1",
+					"version": "1.5.7+dfsg-1"
+				},
+				{
+					"key": "libxshmfence1_1.3.3-1_arm64",
+					"name": "libxshmfence1",
+					"version": "1.3.3-1"
+				},
+				{
+					"key": "libxcb1_1.17.0-2-p-b1_arm64",
+					"name": "libxcb1",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxdmcp6_1-1.1.5-1_arm64",
+					"name": "libxdmcp6",
+					"version": "1:1.1.5-1"
+				},
+				{
+					"key": "libxau6_1-1.0.11-1_arm64",
+					"name": "libxau6",
+					"version": "1:1.0.11-1"
+				},
+				{
+					"key": "libxcb-xfixes0_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-xfixes0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-sync1_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-sync1",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-randr0_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-randr0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-present0_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-present0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-dri3-0_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-dri3-0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libx11-xcb1_2-1.8.12-1_arm64",
+					"name": "libx11-xcb1",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libx11-6_2-1.8.12-1_arm64",
+					"name": "libx11-6",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libx11-data_2-1.8.12-1_arm64",
+					"name": "libx11-data",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libstdc-p--p-6_14.2.0-19_arm64",
+					"name": "libstdc++6",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "libsensors5_1-3.6.2-2_arm64",
+					"name": "libsensors5",
+					"version": "1:3.6.2-2"
+				},
+				{
+					"key": "libsensors-config_1-3.6.2-2_arm64",
+					"name": "libsensors-config",
+					"version": "1:3.6.2-2"
+				},
+				{
+					"key": "libllvm19_1-19.1.7-3-p-b1_arm64",
+					"name": "libllvm19",
+					"version": "1:19.1.7-3+b1"
+				},
+				{
+					"key": "libz3-4_4.13.3-1_arm64",
+					"name": "libz3-4",
+					"version": "4.13.3-1"
+				},
+				{
+					"key": "libxml2_2.12.7-p-dfsg-p-really2.9.14-2.1-p-deb13u2_arm64",
+					"name": "libxml2",
+					"version": "2.12.7+dfsg+really2.9.14-2.1+deb13u2"
+				},
+				{
+					"key": "liblzma5_5.8.1-1_arm64",
+					"name": "liblzma5",
+					"version": "5.8.1-1"
+				},
+				{
+					"key": "libffi8_3.4.8-2_arm64",
+					"name": "libffi8",
+					"version": "3.4.8-2"
+				},
+				{
+					"key": "libedit2_3.1-20250104-1_arm64",
+					"name": "libedit2",
+					"version": "3.1-20250104-1"
+				},
+				{
+					"key": "libtinfo6_6.5-p-20250216-2_arm64",
+					"name": "libtinfo6",
+					"version": "6.5+20250216-2"
+				},
+				{
+					"key": "libbsd0_0.12.2-2_arm64",
+					"name": "libbsd0",
+					"version": "0.12.2-2"
+				},
+				{
+					"key": "libmd0_1.1.0-2-p-b1_arm64",
+					"name": "libmd0",
+					"version": "1.1.0-2+b1"
+				},
+				{
+					"key": "libexpat1_2.7.1-2_arm64",
+					"name": "libexpat1",
+					"version": "2.7.1-2"
+				},
+				{
+					"key": "libelf1t64_0.192-4_arm64",
+					"name": "libelf1t64",
+					"version": "0.192-4"
+				},
+				{
+					"key": "libdrm2_2.4.124-2_arm64",
+					"name": "libdrm2",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libdrm-common_2.4.124-2_arm64",
+					"name": "libdrm-common",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libdrm-amdgpu1_2.4.124-2_arm64",
+					"name": "libdrm-amdgpu1",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libwayland-server0_1.23.1-3_arm64",
+					"name": "libwayland-server0",
+					"version": "1.23.1-3"
+				}
+			],
+			"key": "libgbm1_25.0.7-2_arm64",
+			"name": "libgbm1",
+			"sha256": "321fd450f777ef104881d351640de38fe18d14d45029acd3cfd83b9d3ea5ec36",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/m/mesa/libgbm1_25.0.7-2_arm64.deb"
+			],
+			"version": "25.0.7-2"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [
+				{
+					"key": "libc6_2.41-12-p-deb13u2_arm64",
+					"name": "libc6",
+					"version": "2.41-12+deb13u2"
+				},
+				{
+					"key": "libgcc-s1_14.2.0-19_arm64",
+					"name": "libgcc-s1",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "gcc-14-base_14.2.0-19_arm64",
+					"name": "gcc-14-base",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "libvulkan1_1.4.309.0-1_arm64",
+					"name": "libvulkan1",
+					"version": "1.4.309.0-1"
+				},
+				{
+					"key": "libgbm1_25.0.7-2_arm64",
+					"name": "libgbm1",
+					"version": "25.0.7-2"
+				},
+				{
+					"key": "mesa-libgallium_25.0.7-2_arm64",
+					"name": "mesa-libgallium",
+					"version": "25.0.7-2"
+				},
+				{
+					"key": "zlib1g_1-1.3.dfsg-p-really1.3.1-1-p-b1_arm64",
+					"name": "zlib1g",
+					"version": "1:1.3.dfsg+really1.3.1-1+b1"
+				},
+				{
+					"key": "libzstd1_1.5.7-p-dfsg-1_arm64",
+					"name": "libzstd1",
+					"version": "1.5.7+dfsg-1"
+				},
+				{
+					"key": "libxshmfence1_1.3.3-1_arm64",
+					"name": "libxshmfence1",
+					"version": "1.3.3-1"
+				},
+				{
+					"key": "libxcb1_1.17.0-2-p-b1_arm64",
+					"name": "libxcb1",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxdmcp6_1-1.1.5-1_arm64",
+					"name": "libxdmcp6",
+					"version": "1:1.1.5-1"
+				},
+				{
+					"key": "libxau6_1-1.0.11-1_arm64",
+					"name": "libxau6",
+					"version": "1:1.0.11-1"
+				},
+				{
+					"key": "libxcb-xfixes0_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-xfixes0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-sync1_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-sync1",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-randr0_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-randr0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-present0_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-present0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-dri3-0_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-dri3-0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libx11-xcb1_2-1.8.12-1_arm64",
+					"name": "libx11-xcb1",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libx11-6_2-1.8.12-1_arm64",
+					"name": "libx11-6",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libx11-data_2-1.8.12-1_arm64",
+					"name": "libx11-data",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libstdc-p--p-6_14.2.0-19_arm64",
+					"name": "libstdc++6",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "libsensors5_1-3.6.2-2_arm64",
+					"name": "libsensors5",
+					"version": "1:3.6.2-2"
+				},
+				{
+					"key": "libsensors-config_1-3.6.2-2_arm64",
+					"name": "libsensors-config",
+					"version": "1:3.6.2-2"
+				},
+				{
+					"key": "libllvm19_1-19.1.7-3-p-b1_arm64",
+					"name": "libllvm19",
+					"version": "1:19.1.7-3+b1"
+				},
+				{
+					"key": "libz3-4_4.13.3-1_arm64",
+					"name": "libz3-4",
+					"version": "4.13.3-1"
+				},
+				{
+					"key": "libxml2_2.12.7-p-dfsg-p-really2.9.14-2.1-p-deb13u2_arm64",
+					"name": "libxml2",
+					"version": "2.12.7+dfsg+really2.9.14-2.1+deb13u2"
+				},
+				{
+					"key": "liblzma5_5.8.1-1_arm64",
+					"name": "liblzma5",
+					"version": "5.8.1-1"
+				},
+				{
+					"key": "libffi8_3.4.8-2_arm64",
+					"name": "libffi8",
+					"version": "3.4.8-2"
+				},
+				{
+					"key": "libedit2_3.1-20250104-1_arm64",
+					"name": "libedit2",
+					"version": "3.1-20250104-1"
+				},
+				{
+					"key": "libtinfo6_6.5-p-20250216-2_arm64",
+					"name": "libtinfo6",
+					"version": "6.5+20250216-2"
+				},
+				{
+					"key": "libbsd0_0.12.2-2_arm64",
+					"name": "libbsd0",
+					"version": "0.12.2-2"
+				},
+				{
+					"key": "libmd0_1.1.0-2-p-b1_arm64",
+					"name": "libmd0",
+					"version": "1.1.0-2+b1"
+				},
+				{
+					"key": "libexpat1_2.7.1-2_arm64",
+					"name": "libexpat1",
+					"version": "2.7.1-2"
+				},
+				{
+					"key": "libelf1t64_0.192-4_arm64",
+					"name": "libelf1t64",
+					"version": "0.192-4"
+				},
+				{
+					"key": "libdrm2_2.4.124-2_arm64",
+					"name": "libdrm2",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libdrm-common_2.4.124-2_arm64",
+					"name": "libdrm-common",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libdrm-amdgpu1_2.4.124-2_arm64",
+					"name": "libdrm-amdgpu1",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libwayland-server0_1.23.1-3_arm64",
+					"name": "libwayland-server0",
+					"version": "1.23.1-3"
+				}
+			],
+			"key": "libgl1-mesa-dri_25.0.7-2_arm64",
+			"name": "libgl1-mesa-dri",
+			"sha256": "63dceb4b439a7e72ff8ae9d16bd1879e1855db1b0e33fcc9de24338d04a328f2",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/m/mesa/libgl1-mesa-dri_25.0.7-2_arm64.deb"
+			],
+			"version": "25.0.7-2"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libvulkan1_1.4.309.0-1_arm64",
+			"name": "libvulkan1",
+			"sha256": "f5f576d8b9e5703702a9f3254c8c5d130bef17da9db4aecd46ba86cec7a08930",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/v/vulkan-loader/libvulkan1_1.4.309.0-1_arm64.deb"
+			],
+			"version": "1.4.309.0-1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [
+				{
+					"key": "libgl1-mesa-dri_25.0.7-2_arm64",
+					"name": "libgl1-mesa-dri",
+					"version": "25.0.7-2"
+				},
+				{
+					"key": "libc6_2.41-12-p-deb13u2_arm64",
+					"name": "libc6",
+					"version": "2.41-12+deb13u2"
+				},
+				{
+					"key": "libgcc-s1_14.2.0-19_arm64",
+					"name": "libgcc-s1",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "gcc-14-base_14.2.0-19_arm64",
+					"name": "gcc-14-base",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "libvulkan1_1.4.309.0-1_arm64",
+					"name": "libvulkan1",
+					"version": "1.4.309.0-1"
+				},
+				{
+					"key": "libgbm1_25.0.7-2_arm64",
+					"name": "libgbm1",
+					"version": "25.0.7-2"
+				},
+				{
+					"key": "mesa-libgallium_25.0.7-2_arm64",
+					"name": "mesa-libgallium",
+					"version": "25.0.7-2"
+				},
+				{
+					"key": "zlib1g_1-1.3.dfsg-p-really1.3.1-1-p-b1_arm64",
+					"name": "zlib1g",
+					"version": "1:1.3.dfsg+really1.3.1-1+b1"
+				},
+				{
+					"key": "libzstd1_1.5.7-p-dfsg-1_arm64",
+					"name": "libzstd1",
+					"version": "1.5.7+dfsg-1"
+				},
+				{
+					"key": "libxshmfence1_1.3.3-1_arm64",
+					"name": "libxshmfence1",
+					"version": "1.3.3-1"
+				},
+				{
+					"key": "libxcb1_1.17.0-2-p-b1_arm64",
+					"name": "libxcb1",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxdmcp6_1-1.1.5-1_arm64",
+					"name": "libxdmcp6",
+					"version": "1:1.1.5-1"
+				},
+				{
+					"key": "libxau6_1-1.0.11-1_arm64",
+					"name": "libxau6",
+					"version": "1:1.0.11-1"
+				},
+				{
+					"key": "libxcb-xfixes0_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-xfixes0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-sync1_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-sync1",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-randr0_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-randr0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-present0_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-present0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-dri3-0_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-dri3-0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libx11-xcb1_2-1.8.12-1_arm64",
+					"name": "libx11-xcb1",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libx11-6_2-1.8.12-1_arm64",
+					"name": "libx11-6",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libx11-data_2-1.8.12-1_arm64",
+					"name": "libx11-data",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libstdc-p--p-6_14.2.0-19_arm64",
+					"name": "libstdc++6",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "libsensors5_1-3.6.2-2_arm64",
+					"name": "libsensors5",
+					"version": "1:3.6.2-2"
+				},
+				{
+					"key": "libsensors-config_1-3.6.2-2_arm64",
+					"name": "libsensors-config",
+					"version": "1:3.6.2-2"
+				},
+				{
+					"key": "libllvm19_1-19.1.7-3-p-b1_arm64",
+					"name": "libllvm19",
+					"version": "1:19.1.7-3+b1"
+				},
+				{
+					"key": "libz3-4_4.13.3-1_arm64",
+					"name": "libz3-4",
+					"version": "4.13.3-1"
+				},
+				{
+					"key": "libxml2_2.12.7-p-dfsg-p-really2.9.14-2.1-p-deb13u2_arm64",
+					"name": "libxml2",
+					"version": "2.12.7+dfsg+really2.9.14-2.1+deb13u2"
+				},
+				{
+					"key": "liblzma5_5.8.1-1_arm64",
+					"name": "liblzma5",
+					"version": "5.8.1-1"
+				},
+				{
+					"key": "libffi8_3.4.8-2_arm64",
+					"name": "libffi8",
+					"version": "3.4.8-2"
+				},
+				{
+					"key": "libedit2_3.1-20250104-1_arm64",
+					"name": "libedit2",
+					"version": "3.1-20250104-1"
+				},
+				{
+					"key": "libtinfo6_6.5-p-20250216-2_arm64",
+					"name": "libtinfo6",
+					"version": "6.5+20250216-2"
+				},
+				{
+					"key": "libbsd0_0.12.2-2_arm64",
+					"name": "libbsd0",
+					"version": "0.12.2-2"
+				},
+				{
+					"key": "libmd0_1.1.0-2-p-b1_arm64",
+					"name": "libmd0",
+					"version": "1.1.0-2+b1"
+				},
+				{
+					"key": "libexpat1_2.7.1-2_arm64",
+					"name": "libexpat1",
+					"version": "2.7.1-2"
+				},
+				{
+					"key": "libelf1t64_0.192-4_arm64",
+					"name": "libelf1t64",
+					"version": "0.192-4"
+				},
+				{
+					"key": "libdrm2_2.4.124-2_arm64",
+					"name": "libdrm2",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libdrm-common_2.4.124-2_arm64",
+					"name": "libdrm-common",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libdrm-amdgpu1_2.4.124-2_arm64",
+					"name": "libdrm-amdgpu1",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libwayland-server0_1.23.1-3_arm64",
+					"name": "libwayland-server0",
+					"version": "1.23.1-3"
+				},
+				{
+					"key": "libxxf86vm1_1-1.1.4-1-p-b4_arm64",
+					"name": "libxxf86vm1",
+					"version": "1:1.1.4-1+b4"
+				},
+				{
+					"key": "libxext6_2-1.3.4-1-p-b3_arm64",
+					"name": "libxext6",
+					"version": "2:1.3.4-1+b3"
+				},
+				{
+					"key": "libxcb-shm0_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-shm0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-glx0_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-glx0",
+					"version": "1.17.0-2+b1"
+				}
+			],
+			"key": "libglx-mesa0_25.0.7-2_arm64",
+			"name": "libglx-mesa0",
+			"sha256": "c70b700f180fdaf508bc49f8a334ab3a6946c97e408d938db6e133e2b7ed9d36",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/m/mesa/libglx-mesa0_25.0.7-2_arm64.deb"
+			],
+			"version": "25.0.7-2"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libxxf86vm1_1-1.1.4-1-p-b4_arm64",
+			"name": "libxxf86vm1",
+			"sha256": "9ed4bb25e311486207eeaa609decc3905aa9071c4c7f2a605829e3a79ec88b83",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libxxf86vm/libxxf86vm1_1.1.4-1+b4_arm64.deb"
+			],
+			"version": "1:1.1.4-1+b4"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libxext6_2-1.3.4-1-p-b3_arm64",
+			"name": "libxext6",
+			"sha256": "27cf208c6d2924b22ed3b9ceff304b992e1f07ef7b0ef00239585595581dac99",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libxext/libxext6_1.3.4-1+b3_arm64.deb"
+			],
+			"version": "2:1.3.4-1+b3"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libxcb-glx0_1.17.0-2-p-b1_arm64",
+			"name": "libxcb-glx0",
+			"sha256": "a0d96ab5faea8fa1f3e095d6236597622a6b763f061f8f9fa23b77733608fdbc",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libxcb/libxcb-glx0_1.17.0-2+b1_arm64.deb"
+			],
+			"version": "1.17.0-2+b1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [
+				{
+					"key": "libglx0_1.7.0-1-p-b2_arm64",
+					"name": "libglx0",
+					"version": "1.7.0-1+b2"
+				},
+				{
+					"key": "libglx-mesa0_25.0.7-2_arm64",
+					"name": "libglx-mesa0",
+					"version": "25.0.7-2"
+				},
+				{
+					"key": "libgl1-mesa-dri_25.0.7-2_arm64",
+					"name": "libgl1-mesa-dri",
+					"version": "25.0.7-2"
+				},
+				{
+					"key": "libc6_2.41-12-p-deb13u2_arm64",
+					"name": "libc6",
+					"version": "2.41-12+deb13u2"
+				},
+				{
+					"key": "libgcc-s1_14.2.0-19_arm64",
+					"name": "libgcc-s1",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "gcc-14-base_14.2.0-19_arm64",
+					"name": "gcc-14-base",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "libvulkan1_1.4.309.0-1_arm64",
+					"name": "libvulkan1",
+					"version": "1.4.309.0-1"
+				},
+				{
+					"key": "libgbm1_25.0.7-2_arm64",
+					"name": "libgbm1",
+					"version": "25.0.7-2"
+				},
+				{
+					"key": "mesa-libgallium_25.0.7-2_arm64",
+					"name": "mesa-libgallium",
+					"version": "25.0.7-2"
+				},
+				{
+					"key": "zlib1g_1-1.3.dfsg-p-really1.3.1-1-p-b1_arm64",
+					"name": "zlib1g",
+					"version": "1:1.3.dfsg+really1.3.1-1+b1"
+				},
+				{
+					"key": "libzstd1_1.5.7-p-dfsg-1_arm64",
+					"name": "libzstd1",
+					"version": "1.5.7+dfsg-1"
+				},
+				{
+					"key": "libxshmfence1_1.3.3-1_arm64",
+					"name": "libxshmfence1",
+					"version": "1.3.3-1"
+				},
+				{
+					"key": "libxcb1_1.17.0-2-p-b1_arm64",
+					"name": "libxcb1",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxdmcp6_1-1.1.5-1_arm64",
+					"name": "libxdmcp6",
+					"version": "1:1.1.5-1"
+				},
+				{
+					"key": "libxau6_1-1.0.11-1_arm64",
+					"name": "libxau6",
+					"version": "1:1.0.11-1"
+				},
+				{
+					"key": "libxcb-xfixes0_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-xfixes0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-sync1_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-sync1",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-randr0_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-randr0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-present0_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-present0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-dri3-0_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-dri3-0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libx11-xcb1_2-1.8.12-1_arm64",
+					"name": "libx11-xcb1",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libx11-6_2-1.8.12-1_arm64",
+					"name": "libx11-6",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libx11-data_2-1.8.12-1_arm64",
+					"name": "libx11-data",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libstdc-p--p-6_14.2.0-19_arm64",
+					"name": "libstdc++6",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "libsensors5_1-3.6.2-2_arm64",
+					"name": "libsensors5",
+					"version": "1:3.6.2-2"
+				},
+				{
+					"key": "libsensors-config_1-3.6.2-2_arm64",
+					"name": "libsensors-config",
+					"version": "1:3.6.2-2"
+				},
+				{
+					"key": "libllvm19_1-19.1.7-3-p-b1_arm64",
+					"name": "libllvm19",
+					"version": "1:19.1.7-3+b1"
+				},
+				{
+					"key": "libz3-4_4.13.3-1_arm64",
+					"name": "libz3-4",
+					"version": "4.13.3-1"
+				},
+				{
+					"key": "libxml2_2.12.7-p-dfsg-p-really2.9.14-2.1-p-deb13u2_arm64",
+					"name": "libxml2",
+					"version": "2.12.7+dfsg+really2.9.14-2.1+deb13u2"
+				},
+				{
+					"key": "liblzma5_5.8.1-1_arm64",
+					"name": "liblzma5",
+					"version": "5.8.1-1"
+				},
+				{
+					"key": "libffi8_3.4.8-2_arm64",
+					"name": "libffi8",
+					"version": "3.4.8-2"
+				},
+				{
+					"key": "libedit2_3.1-20250104-1_arm64",
+					"name": "libedit2",
+					"version": "3.1-20250104-1"
+				},
+				{
+					"key": "libtinfo6_6.5-p-20250216-2_arm64",
+					"name": "libtinfo6",
+					"version": "6.5+20250216-2"
+				},
+				{
+					"key": "libbsd0_0.12.2-2_arm64",
+					"name": "libbsd0",
+					"version": "0.12.2-2"
+				},
+				{
+					"key": "libmd0_1.1.0-2-p-b1_arm64",
+					"name": "libmd0",
+					"version": "1.1.0-2+b1"
+				},
+				{
+					"key": "libexpat1_2.7.1-2_arm64",
+					"name": "libexpat1",
+					"version": "2.7.1-2"
+				},
+				{
+					"key": "libelf1t64_0.192-4_arm64",
+					"name": "libelf1t64",
+					"version": "0.192-4"
+				},
+				{
+					"key": "libdrm2_2.4.124-2_arm64",
+					"name": "libdrm2",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libdrm-common_2.4.124-2_arm64",
+					"name": "libdrm-common",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libdrm-amdgpu1_2.4.124-2_arm64",
+					"name": "libdrm-amdgpu1",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libwayland-server0_1.23.1-3_arm64",
+					"name": "libwayland-server0",
+					"version": "1.23.1-3"
+				},
+				{
+					"key": "libxxf86vm1_1-1.1.4-1-p-b4_arm64",
+					"name": "libxxf86vm1",
+					"version": "1:1.1.4-1+b4"
+				},
+				{
+					"key": "libxext6_2-1.3.4-1-p-b3_arm64",
+					"name": "libxext6",
+					"version": "2:1.3.4-1+b3"
+				},
+				{
+					"key": "libxcb-shm0_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-shm0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-glx0_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-glx0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libglvnd0_1.7.0-1-p-b2_arm64",
+					"name": "libglvnd0",
+					"version": "1.7.0-1+b2"
+				}
+			],
+			"key": "libgl1_1.7.0-1-p-b2_arm64",
+			"name": "libgl1",
+			"sha256": "7943f99962aa3316515760bf44e66f0c15a3c813ad750b784b43e319fa2e6003",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libg/libglvnd/libgl1_1.7.0-1+b2_arm64.deb"
+			],
+			"version": "1.7.0-1+b2"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libglx0_1.7.0-1-p-b2_arm64",
+			"name": "libglx0",
+			"sha256": "0245aafaac5e68ca9511f23c5bebf010327e63c65790c03dbb80bf14d485956d",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libg/libglvnd/libglx0_1.7.0-1+b2_arm64.deb"
+			],
+			"version": "1.7.0-1+b2"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [
+				{
+					"key": "libc6_2.41-12-p-deb13u2_arm64",
+					"name": "libc6",
+					"version": "2.41-12+deb13u2"
+				},
+				{
+					"key": "libgcc-s1_14.2.0-19_arm64",
+					"name": "libgcc-s1",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "gcc-14-base_14.2.0-19_arm64",
+					"name": "gcc-14-base",
+					"version": "14.2.0-19"
+				}
+			],
+			"key": "libglvnd0_1.7.0-1-p-b2_arm64",
+			"name": "libglvnd0",
+			"sha256": "29ec7b8cf1c9a47055de643eb0a1921854e762b4789a7f3bc3b0dea498fd4da9",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libg/libglvnd/libglvnd0_1.7.0-1+b2_arm64.deb"
+			],
+			"version": "1.7.0-1+b2"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [
+				{
+					"key": "libegl-mesa0_25.0.7-2_arm64",
+					"name": "libegl-mesa0",
+					"version": "25.0.7-2"
+				},
+				{
+					"key": "mesa-libgallium_25.0.7-2_arm64",
+					"name": "mesa-libgallium",
+					"version": "25.0.7-2"
+				},
+				{
+					"key": "zlib1g_1-1.3.dfsg-p-really1.3.1-1-p-b1_arm64",
+					"name": "zlib1g",
+					"version": "1:1.3.dfsg+really1.3.1-1+b1"
+				},
+				{
+					"key": "libc6_2.41-12-p-deb13u2_arm64",
+					"name": "libc6",
+					"version": "2.41-12+deb13u2"
+				},
+				{
+					"key": "libgcc-s1_14.2.0-19_arm64",
+					"name": "libgcc-s1",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "gcc-14-base_14.2.0-19_arm64",
+					"name": "gcc-14-base",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "libzstd1_1.5.7-p-dfsg-1_arm64",
+					"name": "libzstd1",
+					"version": "1.5.7+dfsg-1"
+				},
+				{
+					"key": "libxshmfence1_1.3.3-1_arm64",
+					"name": "libxshmfence1",
+					"version": "1.3.3-1"
+				},
+				{
+					"key": "libxcb1_1.17.0-2-p-b1_arm64",
+					"name": "libxcb1",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxdmcp6_1-1.1.5-1_arm64",
+					"name": "libxdmcp6",
+					"version": "1:1.1.5-1"
+				},
+				{
+					"key": "libxau6_1-1.0.11-1_arm64",
+					"name": "libxau6",
+					"version": "1:1.0.11-1"
+				},
+				{
+					"key": "libxcb-xfixes0_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-xfixes0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-sync1_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-sync1",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-randr0_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-randr0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-present0_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-present0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxcb-dri3-0_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-dri3-0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libx11-xcb1_2-1.8.12-1_arm64",
+					"name": "libx11-xcb1",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libx11-6_2-1.8.12-1_arm64",
+					"name": "libx11-6",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libx11-data_2-1.8.12-1_arm64",
+					"name": "libx11-data",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libstdc-p--p-6_14.2.0-19_arm64",
+					"name": "libstdc++6",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "libsensors5_1-3.6.2-2_arm64",
+					"name": "libsensors5",
+					"version": "1:3.6.2-2"
+				},
+				{
+					"key": "libsensors-config_1-3.6.2-2_arm64",
+					"name": "libsensors-config",
+					"version": "1:3.6.2-2"
+				},
+				{
+					"key": "libllvm19_1-19.1.7-3-p-b1_arm64",
+					"name": "libllvm19",
+					"version": "1:19.1.7-3+b1"
+				},
+				{
+					"key": "libz3-4_4.13.3-1_arm64",
+					"name": "libz3-4",
+					"version": "4.13.3-1"
+				},
+				{
+					"key": "libxml2_2.12.7-p-dfsg-p-really2.9.14-2.1-p-deb13u2_arm64",
+					"name": "libxml2",
+					"version": "2.12.7+dfsg+really2.9.14-2.1+deb13u2"
+				},
+				{
+					"key": "liblzma5_5.8.1-1_arm64",
+					"name": "liblzma5",
+					"version": "5.8.1-1"
+				},
+				{
+					"key": "libffi8_3.4.8-2_arm64",
+					"name": "libffi8",
+					"version": "3.4.8-2"
+				},
+				{
+					"key": "libedit2_3.1-20250104-1_arm64",
+					"name": "libedit2",
+					"version": "3.1-20250104-1"
+				},
+				{
+					"key": "libtinfo6_6.5-p-20250216-2_arm64",
+					"name": "libtinfo6",
+					"version": "6.5+20250216-2"
+				},
+				{
+					"key": "libbsd0_0.12.2-2_arm64",
+					"name": "libbsd0",
+					"version": "0.12.2-2"
+				},
+				{
+					"key": "libmd0_1.1.0-2-p-b1_arm64",
+					"name": "libmd0",
+					"version": "1.1.0-2+b1"
+				},
+				{
+					"key": "libexpat1_2.7.1-2_arm64",
+					"name": "libexpat1",
+					"version": "2.7.1-2"
+				},
+				{
+					"key": "libelf1t64_0.192-4_arm64",
+					"name": "libelf1t64",
+					"version": "0.192-4"
+				},
+				{
+					"key": "libdrm2_2.4.124-2_arm64",
+					"name": "libdrm2",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libdrm-common_2.4.124-2_arm64",
+					"name": "libdrm-common",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libdrm-amdgpu1_2.4.124-2_arm64",
+					"name": "libdrm-amdgpu1",
+					"version": "2.4.124-2"
+				},
+				{
+					"key": "libxcb-shm0_1.17.0-2-p-b1_arm64",
+					"name": "libxcb-shm0",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libwayland-server0_1.23.1-3_arm64",
+					"name": "libwayland-server0",
+					"version": "1.23.1-3"
+				},
+				{
+					"key": "libwayland-client0_1.23.1-3_arm64",
+					"name": "libwayland-client0",
+					"version": "1.23.1-3"
+				},
+				{
+					"key": "libgbm1_25.0.7-2_arm64",
+					"name": "libgbm1",
+					"version": "25.0.7-2"
+				},
+				{
+					"key": "libglvnd0_1.7.0-1-p-b2_arm64",
+					"name": "libglvnd0",
+					"version": "1.7.0-1+b2"
+				}
+			],
+			"key": "libegl1_1.7.0-1-p-b2_arm64",
+			"name": "libegl1",
+			"sha256": "b663ad1777df7ed8e320f897bbf678c2baef67f5458fe4a43195ac9b444c7afb",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libg/libglvnd/libegl1_1.7.0-1+b2_arm64.deb"
+			],
+			"version": "1.7.0-1+b2"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [
+				{
+					"key": "libx11-6_2-1.8.12-1_arm64",
+					"name": "libx11-6",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libx11-data_2-1.8.12-1_arm64",
+					"name": "libx11-data",
+					"version": "2:1.8.12-1"
+				},
+				{
+					"key": "libxcb1_1.17.0-2-p-b1_arm64",
+					"name": "libxcb1",
+					"version": "1.17.0-2+b1"
+				},
+				{
+					"key": "libxdmcp6_1-1.1.5-1_arm64",
+					"name": "libxdmcp6",
+					"version": "1:1.1.5-1"
+				},
+				{
+					"key": "libc6_2.41-12-p-deb13u2_arm64",
+					"name": "libc6",
+					"version": "2.41-12+deb13u2"
+				},
+				{
+					"key": "libgcc-s1_14.2.0-19_arm64",
+					"name": "libgcc-s1",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "gcc-14-base_14.2.0-19_arm64",
+					"name": "gcc-14-base",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "libxau6_1-1.0.11-1_arm64",
+					"name": "libxau6",
+					"version": "1:1.0.11-1"
+				}
+			],
+			"key": "libxrender1_1-0.9.12-1_arm64",
+			"name": "libxrender1",
+			"sha256": "28396c96e460288d5851913121b053609f7ff34f996d78d7a38c1d2b6ab9f006",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libx/libxrender/libxrender1_0.9.12-1_arm64.deb"
+			],
+			"version": "1:0.9.12-1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [
+				{
+					"key": "zlib1g_1-1.3.dfsg-p-really1.3.1-1-p-b1_arm64",
+					"name": "zlib1g",
+					"version": "1:1.3.dfsg+really1.3.1-1+b1"
+				},
+				{
+					"key": "libc6_2.41-12-p-deb13u2_arm64",
+					"name": "libc6",
+					"version": "2.41-12+deb13u2"
+				},
+				{
+					"key": "libgcc-s1_14.2.0-19_arm64",
+					"name": "libgcc-s1",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "gcc-14-base_14.2.0-19_arm64",
+					"name": "gcc-14-base",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "libselinux1_3.8.1-1_arm64",
+					"name": "libselinux1",
+					"version": "3.8.1-1"
+				},
+				{
+					"key": "libpcre2-8-0_10.46-1_deb13u1_arm64",
+					"name": "libpcre2-8-0",
+					"version": "10.46-1~deb13u1"
+				},
+				{
+					"key": "libmount1_2.41-5_arm64",
+					"name": "libmount1",
+					"version": "2.41-5"
+				},
+				{
+					"key": "libblkid1_2.41-5_arm64",
+					"name": "libblkid1",
+					"version": "2.41-5"
+				},
+				{
+					"key": "libffi8_3.4.8-2_arm64",
+					"name": "libffi8",
+					"version": "3.4.8-2"
+				},
+				{
+					"key": "libatomic1_14.2.0-19_arm64",
+					"name": "libatomic1",
+					"version": "14.2.0-19"
+				}
+			],
+			"key": "libglib2.0-0t64_2.84.4-3_deb13u2_arm64",
+			"name": "libglib2.0-0t64",
+			"sha256": "61ac86d96726c10403028a7674575504f46c0e0a4f6fac7c9447502d579b7649",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/g/glib2.0/libglib2.0-0t64_2.84.4-3~deb13u2_arm64.deb"
+			],
+			"version": "2.84.4-3~deb13u2"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libselinux1_3.8.1-1_arm64",
+			"name": "libselinux1",
+			"sha256": "fc13da4c7783b8f4361d92ef1045931f298d1b0ac78ed1a85c2232615f49fc6f",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libs/libselinux/libselinux1_3.8.1-1_arm64.deb"
+			],
+			"version": "3.8.1-1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libpcre2-8-0_10.46-1_deb13u1_arm64",
+			"name": "libpcre2-8-0",
+			"sha256": "f74d3e1082c2d6d2f7b4d47e41070de4a7e2f7f9d0e6e0c901ebfe0e82cdd3ee",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/p/pcre2/libpcre2-8-0_10.46-1~deb13u1_arm64.deb"
+			],
+			"version": "10.46-1~deb13u1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libmount1_2.41-5_arm64",
+			"name": "libmount1",
+			"sha256": "2e791f8faf7bbbc94d354cf7b6c3728dc303b7aa327dfe7a2aa6954320977c8f",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/u/util-linux/libmount1_2.41-5_arm64.deb"
+			],
+			"version": "2.41-5"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libblkid1_2.41-5_arm64",
+			"name": "libblkid1",
+			"sha256": "ee91c24cc227ed977c39d746d09532d357e66f147bd670be6cb69e2c3435cf76",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/u/util-linux/libblkid1_2.41-5_arm64.deb"
+			],
+			"version": "2.41-5"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libatomic1_14.2.0-19_arm64",
+			"name": "libatomic1",
+			"sha256": "7ccff90234484bf21ae5ecb79d25b6a84b2f4038f65dd139085b2e3a937cd8dc",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/g/gcc-14/libatomic1_14.2.0-19_arm64.deb"
+			],
+			"version": "14.2.0-19"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [
+				{
+					"key": "libpython3-stdlib_3.13.5-1_arm64",
+					"name": "libpython3-stdlib",
+					"version": "3.13.5-1"
+				},
+				{
+					"key": "libpython3.13-stdlib_3.13.5-2_arm64",
+					"name": "libpython3.13-stdlib",
+					"version": "3.13.5-2"
+				},
+				{
+					"key": "libuuid1_2.41-5_arm64",
+					"name": "libuuid1",
+					"version": "2.41-5"
+				},
+				{
+					"key": "libc6_2.41-12-p-deb13u2_arm64",
+					"name": "libc6",
+					"version": "2.41-12+deb13u2"
+				},
+				{
+					"key": "libgcc-s1_14.2.0-19_arm64",
+					"name": "libgcc-s1",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "gcc-14-base_14.2.0-19_arm64",
+					"name": "gcc-14-base",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "libtinfo6_6.5-p-20250216-2_arm64",
+					"name": "libtinfo6",
+					"version": "6.5+20250216-2"
+				},
+				{
+					"key": "libsqlite3-0_3.46.1-7-p-deb13u1_arm64",
+					"name": "libsqlite3-0",
+					"version": "3.46.1-7+deb13u1"
+				},
+				{
+					"key": "libreadline8t64_8.2-6_arm64",
+					"name": "libreadline8t64",
+					"version": "8.2-6"
+				},
+				{
+					"key": "readline-common_8.2-6_arm64",
+					"name": "readline-common",
+					"version": "8.2-6"
+				},
+				{
+					"key": "libncursesw6_6.5-p-20250216-2_arm64",
+					"name": "libncursesw6",
+					"version": "6.5+20250216-2"
+				},
+				{
+					"key": "liblzma5_5.8.1-1_arm64",
+					"name": "liblzma5",
+					"version": "5.8.1-1"
+				},
+				{
+					"key": "libffi8_3.4.8-2_arm64",
+					"name": "libffi8",
+					"version": "3.4.8-2"
+				},
+				{
+					"key": "libdb5.3t64_5.3.28-p-dfsg2-9_arm64",
+					"name": "libdb5.3t64",
+					"version": "5.3.28+dfsg2-9"
+				},
+				{
+					"key": "libbz2-1.0_1.0.8-6_arm64",
+					"name": "libbz2-1.0",
+					"version": "1.0.8-6"
+				},
+				{
+					"key": "tzdata_2026a-0-p-deb13u1_arm64",
+					"name": "tzdata",
+					"version": "2026a-0+deb13u1"
+				},
+				{
+					"key": "debconf_1.5.91_arm64",
+					"name": "debconf",
+					"version": "1.5.91"
+				},
+				{
+					"key": "netbase_6.5_arm64",
+					"name": "netbase",
+					"version": "6.5"
+				},
+				{
+					"key": "media-types_13.0.0_arm64",
+					"name": "media-types",
+					"version": "13.0.0"
+				},
+				{
+					"key": "libpython3.13-minimal_3.13.5-2_arm64",
+					"name": "libpython3.13-minimal",
+					"version": "3.13.5-2"
+				},
+				{
+					"key": "libssl3t64_3.5.5-1_deb13u1_arm64",
+					"name": "libssl3t64",
+					"version": "3.5.5-1~deb13u1"
+				},
+				{
+					"key": "openssl-provider-legacy_3.5.5-1_deb13u1_arm64",
+					"name": "openssl-provider-legacy",
+					"version": "3.5.5-1~deb13u1"
+				},
+				{
+					"key": "zlib1g_1-1.3.dfsg-p-really1.3.1-1-p-b1_arm64",
+					"name": "zlib1g",
+					"version": "1:1.3.dfsg+really1.3.1-1+b1"
+				},
+				{
+					"key": "libzstd1_1.5.7-p-dfsg-1_arm64",
+					"name": "libzstd1",
+					"version": "1.5.7+dfsg-1"
+				},
+				{
+					"key": "python3.13_3.13.5-2_arm64",
+					"name": "python3.13",
+					"version": "3.13.5-2"
+				},
+				{
+					"key": "python3.13-minimal_3.13.5-2_arm64",
+					"name": "python3.13-minimal",
+					"version": "3.13.5-2"
+				},
+				{
+					"key": "libexpat1_2.7.1-2_arm64",
+					"name": "libexpat1",
+					"version": "2.7.1-2"
+				},
+				{
+					"key": "python3-minimal_3.13.5-1_arm64",
+					"name": "python3-minimal",
+					"version": "3.13.5-1"
+				},
+				{
+					"key": "dpkg_1.22.22_arm64",
+					"name": "dpkg",
+					"version": "1.22.22"
+				},
+				{
+					"key": "tar_1.35-p-dfsg-3.1_arm64",
+					"name": "tar",
+					"version": "1.35+dfsg-3.1"
+				},
+				{
+					"key": "libselinux1_3.8.1-1_arm64",
+					"name": "libselinux1",
+					"version": "3.8.1-1"
+				},
+				{
+					"key": "libpcre2-8-0_10.46-1_deb13u1_arm64",
+					"name": "libpcre2-8-0",
+					"version": "10.46-1~deb13u1"
+				},
+				{
+					"key": "libacl1_2.3.2-2-p-b1_arm64",
+					"name": "libacl1",
+					"version": "2.3.2-2+b1"
+				},
+				{
+					"key": "libmd0_1.1.0-2-p-b1_arm64",
+					"name": "libmd0",
+					"version": "1.1.0-2+b1"
+				}
+			],
+			"key": "python3_3.13.5-1_arm64",
+			"name": "python3",
+			"sha256": "8d5be256bf3bb4f07afce1aa86f0595c6939e1a6c2ea939bdcb7b36351cbe021",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/p/python3-defaults/python3_3.13.5-1_arm64.deb"
+			],
+			"version": "3.13.5-1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libpython3-stdlib_3.13.5-1_arm64",
+			"name": "libpython3-stdlib",
+			"sha256": "0e5b09b3c90f34399a357c32e1be08a3f31b39d3c615464f00354b309f82e732",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/p/python3-defaults/libpython3-stdlib_3.13.5-1_arm64.deb"
+			],
+			"version": "3.13.5-1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libpython3.13-stdlib_3.13.5-2_arm64",
+			"name": "libpython3.13-stdlib",
+			"sha256": "80364ce9f7f1efefc6e4aed73793fa21040b86b17fd1c51f7a7b1fd9e16c0157",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/p/python3.13/libpython3.13-stdlib_3.13.5-2_arm64.deb"
+			],
+			"version": "3.13.5-2"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libuuid1_2.41-5_arm64",
+			"name": "libuuid1",
+			"sha256": "85b7d04605f9d423d5699b3c07f027e8380649fd164a51e0712cded0cc56eced",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/u/util-linux/libuuid1_2.41-5_arm64.deb"
+			],
+			"version": "2.41-5"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libsqlite3-0_3.46.1-7-p-deb13u1_arm64",
+			"name": "libsqlite3-0",
+			"sha256": "69dd4b705eca29fe134c17f18aaa4cc9e7ecd01c0250d5e195358801514c76ac",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/s/sqlite3/libsqlite3-0_3.46.1-7+deb13u1_arm64.deb"
+			],
+			"version": "3.46.1-7+deb13u1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libreadline8t64_8.2-6_arm64",
+			"name": "libreadline8t64",
+			"sha256": "f78ff432b2a627bc04f7eef0e6e2696501c9e06feca748a5b741d5e594429033",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/r/readline/libreadline8t64_8.2-6_arm64.deb"
+			],
+			"version": "8.2-6"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "readline-common_8.2-6_arm64",
+			"name": "readline-common",
+			"sha256": "f77e8aa0bf0de618f11cb0b21658a4ed60f177d63b3cf26d7fc3706b6d0eaaa9",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/r/readline/readline-common_8.2-6_all.deb"
+			],
+			"version": "8.2-6"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libncursesw6_6.5-p-20250216-2_arm64",
+			"name": "libncursesw6",
+			"sha256": "72121aeb08be2d915da321ddfae74f62a0764286f336279b2c2609ba07496d6d",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/n/ncurses/libncursesw6_6.5+20250216-2_arm64.deb"
+			],
+			"version": "6.5+20250216-2"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libdb5.3t64_5.3.28-p-dfsg2-9_arm64",
+			"name": "libdb5.3t64",
+			"sha256": "bfef56508d69fd3f940668f6abd0a466a362cabf63c4cc1c787cc58d28f6e92f",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/d/db5.3/libdb5.3t64_5.3.28+dfsg2-9_arm64.deb"
+			],
+			"version": "5.3.28+dfsg2-9"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libbz2-1.0_1.0.8-6_arm64",
+			"name": "libbz2-1.0",
+			"sha256": "3537fe4fc577a60c8a9568873cd577db7ebc135eb8bb1825f18caf8972d9d2f2",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/b/bzip2/libbz2-1.0_1.0.8-6_arm64.deb"
+			],
+			"version": "1.0.8-6"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "tzdata_2026a-0-p-deb13u1_arm64",
+			"name": "tzdata",
+			"sha256": "9fb91a8d4f4f852918d14b1379f788c1c4971cf640c4bda7f568e7601620a874",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/t/tzdata/tzdata_2026a-0+deb13u1_all.deb"
+			],
+			"version": "2026a-0+deb13u1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "debconf_1.5.91_arm64",
+			"name": "debconf",
+			"sha256": "1ddc7e6c5925f748eefb7ca811d98e049f18c158bb21fbc7e122262ce6011e49",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/d/debconf/debconf_1.5.91_all.deb"
+			],
+			"version": "1.5.91"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "netbase_6.5_arm64",
+			"name": "netbase",
+			"sha256": "76bafa92947ebd37b0a6f9ec6570412041f56edebc1c66d323731216d318471e",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/n/netbase/netbase_6.5_all.deb"
+			],
+			"version": "6.5"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "media-types_13.0.0_arm64",
+			"name": "media-types",
+			"sha256": "0788e4b0b72db1bcf74a19cb24c3511e7770ad0b341f0f30e361701c3072f53e",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/m/media-types/media-types_13.0.0_all.deb"
+			],
+			"version": "13.0.0"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libpython3.13-minimal_3.13.5-2_arm64",
+			"name": "libpython3.13-minimal",
+			"sha256": "e1fbde71bf7f0de82a70c0a7bc6e1100fd7001b90ce36b4f346476a5b671b5e6",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/p/python3.13/libpython3.13-minimal_3.13.5-2_arm64.deb"
+			],
+			"version": "3.13.5-2"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libssl3t64_3.5.5-1_deb13u1_arm64",
+			"name": "libssl3t64",
+			"sha256": "7273dabe9471b474bcbceffd1caf7207e37fa7d7e4974cfb033c1ea2f6f3ef51",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/o/openssl/libssl3t64_3.5.5-1~deb13u1_arm64.deb"
+			],
+			"version": "3.5.5-1~deb13u1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "openssl-provider-legacy_3.5.5-1_deb13u1_arm64",
+			"name": "openssl-provider-legacy",
+			"sha256": "b33aa420fef82811f28dbdcefb55315857a0fda76328f7f1623d2a20cdeb69b7",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/o/openssl/openssl-provider-legacy_3.5.5-1~deb13u1_arm64.deb"
+			],
+			"version": "3.5.5-1~deb13u1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "python3.13_3.13.5-2_arm64",
+			"name": "python3.13",
+			"sha256": "765f122cb88445a516db17b8431c9bc9f4a5298e8d5dbac17506d00a1ae04dcb",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/p/python3.13/python3.13_3.13.5-2_arm64.deb"
+			],
+			"version": "3.13.5-2"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "python3.13-minimal_3.13.5-2_arm64",
+			"name": "python3.13-minimal",
+			"sha256": "a30123d05bc5f8ffec984efbfd138b3c8719f352797e29e643a7486457473982",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/p/python3.13/python3.13-minimal_3.13.5-2_arm64.deb"
+			],
+			"version": "3.13.5-2"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "python3-minimal_3.13.5-1_arm64",
+			"name": "python3-minimal",
+			"sha256": "b1dff61d3e68c83c747b03399356ba707d491bcaf6e495b575d46be3143cdec8",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/p/python3-defaults/python3-minimal_3.13.5-1_arm64.deb"
+			],
+			"version": "3.13.5-1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "dpkg_1.22.22_arm64",
+			"name": "dpkg",
+			"sha256": "1142468e57f69e13d174f517dff739508c61ee97d81c182c120cd6b281d8cdfa",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/d/dpkg/dpkg_1.22.22_arm64.deb"
+			],
+			"version": "1.22.22"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "tar_1.35-p-dfsg-3.1_arm64",
+			"name": "tar",
+			"sha256": "c460a8294202ca3802b7c703b0bd70dd8bda1f2fc8785839595cf9d5e060d71b",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/t/tar/tar_1.35+dfsg-3.1_arm64.deb"
+			],
+			"version": "1.35+dfsg-3.1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libacl1_2.3.2-2-p-b1_arm64",
+			"name": "libacl1",
+			"sha256": "10b2399169e42e6d8db55944116cb2ed61caab997cf700acb83de0b0668e5721",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/a/acl/libacl1_2.3.2-2+b1_arm64.deb"
+			],
+			"version": "2.3.2-2+b1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [
+				{
+					"key": "libsystemd0_257.9-1_deb13u1_arm64",
+					"name": "libsystemd0",
+					"version": "257.9-1~deb13u1"
+				},
+				{
+					"key": "libcap2_1-2.75-10-p-b8_arm64",
+					"name": "libcap2",
+					"version": "1:2.75-10+b8"
+				},
+				{
+					"key": "libc6_2.41-12-p-deb13u2_arm64",
+					"name": "libc6",
+					"version": "2.41-12+deb13u2"
+				},
+				{
+					"key": "libgcc-s1_14.2.0-19_arm64",
+					"name": "libgcc-s1",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "gcc-14-base_14.2.0-19_arm64",
+					"name": "gcc-14-base",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "libssl3t64_3.5.5-1_deb13u1_arm64",
+					"name": "libssl3t64",
+					"version": "3.5.5-1~deb13u1"
+				},
+				{
+					"key": "openssl-provider-legacy_3.5.5-1_deb13u1_arm64",
+					"name": "openssl-provider-legacy",
+					"version": "3.5.5-1~deb13u1"
+				},
+				{
+					"key": "zlib1g_1-1.3.dfsg-p-really1.3.1-1-p-b1_arm64",
+					"name": "zlib1g",
+					"version": "1:1.3.dfsg+really1.3.1-1+b1"
+				},
+				{
+					"key": "libzstd1_1.5.7-p-dfsg-1_arm64",
+					"name": "libzstd1",
+					"version": "1.5.7+dfsg-1"
+				},
+				{
+					"key": "libselinux1_3.8.1-1_arm64",
+					"name": "libselinux1",
+					"version": "3.8.1-1"
+				},
+				{
+					"key": "libpcre2-8-0_10.46-1_deb13u1_arm64",
+					"name": "libpcre2-8-0",
+					"version": "10.46-1~deb13u1"
+				},
+				{
+					"key": "libgmp10_2-6.3.0-p-dfsg-3_arm64",
+					"name": "libgmp10",
+					"version": "2:6.3.0+dfsg-3"
+				},
+				{
+					"key": "libattr1_1-2.5.2-3_arm64",
+					"name": "libattr1",
+					"version": "1:2.5.2-3"
+				},
+				{
+					"key": "libacl1_2.3.2-2-p-b1_arm64",
+					"name": "libacl1",
+					"version": "2.3.2-2+b1"
+				}
+			],
+			"key": "coreutils_9.7-3_arm64",
+			"name": "coreutils",
+			"sha256": "99b2531e8d16e4f2d3f239ae3cb57913ec1f43764d2d6cd5c69154cbb1e57f3e",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/c/coreutils/coreutils_9.7-3_arm64.deb"
+			],
+			"version": "9.7-3"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libsystemd0_257.9-1_deb13u1_arm64",
+			"name": "libsystemd0",
+			"sha256": "df3d0ff135266fba26ec7ecd9daacf253c2675c36378e12034df2fe74ace338f",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/s/systemd/libsystemd0_257.9-1~deb13u1_arm64.deb"
+			],
+			"version": "257.9-1~deb13u1"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libcap2_1-2.75-10-p-b8_arm64",
+			"name": "libcap2",
+			"sha256": "debd1b114f75a60aa8936e582ca36deaa979bb9289b1ed8928413d62faa6dead",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/libc/libcap2/libcap2_2.75-10+b8_arm64.deb"
+			],
+			"version": "1:2.75-10+b8"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libgmp10_2-6.3.0-p-dfsg-3_arm64",
+			"name": "libgmp10",
+			"sha256": "a27bbc27f119161ea9702c8dd66f54131cdf0d2ca73000f50ea91ef2fdfef0fb",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/g/gmp/libgmp10_6.3.0+dfsg-3_arm64.deb"
+			],
+			"version": "2:6.3.0+dfsg-3"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "libattr1_1-2.5.2-3_arm64",
+			"name": "libattr1",
+			"sha256": "25057d7bfba969a76cdf18ae88ce7ff6e664520726ddf02cdde97c03d5e9a43c",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/a/attr/libattr1_2.5.2-3_arm64.deb"
+			],
+			"version": "1:2.5.2-3"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [
+				{
+					"key": "mawk_1.3.4.20250131-1_arm64",
+					"name": "mawk",
+					"version": "1.3.4.20250131-1"
+				},
+				{
+					"key": "libc6_2.41-12-p-deb13u2_arm64",
+					"name": "libc6",
+					"version": "2.41-12+deb13u2"
+				},
+				{
+					"key": "libgcc-s1_14.2.0-19_arm64",
+					"name": "libgcc-s1",
+					"version": "14.2.0-19"
+				},
+				{
+					"key": "gcc-14-base_14.2.0-19_arm64",
+					"name": "gcc-14-base",
+					"version": "14.2.0-19"
+				}
+			],
+			"key": "base-files_13.8-p-deb13u4_arm64",
+			"name": "base-files",
+			"sha256": "d4493ac8b04311c4e393ccf87b8413155912aabe551f67877f9487c1f16cee69",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/b/base-files/base-files_13.8+deb13u4_arm64.deb"
+			],
+			"version": "13.8+deb13u4"
+		},
+		{
+			"arch": "arm64",
+			"dependencies": [],
+			"key": "mawk_1.3.4.20250131-1_arm64",
+			"name": "mawk",
+			"sha256": "0ab946ff4b8a34d93f81727957612f290c86cd0db39e849dc0ae5e3f3a9563d6",
+			"urls": [
+				"https://snapshot.debian.org/archive/debian/20260320T204549Z/pool/main/m/mawk/mawk_1.3.4.20250131-1_arm64.deb"
+			],
+			"version": "1.3.4.20250131-1"
+		}
+	],
+	"version": 1
+}

@@ -369,7 +369,9 @@ def hip_library(name, srcs, hdrs, deps, strip_prefix = "", includes = [], copts 
     )
     cc_library(
         name = name,
-        srcs = [":" + name + "_objs"],
+        # A header-only library has no objects, and cc_library rejects a srcs
+        # label that produces no files.
+        srcs = [":" + name + "_objs"] if srcs else [],
         deps = hip_deps + [
             ":" + name + "_hdrs_internal",
             Label("//bazel:hip_managed_pool"),
@@ -415,7 +417,9 @@ def scale_library(name, srcs, hdrs, hdrs_target, deps, strip_prefix = "", includ
     )
     cc_library(
         name = name,
-        srcs = [":" + name + "_objs"],
+        # A header-only library has no objects, and cc_library rejects a srcs
+        # label that produces no files.
+        srcs = [":" + name + "_objs"] if srcs else [],
         deps = scale_deps + [Label("@scale//:redscale")],
         alwayslink = alwayslink,
         testonly = testonly,
