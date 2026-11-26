@@ -373,8 +373,16 @@ intrinsic_service(
 intrinsic_service(
     name = "nvidia_pose_estimator_service_asset",
     default_config = "configs/default_config.textproto",
-    images = [":nvidia_pose_estimator_image.tar"],
-    manifest = "service_manifest.textproto",
+    # With --//bazel:gpu_backend=hip the asset is the AMD build, so a solution
+    # that lists this target deploys on AMD GPUs unchanged.
+    images = select({
+        "//bazel:gpu_backend_hip": [":nvidia_pose_estimator_amd_image.tar"],
+        "//conditions:default": [":nvidia_pose_estimator_image.tar"],
+    }),
+    manifest = select({
+        "//bazel:gpu_backend_hip": "service_manifest_amd.textproto",
+        "//conditions:default": "service_manifest.textproto",
+    }),
     deps = [
         "//intrinsic_perception/intrinsic/perception/service/nvidia_pose_estimator/proto:nvidia_service_config_proto",
         "@com_google_protobuf//:wrappers_proto",

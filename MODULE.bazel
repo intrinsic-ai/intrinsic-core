@@ -403,6 +403,20 @@ cuda.toolkit(
 use_repo(
     cuda,
     "cuda",
+    "cuda_cudart_linux_x86_64_12_8_1",
+    "cuda_curand_linux_x86_64_12_8_1",
+    "cuda_nvcc_linux_x86_64_12_8_1",
+)
+
+# CUDA toolkit tree that hipify-clang parses against (--//bazel:gpu_backend=hip),
+# assembled from the components above.
+hipify_cuda_toolkit = use_repo_rule("//bazel:hipify_cuda_toolkit.bzl", "hipify_cuda_toolkit")
+
+hipify_cuda_toolkit(
+    name = "hipify_cuda",
+    cudart = "@cuda_cudart_linux_x86_64_12_8_1//:BUILD",
+    curand = "@cuda_curand_linux_x86_64_12_8_1//:BUILD",
+    nvcc = "@cuda_nvcc_linux_x86_64_12_8_1//:BUILD",
 )
 
 # NVIDIA prebuilt shared libraries and binaries used for TensorFlow.

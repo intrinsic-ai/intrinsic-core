@@ -212,11 +212,12 @@ string_flag(
     build_setting_default = "gfx1151",
 )
 
-# CUDA toolkit root that hipify-clang parses against. TODO: replace with a
-# repository rule that assembles it from the rules_cuda component repositories.
+# CUDA toolkit root that hipify-clang parses against. Empty: the tree that
+# @hipify_cuda assembles from the rules_cuda components; set it to use an
+# installed toolkit instead.
 string_flag(
     name = "hipify_cuda_path",
-    build_setting_default = "/mnt/models/opt/cuda-12.8.1-merged",
+    build_setting_default = "",
 )
 
 cc_library(

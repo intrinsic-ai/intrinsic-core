@@ -25,6 +25,7 @@ the HIP port is validated against on the same GPU.
 """
 
 load("@bazel_skylib//rules:common_settings.bzl", "BuildSettingInfo")
+load("@hipify_cuda//:path.bzl", "HIPIFY_CUDA_PATH")
 load("@rules_cc//cc:action_names.bzl", "CPP_COMPILE_ACTION_NAME")
 load("@rules_cc//cc:defs.bzl", "cc_library")
 load("@rules_cc//cc:find_cc_toolchain.bzl", "find_cpp_toolchain", "use_cc_toolchain")
@@ -33,7 +34,7 @@ load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 
 _CUDA_TOOLKIT_INCLUDE_MARKER = "rules_cuda"
 
-def _to_cuda_impl(settings, attr):
+def _to_cuda_impl(settings, attr):  # buildifier: disable=unused-variable
     return {"//bazel:gpu_backend": "cuda"}
 
 # hipify-clang parses CUDA, so its dependencies must provide CUDA headers.
@@ -112,6 +113,7 @@ def _compile_flags(cc_infos, drop_cuda_toolkit):
             if drop_cuda_toolkit and _CUDA_TOOLKIT_INCLUDE_MARKER in inc:
                 continue
             flags.extend(["-isystem", inc])
+
         # `includes` of external repositories (e.g. abseil) are reported here.
         if hasattr(cc, "external_includes"):
             for inc in cc.external_includes.to_list():
@@ -176,7 +178,7 @@ def _implicit_quote_includes(ctx):
 def _hipified_sources_impl(ctx):
     cc_infos = [d[CcInfo] for d in ctx.attr.deps if CcInfo in d]
     dep_flags, dep_headers = _compile_flags(cc_infos, drop_cuda_toolkit = False)
-    cuda_path = ctx.attr._cuda_path[BuildSettingInfo].value
+    cuda_path = ctx.attr._cuda_path[BuildSettingInfo].value or HIPIFY_CUDA_PATH
     own_roots = _source_include_roots(ctx, ctx.attr.strip_prefix, ctx.attr.includes)
     outputs = {"srcs": [], "hdrs": []}
     for kind, src in [("srcs", f) for f in ctx.files.srcs] + [("hdrs", f) for f in ctx.files.hdrs]:
@@ -242,6 +244,7 @@ def _gpu_objects_impl(ctx):
     else:
         # Original CUDA headers resolve through the source roots.
         roots = _source_include_roots(ctx, ctx.attr.strip_prefix, ctx.attr.includes)
+
         # SCALE derives the AMD target and its toolkit from the per-target
         # directory it is invoked from; -arch only needs to be a valid NVIDIA
         # value and is otherwise ignored.
@@ -259,6 +262,7 @@ def _gpu_objects_impl(ctx):
         args.add_all(ctx.attr.copts)
         args.add(src)
         args.add("-o", obj)
+
         # SCALE is run through its absolute per-target path on purpose: its
         # driver locates the toolkit relative to that path, which a sandboxed
         # symlink does not provide.
@@ -393,7 +397,9 @@ def scale_library(name, srcs, hdrs, hdrs_target, deps, strip_prefix = "", includ
       hdrs_target: The cc_library exporting the original CUDA headers.
       deps: Dependencies (NVIDIA toolkit headers of dependencies are ignored).
       strip_prefix: Include prefix stripped by the enclosing cuda_library macro.
+      includes: `includes` of the cuda_library, relative to the package.
       copts: Extra compiler options.
+      alwayslink: Forwarded to the object library.
       testonly: Whether the target is testonly.
       visibility: Target visibility.
     """

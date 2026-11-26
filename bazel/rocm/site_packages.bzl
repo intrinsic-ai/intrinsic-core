@@ -16,7 +16,7 @@
 
 _PYTHON_VERSION_FLAG = "@rules_python//python/config_settings:python_version"
 
-def _python_version_transition_impl(settings, attr):
+def _python_version_transition_impl(settings, attr):  # buildifier: disable=unused-variable
     return {_PYTHON_VERSION_FLAG: attr.python_version}
 
 # The wheels of a hub are selected by the Python version of the build; the

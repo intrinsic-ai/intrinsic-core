@@ -13,7 +13,7 @@ cc_library(
     name = "migraphx_c",
     deps = [
         ":migraphx_c_import",
-        "@migraphx_headers//:migraphx_headers",
+        "@migraphx_headers",
     ],
 )
 

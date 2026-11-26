@@ -281,6 +281,7 @@ def cuda_library(name, hdrs = None, deps = None, visibility = None, testonly = N
     includes = kwargs.get("includes", [])
 
     strip_prefix = ""
+
     # The location prefixes belong to this repository's tree, whether it is the
     # main repository or a dependency of another workspace; other repositories
     # that use this macro keep their own include layout.

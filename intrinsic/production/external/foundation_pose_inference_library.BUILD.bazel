@@ -27,8 +27,8 @@
 # limitations under the License.
 
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
-load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_import")
 load("@intrinsic-core//bazel:cc_macros.bzl", "cuda_library")
+load("@rules_cc//cc:defs.bzl", "cc_binary", "cc_import")
 load("@rules_python//python:defs.bzl", "py_library")
 
 package(default_visibility = ["//visibility:public"])

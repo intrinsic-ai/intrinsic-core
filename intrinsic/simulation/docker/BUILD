@@ -77,14 +77,14 @@ oci_image(
 container_image(
     name = "trixie_mesa_with_zenoh",
     base = ":trixie_mesa_base_image",
-    # The server links the HIP perception kernels in this configuration.
-    env = {"LD_LIBRARY_PATH": "/opt/amd/site-packages/_rocm_sdk_core/lib"},
-    tars = ["//bazel/rocm:rocm_core_layer"],
     entrypoint = [
         "/dumb-init",
         "--",
     ],
+    # The server links the HIP perception kernels in this configuration.
+    env = {"LD_LIBRARY_PATH": "/opt/amd/site-packages/_rocm_sdk_core/lib"},
     files = ["@dumb-init"],
+    tars = ["//bazel/rocm:rocm_core_layer"],
 )
 
 # The gzserver base: the trixie Mesa on AMD GPUs, bullseye otherwise.
