@@ -394,6 +394,23 @@ Pose estimator port (added 2026-11-25):
 - MIGraphX 2.19 cannot compile the dynamic FoundationStereo export even with
   fixed input dims; simplify it statically first, and keep large tensors
   unfolded (`tensor_size_threshold`) or the ONNX file exceeds 2 GB.
+- The commercial FoundationStereo ONNX files (`nvidia/c-foundationstereo-s`)
+  do not compile in MIGraphX 2.19 at all: `simplify_reshapes` fails, with the
+  pass disabled MLIR rejects a `tensor.collapse_shape`, and the statically
+  simplified 416x640 graph was OOM-killed at 23 GB after 42 minutes. Use the
+  PyTorch checkpoint instead (next steps, item 2).
+- PyTorch on ROCm: the first inference at a new input size lets MIOpen pick
+  convolution algorithms and peaks at 14-16 GB (FP16) or 28 GB (FP32) of GPU
+  memory; later runs read MIOpen's user database and peak at 1.5 GB. The
+  pose estimator image keeps it on the models volume
+  (`MIOPEN_USER_DB_PATH=/models/miopen`).
+- `torch.compile` fails under `torch.inference_mode` on the TAO
+  FoundationStereo code (guard on a NumPy value); use `torch.no_grad`.
+- Do not edit `recover_and_install.sh` while it runs: bash reads a script
+  as it executes it and the run ends with a syntax error.
+- `pkg_tar(strip_prefix = ".")` keeps the `external/<repo>/` prefix for
+  files of an external repository; use `pkg_files` with
+  `strip_prefix.from_pkg()`.
 - `pkill -f <pattern>` matches the shell that runs it when the pattern is in
   the command line.
 
@@ -419,9 +436,43 @@ Pose estimator port (added 2026-11-25):
 
 1. OMTS simulation: a simulated vise and a workpiece the gripper can release
    (section 3.5a); until then multi-cycle runs cannot pass in either mode.
-2. FoundationStereo inside the pose estimator service: needs the statically
-   simplified graph as the model asset, `simplify_reshapes` disabled for that
-   model only, and a 34-minute compile; only needed for stereo depth.
+2. FoundationStereo inside the pose estimator service: done as an option.
+   The ONNX route is closed for the commercial model (see pitfalls), so the
+   model runs from NVIDIA's PyTorch checkpoint
+   `trainable_foundation_stereo_small.pth` with the model code of
+   `NVIDIA/tao_pytorch_backend` (`foundation_stereo`, `encoder: vits`) and
+   `torch==2.15.0+rocm10.2.0`.
+   - Build flag
+     `--//intrinsic_perception/intrinsic/perception/service/nvidia_pose_estimator:foundationstereo_pytorch=True`
+     (with `--//bazel:gpu_backend=hip`): adds PyTorch ROCm
+     (`//bazel/rocm:rocm_torch_site_packages_layer_py311`, 2.9 GB) and the TAO
+     model code (`@tao_pytorch_backend`, under `/opt/amd/tao`) to the AMD
+     image and makes the default config name the data asset
+     `foundationstereo_pytorch_models`
+     (`:foundationstereo_pytorch_model_data_asset`). Without the flag nothing
+     changes.
+   - Pipeline patch: `inference/stereo/torch_engine.py`
+     (`TorchStereoEngine`); `ModelPaths.preferred` returns the checkpoint
+     when it is in the models directory and `FoundationStereoTrtProcessor`
+     then uses the PyTorch engine. No change to the service code.
+     `FP_STEREO_TORCH_PRECISION` (fp16), `FP_STEREO_TORCH_ITERS` (22),
+     `FP_STEREO_TORCH_COMPILE` (off).
+   - `WITH_FOUNDATIONSTEREO_PYTORCH=1 intrinsic_runtime/amd/recover_and_install.sh`
+     deploys it. The default `sensor_routing.depth_source` stays
+     `DEPTH_SOURCE_HARDWARE`; with `DEPTH_SOURCE_AUTO` or
+     `DEPTH_SOURCE_STEREO` the service loads the model.
+   - Verified on the cluster: the pipeline's
+     `tools/verify_foundationstereo.py` passes in the image (error 0.00 px
+     at 640x416), the service's FoundationStereo warmup succeeds (10.3 s)
+     with `DEPTH_SOURCE_AUTO`, and the regression suite passes with the
+     model resident. Not exercised: a pose estimate that takes its depth
+     from stereo, because the simulated camera of the demo supplies hardware
+     depth.
+   - Standalone timings (320x736, 22 iterations, disparity error 0.003 px):
+     FP32 2.87 s, FP16 autocast 0.97 s, FP16 + `torch.compile` 0.83 s (235 s
+     compile on first start), convolution search (`cudnn.benchmark`) no
+     gain, 8 iterations 0.75 s; reproduce with
+     `intrinsic_runtime/amd/tests/foundationstereo_torch.py`.
 3. Move the SAM 3 box decoder to the iGPU once ROCm/AMDMIGraphX#5603 is
    fixed.
 4. An NVIDIA reference run of the same view would settle the "cuboid"

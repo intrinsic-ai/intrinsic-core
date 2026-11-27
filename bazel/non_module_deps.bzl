@@ -139,6 +139,25 @@ def _non_module_deps_impl(
         urls = ["https://api.ngc.nvidia.com/v2/models/nvidia/tao/foundationstereo/versions/deployable_foundation_stereo_s_dynamic_v2.0/files/deployable_foundation_stereo_s_dynamic_v2.0.onnx"],
     )
 
+    # FoundationStereo as a PyTorch checkpoint (NVIDIA Open Model License) and
+    # the model code it needs, for AMD GPUs: MIGraphX 2.19 cannot compile the
+    # ONNX export. Used with the foundationstereo_pytorch flag of the pose
+    # estimator service.
+    http_file(
+        name = "foundationstereo_pytorch_checkpoint",
+        downloaded_file_path = "trainable_foundation_stereo_small.pth",
+        sha256 = "5e578fdf1105b2b111d7da6e40a0fdd514958557ffc0066d76743ae4c0678f0c",
+        urls = ["https://huggingface.co/nvidia/c-foundationstereo-s/resolve/d776ba855977e99cc9f16246f911d701da0bbc7a/trainable_foundation_stereo_small.pth"],
+    )
+
+    http_archive(
+        name = "tao_pytorch_backend",
+        build_file = Label("//intrinsic/production/external:tao_pytorch_backend.BUILD.bazel"),
+        sha256 = "8f035221df2e493eeb4cd449c2260d6e212d09464345f90f5e882731840da075",
+        strip_prefix = "tao-pytorch-99403b7dd941d1276e4e23ed3efd6794e207a75d",
+        urls = ["https://github.com/NVIDIA/tao_pytorch_backend/archive/99403b7dd941d1276e4e23ed3efd6794e207a75d.tar.gz"],
+    )
+
     # Locally staged model files. These files need to be fetched manually to the
     # $NVIDIA_POSE_ESTIMATOR_MODELS_DIR directory. Defaults to:
     # intrinsic_perception/intrinsic/perception/service/nvidia_pose_estimator/models/

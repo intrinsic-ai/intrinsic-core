@@ -48,3 +48,23 @@ skipped. The inference service check is skipped unless the
 checkpoint. It is the independent reference for "the pose estimator finds
 nothing": it needs its own environment with torch and the `sam3` package, so
 it is a tool, not a suite check.
+
+## FoundationStereo in PyTorch (not part of `run_regression.sh`)
+
+`foundationstereo_torch.py` runs NVIDIA's commercial FoundationStereo
+checkpoint on the AMD GPU with the synthetic stereo pair of the pipeline's
+`tools/verify_foundationstereo.py` and prints timing, disparity error and
+peak GPU memory. It needs a Python 3.12 environment from
+`bazel/rocm/requirements_rocm_10_2.txt` plus `torchvision timm omegaconf scipy
+pillow opencv-python-headless matplotlib safetensors`, a clone of
+`NVIDIA/tao_pytorch_backend` (`TAO_ROOT`), and
+`trainable_foundation_stereo_small.pth` from `nvidia/c-foundationstereo-s`.
+
+```bash
+TAO_ROOT=/mnt/models/opt/src/tao-pytorch /mnt/models/venvs/amd-torch/bin/python \
+  intrinsic_runtime/amd/tests/foundationstereo_torch.py --fp16 --no-grad \
+  --checkpoint /mnt/models/opt/tests/stereo_torch/trainable_foundation_stereo_small.pth
+```
+
+Options: `--compile default` (`torch.compile`), `--conv-search`
+(`torch.backends.cudnn.benchmark`), `--iters`, `--height`, `--width`.

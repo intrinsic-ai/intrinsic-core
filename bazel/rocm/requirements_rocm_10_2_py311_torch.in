@@ -1,0 +1,8 @@
+# PyTorch ROCm 10.2.0 for the pose estimator image (Python 3.11), only added
+# with --//intrinsic_perception/intrinsic/perception/service/nvidia_pose_estimator:foundationstereo_pytorch=True.
+# Runs NVIDIA's FoundationStereo PyTorch checkpoint with the TAO model code.
+-c requirements_rocm_10_2_py311.txt
+torch[device-gfx1151]==2.15.0+rocm10.2.0
+torchvision==0.29.2+rocm10.2.0
+timm
+omegaconf

@@ -295,6 +295,16 @@ pip.parse(
 )
 use_repo(pip, "amd_rocm_pip_deps_py311")
 
+# PyTorch ROCm on top of that stack, only layered into the pose estimator image
+# with its foundationstereo_pytorch flag.
+pip.parse(
+    hub_name = "amd_rocm_torch_pip_deps_py311",
+    python_version = PYTHON_VERSION,
+    requirements_lock = "//bazel/rocm:requirements_rocm_10_2_py311_torch.txt",
+    target_platforms = ["linux_x86_64"],
+)
+use_repo(pip, "amd_rocm_torch_pip_deps_py311")
+
 #################
 # C++ toolchain #
 #################
@@ -697,12 +707,14 @@ use_repo(
     "foundationpose_refine_onnx",  
     "foundationpose_score_onnx",  
     "foundationstereo_onnx",  
+    "foundationstereo_pytorch_checkpoint",
     "migraphx",
     "migraphx_headers",
     "kubebuilder_test_tools",
     "kubernetes_json_schema",
     "nvidia_pose_estimator_models",  # TODO(b/572956581): Remove NVIDIA Pose Estimator out of insrc
     "sysroot_glvnd_stubs",
+    "tao_pytorch_backend",
     "ur_calibration",
 )
 

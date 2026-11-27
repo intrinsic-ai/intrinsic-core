@@ -14,6 +14,7 @@
 
 load("@amd_rocm_pip_deps//:requirements.bzl", "all_whl_requirements")
 load("@amd_rocm_pip_deps_py311//:requirements.bzl", all_whl_requirements_py311 = "all_whl_requirements")
+load("@amd_rocm_torch_pip_deps_py311//:requirements.bzl", all_whl_requirements_py311_torch = "all_whl_requirements")
 load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
 load("@rules_python//python:defs.bzl", "py_binary")
@@ -26,6 +27,8 @@ exports_files([
     "requirements_rocm_10_2.txt",
     "requirements_rocm_10_2_py311.in",
     "requirements_rocm_10_2_py311.txt",
+    "requirements_rocm_10_2_py311_torch.in",
+    "requirements_rocm_10_2_py311_torch.txt",
 ])
 
 py_binary(
@@ -50,6 +53,18 @@ site_packages_layer(
     package_dir = "/opt/amd/site-packages",
     python_version = "3.11",
     wheels = [w for w in all_whl_requirements_py311 if not w.startswith("@amd_rocm_pip_deps_py311//setuptools")],
+)
+
+# PyTorch ROCm and what the FoundationStereo model code imports, without the
+# wheels rocm_site_packages_layer_py311 already holds; goes on top of that
+# layer in the same directory.
+_PY311_PACKAGES = [w.split("//")[1] for w in all_whl_requirements_py311] + ["setuptools:whl"]
+
+site_packages_layer(
+    name = "rocm_torch_site_packages_layer_py311",
+    package_dir = "/opt/amd/site-packages",
+    python_version = "3.11",
+    wheels = [w for w in all_whl_requirements_py311_torch if w.split("//")[1] not in _PY311_PACKAGES],
 )
 
 # Only the ROCm 10.2 runtime (HIP, comgr, HSA) for native binaries that link

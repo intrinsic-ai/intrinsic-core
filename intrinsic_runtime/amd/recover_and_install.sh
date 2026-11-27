@@ -30,6 +30,8 @@
 #   LOG_DIR         where the step logs go
 #   ESTIMATOR_PROMPT, ESTIMATOR_CONFIDENCE  registration of the workpiece estimator
 #   WITH_INFERENCE_SERVICE=1  also build and install the AMD inference service
+#   WITH_FOUNDATIONSTEREO_PYTORCH=1  pose estimator image with PyTorch ROCm (3 GB
+#                   more) and FoundationStereo from NVIDIA's PyTorch checkpoint
 
 set -u
 readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -45,6 +47,13 @@ readonly ESTIMATOR_CONFIDENCE="${ESTIMATOR_CONFIDENCE:-0.5}"
 readonly PE=intrinsic_perception/intrinsic/perception/service/nvidia_pose_estimator
 readonly PE_POD=rs-nvidia-pose-estimator-service-0
 readonly LOG="${LOG_DIR}/recover.log"
+STEREO_FLAG=""
+STEREO_ASSET=foundationstereo
+if [[ "${WITH_FOUNDATIONSTEREO_PYTORCH:-0}" == 1 ]]; then
+  STEREO_FLAG="--@intrinsic-core//${PE}:foundationstereo_pytorch=True"
+  STEREO_ASSET=foundationstereo_pytorch
+fi
+readonly STEREO_FLAG STEREO_ASSET
 export PATH="${HOME}/.local/bin:${PATH}" KUBECONFIG="${KUBECONFIG:-${HOME}/.kube/config}"
 
 : > "${LOG}"
@@ -88,9 +97,14 @@ if (( FREE_GB < 45 )); then
 fi
 (cd "${OMTS_DIR}" && sg containerd -c "bazel run //:omts_solution -c opt \
   --override_module=intrinsic-core=${CORE_DIR} \
-  --@intrinsic-core//bazel:gpu_backend=hip \
+  --@intrinsic-core//bazel:gpu_backend=hip ${STEREO_FLAG} \
   -- --address=${ADDRESS} --operation_mode=sim") > "${LOG_DIR}/recover-omts.log" 2>&1
 say "omts exit $?"
+# The deployed image is in the cluster registry; its two packaging copies
+# (7 GB each with PyTorch) are only rebuilt when the image changes.
+readonly PE_BIN="${OMTS_DIR}/bazel-bin/external/intrinsic-core+/${PE}"
+rm -f "${PE_BIN:?}/nvidia_pose_estimator_service_asset.bundle.tar" \
+  "${PE_BIN:?}/_nvidia_pose_estimator_amd_image_tarball/tarball.tar"
 lease_gc
 
 say "3/4 model data assets"
@@ -98,10 +112,10 @@ cd "${CORE_DIR}"
 bazel build "--//${PE}:download_weights=True" \
   "--repo_env=NVIDIA_POSE_ESTIMATOR_MODELS_DIR=${SAM3_MODELS_DIR}" \
   "//${PE}:foundationpose_model_data_asset" \
-  "//${PE}:foundationstereo_model_data_asset" \
+  "//${PE}:${STEREO_ASSET}_model_data_asset" \
   "//${PE}:sam3_model_data_asset" > "${LOG_DIR}/recover-models.log" 2>&1
 say "models build exit $?"
-for asset in foundationpose foundationstereo sam3; do
+for asset in foundationpose "${STEREO_ASSET}" sam3; do
   inctl asset install "--address=${ADDRESS}" \
     "bazel-bin/${PE}/${asset}_model_data_asset.bundle.tar" 2>&1 \
     | grep -E "Finished|rror" | tail -1 | cut -c1-160 | tee -a "${LOG}"
@@ -131,6 +145,13 @@ lease_gc
 # does not use it; the regression suite tests it when it is installed. The
 # image is 10 GB and held three times while packaging.
 if [[ "${WITH_INFERENCE_SERVICE:-0}" == 1 ]]; then
+  # With new model assets the pose estimator compiles its models now and
+  # needs the host memory a Bazel build would take.
+  say "wait for the pose estimator warmup"
+  until kubectl logs -n app-resources "${PE_POD}" --tail=200 2>/dev/null \
+    | grep -q "Warmup Resident"; do
+    sleep 20
+  done
   say "inference service asset"
   readonly IS=intrinsic_inference/assets/inference_service
   readonly IS_BIN="${OMTS_DIR}/bazel-bin/external/intrinsic-core+"

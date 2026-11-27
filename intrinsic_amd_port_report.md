@@ -25,6 +25,7 @@ All of it is simulated in Gazebo; this is the default cell of the Open Machine T
 | Gazebo physics | FoundationPose renderer and image pipeline (HIP) | The device and the Ryzen AI SDK are present on the machine |
 | SAM 3 box decoder (one model, upstream MIGraphX bug) | Gazebo camera rendering (Mesa 25 radeonsi) | |
 | | Models served by the inference service, when it is installed | |
+| | FoundationStereo (PyTorch, FP16), when the pose estimator is built with that option and stereo depth is selected | |
 | About 24 % busy on average during a cycle | 7 % busy on average over a cycle, up to 99 % while detecting | |
 
 ## Step by step through one cycle
@@ -49,13 +50,14 @@ The port swaps the GPU backend underneath the application. No CUDA source file, 
 | GPU kernels (image processing, HDR) | CUDA, compiled by nvcc | HIP, compiled by ROCm's hipcc | Build rules only. The existing `cuda_library` macro converts the untouched CUDA sources with hipify-clang at build time. A pooled allocator, linked in for HIP builds, closes a runtime gap. Two new tests compare results with the CPU and with the original CUDA. |
 | FoundationPose engines (refiner, scorer) | TensorRT | MIGraphX, FP16 | A second inference runner next to the TensorRT one, added as a patch on the external library and chosen at build time. Compiled programs are cached per batch size. |
 | FoundationPose renderer and image pipeline | CUDA | HIP | Nothing in the sources; they go through the same build-time conversion as the kernels. |
-| SAM 3 and FoundationStereo | TensorRT engines | ONNX Runtime with the MIGraphX execution provider, FP16 | One engine class with the same interface as the TensorRT one, added as a patch on the perception pipeline and selected by an environment variable in the image. The box decoder is pinned to the CPU provider. |
+| SAM 3 | TensorRT engines | ONNX Runtime with the MIGraphX execution provider, FP16 | One engine class with the same interface as the TensorRT one, added as a patch on the perception pipeline and selected by an environment variable in the image. The box decoder is pinned to the CPU provider. |
+| FoundationStereo (optional) | TensorRT engine from NVIDIA's ONNX export | PyTorch ROCm 10.2, FP16, from NVIDIA's PyTorch checkpoint of the same model | The ONNX export does not compile in MIGraphX 2.19. One build flag (`foundationstereo_pytorch=True`) adds PyTorch ROCm (2.9 GB) and NVIDIA's TAO model code to the image and selects a data asset with the checkpoint; a PyTorch engine in the same pipeline patch is used when that checkpoint is present. No service code changed; without the flag nothing changes. |
 | Pose estimator image | CUDA and TensorRT base image | Plain Python base plus a ROCm 10.2 layer | A sibling image, manifest and asset target. The ROCm layer is built from AMD's Python wheels with a hashed lock file. The manifest asks for `amd.com/gpu`. |
 | Simulator image (Gazebo) | Debian bullseye Mesa, NVIDIA driver from the host; GPU optional, so a local cluster runs it in software | Debian trixie Mesa 25 with the AMD driver, plus the ROCm runtime; GPU required | A second base image selected by the same flag, and a manifest that requires `amd.com/gpu`. |
 | Cluster | NVIDIA device plugin, `nvidia.com/gpu` | Generic device plugin, `amd.com/gpu` shared by several pods | A device plugin on the k3s node, three helper scripts for a single workstation (disk thresholds, image garbage collection, recovery) and the regression suite. |
 | Inference service | Triton with NVIDIA backends | Triton with a ROCm 10.2 layer and the MIGraphX provider | Image and asset targets, a reference model script, and test models with a client. Tested on the iGPU; the demo does not use it. |
 
-**In numbers:** 59 files in the intrinsic-core fork, with more than half of the added lines in three dependency lock files; the only files touched under the perception sources are the two new tests. The OMTS fork changes 11 files: the blind-grid mode, a benchmark capture script and the headless video tools.
+**In numbers:** 64 files in the intrinsic-core fork, with more than half of the added lines in four dependency lock files; the only files touched under the perception sources are the two new tests. The OMTS fork changes 11 files: the blind-grid mode, a benchmark capture script and the headless video tools.
 
 **Not code, but different from upstream:** the workpiece estimator is registered with the prompt "block" and threshold 0.5 (see [Deviations](#deviations-from-the-upstream-demo)).
 
@@ -77,17 +79,30 @@ The vision-guided recording was made before the FP16 fix, when pose estimation t
 
 ## Models on the iGPU, measured standalone
 
-FP16 through MIGraphX, against the same model on the CPU.
+FP16 through MIGraphX, against the same model on the CPU, unless the row says otherwise.
 
 | Model | iGPU | CPU | Speed-up |
 |---|---:|---:|---:|
 | FoundationPose refiner | 34 ms | 580 ms | 17x |
 | FoundationPose scorer | 151 ms | 2.2 s | 15x |
-| FoundationStereo (not needed by the demo) | 646 ms | 22.5 s | 35x |
+| FoundationStereo, statically simplified ONNX export through MIGraphX (34-minute compile; not what the service uses) | 646 ms | 22.5 s | 35x |
+| FoundationStereo, NVIDIA's commercial checkpoint in PyTorch, 736x320 (what the service option uses) | 0.97 s | not measured | |
 | SAM 3 vision encoder | 274 ms | 9.9 s | 36x |
 | SAM 3 text encoder | 5 ms | 47 ms | 9x |
 | SAM 3 mask decoder | 52 ms | 515 ms | 10x |
 | SAM 3 box decoder | on the CPU (see above) | | |
+
+FoundationStereo in PyTorch, one stereo pair at 736x320 with 22 refinement iterations:
+
+| Variant | Time per stereo pair | Note |
+|---|---:|---|
+| FP32 | 2.87 s | baseline |
+| FP16 (autocast) | 0.97 s | what the service uses |
+| FP16 + convolution algorithm search | 0.97 s | no gain; MIOpen's default choice is already the fastest |
+| FP16 + `torch.compile` | 0.83 s | 235 s compile on first start; available through `FP_STEREO_TORCH_COMPILE`, off by default |
+| FP16, 8 iterations instead of 22 | 0.75 s | changes the model's refinement depth |
+
+The recovered disparity is the same in every variant (see the milestone below). The first inference at a new image size peaks at 14 to 16 GB of GPU memory while MIOpen selects convolution algorithms; the image keeps that selection on the models volume, after which the peak is 1.5 GB.
 
 ## Inference service (Triton) on the iGPU
 
@@ -131,6 +146,7 @@ Why upstream's "cuboid" passes in their setup is not explained yet.
 | Inference service on the cluster | Passed | The platform attaches the GPU, the service loads the model assets, results through the cluster gateway match; refiner 247 ms against 929 ms. |
 | Restart and model lifecycle | Passed, one upstream bug | Models are back 8 s after Triton starts, from the program cache; uninstall unloads. Installing a new version over an installed model can leave it unloaded ([intrinsic-core issue #14](https://github.com/intrinsic-ai/intrinsic-core/issues/14)). |
 | Sharing the iGPU with the demo | Passed | A vision-guided cycle succeeds in 149 s while 564 inference requests run without error; memory is tight. |
+| FoundationStereo in the pose estimator service | Done as an option, validated on a synthetic pair only | Build with `foundationstereo_pytorch=True`, or `WITH_FOUNDATIONSTEREO_PYTORCH=1` in [`recover_and_install.sh`](intrinsic_runtime/amd/recover_and_install.sh). The pipeline's own install check `verify_foundationstereo.py` passes inside the deployed image: a texture shifted by 24 px is recovered as 24.00 px (limit 2 px). With depth source `DEPTH_SOURCE_AUTO` the service loads the model and its warmup inference succeeds (10.3 s); the regression suite passes with the model loaded. Limits under Open points. |
 | Regression suite | Done, all checks pass | [`intrinsic_runtime/amd/tests/`](intrinsic_runtime/amd/tests/): `run_regression.sh` runs ten checks in three tiers and prints pass or fail for each: the two GPU kernel tests, three models on the iGPU against the CPU, and five cluster checks (pods, GPU requests, pose estimation against the expected pose, the inference service end to end, one vision-guided cycle). |
 | NPU | Deferred | Separate plan. |
 
@@ -162,7 +178,7 @@ The SAM 3 encoders can be added to the model tier with `WITH_SAM3=1`; they are o
 | SAM 3 box decoder | On the CPU until the MIGraphX bug is fixed upstream. |
 | Memory | 31 GB of host RAM is tight with three GPU services: during the shared run about 4 GB stayed available and 10 GB was in swap. The machine reserves 96 GB for the GPU in the BIOS; a smaller reservation would give the system more, since the GPU can also use shared memory. Not changed. |
 | FP16 accuracy of the refiner | With random inputs the FoundationPose refiner differs from the CPU by 1.6 to 2.7 %, close to the suite's 3 % limit. On real data it does not show: the whole pipeline at FP16 places the part 0.1 mm from the expected pose. |
-| FoundationStereo in the service | Runs standalone only (with a workaround and a 34-minute compile). Not run inside the pose estimator service; the demo uses the camera's own depth. |
+| FoundationStereo validation | The option is validated with one synthetic stereo pair of known disparity, at four levels (PyTorch alone, the patched pipeline, the deployed image, the service warmup). Not validated: real camera images; the input normalisation, which a synthetic pair cannot catch; a comparison with NVIDIA's TensorRT output (no NVIDIA machine); and a pose estimate that takes its depth from stereo, because the demo's camera supplies hardware depth. The regression suite has no FoundationStereo check yet. Next step: a real stereo pair with ground-truth disparity (for example Middlebury) through the service's processor. |
 | Software HDR in a deployment | The HDR kernels are tested on their own. In this demo they are linked into the simulator, which loads the AMD runtime, but nothing requests an HDR capture, and the demo's camera service (a ROS driver behind a proxy) does not use the GPU. |
 | Based on a release, not on current upstream | `AMD_acceleration` is based on Intrinsic Core release 20261022.0, the one OMTS pins: OMTS does not build against newer upstream, and the pose estimator must match that release's train service. Moving the port forward waits for OMTS to adopt a newer release. |
 | SCALE path | One build flag still names a local directory, for the optional SCALE reference build only. |

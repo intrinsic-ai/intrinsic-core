@@ -50,6 +50,32 @@ config_setting(
     flag_values = {":download_weights": "True"},
 )
 
+# Pass --//intrinsic_perception/intrinsic/perception/service/nvidia_pose_estimator:foundationstereo_pytorch=True
+# with --//bazel:gpu_backend=hip to add PyTorch ROCm and NVIDIA's TAO model code (about 3 GB) to
+# the AMD image. FoundationStereo then runs from the PyTorch checkpoint when the service's
+# foundationstereo_model is the foundationstereo_pytorch_models asset; MIGraphX 2.19 cannot
+# compile the ONNX export.
+bool_flag(
+    name = "foundationstereo_pytorch",
+    build_setting_default = False,
+)
+
+config_setting(
+    name = "foundationstereo_pytorch_setting",
+    flag_values = {
+        ":foundationstereo_pytorch": "True",
+        "//bazel:gpu_backend": "hip",
+    },
+)
+
+# The default config with foundationstereo_model set to the PyTorch asset.
+genrule(
+    name = "default_config_foundationstereo_pytorch",
+    srcs = ["configs/default_config.textproto"],
+    outs = ["configs/default_config_foundationstereo_pytorch.textproto"],
+    cmd = "sed 's/nvidia_pose_estimator\\.foundationstereo_models\"/nvidia_pose_estimator.foundationstereo_pytorch_models\"/' $< > $@",
+)
+
 py_library(
     name = "nvidia_pose_estimator_env_lib",
     srcs = ["util/environment.py"],
@@ -268,6 +294,8 @@ _FOUNDATIONPOSE_VERSION = "tao-deployable-v1.0"
 
 _FOUNDATIONSTEREO_VERSION = "tao-deployable-s-dynamic-v2.0"
 
+_FOUNDATIONSTEREO_PYTORCH_VERSION = "c-foundationstereo-s-d776ba85"
+
 # LINT.IfChange(sam3_version)
 # Pinned upstream SAM 3 commit used to export the ONNX graphs.
 _SAM3_VERSION = "sam3-608457d816009fc369a02c692f27efdd7256b442"
@@ -304,6 +332,20 @@ perception_model_data_asset(
     },
 )
 
+perception_model_data_asset(
+    name = "foundationstereo_pytorch_model_data_asset",
+    asset_name = "foundationstereo_pytorch_models",
+    description = "FoundationStereo disparity network as a PyTorch checkpoint (NVIDIA c-foundationstereo-s), for AMD GPUs.",
+    display_name = "FoundationStereo models (PyTorch)",
+    download_flag = "//intrinsic_perception/intrinsic/perception/service/nvidia_pose_estimator:download_weights",
+    download_setting = ":download_weights_setting",
+    tags = ["manual"],
+    version = _FOUNDATIONSTEREO_PYTORCH_VERSION,
+    weights = {
+        "trainable_foundation_stereo_small.pth": "@foundationstereo_pytorch_checkpoint//file",
+    },
+)
+
 sam3_model_data_asset(
     name = "sam3_model_data_asset",
     version = _SAM3_VERSION,
@@ -319,6 +361,19 @@ python_oci_image(
     extra_tars = [
         ":nvidia_pose_estimator_fp_library_layer",
     ],
+)
+
+# PyTorch ROCm and the TAO FoundationStereo model code; empty without the
+# foundationstereo_pytorch flag.
+pkg_tar(
+    name = "nvidia_pose_estimator_foundationstereo_pytorch_layer",
+    deps = select({
+        ":foundationstereo_pytorch_setting": [
+            "//bazel/rocm:rocm_torch_site_packages_layer_py311",
+            "@tao_pytorch_backend//:foundation_stereo_model_code",
+        ],
+        "//conditions:default": [],
+    }),
 )
 
 # The same service on an AMD GPU (--//bazel:gpu_backend=hip): the hermetic
@@ -338,9 +393,15 @@ python_oci_image(
         # until that is fixed it is the one graph on the CPU provider.
         "FP_ORT_CPU_MODELS": "sam3_box_decoder",
         "LD_LIBRARY_PATH": "/opt/amd/site-packages/migraphx_libs:/opt/amd/site-packages/_rocm_sdk_core/lib:/opt/amd/site-packages/_rocm_sdk_libraries/lib",
+        # MIOpen's choice of convolution algorithms (PyTorch FoundationStereo):
+        # without a persistent database every pod start repeats the search,
+        # which peaks at 14 GB of GPU memory.
+        "MIOPEN_CUSTOM_CACHE_DIR": "/models/miopen/cache",
+        "MIOPEN_USER_DB_PATH": "/models/miopen",
         "PYTHONPATH": "/opt/amd/site-packages",
     },
     extra_tars = [
+        ":nvidia_pose_estimator_foundationstereo_pytorch_layer",
         ":nvidia_pose_estimator_fp_library_layer",
         "//bazel/rocm:machine_id_layer",
         "//bazel/rocm:rocm_site_packages_layer_py311",
@@ -353,7 +414,10 @@ python_oci_image(
 
 intrinsic_service(
     name = "nvidia_pose_estimator_service_amd_asset",
-    default_config = "configs/default_config.textproto",
+    default_config = select({
+        ":foundationstereo_pytorch_setting": ":default_config_foundationstereo_pytorch",
+        "//conditions:default": "configs/default_config.textproto",
+    }),
     images = [":nvidia_pose_estimator_amd_image.tar"],
     manifest = "service_manifest_amd.textproto",
     target_compatible_with = select({
@@ -372,7 +436,10 @@ intrinsic_service(
 
 intrinsic_service(
     name = "nvidia_pose_estimator_service_asset",
-    default_config = "configs/default_config.textproto",
+    default_config = select({
+        ":foundationstereo_pytorch_setting": ":default_config_foundationstereo_pytorch",
+        "//conditions:default": "configs/default_config.textproto",
+    }),
     # With --//bazel:gpu_backend=hip the asset is the AMD build, so a solution
     # that lists this target deploys on AMD GPUs unchanged.
     images = select({
