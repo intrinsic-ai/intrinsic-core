@@ -241,11 +241,12 @@ vision-guided cycle shows why a cycle is only correct in the belief world:
 - The vise is not simulated. On "clamp", `schunk_egp_64nnb/jaw_*_joint`
   moves in `/tf` and stays at its open position in `/tf_sim` for the whole
   run.
-- The gripper cannot release the workpiece. The Hand-E sim driver reports
-  its closing travel: 0.0008 m open and empty, 0.0493 m closed on nothing.
-  Closing on the part gives 0.0502 m, i.e. no travel at all and slightly past
-  the open stop: the 50.8 mm part is wedged between fully open fingers. An
-  open command at the vise changes nothing.
+- The gripper's maximum opening is smaller than the workpiece.
+  `raw_stock_2x3x5` is grasped across its 50.8 mm side; the gripper's
+  position range ends at 50 mm. Gazebo's log shows the grasp stopping at
+  50.17 mm (`actuated_gripper_plugin.cc`), the fixed-joint grasp
+  (`fixed_joint_gripper.cc`: "Grasped base_link") and its release at the vise
+  ("Detached base_link"), but the opened fingers still pinch the part.
 - So the part is picked and carried into the CNC, leaves the vise again with
   the retreating arm, slips out and comes to rest on the table about 0.3 m
   away. The belief world records it in the vise and later back on the infeed
@@ -254,7 +255,7 @@ vision-guided cycle shows why a cycle is only correct in the belief world:
   position. The blind-grid mode behaves the same.
 
 This is the OMTS cell's simulation, not the port; it has not been compared
-with an NVIDIA machine. Fixing it means a simulated vise and a workpiece
+with an NVIDIA machine. Reported upstream as intrinsic-omts #184. Fixing it means a simulated vise and a workpiece
 narrower than the gripper's opening (or a wider gripper) in OMTS.
 
 ### 3.7 Regression suite (2026-11-26)
