@@ -1,8 +1,8 @@
 # Intrinsic Core on AMD Ryzen AI
 
-Port status, 26 November 2026, evening. Workstation: Ryzen AI Max+ PRO 395, Radeon 8060S iGPU, ROCm 10.2.
+Port status, 27 November 2026. Workstation: Ryzen AI Max+ PRO 395, Radeon 8060S iGPU, ROCm 10.2.
 
-**Where it stands:** the machine-tending digital twin runs a full vision-guided cycle in simulation. The camera image is analysed by SAM 3 and FoundationPose on the AMD iGPU, and the robot, a Universal Robots UR5e, picks the part where the models found it, loads the CNC, unloads, and places the part back. Everything else runs on the CPU. The NPU is not used. The Triton inference service, which this demo does not need, was tested separately on the iGPU. A regression suite re-runs all of these checks with one command; all ten pass. One caveat about the simulation itself: the cycle completes in the system's world model, but in Gazebo's physics the part does not stay in the vise (see [Open points](#open-points)).
+**Where it stands:** the machine-tending digital twin runs a full vision-guided cycle in simulation. The camera image is analysed by SAM 3 and FoundationPose on the AMD iGPU, and the robot, a Universal Robots UR5e, picks the part where the models found it, loads the CNC, unloads, and places the part back. Everything else runs on the CPU. The NPU is not used. The Triton inference service, which this demo does not need, was tested separately on the iGPU. A regression suite re-runs all of these checks with one command; all ten pass. One caveat about the simulation itself: the cycle completes in the belief world, but in Gazebo's physics the part does not stay in the vise (see [Open points](#open-points)).
 
 ## The cell
 
@@ -120,8 +120,8 @@ Why upstream's "cuboid" passes in their setup is not explained yet.
 | Vision-guided cycle with the models on the iGPU | Done, with a simulation caveat | Single cycles of 145 to 165 s; detected position within 1 mm of the true position. The pick is real in Gazebo; the hand-over to the vise is not (see Open points). |
 | Detection latency in the service | Fixed | 12 to 18 s per detection, down from 30 to 41 s: FoundationPose ran at FP32 in the service and now runs at FP16. |
 | Gazebo camera rendering on the iGPU | Done | Simulator image with Mesa 25; its manifest requests `amd.com/gpu` as required and the platform attaches it, no manual step. A vision-guided cycle passes. The only GPU requests in the cluster are `amd.com/gpu`. |
-| Three-cycle acceptance run | Fails at cycle 2 | Not caused by the port: after cycle 1 the part is not where the world model believes it is, so the camera does not see it (see Open points). |
-| Deployment in one step | Done | `bazel run //:omts_solution` with the AMD flags deploys the solution with the AMD pose estimator and simulator; verified by the regression suite's cluster tier. [`recover_and_install.sh`](intrinsic_runtime/amd/recover_and_install.sh) does it, then registers the workpiece estimator. |
+| Three-cycle acceptance run | Fails at cycle 2 | Not caused by the port: after cycle 1 the part is not where the belief world has it, so the camera does not see it (see Open points). |
+| Deployment in one step | Done | `bazel run //:omts_solution` with the AMD flags deploys the solution with the AMD pose estimator and simulator. The recovery script was run end to end (18 minutes including the optional inference service) and the full regression suite passes on the cluster it brought up. [`recover_and_install.sh`](intrinsic_runtime/amd/recover_and_install.sh) does it, then registers the workpiece estimator. |
 | Build cleanup | Done except one flag | buildifier run on the port's Bazel files; the CUDA toolkit that hipify parses against is assembled by a build rule in [`bazel/hip.bzl`](bazel/hip.bzl) instead of a local path. The SCALE path flag remains. |
 | Triton image for AMD | Done | Upstream Triton 2.71 plus a ROCm 10.2 Python layer, defined in [`intrinsic_inference/assets/inference_service/BUILD`](intrinsic_inference/assets/inference_service/BUILD) (`triton_inference_server_amd_image`); the layer and its hashed lock file are in [`bazel/rocm/`](bazel/rocm/). |
 | Inference service asset for AMD | Done | `inference_service_amd_asset` with [`inference_service_amd.manifest.textproto`](intrinsic_inference/assets/inference_service/inference_service_amd.manifest.textproto): requires `amd.com/gpu` and mounts a persistent cache for compiled programs. The service code in [`intrinsic_inference/core/`](intrinsic_inference/core/) is unchanged. |
@@ -148,20 +148,22 @@ One command re-runs the checks behind this report: [`intrinsic_runtime/amd/tests
 | Cluster | All pods running | Pass |
 | Cluster | Only `amd.com/gpu` requested, by simulator and pose estimator | Pass |
 | Cluster | Pose estimation after a scene reset | Pass, score 0.998, 0.1 mm from the expected pose |
-| Cluster | Inference service end to end | Pass, refiner 325 ms on the iGPU against 931 ms on the CPU |
-| Cluster | One vision-guided cycle | Pass, 165 s |
+| Cluster | Inference service end to end | Pass, refiner 314 ms on the iGPU against 931 ms on the CPU |
+| Cluster | One vision-guided cycle | Pass, 147 s |
 
-The SAM 3 encoders can be added to the model tier with `WITH_SAM3=1`; they are off by default because compiling them needs about 21 GB of memory. There is no CI: the suite needs the GPU and, for the cluster tier, the deployed demo, so it is run by hand.
+The SAM 3 encoders can be added to the model tier with `WITH_SAM3=1`; they are off by default because compiling them needs about 21 GB of memory. Last full run: 27 November, on a cluster freshly brought up by the recovery script, ten of ten checks passed with none skipped. There is no CI: the suite needs the GPU and, for the cluster tier, the deployed demo, so it is run by hand.
 
 ## Open points
 
 | Point | Detail |
 |---|---|
-| Part not held by the vise in Gazebo | Logged from the simulator during a cycle: the part is picked and carried into the CNC, but when the gripper releases it in the vise it does not stay there; it ends up on the table about 30 cm away. The world model records it as placed, so the unload and return act on a part that is not there and the Executive still reports success. A second cycle then finds no part at the believed position. This is why multi-cycle runs fail, in blind-grid mode as well. It is simulation physics in the OMTS cell, not GPU-related; whether it also happens on an NVIDIA machine is not known. |
+| Part not held by the vise in Gazebo | Measured in the simulator during a cycle. Two causes in the simulated cell, neither GPU-related: (1) the vise is not simulated, its jaws move only in the belief world and never in Gazebo; (2) the gripper cannot release the part, because the Hand-E opens to about 50 mm and the workpiece is at least 50.8 mm across, so the part is wedged between fully open fingers and leaves the vise with the arm, then falls on the table. The belief world records the part as placed, so the unload and return act on a part that is not there and the Executive reports success. A second cycle finds no part where it is believed to be, which is why multi-cycle runs fail in both modes. A physically correct hand-over needs changes to the OMTS cell (a simulated vise, and a narrower workpiece or a wider gripper), not to the port. |
 | Deviations from upstream | Prompt "block" and threshold 0.5. The camera view is upstream's own taught frame, so upstream's model sees the same picture; why "cuboid" at 0.15 works for them cannot be settled without an NVIDIA reference run. |
 | SAM 3 box decoder | On the CPU until the MIGraphX bug is fixed upstream. |
 | Memory | 31 GB of host RAM is tight with three GPU services: during the shared run about 4 GB stayed available and 10 GB was in swap. The machine reserves 96 GB for the GPU in the BIOS; a smaller reservation would give the system more, since the GPU can also use shared memory. Not changed. |
-| FP16 accuracy of the refiner | With random inputs the FoundationPose refiner differs from the CPU by 1.6 to 2.7 %, close to the suite's 3 % limit. Real image crops should be closer; to be rechecked with them. |
+| FP16 accuracy of the refiner | With random inputs the FoundationPose refiner differs from the CPU by 1.6 to 2.7 %, close to the suite's 3 % limit. On real data it does not show: the whole pipeline at FP16 places the part 0.1 mm from the expected pose. |
+| FoundationStereo in the service | Runs standalone only (with a workaround and a 34-minute compile). Not run inside the pose estimator service; the demo uses the camera's own depth. |
+| Software HDR in a deployment | The HDR kernels are tested on their own. In this demo they are linked into the simulator, which loads the AMD runtime, but nothing requests an HDR capture, and the demo's camera service (a ROS driver behind a proxy) does not use the GPU. |
 | Based on a release, not on current upstream | `AMD_acceleration` is based on Intrinsic Core release 20261022.0, the one OMTS pins: OMTS does not build against newer upstream, and the pose estimator must match that release's train service. Moving the port forward waits for OMTS to adopt a newer release. |
 | SCALE path | One build flag still names a local directory, for the optional SCALE reference build only. |
 

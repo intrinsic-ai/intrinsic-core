@@ -29,6 +29,7 @@
 #   ROOT_RUN        command prefix that runs a script as root
 #   LOG_DIR         where the step logs go
 #   ESTIMATOR_PROMPT, ESTIMATOR_CONFIDENCE  registration of the workpiece estimator
+#   WITH_INFERENCE_SERVICE=1  also build and install the AMD inference service
 
 set -u
 readonly SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -125,6 +126,26 @@ until kubectl get pod -n app-resources "${PE_POD}" \
   sleep 5
 done
 lease_gc
+
+# Optional: the inference service (Triton with the ROCm 10.2 layer). The demo
+# does not use it; the regression suite tests it when it is installed. The
+# image is 10 GB and held three times while packaging.
+if [[ "${WITH_INFERENCE_SERVICE:-0}" == 1 ]]; then
+  say "inference service asset"
+  readonly IS=intrinsic_inference/assets/inference_service
+  readonly IS_BIN="${OMTS_DIR}/bazel-bin/external/intrinsic-core+"
+  (cd "${OMTS_DIR}" && bazel build -c opt "--override_module=intrinsic-core=${CORE_DIR}" \
+    --@intrinsic-core//bazel:gpu_backend=hip \
+    "@intrinsic-core//${IS}:inference_service_amd_asset") > "${LOG_DIR}/recover-inference.log" 2>&1
+  say "inference service build exit $?"
+  rm -f "${IS_BIN:?}/bazel/rocm/rocm_site_packages_layer.tar" \
+    "${IS_BIN:?}/${IS:?}/_triton_inference_server_amd_image_tarball/tarball.tar"
+  sg containerd -c "inctl asset install --address=${ADDRESS} \
+    ${IS_BIN}/${IS}/inference_service_amd_asset.bundle.tar" 2>&1 \
+    | grep -E "Finished|rror" | tail -1 | cut -c1-160 | tee -a "${LOG}"
+  rm -f "${IS_BIN:?}/${IS:?}/inference_service_amd_asset.bundle.tar"
+  lease_gc
+fi
 
 # A solution deploy removes registered pose estimators. The upstream prompt
 # "cuboid" with threshold 0.15 does not detect the workpiece in the simulated

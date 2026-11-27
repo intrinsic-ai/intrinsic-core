@@ -234,15 +234,28 @@ checkout> --@intrinsic-core//bazel:gpu_backend=hip -- --address=...
 the workpiece estimator (a solution deploy removes registered estimators,
 which the regression suite caught). Verified by the suite's cluster tier.
 
-**Simulation physics.** Logging `/tf` (world model) and `/tf_sim` (Gazebo)
-for the workpiece during a vision-guided cycle shows: the part is picked and
-carried into the CNC in Gazebo, but when the gripper opens at the vise the
-part leaves with it and comes to rest on the table about 0.3 m away. The
-world model records the part in the vise and later back on the infeed table;
-the unload and return move no part, and the Executive reports success. A
-second cycle fails because the camera looks at the believed position. The
-same holds for the blind-grid mode. This is the OMTS cell's simulation, not
-the port; it has not been compared with an NVIDIA machine.
+**Simulation physics.** Logging `/tf` (belief world) and `/tf_sim` (Gazebo)
+for the workpiece, the vise jaws and the gripper fingers during a
+vision-guided cycle shows why a cycle is only correct in the belief world:
+
+- The vise is not simulated. On "clamp", `schunk_egp_64nnb/jaw_*_joint`
+  moves in `/tf` and stays at its open position in `/tf_sim` for the whole
+  run.
+- The gripper cannot release the workpiece. The Hand-E sim driver reports
+  its closing travel: 0.0008 m open and empty, 0.0493 m closed on nothing.
+  Closing on the part gives 0.0502 m, i.e. no travel at all and slightly past
+  the open stop: the 50.8 mm part is wedged between fully open fingers. An
+  open command at the vise changes nothing.
+- So the part is picked and carried into the CNC, leaves the vise again with
+  the retreating arm, slips out and comes to rest on the table about 0.3 m
+  away. The belief world records it in the vise and later back on the infeed
+  table; the unload and return move no part, and the Executive reports
+  success. A second cycle fails because the camera looks at the believed
+  position. The blind-grid mode behaves the same.
+
+This is the OMTS cell's simulation, not the port; it has not been compared
+with an NVIDIA machine. Fixing it means a simulated vise and a workpiece
+narrower than the gripper's opening (or a wider gripper) in OMTS.
 
 ### 3.7 Regression suite (2026-11-26)
 
@@ -255,6 +268,12 @@ per check; setup in `intrinsic_runtime/amd/tests/README.md`.
 | `kernels` | `hdr_mertens_test`, `image_proc_test` with `--//bazel:gpu_backend=hip` | both pass |
 | `models` | `model_parity.py`, MIGraphX FP16 against CPU FP32, fixed random inputs | `smallnet` 3.3e-4; FoundationPose refiner 2.7e-2 (limit 3e-2), 41.5 ms against 724 ms; scorer 1.7e-3, 36.9 ms against 537 ms |
 | `cluster` | pods; GPU requests; pose estimation against the expected pose; inference service end to end; one vision-guided cycle | all pass: score 0.998 at 0.1 mm; refiner 325 ms against 931 ms through the gateway; cycle 164.6 s |
+
+Full run on 2026-11-27 on a cluster brought up by `recover_and_install.sh`
+(with `WITH_INFERENCE_SERVICE=1`, 18 minutes): ten of ten pass, none
+skipped. The inference check installs its model assets before starting the
+service; installing them while the service starts hit upstream's
+load/unload race once.
 
 The model tier's Python environment is created from
 `bazel/rocm/requirements_rocm_10_2_py311.txt`; `uv` needs
@@ -397,13 +416,13 @@ Pose estimator port (added 2026-11-25):
 
 ## 7. Next steps
 
-1. Find out why the part is not held by the vise in Gazebo; until then
-   multi-cycle runs cannot pass in either mode.
-2. An NVIDIA reference run of the same view, to settle the "cuboid" prompt
-   and drop the two registration deviations.
+1. OMTS simulation: a simulated vise and a workpiece the gripper can release
+   (section 3.5a); until then multi-cycle runs cannot pass in either mode.
+2. FoundationStereo inside the pose estimator service: needs the statically
+   simplified graph as the model asset, `simplify_reshapes` disabled for that
+   model only, and a 34-minute compile; only needed for stereo depth.
 3. Move the SAM 3 box decoder to the iGPU once ROCm/AMDMIGraphX#5603 is
    fixed.
-4. Run FoundationStereo inside the pose estimator service, and the camera
-   service's HDR path in the cluster.
-5. Recheck the refiner's FP16 accuracy with real image crops.
-6. Benchmark mode with device-event timing; the SCALE path flag.
+4. An NVIDIA reference run of the same view would settle the "cuboid"
+   prompt; not available.
+5. Benchmark mode with device-event timing; the SCALE path flag.

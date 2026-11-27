@@ -186,11 +186,13 @@ check_inference_service() {
     "@intrinsic-core//${TESTDATA}:refiner_gpu" "@intrinsic-core//${TESTDATA}:refiner_cpu") \
     >> "${log}" 2>&1 || ok=0
   bin="${OMTS_DIR}/bazel-bin/external/intrinsic-core+/${TESTDATA}"
-  inctl service add "--address=${ADDRESS}" ai.intrinsic.inference_service_amd \
-    --name=inference_service >> "${log}" 2>&1
+  # Models first, then the service: its first reconciliation then sees the
+  # final set, which avoids upstream's load/unload race (intrinsic-core #14).
   for model in smallnet_gpu smallnet_cpu refiner_gpu refiner_cpu; do
     inctl asset install "--address=${ADDRESS}" "${bin}/${model}.bundle.tar" >> "${log}" 2>&1 || ok=0
   done
+  inctl service add "--address=${ADDRESS}" ai.intrinsic.inference_service_amd \
+    --name=inference_service >> "${log}" 2>&1
   # The first load compiles the GPU models; poll until all four answer.
   for i in $(seq 1 40); do
     "${PARITY_PYTHON}" "${CORE_DIR}/${TESTDATA}/oip_client.py" "${ADDRESS}" 1 \
@@ -203,10 +205,12 @@ check_inference_service() {
   else
     report FAIL cluster/inference-service "see ${log}"
   fi
+  kubectl -n app-resources logs rs-inference-service-0 --all-containers \
+    > "${LOG_DIR}/cluster-inference-service.log" 2>&1
+  inctl service delete "--address=${ADDRESS}" inference_service >> "${log}" 2>&1
   for model in smallnet_gpu smallnet_cpu refiner_gpu refiner_cpu; do
     inctl asset uninstall --address "${ADDRESS}" "ai.intrinsic.amd_test_${model}" >> "${log}" 2>&1
   done
-  inctl service delete "--address=${ADDRESS}" inference_service >> "${log}" 2>&1
 }
 
 check_cycle() {
