@@ -68,12 +68,24 @@ func newPortalMigrationConn(ctx context.Context, sourceProject string) (*grpc.Cl
 	)
 }
 
+func formatOrgProject(orgID, project string) string {
+	if orgID != "" {
+		return fmt.Sprintf("%s@%s", orgID, project)
+	}
+	return project
+}
+
 func runMigrateCluster(ctx context.Context, out printer.Printer, client clustermigrationpb.ClusterMigrationServiceClient, req *clustermigrationpb.MigrateClusterRequest, detach bool, pollInterval time.Duration) error {
 	op, err := client.MigrateCluster(ctx, req)
 	if err != nil {
 		return fmt.Errorf("failed to start cluster migration: %w", err)
 	}
-	out.PrintSf("Started migration operation %s for cluster %q (%s -> %s)", op.GetName(), req.GetClusterName(), req.GetSourceProject(), req.GetTargetProject())
+	out.PrintSf("Started migration operation %s for cluster %q (%s -> %s)",
+		op.GetName(),
+		req.GetClusterName(),
+		formatOrgProject(req.GetSourceOrganizationId(), req.GetSourceProject()),
+		formatOrgProject(req.GetTargetOrganizationId(), req.GetTargetProject()),
+	)
 	if detach {
 		return nil
 	}
