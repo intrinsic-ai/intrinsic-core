@@ -155,6 +155,8 @@ def icon_config_init_test(
         cfg,
         fake_hwm_configs = [],
         init_test_world_gzf_path = None,
+        init_test_scene_objects = {},
+        init_test_world_updates = [],
         init_test_resource_id = "",
         compatible_with = [],
         visibility = None):
@@ -170,8 +172,13 @@ def icon_config_init_test(
       init_test_world_gzf_path: Optional path to a World GZF file. If provided, mainloop_init_test
                                 will serve that World via gRPC and inject the connection parameters
                                 into the mainloop by modifying the IconMainConfig.
+      init_test_scene_objects: Optional dict mapping object_name -> SceneObject GZF label to add
+                               to an empty World served via gRPC. Mutually exclusive with
+                               `init_test_world_gzf_path`.
+      init_test_world_updates: Optional list of ObjectWorldUpdates textproto labels to apply to
+                               the world constructed from `init_test_scene_objects`.
       init_test_resource_id: Optional resource id to use in the init_test. Only meaningful when
-                             `init_test_world_gzf_path` is defined.
+                             `init_test_world_gzf_path` or `init_test_scene_objects` is defined.
       compatible_with: All generated targets are marked compatible_with these platforms.
       visibility: Visibility attribute to use for all generated targets.
     """
@@ -180,7 +187,16 @@ def icon_config_init_test(
         "--resource_id=\"%s\"" % init_test_resource_id,
         "--fake_hwm_configs=%s" % ",".join(["$(rootpath %s)" % config_file for config_file in fake_hwm_configs]),
     ]
-    data = fake_hwm_configs + ([init_test_world_gzf_path] if init_test_world_gzf_path else [])
+    data = list(fake_hwm_configs) + ([init_test_world_gzf_path] if init_test_world_gzf_path else [])
+    if init_test_scene_objects:
+        scene_object_entries = []
+        for obj_name, obj_label in init_test_scene_objects.items():
+            scene_object_entries.append("%s=$(rootpaths %s)" % (obj_name, obj_label))
+            data.append(obj_label)
+        args.append("--scene_object_gzfs=\"%s\"" % ",".join(scene_object_entries))
+    if init_test_world_updates:
+        args.append("--world_updates_pbtxts=%s" % ",".join(["$(rootpath %s)" % u for u in init_test_world_updates]))
+        data.extend(init_test_world_updates)
     args.append(
         "--config_pbtxt_file=$(rootpath %s)" % cfg,
     )
