@@ -23,11 +23,11 @@ import (
 	"time"
 
 	"intrinsic/assets/idutils"
+	"intrinsic/assets/inctl/resolvingmessage"
 	"intrinsic/assets/typeutils"
 	"intrinsic/tools/inctl/util/printer"
+	"intrinsic/util/proto/protoio"
 	"intrinsic/util/proto/registryutil"
-
-	"google.golang.org/protobuf/encoding/protojson"
 
 	acpb "intrinsic/assets/catalog/proto/v1/asset_catalog_go_proto"
 	assettagpb "intrinsic/assets/proto/asset_tag_go_proto"
@@ -65,20 +65,41 @@ func headerName(name string) string {
 }
 
 type assetView struct {
-	asset *acpb.Asset
+	resolvingmessage.TypedMessage[*acpb.Asset]
+}
+
+func resolverForAsset(asset *acpb.Asset) protoio.Resolver {
+	if fds := asset.GetMetadata().GetFileDescriptorSet(); len(fds.GetFile()) > 0 {
+		if r, err := registryutil.NewTypesFromFileDescriptorSet(fds); err == nil {
+			return r
+		}
+	}
+	return registryutil.EmptyResolver
 }
 
 // Of wraps the given Asset proto message in a printer.View.
 func Of(asset *acpb.Asset) printer.View {
-	return &assetView{asset: asset}
+	if asset == nil {
+		return &assetView{}
+	}
+	return &assetView{
+		TypedMessage: resolvingmessage.NewTyped(resolverForAsset(asset), asset),
+	}
 }
 
-// MarshalJSON delegates JSON marshalling to protojson.
+func (v *assetView) asset() *acpb.Asset {
+	if v.TypedMessage == nil {
+		return nil
+	}
+	return v.Typed()
+}
+
+// MarshalJSON delegates JSON marshalling to protojson using the asset's resolver.
 func (v *assetView) MarshalJSON() ([]byte, error) {
-	if v.asset == nil {
+	if v.asset() == nil {
 		return []byte("null"), nil
 	}
-	return (protojson.MarshalOptions{Resolver: registryutil.EmptyResolver}).Marshal(v.asset)
+	return v.TypedMessage.MarshalJSON()
 }
 
 func idFromProto(id *idpb.Id) string {
@@ -124,10 +145,11 @@ func (v *assetView) Tabulated(columns []string) []string {
 }
 
 func (v *assetView) value(col string) string {
-	if v.asset == nil {
+	asset := v.asset()
+	if asset == nil {
 		return ""
 	}
-	md := v.asset.GetMetadata()
+	md := asset.GetMetadata()
 	switch strings.ToLower(strings.ReplaceAll(col, "-", "_")) {
 	case "id":
 		return idFromProto(md.GetIdVersion().GetId())
@@ -136,12 +158,12 @@ func (v *assetView) value(col string) string {
 	case "display_name", "name":
 		return md.GetDisplayName()
 	case "default":
-		if rm := v.asset.GetReleaseMetadata(); rm != nil {
+		if rm := asset.GetReleaseMetadata(); rm != nil {
 			return strconv.FormatBool(rm.GetDefault())
 		}
 		return "false"
 	case "org_private":
-		if rm := v.asset.GetReleaseMetadata(); rm != nil {
+		if rm := asset.GetReleaseMetadata(); rm != nil {
 			return strconv.FormatBool(rm.GetOrgPrivate())
 		}
 		return "false"
@@ -249,12 +271,13 @@ Release:
 
 // String formats the Asset as a structured, human-readable text presentation.
 func (v *assetView) String() string {
-	if v.asset == nil {
+	asset := v.asset()
+	if asset == nil {
 		return ""
 	}
 
 	data := assetTemplateData{}
-	md := v.asset.GetMetadata()
+	md := asset.GetMetadata()
 	if md != nil {
 		data.ID = idFromProto(md.GetIdVersion().GetId())
 		data.Version = md.GetIdVersion().GetVersion()
@@ -278,7 +301,7 @@ func (v *assetView) String() string {
 		}
 	}
 
-	if rm := v.asset.GetReleaseMetadata(); rm != nil {
+	if rm := asset.GetReleaseMetadata(); rm != nil {
 		data.ReleaseMetadata = &releaseTemplateData{
 			Default:    rm.GetDefault(),
 			OrgPrivate: rm.GetOrgPrivate(),
