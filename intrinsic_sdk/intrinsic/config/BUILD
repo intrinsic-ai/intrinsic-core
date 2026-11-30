@@ -43,7 +43,9 @@ cc_library(
 py_library(
     name = "environments_py",
     srcs = ["environments.py"],
-    visibility = ["//intrinsic_sdk/intrinsic/util/grpc:__pkg__"],
+    visibility = [
+        "//intrinsic_sdk/intrinsic/util/grpc:__pkg__",
+    ],
 )
 
 # Deprecated (b/584140057): do not add new dependencies on environments.
