@@ -44,10 +44,12 @@ namespace {
 // Zenoh router convergence — both `DELETE` tombstone propagation before
 // `kFirstReply`-verified writes and transient `NotFound` routing races in
 // freshly opened sessions (b/577138515).
+// LINT.IfChange(kvstore_not_found_retry)
 constexpr absl::Duration kRetryWindow = absl::Seconds(2);
 constexpr absl::Duration kRetryDelayMin = absl::Milliseconds(10);
 constexpr absl::Duration kRetryDelayMax = absl::Milliseconds(250);
 constexpr double kRetryDelayFactor = 2.0;
+// LINT.ThenChange(//intrinsic_perception/intrinsic/perception/client/v1/python/_kvstore_utils.py:kvstore_not_found_retry)
 
 constexpr absl::Duration kDeletePollTimeout = absl::Milliseconds(100);
 

@@ -23,7 +23,9 @@
 
 namespace intrinsic::perception {
 
+// LINT.IfChange(default_kvstore_timeout)
 inline constexpr absl::Duration kDefaultKeyValueStoreTimeout = absl::Seconds(5);
+// LINT.ThenChange(//intrinsic_perception/intrinsic/perception/client/v1/python/_kvstore_utils.py:default_kvstore_timeout)
 
 // Options controlling external buffer reads when converting protos
 // (`FromProto`) that may carry `ImageBuffer::buffer_storage_location` instead
