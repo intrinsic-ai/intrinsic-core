@@ -69,7 +69,6 @@ go_proto_library(
         "//intrinsic/kubernetes/workcell_spec:__pkg__",
         "//intrinsic/modified_solution:__subpackages__",
         "//intrinsic/tools/inctl/cmd:__subpackages__",
-        "//incode/frontend:__subpackages__",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd:__subpackages__",
     ],
     deps = [

@@ -15,7 +15,6 @@
 load("//bazel:protos.bzl", "proto_library")
 load("//intrinsic_sdk/bazel:go_macros.bzl", "go_proto_library")
 
-# gazelle:ignore
 package(default_visibility = ["//visibility:public"])
 
 proto_library(
@@ -50,7 +49,7 @@ go_proto_library(
         "@io_bazel_rules_go//proto:go_proto",
         "//intrinsic_sdk/bazel:go_gen_grpc_gateway",
     ],
-    importpath = "github.com/intrinsic-ai/insrc/incode/frontend/cloud/api/v1/clustermanager_api_go_proto",
+    importpath = "intrinsic/frontend/cloud/api/v1/clustermanager_api_go_proto",
     protos = [":clustermanager_api_proto"],
     deps = [
         "//intrinsic/config/proto:application_go_proto",
@@ -85,7 +84,7 @@ go_proto_library(
         "@io_bazel_rules_go//proto:go_proto",
         "//intrinsic_sdk/bazel:go_gen_grpc_gateway",
     ],
-    importpath = "github.com/intrinsic-ai/insrc/incode/frontend/cloud/api/v1/clustermigration_api_go_proto",
+    importpath = "intrinsic/frontend/cloud/api/v1/clustermigration_api_go_proto",
     protos = [":clustermigration_api_proto"],
     deps = [
         ":clustermanager_api_go_proto",

@@ -43,11 +43,11 @@ go_library(
         "//intrinsic_sdk/intrinsic/tools:__subpackages__",
     ],
     deps = [
-        "//incode/frontend/cloud/api/v1:clustermanager_api_go_proto",
-        "//incode/frontend/cloud/api/v1:clustermigration_api_go_proto",
         "//intrinsic_sdk/intrinsic/assets:clientutils",
         "//intrinsic_sdk/intrinsic/cloud/devicemanager/version",
         "//intrinsic_sdk/intrinsic/config:environments",
+        "//intrinsic_sdk/intrinsic/frontend/cloud/api/v1:clustermanager_api_go_proto",
+        "//intrinsic_sdk/intrinsic/frontend/cloud/api/v1:clustermigration_api_go_proto",
         "//intrinsic_sdk/intrinsic/skills/tools/skill/cmd:dialerutil",
         "//intrinsic_sdk/intrinsic/tools/inctl/auth",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd:root",

@@ -33,8 +33,8 @@ import (
 
 	longrunningpb "cloud.google.com/go/longrunning/autogen/longrunningpb"
 
-	clustermanagerpb "github.com/intrinsic-ai/insrc/incode/frontend/cloud/api/v1/clustermanager_api_go_proto"
-	clustermigrationpb "github.com/intrinsic-ai/insrc/incode/frontend/cloud/api/v1/clustermigration_api_go_proto"
+	clustermanagerpb "intrinsic/frontend/cloud/api/v1/clustermanager_api_go_proto"
+	clustermigrationpb "intrinsic/frontend/cloud/api/v1/clustermigration_api_go_proto"
 )
 
 var (

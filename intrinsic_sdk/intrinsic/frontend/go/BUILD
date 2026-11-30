@@ -16,7 +16,6 @@ load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 package(default_visibility = [
     "//intrinsic/frontend:__subpackages__",
-    "//incode/frontend:__subpackages__",
     "//intrinsic_sdk/intrinsic/frontend:__subpackages__",
 ])
 

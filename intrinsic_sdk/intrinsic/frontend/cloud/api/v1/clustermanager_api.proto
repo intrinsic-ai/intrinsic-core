@@ -24,16 +24,16 @@ import "google/protobuf/duration.proto";
 import "google/protobuf/empty.proto";
 import "google/protobuf/field_mask.proto";
 import "google/protobuf/timestamp.proto";
-import "incode/frontend/cloud/api/v1/clustermanager_migration_msg.proto";
 import "intrinsic/config/proto/application.proto"; 
 import "intrinsic/config/proto/operation_mode.proto";
+import "intrinsic/frontend/cloud/api/v1/clustermanager_migration_msg.proto";
 import "intrinsic/kubernetes/generator/proto/auth_options.proto";
 import "intrinsic/kubernetes/intrinsic_os/protos/v1/cluster.proto";
 import "intrinsic/kubernetes/intrinsic_os/protos/v1/dhcp_leases.proto";
 import "intrinsic/util/status/extended_status.proto";
 import "protoc-gen-openapiv2/options/annotations.proto";
 
-option go_package = "github.com/intrinsic-ai/insrc/incode/frontend/cloud/api/v1/clustermanager_api_go_proto";
+option go_package = "intrinsic/frontend/cloud/api/v1/clustermanager_api_go_proto";
 option features.field_presence = IMPLICIT;
 
 extend google.protobuf.MethodOptions {
