@@ -52,6 +52,7 @@ protoc_gen_openapi(
         "@intrinsic_apis//intrinsic/logging/proto:replay_service",
         "@intrinsic_apis//intrinsic/perception/proto/v1:train_service_proto",
         "@intrinsic_apis//intrinsic/proto_tools/proto:proto_registry_proto",
+        "@intrinsic_apis//intrinsic/skills/proto:skill_registry_proto",
     ],
 )
 
@@ -95,6 +96,7 @@ go_library(
         "@intrinsic_apis//intrinsic/logging/proto:replay_service_go_proto",
         "@intrinsic_apis//intrinsic/perception/proto/v1:train_service_go_proto",
         "@intrinsic_apis//intrinsic/proto_tools/proto:proto_registry_go_proto",
+        "@intrinsic_apis//intrinsic/skills/proto:skill_registry_go_proto",
         "@org_golang_google_grpc//:grpc",
         "@org_golang_google_grpc//credentials/insecure",
     ],

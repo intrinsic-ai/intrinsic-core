@@ -47,6 +47,7 @@ import (
 
 	prggp "intrinsic/proto_tools/proto/proto_registry_go_proto"
 	soiggp "intrinsic/scene/proto/v1/scene_object_import_go_proto"
+	srggp "intrinsic/skills/proto/skill_registry_go_proto"
 	owsggp "intrinsic/world/public/proto/object_world_service_go_proto"
 
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
@@ -172,6 +173,12 @@ func RegisterHandlers(
 
 	// Register handlers for the SystemServiceState service
 	err = sssggp.RegisterSystemServiceStateHandlerFromEndpoint(ctx, mux, cliArgs.SystemServiceStateAddress, insecureOpts)
+	if err != nil {
+		return err
+	}
+
+	// Register handlers for the SkillRegistry service
+	err = srggp.RegisterSkillRegistryHandlerFromEndpoint(ctx, mux, cliArgs.SkillRegistryAddress, insecureOpts)
 	if err != nil {
 		return err
 	}
