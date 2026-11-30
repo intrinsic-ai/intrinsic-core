@@ -36,7 +36,6 @@ go_library(
         "@intrinsic_apis//intrinsic/assets/catalog/proto/v1:release_metadata_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto/v1:asset_artifacts_go_proto",
         "@intrinsic_apis//intrinsic/storage/content_addressable_storage/proto:cas_service_go_proto",
-        "@org_golang_google_grpc//:go_default_library",
         "@org_golang_google_grpc//codes:go_default_library",
         "@org_golang_google_grpc//status:go_default_library",
     ],

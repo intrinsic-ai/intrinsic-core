@@ -163,6 +163,10 @@ go_library(
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd:root",
         "//intrinsic_sdk/intrinsic/tools/inctl/util:printer",
         "@com_github_spf13_cobra//:go_default_library",
+        "@com_google_cloud_go_longrunning//autogen/longrunningpb",
+        "@intrinsic_apis//intrinsic/assets/catalog/proto/v1:asset_catalog_go_proto",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:asset_artifacts_go_proto",
+        "@intrinsic_apis//intrinsic/storage/content_addressable_storage/proto:cas_service_go_proto",
     ],
 )
 
