@@ -332,6 +332,13 @@ common:dynamic --strategy=WasmClangCompile=dynamic
 common:dynamic --strategy=esbuild=dynamic
 common:intrinsic --config=dynamic
 
+# Mitigate CVE-2026-114938 (HotSpot AVX-512 VBMI Base64 intrinsic) on x86-64
+# hosts while remaining compatible with ARM64/macOS hosts. Bazel clears
+# _JAVA_OPTIONS before launching its server JVM, so passing UseAVX=2 via
+# startup --host_jvm_args ensures the server JVM is explicitly mitigated.
+startup --host_jvm_args=-XX:+IgnoreUnrecognizedVMOptions
+startup --host_jvm_args=-XX:UseAVX=2
+
 # Java used only by copybara
 common --java_language_version=21
 common --tool_java_language_version=21
