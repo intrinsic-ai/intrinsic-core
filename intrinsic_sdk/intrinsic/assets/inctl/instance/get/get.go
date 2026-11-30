@@ -24,6 +24,7 @@ import (
 	"intrinsic/assets/clientutils"
 	"intrinsic/assets/cmdutils"
 	"intrinsic/assets/inctl/instance/common"
+	"intrinsic/assets/inctl/resolvingmessage"
 	"intrinsic/assets/typeutils"
 	"intrinsic/tools/inctl/cmd/root"
 	"intrinsic/tools/inctl/util/printer"
@@ -35,7 +36,7 @@ import (
 )
 
 type getAssetInstanceWrapper struct {
-	common.TypedResolvingMessage[*aipb.AssetInstance]
+	resolvingmessage.TypedMessage[*aipb.AssetInstance]
 }
 
 var assetInstanceTmpl = template.Must(template.New("assetInstance").Funcs(template.FuncMap{
@@ -84,16 +85,16 @@ func indent(spaces int, s string) string {
 
 func (w *getAssetInstanceWrapper) String() string {
 	var sb strings.Builder
-	var config common.ResolvingMessage
+	var config resolvingmessage.Message
 	if w.Typed().GetConfig() != nil {
-		config = common.NewResolvingMessage(w, w.Typed().GetConfig())
+		config = resolvingmessage.New(w, w.Typed().GetConfig())
 	}
 	if err := assetInstanceTmpl.Execute(&sb, struct {
 		Name    string
 		Asset   string
 		Type    string
 		Details *aipb.AssetInstance_Details
-		Config  common.ResolvingMessage
+		Config  resolvingmessage.Message
 	}{
 		Name:    w.Typed().GetName(),
 		Asset:   w.Typed().GetAsset(),
@@ -116,7 +117,7 @@ func getAndPrintAssetInstance(ctx context.Context, client aipb.AssetInstancesCli
 		return err
 	}
 	prtr.Print(&getAssetInstanceWrapper{
-		TypedResolvingMessage: common.DisplayableInstance(resp),
+		TypedMessage: common.DisplayableInstance(resp),
 	})
 	return nil
 }

@@ -24,6 +24,7 @@ go_library(
         "//intrinsic_sdk/intrinsic/assets:cmdutils",
         "//intrinsic_sdk/intrinsic/assets:typeutils",
         "//intrinsic_sdk/intrinsic/assets/inctl/instance/common",
+        "//intrinsic_sdk/intrinsic/assets/inctl/resolvingmessage",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd:root",
         "//intrinsic_sdk/intrinsic/tools/inctl/util:printer",
         "//intrinsic_sdk/intrinsic/util/proto:protoio",

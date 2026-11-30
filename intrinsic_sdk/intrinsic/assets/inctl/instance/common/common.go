@@ -16,14 +16,13 @@
 package common
 
 import (
-	"encoding/json"
 	"fmt"
 	"strings"
 
+	"intrinsic/assets/inctl/resolvingmessage"
 	"intrinsic/util/proto/protoio"
 	"intrinsic/util/proto/registryutil"
 
-	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoregistry"
 	"google.golang.org/protobuf/types/known/anypb"
@@ -59,58 +58,8 @@ func ParseView(viewStr string) (aipb.AssetInstanceView, error) {
 	}
 }
 
-// ResolvingMessage represents a proto.Message with a custom resolver for JSON marshaling.
-type ResolvingMessage interface {
-	proto.Message
-	protoio.Resolver
-	json.Marshaler
-}
-
-// TypedResolvingMessage represents a ResolvingMessage with a typed getter for the underlying message.
-type TypedResolvingMessage[T proto.Message] interface {
-	ResolvingMessage
-	Typed() T
-}
-
-type resolvingMessage[T proto.Message] struct {
-	proto.Message
-	protoio.Resolver
-}
-
-func (m resolvingMessage[T]) MarshalJSON() ([]byte, error) {
-	return (protojson.MarshalOptions{Resolver: m.Resolver}).Marshal(m.Message)
-}
-
-func (m resolvingMessage[T]) Typed() T {
-	return m.Message.(T)
-}
-
-// NewResolvingMessage creates a ResolvingMessage. If resolver is nil,
-// registryutil.EmptyResolver is used.
-func NewResolvingMessage(resolver protoio.Resolver, message proto.Message) ResolvingMessage {
-	if resolver == nil {
-		resolver = registryutil.EmptyResolver
-	}
-	return resolvingMessage[proto.Message]{
-		Message:  message,
-		Resolver: resolver,
-	}
-}
-
-// NewTypedResolvingMessage creates a TypedResolvingMessage. If resolver is nil,
-// registryutil.EmptyResolver is used.
-func NewTypedResolvingMessage[T proto.Message](resolver protoio.Resolver, message T) TypedResolvingMessage[T] {
-	if resolver == nil {
-		resolver = registryutil.EmptyResolver
-	}
-	return resolvingMessage[T]{
-		Message:  message,
-		Resolver: resolver,
-	}
-}
-
 // DisplayableInstance overwrites or clears outputs that would be too verbose or cannot be marshaled.
-func DisplayableInstance(instance *aipb.AssetInstance) TypedResolvingMessage[*aipb.AssetInstance] {
+func DisplayableInstance(instance *aipb.AssetInstance) resolvingmessage.TypedMessage[*aipb.AssetInstance] {
 	var resolver protoio.Resolver
 	if fds := instance.GetMetadata().GetFileDescriptorSet(); fds != nil {
 		if r, err := registryutil.NewTypesFromFileDescriptorSet(fds); err == nil {
@@ -123,5 +72,5 @@ func DisplayableInstance(instance *aipb.AssetInstance) TypedResolvingMessage[*ai
 		overwriteAny(instance.GetConfig().GetService().GetServiceConfig())
 		overwriteAny(instance.GetConfig().GetHardwareDevice().GetService().GetServiceConfig())
 	}
-	return NewTypedResolvingMessage(resolver, instance)
+	return resolvingmessage.NewTyped(resolver, instance)
 }

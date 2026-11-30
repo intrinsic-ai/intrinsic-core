@@ -20,10 +20,10 @@ go_library(
     importpath = "intrinsic/assets/inctl/instance/common",
     visibility = ["//intrinsic_sdk/intrinsic/assets:__subpackages__"],
     deps = [
+        "//intrinsic_sdk/intrinsic/assets/inctl/resolvingmessage",
         "//intrinsic_sdk/intrinsic/util/proto:protoio",
         "//intrinsic_sdk/intrinsic/util/proto:registryutil",
         "@intrinsic_apis//intrinsic/assets/proto/v1:asset_instances_go_proto",
-        "@org_golang_google_protobuf//encoding/protojson:go_default_library",
         "@org_golang_google_protobuf//proto:go_default_library",
         "@org_golang_google_protobuf//reflect/protoregistry:go_default_library",
         "@org_golang_google_protobuf//types/known/anypb",
