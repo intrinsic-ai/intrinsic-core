@@ -211,11 +211,11 @@ proto_library(
     deps = [
         "//intrinsic/world/collision:collision_context_proto",
         "//intrinsic_kinematics/intrinsic/kinematics/proto:frame_cartesian_limits_proto",
-        "//intrinsic_motion_planning/intrinsic/motion_planning/proto/v1:motion_events_proto",
         "@intrinsic_apis//intrinsic/icon/proto:cart_space_proto",
         "@intrinsic_apis//intrinsic/icon/proto:joint_space_proto",
         "@intrinsic_apis//intrinsic/kinematics/types:joint_limits_proto",
         "@intrinsic_apis//intrinsic/math/proto:pose_proto",
+        "@intrinsic_apis//intrinsic/motion_planning/proto/v1:motion_events_proto",
     ],
 )
 
@@ -231,11 +231,11 @@ go_proto_library(
     deps = [
         "//intrinsic/world/collision:collision_context_go_proto",
         "//intrinsic_kinematics/intrinsic/kinematics/proto:frame_cartesian_limits_go_proto",
-        "//intrinsic_motion_planning/intrinsic/motion_planning/proto/v1:motion_events_go_proto",
         "@intrinsic_apis//intrinsic/icon/proto:cart_space_go_proto",
         "@intrinsic_apis//intrinsic/icon/proto:joint_space_go_proto",
         "@intrinsic_apis//intrinsic/kinematics/types:joint_limits_go_proto",
         "@intrinsic_apis//intrinsic/math/proto:pose_go_proto",
+        "@intrinsic_apis//intrinsic/motion_planning/proto/v1:motion_events_go_proto",
     ],
 )
 
@@ -400,7 +400,6 @@ cc_library(
         "//intrinsic_kinematics/intrinsic/kinematics/proto:frame_cartesian_limits_conversion",
         "//intrinsic_kinematics/intrinsic/kinematics/types:cartesian_limits",
         "//intrinsic_kinematics/intrinsic/kinematics/types:joint_limits",
-        "//intrinsic_motion_planning/intrinsic/motion_planning/proto/v1:motion_events_cc_proto",
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/math:pose3",
         "//intrinsic_sdk/intrinsic/math:proto_conversion",
@@ -411,6 +410,7 @@ cc_library(
         "@abseil-cpp//absl/strings:string_view",
         "@com_google_protobuf//:protobuf",
         "@intrinsic_apis//intrinsic/icon/proto:joint_space_cc_proto",
+        "@intrinsic_apis//intrinsic/motion_planning/proto/v1:motion_events_cc_proto",
         "@intrinsic_apis//intrinsic/world/proto:collision_action_cc_proto",
     ],
 )

@@ -37,7 +37,6 @@ cc_library(
     visibility = ["//intrinsic:public_api_users"],
     deps = [
         ":conversions",
-        "//intrinsic_motion_planning/intrinsic/motion_planning/proto/v1:motion_events_cc_proto",
         "//intrinsic_motion_planning/intrinsic/motion_planning/proto/v1:motion_planner_service_cc_grpc_proto",
         "//intrinsic_motion_planning/intrinsic/motion_planning/proto/v1:motion_planner_service_cc_proto",
         "//intrinsic_motion_planning/intrinsic/motion_planning/proto/v1:motion_specification_cc_proto",
@@ -59,6 +58,7 @@ cc_library(
         "@intrinsic_apis//intrinsic/logging/proto:context_cc_proto",
         "@intrinsic_apis//intrinsic/motion_planning/proto:motion_target_cc_proto",
         "@intrinsic_apis//intrinsic/motion_planning/proto/v1:compute_ik_cc_proto",
+        "@intrinsic_apis//intrinsic/motion_planning/proto/v1:motion_events_cc_proto",
         "@intrinsic_apis//intrinsic/motion_planning/proto/v1:motion_planner_config_cc_proto",
         "@intrinsic_apis//intrinsic/world/proto:collision_checker_config_cc_proto",
         "@intrinsic_apis//intrinsic/world/proto:collision_settings_cc_proto",

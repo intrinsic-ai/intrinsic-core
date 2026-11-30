@@ -32,8 +32,6 @@ cc_library(
         "//intrinsic_control/intrinsic/icon/common:builtins",
         "//intrinsic_control/intrinsic/icon/common:id_types",
         "//intrinsic_control/intrinsic/icon/equipment:equipment_utils",
-        "//intrinsic_control/intrinsic/icon/proto/v1:motion_event_types_cc_proto",
-        "//intrinsic_motion_planning/intrinsic/motion_planning/proto/v1:motion_events_cc_proto",
         "//intrinsic_sdk/intrinsic/skills/cc:skill_canceller",
         "//intrinsic_sdk/intrinsic/util:proto_time",
         "//intrinsic_sdk/intrinsic/util/grpc:channel_interface",
@@ -50,6 +48,8 @@ cc_library(
         "@abseil-cpp//absl/types:span",
         "@intrinsic_apis//intrinsic/icon/proto:joint_space_cc_proto",
         "@intrinsic_apis//intrinsic/icon/proto/v1:condition_types_cc_proto",
+        "@intrinsic_apis//intrinsic/icon/proto/v1:motion_event_types_cc_proto",
         "@intrinsic_apis//intrinsic/logging/proto:context_cc_proto",
+        "@intrinsic_apis//intrinsic/motion_planning/proto/v1:motion_events_cc_proto",
     ],
 )

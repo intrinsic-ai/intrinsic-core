@@ -12,8 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:protos.bzl", "proto_library")
-load("//intrinsic_sdk/bazel:go_macros.bzl", "go_proto_library")
+load("@com_google_protobuf//bazel:proto_library.bzl", "proto_library")
+load("@io_bazel_rules_go//proto:def.bzl", "go_proto_library")
+
+package(default_visibility = ["//visibility:public"])
 
 proto_library(
     name = "motion_planner_service_migration_proto",
@@ -27,10 +29,6 @@ go_proto_library(
     ],
     importpath = "intrinsic/solution_versions/proto/v1alpha1/motion_planner_service_migration_go_proto",
     protos = [":motion_planner_service_migration_proto"],
-    visibility = [
-        "//intrinsic_sdk/intrinsic/solution_versions:__subpackages__",
-        "//intrinsic_sdk/intrinsic/tools/inctl/cmd/solution/migrate:__pkg__",
-    ],
 )
 
 proto_library(
@@ -50,10 +48,6 @@ go_proto_library(
     ],
     importpath = "intrinsic/solution_versions/proto/v1alpha1/solution_migration_go_proto",
     protos = [":solution_migration_proto"],
-    visibility = [
-        "//intrinsic_sdk/intrinsic/solution_versions:__subpackages__",
-        "//intrinsic_sdk/intrinsic/tools/inctl/cmd/solution/migrate:__pkg__",
-    ],
     deps = [
         ":motion_planner_service_migration_go_proto",
         "@intrinsic_apis//intrinsic/solution_versions/proto/v1:snapshot_source_go_proto",
