@@ -1180,6 +1180,15 @@ service ClustersService {
     option (aclType) = "can_configure";
   }
 
+  // Reassigns an existing cluster in-place from the caller's source
+  // organization to target_organization_id within the same project, resetting
+  // runtime/org-scoped state and leaving the cluster staged for
+  // FinalizeClusterMigration.
+  rpc MigrateClusterOrganization(MigrateClusterOrganizationRequest)
+      returns (MigrateClusterOrganizationResponse) {
+    option (aclType) = "can_delete";
+  }
+
   //  ---------------google.longrunning.Operations------------------------------
   // Lists operations that match the specified filter in the request. If the
   // server doesn't support this method, it returns `UNIMPLEMENTED`.

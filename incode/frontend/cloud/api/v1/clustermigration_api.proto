@@ -30,7 +30,8 @@ message MigrateClusterRequest {
   // The organization the cluster is currently registered with.
   string source_organization_id = 3;
   // The project the cluster should be migrated to.
-  // At this point, this needs to be distinct from the source project.
+  // May match source_project when migrating between organizations within the
+  // same project.
   string target_project = 4;
   // The organization the cluster should be migrated to.
   string target_organization_id = 5;
@@ -66,8 +67,9 @@ service ClusterMigrationService {
       "clustermigrator";
   option (intrinsic_proto.auth.backend_options).backend_port = 50051;
 
-  // Starts migrating a single-node cluster from source_project to
-  // target_project. Returns a google.longrunning.Operation whose metadata is
+  // Starts migrating a single-node cluster from source_project /
+  // source_organization_id to target_project / target_organization_id.
+  // Returns a google.longrunning.Operation whose metadata is
   // MigrateClusterMetadata and whose response is Cluster.
   rpc MigrateCluster(MigrateClusterRequest)
       returns (google.longrunning.Operation) {
