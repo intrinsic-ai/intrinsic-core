@@ -265,8 +265,9 @@ class SensorImage:
     ):
       raise ValueError(
           "SensorImage buffer uses external buffer_storage_location and cannot"
-          " be resolved implicitly in memory; resolve external buffers first"
-          " and pass resolved_bytes."
+          " be resolved implicitly in memory; use"
+          " capture_result_storage.load_capture_result or"
+          " materialize_capture_result_buffers (or pass resolved_bytes)."
       )
 
     self._proto = sensor_image

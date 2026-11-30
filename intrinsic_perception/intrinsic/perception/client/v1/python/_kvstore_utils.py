@@ -162,6 +162,26 @@ def validate_timeout(timeout: float) -> None:
     )
 
 
+def validate_store(store: str) -> None:
+  """Validates `store` as empty (default store) or a non-reserved literal key.
+
+  Args:
+    store: KVStore prefix name (`""` selects the default store).
+
+  Raises:
+    ValueError: If `store` is non-empty and violates literal-key syntax or
+      targets a reserved Zenoh namespace (`"in"` or `"@"`).
+  """
+  if not store:
+    return
+  validate_literal_key(store, field_name="store")
+  if store.split("/", 1)[0] in _RESERVED_STORE_ROOTS:
+    raise ValueError(
+        "KVStore store must not target reserved Zenoh namespace"
+        f" ('in' or '@'): {store!r}."
+    )
+
+
 def open_kvstore(pub_sub: PubSubLike | None, store: str) -> KeyValueStoreLike:
   """Opens the KVStore for `store` (mapping `""` to the default store).
 
@@ -177,13 +197,7 @@ def open_kvstore(pub_sub: PubSubLike | None, store: str) -> KeyValueStoreLike:
     ValueError: If a non-empty `store` fails literal-key validation or targets a
       reserved Zenoh namespace (`in` or `@`).
   """
-  if store:
-    validate_literal_key(store, field_name="store")
-    if store.split("/", 1)[0] in _RESERVED_STORE_ROOTS:
-      raise ValueError(
-          "KVStore store must not target reserved Zenoh namespace"
-          f" ('in' or '@'): {store!r}."
-      )
+  validate_store(store)
   ps = _get_default_pubsub() if pub_sub is None else pub_sub
   return ps.key_value_store(store or None)
 
