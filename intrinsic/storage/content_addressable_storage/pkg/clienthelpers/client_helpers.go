@@ -26,6 +26,7 @@ import (
 	"io"
 	"os"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -164,7 +165,8 @@ func WithOffset(offset int64) DownloadOption {
 }
 
 // WithMaxRetries configures the maximum number of consecutive retries upon transient errors.
-// For downloads, the retry budget is reset after every received chunk of data.
+// For downloads, the retry budget is reset after every received chunk of data. For uploads, it is
+// reset whenever the server acknowledges new bytes.
 func WithMaxRetries(retries uint64) Option {
 	return commonOptionFunc(func(o *commonOptions) {
 		o.maxRetries = retries
@@ -207,9 +209,14 @@ func (o *commonOptions) backoff(ctx context.Context) backoff.BackOff {
 }
 
 func isRetriable(err error) bool {
-	switch status.Code(err) {
+	st := status.Convert(err)
+	switch st.Code() {
 	case codes.Unavailable, codes.DeadlineExceeded, codes.ResourceExhausted, codes.Aborted:
 		return true
+	case codes.Internal:
+		// Proxies/load balancers (e.g. Envoy/GCLB) send HTTP/2 RST_STREAM(INTERNAL_ERROR) when a
+		// backend pod dies or drops a stream, which grpc-go surfaces as codes.Internal.
+		return strings.Contains(st.Message(), "RST_STREAM")
 	}
 	return false
 }
@@ -609,11 +616,18 @@ type uploadOptions struct {
 	commonOptions
 	bufferSize         int
 	expectedObjectSize *int64
+	uploadID           string
 }
 
+// defaultUploadOptions returns the default options for resumable uploads. After a failed stream,
+// the server may hold the upload lease for up to 15 seconds. The default retry budget covers
+// about 30 seconds of backoff without progress, which outlasts the lease.
 func defaultUploadOptions() *uploadOptions {
 	return &uploadOptions{
-		bufferSize: DefaultUploadBufferSize,
+		maxRetries:     10,
+		initialBackoff: 500 * time.Millisecond,
+		maxBackoff:     5 * time.Second,
+		bufferSize:     DefaultUploadBufferSize,
 	}
 }
 
@@ -636,6 +650,14 @@ func WithExpectedObjectSize(size int64) UploadOption {
 	})
 }
 
+// WithUploadID resumes an existing upload session instead of starting a new one. Use
+// [ResumableWriter.Offset] to find out from which byte of the object to continue writing.
+func WithUploadID(uploadID string) UploadOption {
+	return uploadOptionFunc(func(o *uploadOptions) {
+		o.uploadID = uploadID
+	})
+}
+
 func (o *uploadOptions) validate() error {
 	if o.casClient == nil {
 		return status.Error(codes.InvalidArgument, "CAS client must not be nil")
@@ -647,6 +669,19 @@ func (o *uploadOptions) validate() error {
 		return status.Errorf(codes.InvalidArgument, "expected object size must be >= 0, got %d", *o.expectedObjectSize)
 	}
 	return nil
+}
+
+func (o *uploadOptions) newBackoff() backoff.BackOff {
+	b := backoff.NewExponentialBackOff(
+		backoff.WithInitialInterval(o.initialBackoff),
+		backoff.WithMaxInterval(o.maxBackoff),
+	)
+	// The retry budget is governed by maxRetries and the caller's context only.
+	b.MaxElapsedTime = 0
+	if o.infiniteRetries {
+		return b
+	}
+	return backoff.WithMaxRetries(b, o.maxRetries)
 }
 
 // uploadChunk is a part of the data written to a [ResumableWriter].
@@ -707,23 +742,25 @@ func (s *writeObjectStream) receive() {
 var _ io.WriteCloser = (*ResumableWriter)(nil)
 
 // ResumableWriter uploads an object to CAS using the resumable upload API. It keeps the bytes
-// that the server has not acknowledged yet in a bounded buffer. Write blocks while the buffer is
-// full.
+// that the server has not acknowledged yet in a bounded buffer and, if a WriteObject stream
+// fails, resumes the upload from the persisted size reported by the server. Write blocks while
+// the buffer is full.
 //
 // [ResumableWriter.Close] finalizes the object; afterwards, [ResumableWriter.ObjectID] returns
 // its ID. Callers must always call Close, also after an error, to release the stream and its
 // receiving goroutine. To abandon an upload without finalizing it, cancel the context passed to
-// [GetResumableWriter] and call Close.
+// [GetResumableWriter] and call Close. The bytes the server received stay persisted, so the
+// upload can be resumed later with [WithUploadID].
 //
 // ResumableWriter is not safe for concurrent use; this includes calling [ResumableWriter.Offset]
-// or [ResumableWriter.UploadID] while Write or Close runs. Cancelling the context is safe at
-// any time.
+// while Write or Close runs. Cancelling the context is safe at any time.
 type ResumableWriter struct {
 	ctx       context.Context
 	cancel    context.CancelFunc
 	span      *trace.Span
 	casClient casgrpcpb.ContentAddressableStorageServiceClient
 	opts      *uploadOptions
+	backoff   backoff.BackOff
 	// chunkSize is the maximum size of the data in a single request.
 	chunkSize int
 	// flushInterval is the number of sent bytes after which a flush is requested.
@@ -745,8 +782,9 @@ type ResumableWriter struct {
 	lastFlush int64
 	stream    *writeObjectStream
 
-	objectID string
-	closed   bool
+	finishing bool
+	objectID  string
+	closed    bool
 	// err is a permanent error. Once set, all further calls fail with it.
 	err error
 }
@@ -754,8 +792,16 @@ type ResumableWriter struct {
 // GetResumableWriter returns a [ResumableWriter] that uploads a new object to CAS.
 // Callers must provide a CAS client via [WithCASClient].
 //
+// Unless [WithUploadID] is given, it starts a new upload session; [ResumableWriter.UploadID]
+// returns its ID, which can be stored to resume the upload later. With [WithUploadID], it
+// resumes the given session: the caller must continue writing the object from
+// [ResumableWriter.Offset]. If that session was already finalized, [ResumableWriter.ObjectID]
+// returns the object ID right away.
+//
 // Errors returned by the CAS service are passed down unwrapped so that callers can check the
-// canonical error code.
+// canonical error code. If the upload session is lost (for example, because it expired) or the
+// server lost bytes that the writer no longer holds, the writer fails with codes.DataLoss: the
+// caller must restart the upload from byte 0 with a new writer.
 func GetResumableWriter(ctx context.Context, opts ...UploadOption) (*ResumableWriter, error) {
 	o := defaultUploadOptions()
 	for _, opt := range opts {
@@ -767,25 +813,31 @@ func GetResumableWriter(ctx context.Context, opts ...UploadOption) (*ResumableWr
 
 	ctx, span := trace.StartSpan(ctx, "clienthelpers.ResumableWriter")
 	ctx, cancel := context.WithCancel(ctx)
-	resp, err := o.casClient.StartResumableWrite(ctx, &casgrpcpb.StartResumableWriteRequest{
-		ObjectSize: o.expectedObjectSize,
-	})
-	if err != nil {
-		cancel()
-		span.End()
-		return nil, err
-	}
-
-	return &ResumableWriter{
+	w := &ResumableWriter{
 		ctx:           ctx,
 		cancel:        cancel,
 		span:          span,
 		casClient:     o.casClient,
 		opts:          o,
+		backoff:       o.newBackoff(),
 		chunkSize:     min(DefaultUploadChunkSize, o.bufferSize/2),
 		flushInterval: int64(o.bufferSize / 2),
-		uploadID:      resp.GetUploadId(),
-	}, nil
+	}
+
+	var err error
+	if o.uploadID != "" {
+		err = w.resumeSession(o.uploadID)
+	} else {
+		err = w.startSession()
+	}
+	if err != nil {
+		cancel()
+		span.End()
+		return nil, err
+	}
+	// The retries of the initial RPC don't count against the budget of the upload.
+	w.backoff.Reset()
+	return w, nil
 }
 
 // UploadID returns the ID of the upload session.
@@ -793,13 +845,14 @@ func (w *ResumableWriter) UploadID() string {
 	return w.uploadID
 }
 
-// Offset returns the offset in the object of the next byte to be written.
+// Offset returns the offset in the object of the next byte to be written. When resuming an
+// upload with [WithUploadID], the caller must continue writing the object from this offset.
 func (w *ResumableWriter) Offset() int64 {
 	return w.written
 }
 
 // ObjectID returns the ID of the uploaded object. It is empty until [ResumableWriter.Close]
-// succeeds.
+// succeeds, unless a resumed upload session was already finalized.
 func (w *ResumableWriter) ObjectID() string {
 	return w.objectID
 }
@@ -815,8 +868,26 @@ func (w *ResumableWriter) Write(p []byte) (int, error) {
 	if w.ctx.Err() != nil {
 		return 0, w.fail(w.ctxErr())
 	}
+	if w.finalized() {
+		return 0, w.fail(status.Errorf(codes.FailedPrecondition, "upload session %q is already finalized as %q", w.uploadID, w.objectID))
+	}
 	if exp := w.opts.expectedObjectSize; exp != nil && w.written+int64(len(p)) > *exp {
 		return 0, w.fail(status.Errorf(codes.InvalidArgument, "object size %d exceeds expected size %d", w.written+int64(len(p)), *exp))
+	}
+
+	sendAndWait := func() error {
+		if err := w.trySendPending(false); err != nil {
+			return err
+		}
+		for len(p) > 0 && w.bufferFull() {
+			if err := w.waitForAck(); err != nil {
+				return err
+			}
+			if err := w.consumeAcks(); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 
 	var n int
@@ -824,16 +895,8 @@ func (w *ResumableWriter) Write(p []byte) (int, error) {
 		k := w.appendData(p)
 		p = p[k:]
 		n += k
-		if err := w.trySendPending(false); err != nil {
+		if err := w.withRecovery(sendAndWait); err != nil {
 			return n, w.fail(err)
-		}
-		for len(p) > 0 && w.bufferFull() {
-			if err := w.waitForAck(); err != nil {
-				return n, w.fail(err)
-			}
-			if err := w.consumeAcks(); err != nil {
-				return n, w.fail(err)
-			}
 		}
 	}
 	return n, nil
@@ -864,7 +927,7 @@ func (w *ResumableWriter) finish() error {
 		// Don't finalize an upload that the caller abandoned.
 		return w.ctxErr()
 	}
-	if w.objectID != "" {
+	if w.finalized() {
 		return nil
 	}
 	if exp := w.opts.expectedObjectSize; exp != nil && w.written != *exp {
@@ -873,7 +936,8 @@ func (w *ResumableWriter) finish() error {
 	if n := len(w.chunks); n > 0 {
 		w.chunks[n-1].sealed = true
 	}
-	return w.trySendPending(true)
+	w.finishing = true
+	return w.withRecovery(func() error { return w.trySendPending(true) })
 }
 
 func (w *ResumableWriter) fail(err error) error {
@@ -897,9 +961,22 @@ func (w *ResumableWriter) ctxErr() error {
 	return status.Error(code, context.Cause(w.ctx).Error())
 }
 
+// finalized reports whether the upload session has already been finalized on the server.
+func (w *ResumableWriter) finalized() bool {
+	return w.objectID != ""
+}
+
 func (w *ResumableWriter) bufferFull() bool {
 	unacknowledged := w.written - w.bufStart
 	return unacknowledged >= int64(w.opts.bufferSize)
+}
+
+// sealedEnd returns the offset after the last byte that may have been sent.
+func (w *ResumableWriter) sealedEnd() int64 {
+	if n := len(w.chunks); n > 0 && !w.chunks[n-1].sealed {
+		return w.chunks[n-1].offset
+	}
+	return w.written
 }
 
 // appendData copies as much of p into the buffer as fits and returns the number of copied bytes.
@@ -940,6 +1017,23 @@ func (w *ResumableWriter) dropPersisted(p int64) {
 		chunk.offset = p
 	}
 	w.bufStart = p
+	// The server made progress, so the upload is not stuck.
+	w.backoff.Reset()
+}
+
+// resetTo prepares the writer to send all bytes from the persisted size p on a new stream.
+func (w *ResumableWriter) resetTo(p int64) error {
+	if p < w.bufStart {
+		return status.Errorf(codes.DataLoss, "upload session %q has %d persisted bytes, but the bytes before %d were already discarded; restart the upload", w.uploadID, p, w.bufStart)
+	}
+	if p > w.sealedEnd() {
+		return status.Errorf(codes.DataLoss, "upload session %q has %d persisted bytes, but only %d bytes were sent", w.uploadID, p, w.sealedEnd())
+	}
+	w.dropPersisted(p)
+	w.sent = p
+	w.lastFlush = p
+	w.sendIdx = 0
+	return nil
 }
 
 // consumeAcks discards the buffered bytes acknowledged on the current stream.
@@ -953,6 +1047,140 @@ func (w *ResumableWriter) consumeAcks() error {
 	}
 	w.dropPersisted(p)
 	return nil
+}
+
+func (w *ResumableWriter) startSession() error {
+	var resp *casgrpcpb.StartResumableWriteResponse
+	err := w.retryUnary(func() error {
+		var err error
+		resp, err = w.casClient.StartResumableWrite(w.ctx, &casgrpcpb.StartResumableWriteRequest{
+			ObjectSize: w.opts.expectedObjectSize,
+		})
+		return err
+	})
+	if err != nil {
+		return err
+	}
+	w.uploadID = resp.GetUploadId()
+	return nil
+}
+
+func (w *ResumableWriter) queryWriteStatus() (*casgrpcpb.QueryWriteStatusResponse, error) {
+	var resp *casgrpcpb.QueryWriteStatusResponse
+	err := w.retryUnary(func() error {
+		var err error
+		resp, err = w.casClient.QueryWriteStatus(w.ctx, &casgrpcpb.QueryWriteStatusRequest{UploadId: w.uploadID})
+		return err
+	})
+	return resp, err
+}
+
+func (w *ResumableWriter) resumeSession(uploadID string) error {
+	w.uploadID = uploadID
+	resp, err := w.queryWriteStatus()
+	if err != nil {
+		return err
+	}
+	p := resp.GetPersistedSize()
+	if exp := w.opts.expectedObjectSize; exp != nil {
+		if p > *exp {
+			return status.Errorf(codes.InvalidArgument, "upload session %q has %d persisted bytes, more than the expected object size %d", uploadID, p, *exp)
+		}
+		if resp.GetObjectId() != "" && p != *exp {
+			return status.Errorf(codes.InvalidArgument, "upload session %q was finalized with %d bytes, but the expected object size is %d", uploadID, p, *exp)
+		}
+	}
+	w.bufStart, w.written, w.sent, w.lastFlush = p, p, p, p
+	w.objectID = resp.GetObjectId()
+	return nil
+}
+
+// retryUnary calls op until it succeeds, fails with a non-retriable error or the retry budget is
+// exhausted.
+func (w *ResumableWriter) retryUnary(op func() error) error {
+	for {
+		err := op()
+		if err == nil || !isRetriable(err) {
+			return err
+		}
+		if err := w.sleepBackoff(err); err != nil {
+			return err
+		}
+	}
+}
+
+// sleepBackoff waits for the next backoff interval. It returns cause if the retry budget is
+// exhausted.
+func (w *ResumableWriter) sleepBackoff(cause error) error {
+	d := w.backoff.NextBackOff()
+	if d == backoff.Stop {
+		return cause
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-w.ctx.Done():
+		return w.ctxErr()
+	case <-t.C:
+		return nil
+	}
+}
+
+// withRecovery calls op and, if it fails, recovers from the failure and calls op again until it
+// succeeds or the failure is permanent.
+func (w *ResumableWriter) withRecovery(op func() error) error {
+	for {
+		err := op()
+		if err == nil {
+			return nil
+		}
+		if err := w.recoverFrom(err); err != nil {
+			return err
+		}
+	}
+}
+
+// recoverFrom closes the current stream after it failed with cause and asks the server for the
+// persisted size, so that the upload can continue from there on a new stream. It returns an error
+// if the upload cannot continue.
+func (w *ResumableWriter) recoverFrom(cause error) error {
+	w.closeStream()
+	if w.ctx.Err() != nil {
+		return w.ctxErr()
+	}
+	switch status.Code(cause) {
+	case codes.NotFound:
+		return status.Errorf(codes.DataLoss, "upload session %q was lost; restart the upload: %v", w.uploadID, cause)
+	case codes.AlreadyExists:
+		// The upload was finalized; query without backoff to retrieve the object ID.
+	default:
+		if !isRetriable(cause) {
+			return cause
+		}
+		if err := w.sleepBackoff(cause); err != nil {
+			return err
+		}
+	}
+
+	// While the server holds the lease of the failed stream, QueryWriteStatus returns Aborted.
+	resp, err := w.queryWriteStatus()
+	if err != nil {
+		if status.Code(err) == codes.NotFound {
+			return status.Errorf(codes.DataLoss, "upload session %q was lost; restart the upload: %v", w.uploadID, err)
+		}
+		return err
+	}
+	if id := resp.GetObjectId(); id != "" {
+		if !w.finishing {
+			return status.Errorf(codes.FailedPrecondition, "upload session %q was finalized as %q before all bytes were written", w.uploadID, id)
+		}
+		if p := resp.GetPersistedSize(); p != w.written {
+			return status.Errorf(codes.DataLoss, "upload session %q was finalized with %d bytes, want %d", w.uploadID, p, w.written)
+		}
+		w.objectID = id
+		return nil
+	}
+	return w.resetTo(resp.GetPersistedSize())
 }
 
 func (w *ResumableWriter) openStream() error {
@@ -1065,7 +1293,7 @@ func (w *ResumableWriter) awaitFinalResponse() error {
 // trySendPending sends all sealed chunks that were not sent on the current stream yet, opening a
 // new stream if needed. If finish is true, it finalizes the upload.
 func (w *ResumableWriter) trySendPending(finish bool) error {
-	if w.objectID != "" {
+	if w.finalized() {
 		return nil
 	}
 	if err := w.consumeAcks(); err != nil {
