@@ -16,6 +16,7 @@ syntax = "proto3";
 
 package intrinsic_proto.skills;
 
+import "google/api/annotations.proto";
 import "google/protobuf/empty.proto";
 import "intrinsic/kubernetes/generator/proto/auth_options.proto";
 import "intrinsic/skills/proto/skills.proto";
@@ -94,8 +95,16 @@ service SkillRegistry {
   }
 
   // Returns information about the requested Skill.
-  rpc GetSkill(GetSkillRequest) returns (GetSkillResponse) {}
+  rpc GetSkill(GetSkillRequest) returns (GetSkillResponse) {
+    option (google.api.http) = {
+      get: "/skillRegistry/v0/skills/{id}"
+    };
+  }
 
   // Lists all of the skills currently installed.
-  rpc ListSkills(ListSkillsRequest) returns (ListSkillsResponse) {}
+  rpc ListSkills(ListSkillsRequest) returns (ListSkillsResponse) {
+    option (google.api.http) = {
+      get: "/skillRegistry/v0/skills"
+    };
+  }
 }

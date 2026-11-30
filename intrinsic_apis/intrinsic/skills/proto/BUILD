@@ -247,6 +247,7 @@ proto_library(
     srcs = ["skill_registry.proto"],
     deps = [
         ":skills_proto",
+        "@com_google_googleapis//google/api:annotations_proto",
         "@com_google_protobuf//:empty_proto",
         "@intrinsic_apis//intrinsic/kubernetes/generator/proto:auth_options_proto",
     ],
@@ -270,12 +271,14 @@ go_proto_library(
     compilers = [
         "@io_bazel_rules_go//proto:go_grpc_v2",
         "@io_bazel_rules_go//proto:go_proto",
+        "@com_github_grpc_ecosystem_grpc_gateway_v2//protoc-gen-grpc-gateway:go_gen_grpc_gateway",
     ],
     importpath = "intrinsic/skills/proto/skill_registry_go_proto",
     protos = [":skill_registry_proto"],
     deps = [
         ":skills_go_proto",
         "@intrinsic_apis//intrinsic/kubernetes/generator/proto:auth_options_go_proto",
+        "@org_golang_google_genproto_googleapis_api//annotations",
     ],
 )
 
