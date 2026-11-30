@@ -76,7 +76,6 @@ cc_library(
         "//intrinsic_sdk/intrinsic/skills/cc:equipment_pack",
         "//intrinsic_sdk/intrinsic/skills/cc:skill_interface",
         "//intrinsic_sdk/intrinsic/skills/cc:skill_utils",
-        "//intrinsic_sdk/intrinsic/skills/proto:skill_service_cc_proto",
         "//intrinsic_sdk/intrinsic/util:proto_time",
         "//intrinsic_sdk/intrinsic/util/grpc:channel_interface",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
@@ -96,6 +95,7 @@ cc_library(
         "@intrinsic_apis//intrinsic/resources/proto:resource_handle_cc_proto",
         "@intrinsic_apis//intrinsic/skills/proto:equipment_cc_proto",
         "@intrinsic_apis//intrinsic/skills/proto:footprint_cc_proto",
+        "@intrinsic_apis//intrinsic/skills/proto:skill_service_cc_proto",
     ],
 )
 

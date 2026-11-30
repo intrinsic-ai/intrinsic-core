@@ -29,7 +29,6 @@ cc_library(
         ":adder_skill_cc_proto",
         "//intrinsic_sdk/intrinsic/skills/cc:equipment_pack",
         "//intrinsic_sdk/intrinsic/skills/cc:skill_interface",
-        "//intrinsic_sdk/intrinsic/skills/proto:skill_service_cc_proto",
         "//intrinsic_sdk/intrinsic/util/status:status_conversion_grpc",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/log",
@@ -40,6 +39,7 @@ cc_library(
         "@intrinsic_apis//intrinsic/assets/services/examples/calcserver:calc_server_cc_proto",
         "@intrinsic_apis//intrinsic/resources/proto:resource_handle_cc_proto",
         "@intrinsic_apis//intrinsic/skills/proto:equipment_cc_proto",
+        "@intrinsic_apis//intrinsic/skills/proto:skill_service_cc_proto",
     ],
 )
 

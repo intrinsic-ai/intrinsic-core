@@ -77,7 +77,6 @@ proto_library(
     name = "log_item_proto",
     srcs = ["log_item.proto"],
     deps = [
-        "//intrinsic_sdk/intrinsic/skills/proto:skill_service_proto",
         "//third_party/ros2/ros_interfaces/jazzy/visualization_msgs/msg:marker_array_proto",
         "@com_google_googleapis//google/api:annotations_proto",
         "@com_google_protobuf//:any_proto",
@@ -91,6 +90,7 @@ proto_library(
         "@intrinsic_apis//intrinsic/logging/proto:context_proto",
         "@intrinsic_apis//intrinsic/logging/proto:critical_event_log",
         "@intrinsic_apis//intrinsic/logging/proto:flowstate_event",
+        "@intrinsic_apis//intrinsic/skills/proto:skill_service_proto",
         "@intrinsic_apis//intrinsic/util/status:extended_status_proto",
     ],
 )
@@ -106,8 +106,6 @@ go_proto_library(
     protos = [":log_item_proto"],
     deps = [
         ":visualization_context_go_proto",
-        "//intrinsic_sdk/intrinsic/skills/proto:prediction_go_proto",
-        "//intrinsic_sdk/intrinsic/skills/proto:skill_service_go_proto",
         "//third_party/ros2/ros_interfaces/jazzy/visualization_msgs/msg:marker_array_go_proto",
         "@intrinsic_apis//intrinsic/executive/proto:log_items_go_proto",
         "@intrinsic_apis//intrinsic/hardware/gpio/v1:signal_go_proto",
@@ -150,7 +148,9 @@ go_proto_library(
         "@intrinsic_apis//intrinsic/skills/proto:equipment_go_proto",
         "@intrinsic_apis//intrinsic/skills/proto:error_go_proto",
         "@intrinsic_apis//intrinsic/skills/proto:footprint_go_proto",
+        "@intrinsic_apis//intrinsic/skills/proto:prediction_go_proto",
         "@intrinsic_apis//intrinsic/skills/proto:skill_parameter_metadata_go_proto",
+        "@intrinsic_apis//intrinsic/skills/proto:skill_service_go_proto",
         "@intrinsic_apis//intrinsic/skills/proto:skills_go_proto",
         "@intrinsic_apis//intrinsic/util/status:extended_status_go_proto",
         "@intrinsic_apis//intrinsic/world/proto:collision_action_go_proto",

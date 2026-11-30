@@ -29,7 +29,6 @@ cc_library(
         "//intrinsic_motion_planning/intrinsic/motion_planning/proto/v1:motion_planner_service_cc_proto",
         "//intrinsic_runtime/intrinsic/world/service:world_compatibility_service_cc_proto",
         "//intrinsic_sdk/intrinsic/logging/proto:log_item_cc_proto",
-        "//intrinsic_sdk/intrinsic/skills/proto:skill_service_cc_proto",
         "//intrinsic_sdk/intrinsic/util/status:status_conversion_rpc",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/log",
@@ -47,6 +46,7 @@ cc_library(
         "@intrinsic_apis//intrinsic/logging/proto:blob_cc_proto",
         "@intrinsic_apis//intrinsic/logging/proto:context_cc_proto",
         "@intrinsic_apis//intrinsic/logging/proto:flowstate_event_cc_proto",
+        "@intrinsic_apis//intrinsic/skills/proto:skill_service_cc_proto",
         "@intrinsic_apis//intrinsic/util/status:extended_status_cc_proto",
     ],
 )

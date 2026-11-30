@@ -46,7 +46,7 @@ go_library(
 proto_source_code_info_transitive_descriptor_set(
     name = "skill_services_provided_to_platform",
     visibility = ["//intrinsic:intrinsic_internal"],
-    deps = ["//intrinsic_sdk/intrinsic/skills/proto:skill_service_proto"],
+    deps = ["@intrinsic_apis//intrinsic/skills/proto:skill_service_proto"],
 )
 
 go_binary(

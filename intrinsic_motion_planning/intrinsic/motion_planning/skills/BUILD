@@ -205,7 +205,6 @@ cc_library(
         "//intrinsic_sdk/intrinsic/motion_planning:motion_planner_client",
         "//intrinsic_sdk/intrinsic/skills/cc:skill_interface",
         "//intrinsic_sdk/intrinsic/skills/cc:skill_interface_utils",
-        "//intrinsic_sdk/intrinsic/skills/proto:skill_service_cc_proto",
         "//intrinsic_sdk/intrinsic/util:eigen",
         "//intrinsic_sdk/intrinsic/util:proto_time",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
@@ -219,6 +218,7 @@ cc_library(
         "@com_google_protobuf//:protobuf",
         "@intrinsic_apis//intrinsic/assets/proto/v1:resolved_dependency_cc_proto",
         "@intrinsic_apis//intrinsic/skills/proto:footprint_cc_proto",
+        "@intrinsic_apis//intrinsic/skills/proto:skill_service_cc_proto",
         "@intrinsic_apis//intrinsic/world/proto:object_world_updates_cc_proto",
     ],
 )
@@ -251,7 +251,6 @@ cc_test(
         "//intrinsic_sdk/intrinsic/math:pose3",
         "//intrinsic_sdk/intrinsic/skills/cc:equipment_pack",
         "//intrinsic_sdk/intrinsic/skills/cc:skill_interface",
-        "//intrinsic_sdk/intrinsic/skills/proto:skill_service_cc_proto",
         "//intrinsic_sdk/intrinsic/skills/testing:skill_test_utils_cc",
         "//intrinsic_sdk/intrinsic/util/path_resolver",
         "//intrinsic_sdk/intrinsic/util/proto:parse_text_proto",
@@ -274,6 +273,7 @@ cc_test(
         "@intrinsic_apis//intrinsic/math/proto:quaternion_cc_proto",
         "@intrinsic_apis//intrinsic/skills/proto:equipment_cc_proto",
         "@intrinsic_apis//intrinsic/skills/proto:skill_manifest_cc_proto",
+        "@intrinsic_apis//intrinsic/skills/proto:skill_service_cc_proto",
         "@intrinsic_apis//intrinsic/world/proto:object_world_updates_cc_proto",
     ],
 )
@@ -348,7 +348,6 @@ cc_library(
         "//intrinsic_sdk/intrinsic/skills/cc:skill_data",
         "//intrinsic_sdk/intrinsic/skills/cc:skill_interface",
         "//intrinsic_sdk/intrinsic/skills/cc:skill_utils",
-        "//intrinsic_sdk/intrinsic/skills/proto:skill_service_cc_proto",
         "//intrinsic_sdk/intrinsic/util:eigen",
         "//intrinsic_sdk/intrinsic/util:proto_time",
         "//intrinsic_sdk/intrinsic/util/grpc:channel_interface",
@@ -375,6 +374,7 @@ cc_library(
         "@intrinsic_apis//intrinsic/motion_planning/proto/v1:motion_planning_limits_cc_proto",
         "@intrinsic_apis//intrinsic/skills/proto:equipment_cc_proto",
         "@intrinsic_apis//intrinsic/skills/proto:footprint_cc_proto",
+        "@intrinsic_apis//intrinsic/skills/proto:skill_service_cc_proto",
         "@intrinsic_apis//intrinsic/skills/proto:skills_cc_proto",
         "@intrinsic_apis//intrinsic/world/proto:collision_settings_cc_proto",
         "@intrinsic_apis//intrinsic/world/proto:object_world_refs_cc_proto",
@@ -439,7 +439,6 @@ cc_test(
         "//intrinsic_sdk/intrinsic/skills/cc:equipment_pack",
         "//intrinsic_sdk/intrinsic/skills/cc:skill_data",
         "//intrinsic_sdk/intrinsic/skills/cc:skill_interface",
-        "//intrinsic_sdk/intrinsic/skills/proto:skill_service_cc_proto",
         "//intrinsic_sdk/intrinsic/skills/testing:skill_test_utils_cc",
         "//intrinsic_sdk/intrinsic/util:eigen",
         "//intrinsic_sdk/intrinsic/util:proto_time",
@@ -475,6 +474,7 @@ cc_test(
         "@intrinsic_apis//intrinsic/icon/proto/v1:service_cc_proto",
         "@intrinsic_apis//intrinsic/skills/proto:equipment_cc_proto",
         "@intrinsic_apis//intrinsic/skills/proto:skill_manifest_cc_proto",
+        "@intrinsic_apis//intrinsic/skills/proto:skill_service_cc_proto",
     ] + [],
 )
 

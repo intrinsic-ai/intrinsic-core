@@ -29,7 +29,6 @@ cc_library(
     srcs = ["equipment_pack.cc"],
     hdrs = ["equipment_pack.h"],
     deps = [
-        "//intrinsic_sdk/intrinsic/skills/proto:skill_service_cc_proto",
         "@abseil-cpp//absl/container:flat_hash_map",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
@@ -37,6 +36,7 @@ cc_library(
         "@com_google_protobuf//:protobuf",
         "@intrinsic_apis//intrinsic/resources/proto:resource_handle_cc_proto",
         "@intrinsic_apis//intrinsic/skills/proto:equipment_cc_proto",
+        "@intrinsic_apis//intrinsic/skills/proto:skill_service_cc_proto",
         "@intrinsic_apis//intrinsic/skills/proto:skills_cc_proto",
     ],
 )
@@ -51,7 +51,6 @@ cc_library(
         ":get_footprint_request",
         ":preview_context",
         ":preview_request",
-        "//intrinsic_sdk/intrinsic/skills/proto:skill_service_cc_proto",
         "@abseil-cpp//absl/container:flat_hash_map",
         "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/status",
@@ -62,6 +61,7 @@ cc_library(
         "@intrinsic_apis//intrinsic/logging/proto:context_cc_proto",
         "@intrinsic_apis//intrinsic/skills/proto:equipment_cc_proto",
         "@intrinsic_apis//intrinsic/skills/proto:footprint_cc_proto",
+        "@intrinsic_apis//intrinsic/skills/proto:skill_service_cc_proto",
     ],
 )
 
@@ -73,7 +73,6 @@ cc_library(
         ":equipment_pack",
         ":skill_interface",
         "//intrinsic_sdk/intrinsic/skills/internal:execute_context_view",
-        "//intrinsic_sdk/intrinsic/skills/proto:skill_service_cc_proto",
         "//intrinsic_sdk/intrinsic/util:proto_time",
         "//intrinsic_sdk/intrinsic/util/proto:any",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
@@ -82,6 +81,7 @@ cc_library(
         "@abseil-cpp//absl/strings:str_format",
         "@abseil-cpp//absl/time",
         "@com_google_protobuf//:protobuf",
+        "@intrinsic_apis//intrinsic/skills/proto:skill_service_cc_proto",
         "@intrinsic_apis//intrinsic/world/proto:object_world_updates_cc_proto",
     ],
 )
@@ -125,12 +125,12 @@ cc_library(
         "//intrinsic_sdk/intrinsic/geometry/storage:geometry_library",
         "//intrinsic_sdk/intrinsic/motion_planning:motion_planner_client",
         "//intrinsic_sdk/intrinsic/skills/internal:skill_registry_client_interface",
-        "//intrinsic_sdk/intrinsic/skills/proto:skill_service_cc_proto",
         "//intrinsic_sdk/intrinsic/world/objects:object_world_client",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "@com_github_grpc_grpc//:grpc++",
         "@intrinsic_apis//intrinsic/logging/proto:context_cc_proto",
+        "@intrinsic_apis//intrinsic/skills/proto:skill_service_cc_proto",
     ],
 )
 

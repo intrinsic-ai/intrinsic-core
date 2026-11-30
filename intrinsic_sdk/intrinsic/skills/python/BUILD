@@ -26,10 +26,10 @@ py_library(
         ":get_footprint_request",
         ":preview_context",
         ":preview_request",
-        "//intrinsic_sdk/intrinsic/skills/proto:skill_service_py_pb2",
         "//intrinsic_sdk/intrinsic/util/status:status_exception",
         "@com_google_protobuf//:protobuf_python",
         "@intrinsic_apis//intrinsic/skills/proto:footprint_py_pb2",
+        "@intrinsic_apis//intrinsic/skills/proto:skill_service_py_pb2",
     ],
 )
 

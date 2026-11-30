@@ -20,7 +20,7 @@ package(default_visibility = ["//visibility:public"])
 proto_library(
     name = "skill_runtime_proto",
     srcs = ["skill_runtime.proto"],
-    deps = ["//intrinsic_sdk/intrinsic/skills/proto:skill_registry_config_proto"],
+    deps = ["@intrinsic_apis//intrinsic/skills/proto:skill_registry_config_proto"],
 )
 
 go_proto_library(
@@ -28,6 +28,6 @@ go_proto_library(
     importpath = "intrinsic/skills/proto/skill_runtime_go_proto",
     protos = [":skill_runtime_proto"],
     deps = [
-        "//intrinsic_sdk/intrinsic/skills/proto:skill_registry_config_go_proto",
+        "@intrinsic_apis//intrinsic/skills/proto:skill_registry_config_go_proto",
     ],
 )
