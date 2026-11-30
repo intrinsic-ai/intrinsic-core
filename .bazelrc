@@ -114,7 +114,10 @@ common --repo_env=CUDA_COMPILER_USE_CC_TOOLCHAIN=true
 
 # Flags for rules_cuda
 common --@rules_cuda//cuda:compiler=clang
-common --@rules_cuda//cuda:runtime=@cuda//:cuda_runtime_static
+# Statically link cudart into statically linked binaries, and use the shared
+# libcudart.so for dynamically linked targets (e.g. tests). See the rules_cuda
+# archive_override in //:MODULE.bazel.
+common --@rules_cuda//cuda:runtime=@cuda//:cuda_runtime_auto
 # sm_75 corresponding to Turing architecture in our Tesla T4 GPU Pool
 # sm_70 corresponding to Volta architecture in our NVIDIA V100 GPU Pool
 # sm_80 corresponding to Ampere architecture for A100

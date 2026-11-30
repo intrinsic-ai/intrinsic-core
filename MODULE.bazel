@@ -364,6 +364,17 @@ bazel_dep(name = "rules_java", version = "9.9.0")
 
 bazel_dep(name = "rules_cuda", version = "0.4.0")
 
+# TODO(b/590488833): Remove once a rules_cuda release containing
+# https://github.com/bazel-contrib/rules_cuda/pull/537 is in the BCR.
+archive_override(
+    module_name = "rules_cuda",
+    integrity = "sha256-cCZeyZl7TPpCtYi9Ej5KEQz0hfkX0EgZhMuhfWkunMc=",
+    strip_prefix = "rules_cuda-dff5b603624872d904342aebb377d5f11fb8a57c",
+    urls = [
+        "https://github.com/bazel-contrib/rules_cuda/archive/dff5b603624872d904342aebb377d5f11fb8a57c.tar.gz",
+    ],
+)
+
 cuda = use_extension("@rules_cuda//cuda:extensions.bzl", "toolchain")
 cuda.redist_json(
     name = "cuda_12_8_1",
