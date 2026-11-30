@@ -361,9 +361,6 @@ def _intrinsic_skill_rule_impl(ctx):
     return [
         DefaultInfo(
             executable = bundle_output,
-            runfiles = ctx.runfiles(
-                transitive_files = inputs,
-            ),
         ),
         SkillInfo(
             bundle_tar = bundle_output,

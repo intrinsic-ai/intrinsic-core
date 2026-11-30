@@ -96,9 +96,6 @@ def _intrinsic_scene_object_impl(ctx):
     return [
         DefaultInfo(
             executable = bundle_output,
-            runfiles = ctx.runfiles(
-                transitive_files = depset(inputs, transitive = []),
-            ),
         ),
         SceneObjectTypeInfo(
             bundle_tar = bundle_output,
