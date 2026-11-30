@@ -25,6 +25,7 @@ import (
 	"intrinsic/assets/idutils"
 	"intrinsic/assets/typeutils"
 	"intrinsic/tools/inctl/util/printer"
+	"intrinsic/util/proto/registryutil"
 
 	"google.golang.org/protobuf/encoding/protojson"
 
@@ -77,7 +78,7 @@ func (v *assetView) MarshalJSON() ([]byte, error) {
 	if v.asset == nil {
 		return []byte("null"), nil
 	}
-	return protojson.Marshal(v.asset)
+	return (protojson.MarshalOptions{Resolver: registryutil.EmptyResolver}).Marshal(v.asset)
 }
 
 func idFromProto(id *idpb.Id) string {

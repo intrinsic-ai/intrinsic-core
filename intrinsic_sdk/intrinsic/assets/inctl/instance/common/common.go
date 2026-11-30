@@ -85,16 +85,24 @@ func (m resolvingMessage[T]) Typed() T {
 	return m.Message.(T)
 }
 
-// NewResolvingMessage creates a ResolvingMessage.
+// NewResolvingMessage creates a ResolvingMessage. If resolver is nil,
+// registryutil.EmptyResolver is used.
 func NewResolvingMessage(resolver protoio.Resolver, message proto.Message) ResolvingMessage {
+	if resolver == nil {
+		resolver = registryutil.EmptyResolver
+	}
 	return resolvingMessage[proto.Message]{
 		Message:  message,
 		Resolver: resolver,
 	}
 }
 
-// NewTypedResolvingMessage creates a TypedResolvingMessage.
+// NewTypedResolvingMessage creates a TypedResolvingMessage. If resolver is nil,
+// registryutil.EmptyResolver is used.
 func NewTypedResolvingMessage[T proto.Message](resolver protoio.Resolver, message T) TypedResolvingMessage[T] {
+	if resolver == nil {
+		resolver = registryutil.EmptyResolver
+	}
 	return resolvingMessage[T]{
 		Message:  message,
 		Resolver: resolver,

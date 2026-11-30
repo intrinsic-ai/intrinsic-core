@@ -29,6 +29,29 @@ import (
 	descriptorpb "google.golang.org/protobuf/types/descriptorpb"
 )
 
+type emptyResolver struct{}
+
+func (emptyResolver) FindMessageByName(protoreflect.FullName) (protoreflect.MessageType, error) {
+	return nil, protoregistry.NotFound
+}
+
+func (emptyResolver) FindMessageByURL(string) (protoreflect.MessageType, error) {
+	return nil, protoregistry.NotFound
+}
+
+func (emptyResolver) FindExtensionByName(protoreflect.FullName) (protoreflect.ExtensionType, error) {
+	return nil, protoregistry.NotFound
+}
+
+func (emptyResolver) FindExtensionByNumber(protoreflect.FullName, protoreflect.FieldNumber) (protoreflect.ExtensionType, error) {
+	return nil, protoregistry.NotFound
+}
+
+// EmptyResolver is a read-only resolver that contains no types. Passing it to
+// protojson, prototext, or proto options prevents falling back to
+// protoregistry.GlobalTypes.
+var EmptyResolver protoio.Resolver = emptyResolver{}
+
 // LoadFileDescriptorSets loads a list of binary proto files from disk and returns a
 // populated FileDescriptorSet proto.  An empty set of paths returns a nil set.
 func LoadFileDescriptorSets(paths []string) (*descriptorpb.FileDescriptorSet, error) {
