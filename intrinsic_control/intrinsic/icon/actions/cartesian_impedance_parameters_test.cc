@@ -18,6 +18,7 @@
 #include <gtest/gtest.h>
 
 #include <cstddef>
+#include <limits>
 #include <optional>
 #include <variant>
 
@@ -676,6 +677,19 @@ TEST(CartesianImpedanceParametersTest,
               cartesian_impedance::
                   QuinticSplineNullspaceReferenceGeneratorParameters>(
       reconstructed_params.reference_generators.nullspace_reference_generator));
+}
+
+TEST(CartesianImpedanceParametersTest, RejectsNonFiniteQuaternionInPoseFields) {
+  auto params = CreateMinimalTestParameters();
+  intrinsic_proto::icon::actions::proto::CartesianImpedanceParameters
+      proto_params = ToProto(params);
+  proto_params.mutable_cartesian_target()
+      ->mutable_robot_tip_t_robot_tool()
+      ->mutable_rot()
+      ->set_qw(std::numeric_limits<double>::quiet_NaN());
+
+  EXPECT_THAT(FromProto(proto_params),
+              StatusIs(absl::StatusCode::kInvalidArgument));
 }
 
 }  // namespace
