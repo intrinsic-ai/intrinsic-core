@@ -45,10 +45,10 @@ class WorldServiceImpl final
       std::optional<ObjectWorldCompatibilityFunc> compat_func,
       GeometryLibrary& geo_lib);
 
-  // Creates a new instance, allowing for deferred initialization for dependent
-  // services via futures.
+  // Creates a new instance, allowing for deferred initialization of the
+  // geometry library via a future.
   static absl::StatusOr<std::unique_ptr<WorldServiceImpl>> CreateService(
-      std::future<WorldStorage*> world_storage,
+      WorldStorage& world_storage,
       std::optional<ObjectWorldCompatibilityFunc> compat_func,
       std::future<GeometryLibrary*> geo_lib);
 
@@ -69,10 +69,10 @@ class WorldServiceImpl final
             const intrinsic_proto::world::EntitySearchCriteria& entity);
 
  private:
-  WorldServiceImpl(std::future<WorldStorage*> world_storage,
+  WorldServiceImpl(WorldStorage& world_storage,
                    std::optional<ObjectWorldCompatibilityFunc> compat_func,
                    std::future<GeometryLibrary*> geo_lib)
-      : world_storage_future_(std::move(world_storage)),
+      : world_storage_(world_storage),
         compat_func_(compat_func),
         geo_lib_future_(std::move(geo_lib)) {}
 
@@ -82,11 +82,7 @@ class WorldServiceImpl final
   EntityToProto(absl::string_view world_id, EntityId entity_id,
                 const WorldEntity& entity);
 
-  absl::Mutex world_storage_mutex_;
-  WorldStorage* world_storage_ ABSL_GUARDED_BY(world_storage_mutex_) = nullptr;
-  std::future<WorldStorage*> world_storage_future_
-      ABSL_GUARDED_BY(world_storage_mutex_);
-  WorldStorage* WorldStore() ABSL_LOCKS_EXCLUDED(world_storage_mutex_);
+  WorldStorage& world_storage_;
 
   // If set, we will try to conform to the object world invariants when
   // performing world operations or error on unsupported operations.

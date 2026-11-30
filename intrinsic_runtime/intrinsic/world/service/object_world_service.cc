@@ -20,7 +20,6 @@
 #include <cstdint>
 #include <deque>
 #include <functional>
-#include <future>  // NOLINT(build/c++11)
 #include <memory>
 #include <optional>
 #include <ranges>
@@ -1677,20 +1676,8 @@ ObjectWorldService::CreateService(
     absl::AnyInvocable<std::unique_ptr<GeometryLibrary>(grpc::ServerContext*)
                            const>
         make_geo_lib) {
-  std::future<WorldStorage*> world_storage_future = std::async(
-      std::launch::async, [&world_storage]() { return &world_storage; });
-  return CreateService(std::move(world_storage_future),
-                       std::move(make_geo_lib));
-}
-
-absl::StatusOr<std::unique_ptr<ObjectWorldService>>
-ObjectWorldService::CreateService(
-    std::future<WorldStorage*> world_storage,
-    absl::AnyInvocable<std::unique_ptr<GeometryLibrary>(grpc::ServerContext*)
-                           const>
-        make_geo_lib) {
-  auto service = absl::WrapUnique(new ObjectWorldService(
-      std::move(world_storage), std::move(make_geo_lib)));
+  auto service = absl::WrapUnique(
+      new ObjectWorldService(world_storage, std::move(make_geo_lib)));
 
   // If on-change pubsub is enabled, we need to add callbacks to the world store
   // for creating/deleting publishers.
@@ -1719,21 +1706,12 @@ ObjectWorldService::CreateService(
 }
 
 ObjectWorldService::ObjectWorldService(
-    std::future<WorldStorage*> world_storage,
+    WorldStorage& world_storage,
     absl::AnyInvocable<std::unique_ptr<GeometryLibrary>(grpc::ServerContext*)
                            const>
         make_geo_lib)
-    : world_storage_future_(std::move(world_storage)),
-      make_geo_lib_(std::move(make_geo_lib)) {
+    : world_storage_(world_storage), make_geo_lib_(std::move(make_geo_lib)) {
   RegisterMetrics();
-}
-
-WorldStorage& ObjectWorldService::WorldStore() {
-  absl::MutexLock l(world_storage_mutex_);
-  if (world_storage_ == nullptr) {
-    world_storage_ = world_storage_future_.get();
-  }
-  return *world_storage_;
 }
 
 std::unique_ptr<GeometryLibrary> ObjectWorldService::GeoLib(
@@ -3637,10 +3615,8 @@ absl::Status ObjectWorldService::PublishWorldStateOnce(
 ObjectWorldService::~ObjectWorldService() {
   // We always clear the callbacks without checking the flags, as we are the
   // only users and clearing an empty callback is a no-op.
-  if (world_storage_) {
-    world_storage_->ClearOnWorldChangeCallback();
-    world_storage_->ClearOnDeleteWorldCallback();
-  }
+  WorldStore().ClearOnWorldChangeCallback();
+  WorldStore().ClearOnDeleteWorldCallback();
 }
 
 }  // namespace object_world

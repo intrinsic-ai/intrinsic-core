@@ -172,24 +172,21 @@ int main(int argc, char** argv) {
   // Worlds are kept in memory only, i.e., they are neither loaded from nor
   // saved to disk. After a restart, the conductor recreates the solution
   // worlds from a recovered execution context.
-  std::shared_future<std::unique_ptr<intrinsic::WorldStorage>> world_storage =
-      std::async(std::launch::async, [] {
-        std::vector<intrinsic::WorldStorage::InitWorld> init_worlds;
-        init_worlds.push_back({.world_id = "world",
-                               .world = intrinsic::World::CreateEmptyWorld()});
-        init_worlds.push_back({.world_id = "init_world",
-                               .world = intrinsic::World::CreateEmptyWorld()});
-        return intrinsic::WorldStorage::Create(
-                   intrinsic::object_world::ObjectWorld::
-                       VerifyWorldCouldBeCompatible,
-                   std::move(init_worlds))
-            .value();
-      }).share();
+  std::vector<intrinsic::WorldStorage::InitWorld> init_worlds;
+  init_worlds.push_back(
+      {.world_id = "world", .world = intrinsic::World::CreateEmptyWorld()});
+  init_worlds.push_back({.world_id = "init_world",
+                         .world = intrinsic::World::CreateEmptyWorld()});
+  ASSIGN_OR_DIE(
+      const std::unique_ptr<intrinsic::WorldStorage> world_storage,
+      intrinsic::WorldStorage::Create(
+          intrinsic::object_world::ObjectWorld::VerifyWorldCouldBeCompatible,
+          std::move(init_worlds)));
 
   ASSIGN_OR_DIE(
       std::unique_ptr<intrinsic::WorldServiceImpl> world_service,
       intrinsic::WorldServiceImpl::CreateService(
-          PointerFromSharedFuture(world_storage),
+          *world_storage,
           intrinsic::object_world::ObjectWorld::VerifyWorldCouldBeCompatible,
           PointerFromSharedFuture(geo_lib)));
 
@@ -197,9 +194,8 @@ int main(int argc, char** argv) {
       std::unique_ptr<intrinsic::object_world::ObjectWorldService>
           object_world_service,
       intrinsic::object_world::ObjectWorldService::CreateService(
-          PointerFromSharedFuture(world_storage),
-          [&geo_cache, cas_stub = cas_service_stub,
-           kv_store](grpc::ServerContext* context) {
+          *world_storage, [&geo_cache, cas_stub = cas_service_stub,
+                           kv_store](grpc::ServerContext* context) {
             RETURN_OR_DIE(intrinsic::geo::CreateCasAndKvStoreGeometryLibrary(
                 cas_stub, /*context=*/nullptr, geo_cache, kv_store));
           }));
@@ -229,7 +225,7 @@ int main(int argc, char** argv) {
   intrinsic::TfEchoGuard tf_echo_guard;
 
   intrinsic::WorldUpdater::Options options(
-      std::string(kBeliefWorldId), std::string(kSimWorldId), world_storage,
+      std::string(kBeliefWorldId), std::string(kSimWorldId), *world_storage,
       resource_registry_client.get(), &icon_channel_factory, &tf_echo_guard);
 
   ASSIGN_OR_DIE(std::unique_ptr<intrinsic::WorldUpdater> world_updater,
@@ -298,8 +294,7 @@ int main(int argc, char** argv) {
 
   ASSIGN_OR_DIE(std::unique_ptr<intrinsic::WorldTfPublisher> tf_publisher,
                 intrinsic::WorldTfPublisher::Create(
-                    PointerFromSharedFuture(world_storage), &tf_echo_guard,
-                    world_tf_options));
+                    *world_storage, &tf_echo_guard, world_tf_options));
   INTR_LOG_IF_ERROR(absl::LogSeverity::kError, tf_publisher->Start());
 
   intrinsic::WorldTfPublisher::Options sim_world_tf_options{
@@ -309,9 +304,8 @@ int main(int argc, char** argv) {
   };
 
   ASSIGN_OR_DIE(std::unique_ptr<intrinsic::WorldTfPublisher> sim_tf_publisher,
-                intrinsic::WorldTfPublisher::Create(
-                    PointerFromSharedFuture(world_storage), nullptr,
-                    sim_world_tf_options));
+                intrinsic::WorldTfPublisher::Create(*world_storage, nullptr,
+                                                    sim_world_tf_options));
   INTR_LOG_IF_ERROR(absl::LogSeverity::kError, sim_tf_publisher->Start());
 
   // Registers the process-wide SIGTERM handler and blocks until shutdown.

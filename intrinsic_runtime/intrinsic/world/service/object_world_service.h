@@ -15,7 +15,6 @@
 #ifndef INTRINSIC_WORLD_SERVICE_OBJECT_WORLD_SERVICE_H_
 #define INTRINSIC_WORLD_SERVICE_OBJECT_WORLD_SERVICE_H_
 
-#include <future>  // NOLINT(build/c++11)
 #include <memory>
 
 #include "absl/base/thread_annotations.h"
@@ -23,7 +22,6 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
-#include "absl/synchronization/mutex.h"
 #include "google/protobuf/empty.pb.h"
 #include "grpcpp/server_context.h"
 #include "grpcpp/support/status.h"
@@ -48,12 +46,6 @@ class ObjectWorldService final
   // new instance to finish initialization.
   static absl::StatusOr<std::unique_ptr<ObjectWorldService>> CreateService(
       WorldStorage& world_storage,
-      absl::AnyInvocable<std::unique_ptr<GeometryLibrary>(grpc::ServerContext*)
-                             const>
-          make_geo_lib);
-
-  static absl::StatusOr<std::unique_ptr<ObjectWorldService>> CreateService(
-      std::future<WorldStorage*> world_storage,
       absl::AnyInvocable<std::unique_ptr<GeometryLibrary>(grpc::ServerContext*)
                              const>
           make_geo_lib);
@@ -254,7 +246,7 @@ class ObjectWorldService final
   ~ObjectWorldService() final;
 
  private:
-  ObjectWorldService(std::future<WorldStorage*> world_storage,
+  ObjectWorldService(WorldStorage& world_storage,
                      absl::AnyInvocable<std::unique_ptr<GeometryLibrary>(
                          grpc::ServerContext*) const>
                          make_geo_lib);
@@ -262,10 +254,8 @@ class ObjectWorldService final
   ObjectWorldService& operator=(const ObjectWorldService&) = delete;
 
   // World storage that might be shared with other world services.
-  absl::Mutex world_storage_mutex_;
-  WorldStorage* world_storage_ ABSL_GUARDED_BY(world_storage_mutex_) = nullptr;
-  std::future<WorldStorage*> world_storage_future_;
-  WorldStorage& WorldStore() ABSL_LOCKS_EXCLUDED(world_storage_mutex_);
+  WorldStorage& world_storage_;
+  WorldStorage& WorldStore() { return world_storage_; }
 
   // Helper method to sync a WorldObject between two worlds.
   absl::Status SyncObjectImpl(

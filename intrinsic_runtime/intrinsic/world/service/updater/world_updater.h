@@ -17,7 +17,6 @@
 
 #include <atomic>
 #include <cstddef>
-#include <future>
 #include <memory>
 #include <optional>
 #include <string>
@@ -59,15 +58,14 @@ class WorldUpdater : public intrinsic_proto::world::WorldUpdater::Service {
  public:
   struct Options {
     Options(std::string belief_world_id, std::string sim_world_id,
-            std::shared_future<std::unique_ptr<intrinsic::WorldStorage>>
-                world_storage,
+            WorldStorage& world_storage,
             resources::ResourceRegistryClientInterface* absl_nonnull
                 resource_registry_client,
             icon::ChannelFactory* absl_nonnull icon_channel_factory,
             TfEchoGuardSubscriberInterface* absl_nonnull tf_echo_guard)
         : belief_world_id(std::move(belief_world_id)),
           sim_world_id(std::move(sim_world_id)),
-          world_storage(std::move(world_storage)),
+          world_storage(world_storage),
           resource_registry_client(resource_registry_client),
           icon_channel_factory(icon_channel_factory),
           tf_echo_guard(tf_echo_guard) {}
@@ -78,7 +76,7 @@ class WorldUpdater : public intrinsic_proto::world::WorldUpdater::Service {
     // TODO(b/521823269): Use world_id from WorldUpdater::Reset instead of hard
     // coded option.
     std::string sim_world_id;
-    std::shared_future<std::unique_ptr<intrinsic::WorldStorage>> world_storage;
+    WorldStorage& world_storage;
     resources::ResourceRegistryClientInterface* resource_registry_client;
     icon::ChannelFactory* icon_channel_factory;
     TfEchoGuardSubscriberInterface* tf_echo_guard;
@@ -208,9 +206,7 @@ class WorldUpdater : public intrinsic_proto::world::WorldUpdater::Service {
   std::string sim_world_id_;
   intrinsic::PubSub pubsub_;
 
-  std::shared_future<std::unique_ptr<intrinsic::WorldStorage>>
-      world_storage_future_;
-  WorldStorage* GetWorldStorage();
+  WorldStorage& world_storage_;
 
   resources::ResourceRegistryClientInterface* resource_registry_client_;
 

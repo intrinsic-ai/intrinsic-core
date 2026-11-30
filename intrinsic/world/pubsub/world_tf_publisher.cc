@@ -14,7 +14,6 @@
 
 #include "intrinsic/world/pubsub/world_tf_publisher.h"
 
-#include <future>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -38,16 +37,16 @@
 namespace intrinsic {
 
 absl::StatusOr<std::unique_ptr<WorldTfPublisher>> WorldTfPublisher::Create(
-    std::future<WorldStorage*> world_storage,
-    TfEchoGuardPublisherInterface* echo_guard, std::optional<Options> options) {
-  return absl::WrapUnique(new WorldTfPublisher(
-      std::move(world_storage), echo_guard, options.value_or(Options{})));
+    WorldStorage& world_storage, TfEchoGuardPublisherInterface* echo_guard,
+    std::optional<Options> options) {
+  return absl::WrapUnique(new WorldTfPublisher(world_storage, echo_guard,
+                                               options.value_or(Options{})));
 }
 
-WorldTfPublisher::WorldTfPublisher(std::future<WorldStorage*> world_storage,
+WorldTfPublisher::WorldTfPublisher(WorldStorage& world_storage,
                                    TfEchoGuardPublisherInterface* echo_guard,
                                    WorldTfPublisher::Options options)
-    : world_storage_future_(std::move(world_storage)),
+    : world_storage_(world_storage),
       echo_guard_(echo_guard),
       options_(options) {}
 
@@ -125,12 +124,8 @@ absl::Status WorldTfPublisher::PublishAssociations() {
 }
 
 absl::Status WorldTfPublisher::ComputeAssociationsIfChanged() {
-  WorldStorage* world_storage = GetWorldStorage();
-  if (world_storage == nullptr) {
-    return absl::OkStatus();
-  }
   absl::StatusOr<std::shared_ptr<WorldAndMutex>> world_and_mutex =
-      world_storage->GetWorld(options_.world_id);
+      world_storage_.GetWorld(options_.world_id);
   if (absl::IsNotFound(world_and_mutex.status())) {
     return absl::OkStatus();
   }
@@ -177,14 +172,8 @@ absl::Status WorldTfPublisher::UpdateAndPublishTf() {
   // useless "could not find world" errors. We should release the worlds mutex
   // as quickly as possible, to avoid blocking other threads while we are
   // creating the TF message from the world.
-  WorldStorage* world_storage = GetWorldStorage();
-  if (world_storage == nullptr) {
-    LOG_EVERY_N_SEC(WARNING, 10.0)
-        << "World Storage is not ready yet, skipping TF publish";
-    return absl::OkStatus();
-  }
   absl::StatusOr<std::shared_ptr<WorldAndMutex>> world_and_mutex =
-      world_storage->GetWorld(options_.world_id);
+      world_storage_.GetWorld(options_.world_id);
   if (absl::IsNotFound(world_and_mutex.status())) {
     LOG_EVERY_N_SEC(WARNING, 10.0) << "World '" << options_.world_id
                                    << "' is not ready yet, skipping TF publish";
@@ -213,17 +202,6 @@ absl::Status WorldTfPublisher::UpdateAndPublishTf() {
   }
   INTR_RETURN_IF_ERROR(tf_publisher_->Publish(tf_message));
   return absl::OkStatus();
-}
-
-WorldStorage* WorldTfPublisher::GetWorldStorage() {
-  absl::MutexLock lock(world_storage_mtx_);
-  if (world_storage_ == nullptr) {
-    if (!world_storage_future_.valid()) {
-      return nullptr;
-    }
-    world_storage_ = world_storage_future_.get();
-  }
-  return world_storage_;
 }
 
 }  // namespace intrinsic

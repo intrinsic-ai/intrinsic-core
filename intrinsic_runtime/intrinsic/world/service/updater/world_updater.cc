@@ -283,7 +283,7 @@ absl::StatusOr<std::unique_ptr<WorldUpdater>> WorldUpdater::Create(
 WorldUpdater::WorldUpdater(Options options)
     : belief_world_id_(std::move(options.belief_world_id)),
       sim_world_id_(std::move(options.sim_world_id)),
-      world_storage_future_(std::move(options.world_storage)),
+      world_storage_(options.world_storage),
       resource_registry_client_(options.resource_registry_client),
       icon_channel_factory_(options.icon_channel_factory),
       paused_(false),
@@ -659,17 +659,11 @@ absl::Status WorldUpdater::UpdateRobotsOnce() {
   }
 
   const absl::Time now = absl::Now();
-  auto* world_storage = GetWorldStorage();
-  if (world_storage == nullptr) {
-    LOG_EVERY_N_SEC(INFO, 1)
-        << "World stub is not ready yet. Skipping robot updates.";
-    return absl::OkStatus();
-  }
   // Sort the updates by timestamp to apply updates in the correct order.
   absl::c_sort(robot_updates, [](const auto& l, const auto& r) {
     return std::get<0>(l) < std::get<0>(r);
   });
-  INTR_ASSIGN_OR_RETURN(auto world, world_storage->GetWorld(belief_world_id_));
+  INTR_ASSIGN_OR_RETURN(auto world, world_storage_.GetWorld(belief_world_id_));
   int accepted_samples = 0;
   int rejected_samples = 0;
   {
@@ -697,7 +691,7 @@ absl::Status WorldUpdater::UpdateRobotsOnce() {
     }
     if (latest_update_time != absl::InfinitePast()) {
       world->UpdateTimestamp(latest_update_time);
-      world_storage->MarkWorldAsChanged(belief_world_id_, world,
+      world_storage_.MarkWorldAsChanged(belief_world_id_, world,
                                         /*has_state_change=*/true);
     } else {
       LOG_EVERY_N_SEC(ERROR, 10)
@@ -771,18 +765,11 @@ absl::Status WorldUpdater::UpdateJointStatesOnce() {
     return absl::OkStatus();
   }
 
-  auto* world_storage = GetWorldStorage();
-  if (world_storage == nullptr) {
-    LOG_EVERY_N_SEC(INFO, 1)
-        << "World stub is not ready yet. Skipping joint state updates.";
-    return absl::OkStatus();
-  }
-
   absl::c_sort(joint_updates, [](const auto& l, const auto& r) {
     return std::get<0>(l) < std::get<0>(r);
   });
 
-  INTR_ASSIGN_OR_RETURN(auto world, world_storage->GetWorld(belief_world_id_));
+  INTR_ASSIGN_OR_RETURN(auto world, world_storage_.GetWorld(belief_world_id_));
   {
     absl::MutexLock wl(*(world->mtx));
     INTR_ASSIGN_OR_RETURN(auto ow, world->GetObjectWorld());
@@ -802,7 +789,7 @@ absl::Status WorldUpdater::UpdateJointStatesOnce() {
     }
     if (latest_update_time != absl::InfinitePast()) {
       world->UpdateTimestamp(latest_update_time);
-      world_storage->MarkWorldAsChanged(belief_world_id_, world,
+      world_storage_.MarkWorldAsChanged(belief_world_id_, world,
                                         /*has_state_change=*/true);
     }
   }
@@ -859,13 +846,6 @@ WorldUpdater::ApplyTfUpdates(object_world::ObjectWorld& ow,
 }
 
 absl::Status WorldUpdater::UpdateTransformsOnce() {
-  auto* world_storage = GetWorldStorage();
-  if (world_storage == nullptr) {
-    LOG_EVERY_N_SEC(INFO, 1)
-        << "World stub is not ready yet. Skipping transform updates.";
-    return absl::OkStatus();
-  }
-
   std::vector<intrinsic_proto::TransformStamped> updates;
   {
     absl::ReaderMutexLock sl(subscriptions_mu_);
@@ -889,7 +869,7 @@ absl::Status WorldUpdater::UpdateTransformsOnce() {
 
   {
     INTR_ASSIGN_OR_RETURN(auto world,
-                          world_storage->GetWorld(belief_world_id_));
+                          world_storage_.GetWorld(belief_world_id_));
     absl::MutexLock wl(*(world->mtx));
     INTR_ASSIGN_OR_RETURN(auto ow, world->GetObjectWorld());
 
@@ -903,7 +883,7 @@ absl::Status WorldUpdater::UpdateTransformsOnce() {
       INTR_ASSIGN_OR_RETURN(absl::Time absl_time,
                             ToAbslTime(*latest_timestamp));
       world->UpdateTimestamp(absl_time);
-      world_storage->MarkWorldAsChanged(belief_world_id_, world,
+      world_storage_.MarkWorldAsChanged(belief_world_id_, world,
                                         /*has_state_change=*/true);
       INTR_RETURN_IF_ERROR(tf_echo_guard_->RecordSuccessfulUpdates(
           std::move(successful_tf_updates)));
@@ -940,11 +920,6 @@ absl::StatusOr<absl::Time> WorldUpdater::ApplyPubsubWorldUpdate(
 }
 
 absl::Status WorldUpdater::UpdateSimWorldOnce() {
-  auto* world_storage = GetWorldStorage();
-  if (world_storage == nullptr) {
-    return absl::OkStatus();
-  }
-
   std::vector<PubsubWorldUpdate> updates;
   std::string world_id;
   {
@@ -963,7 +938,7 @@ absl::Status WorldUpdater::UpdateSimWorldOnce() {
 
   SortPubsubWorldUpdatesByTime(updates);
 
-  INTR_ASSIGN_OR_RETURN(auto world, world_storage->GetWorld(world_id));
+  INTR_ASSIGN_OR_RETURN(auto world, world_storage_.GetWorld(world_id));
   {
     absl::MutexLock wl(*(world->mtx));
     INTR_ASSIGN_OR_RETURN(auto ow, world->GetObjectWorld());
@@ -983,7 +958,7 @@ absl::Status WorldUpdater::UpdateSimWorldOnce() {
 
     if (latest_update_time != absl::InfinitePast()) {
       world->UpdateTimestamp(latest_update_time);
-      world_storage->MarkWorldAsChanged(world_id, world,
+      world_storage_.MarkWorldAsChanged(world_id, world,
                                         /*has_state_change=*/true);
     }
   }
@@ -1011,13 +986,6 @@ void WorldUpdater::UpdateWorld() {
     paused_mu_.unlock();
     stop_.WaitForNotificationWithTimeout(sleep_duration);
   }
-}
-
-WorldStorage* WorldUpdater::GetWorldStorage() {
-  if (world_storage_future_.valid()) {
-    return world_storage_future_.get().get();
-  }
-  return nullptr;
 }
 
 void WorldUpdater::ReconfigureFromResourceRegistry() {

@@ -66,31 +66,19 @@ WorldServiceImpl::CreateService(
     WorldStorage& world_storage,
     std::optional<ObjectWorldCompatibilityFunc> compat_func,
     GeometryLibrary& geo_lib) {
-  std::future<WorldStorage*> instant_world_storage = std::async(
-      std::launch::deferred, [&world_storage]() { return &world_storage; });
   std::future<GeometryLibrary*> instant_geo_lib =
       std::async(std::launch::deferred, [&geo_lib]() { return &geo_lib; });
-  return absl::WrapUnique(new WorldServiceImpl(std::move(instant_world_storage),
-                                               compat_func,
+  return absl::WrapUnique(new WorldServiceImpl(world_storage, compat_func,
                                                std::move(instant_geo_lib)));
 }
 
 absl::StatusOr<std::unique_ptr<WorldServiceImpl>>
 WorldServiceImpl::CreateService(
-    std::future<WorldStorage*> world_storage,
+    WorldStorage& world_storage,
     std::optional<ObjectWorldCompatibilityFunc> compat_func,
     std::future<GeometryLibrary*> geo_lib) {
-  return absl::WrapUnique(new WorldServiceImpl(
-      std::move(world_storage), compat_func, std::move(geo_lib)));
-}
-
-WorldStorage* WorldServiceImpl::WorldStore() {
-  absl::MutexLock l(world_storage_mutex_);
-  if (world_storage_ == nullptr && world_storage_future_.valid()) {
-    world_storage_ = world_storage_future_.get();
-    CHECK(world_storage_ != nullptr) << "WorldStorage future returned nullptr";
-  }
-  return world_storage_;
+  return absl::WrapUnique(
+      new WorldServiceImpl(world_storage, compat_func, std::move(geo_lib)));
 }
 
 GeometryLibrary* WorldServiceImpl::GeoLib() {
@@ -105,7 +93,7 @@ GeometryLibrary* WorldServiceImpl::GeoLib() {
 absl::StatusOr<EntityWithMetadata> WorldServiceImpl::GetEntity(
     absl::string_view world_id, const EntitySearchCriteria& entity) {
   INTR_ASSIGN_OR_RETURN(std::shared_ptr<WorldAndMutex> world_ptr,
-                        WorldStore()->GetWorld(world_id));
+                        world_storage_.GetWorld(world_id));
   absl::ReaderMutexLock lock(*world_ptr->mtx);
   const World& world = world_ptr->world;
 
@@ -131,7 +119,7 @@ grpc::Status WorldServiceImpl::GetIkSolution(
   const stats::ScopedSpan span("WorldService/GetIkSolution", context);
 
   INTR_ASSIGN_OR_RETURN_GRPC(std::shared_ptr<WorldAndMutex> world_ptr,
-                             WorldStore()->GetWorld(request->world_id()));
+                             world_storage_.GetWorld(request->world_id()));
   absl::WriterMutexLock lock(*world_ptr->mtx);
 
   INTR_ASSIGN_OR_RETURN_GRPC(
@@ -205,8 +193,8 @@ grpc::Status WorldServiceImpl::GetIkSolution(
       INTR_RETURN_IF_ERROR_GRPC(dof_view->SetDofValues(dof_vals, true));
       world_ptr->UpdateTimestamp();
 
-      WorldStore()->MarkWorldAsChanged(request->world_id(), world_ptr,
-                                       /*has_state_change=*/true);
+      world_storage_.MarkWorldAsChanged(request->world_id(), world_ptr,
+                                        /*has_state_change=*/true);
     }
 
     // Set the result.
