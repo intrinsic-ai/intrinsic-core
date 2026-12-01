@@ -20,6 +20,8 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cstdint>
+#include <cstring>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -165,6 +167,33 @@ bool SerializePayloadForEncoding(const void* bytes, const size_t bytes_len,
   return true;
 }
 
+struct SliceReadCursor {
+  const uint8_t* data = nullptr;
+  size_t remaining = 0;
+};
+
+size_t ReadZenohBytes(void* reader_ctx, void* dst, size_t dst_len) {
+  if (reader_ctx == nullptr || dst == nullptr || dst_len == 0) {
+    return 0;
+  }
+  return z_bytes_reader_read(static_cast<z_bytes_reader_t*>(reader_ctx),
+                             static_cast<uint8_t*>(dst), dst_len);
+}
+
+size_t ReadSliceBytes(void* reader_ctx, void* dst, size_t dst_len) {
+  if (reader_ctx == nullptr || dst == nullptr || dst_len == 0) {
+    return 0;
+  }
+  auto* cursor = static_cast<SliceReadCursor*>(reader_ctx);
+  const size_t n = std::min(dst_len, cursor->remaining);
+  if (n > 0) {
+    std::memcpy(dst, cursor->data, n);
+    cursor->data += n;
+    cursor->remaining -= n;
+  }
+  return n;
+}
+
 bool DecodeMessagePayload(const z_loaned_sample_t* sample,
                           const imw_encoding_t encoding,
                           const bool raw_override, z_owned_slice_t* out_slice) {
@@ -179,6 +208,62 @@ bool DecodeMessagePayload(const z_loaned_sample_t* sample,
     return false;
   }
   return true;
+}
+
+struct QueryReplyDispatch {
+  imw_query_callback_fn* user_callback = nullptr;
+  imw_query_message_callback_fn* message_callback = nullptr;
+  imw_query_message_reader_callback_fn* message_reader_callback = nullptr;
+  void* user_context = nullptr;
+  bool raw_override = false;
+  bool skip_payload = false;
+};
+
+void DeliverEmptyQueryReply(const char* reply_keyexpr,
+                            const imw_message_metadata_t& metadata,
+                            const QueryReplyDispatch& dispatch) {
+  if (dispatch.message_reader_callback != nullptr) {
+    dispatch.message_reader_callback(reply_keyexpr, 0, nullptr, nullptr,
+                                     &metadata, dispatch.user_context);
+  } else if (dispatch.message_callback != nullptr) {
+    dispatch.message_callback(reply_keyexpr, nullptr, 0, &metadata,
+                              dispatch.user_context);
+  } else if (metadata.kind != IMW_MESSAGE_KIND_DELETE &&
+             dispatch.user_callback != nullptr) {
+    dispatch.user_callback(reply_keyexpr, nullptr, 0, dispatch.user_context);
+  }
+}
+
+void DeliverReaderQueryReply(const char* reply_keyexpr,
+                             const z_loaned_sample_t* sample,
+                             const imw_message_metadata_t& metadata,
+                             const QueryReplyDispatch& dispatch) {
+  // Stream unframed payloads straight from Zenoh's `z_bytes_reader_t` into
+  // caller-owned storage so large reads skip `z_bytes_to_slice` allocation.
+  if (dispatch.raw_override ||
+      metadata.encoding != IMW_ENCODING_VARINT_PREFIXED_BYTES) {
+    const z_loaned_bytes_t* payload = z_sample_payload(sample);
+    z_bytes_reader_t reader = z_bytes_get_reader(payload);
+    dispatch.message_reader_callback(reply_keyexpr, z_bytes_len(payload),
+                                     &ReadZenohBytes, &reader, &metadata,
+                                     dispatch.user_context);
+    return;
+  }
+  z_owned_slice_t slice;
+  if (!DecodeMessagePayload(sample, metadata.encoding, dispatch.raw_override,
+                            &slice)) {
+    LOG(ERROR) << "Unable to deserialize reply slice for reply keyexpr "
+               << reply_keyexpr;
+    return;
+  }
+  SliceReadCursor cursor{
+      .data = z_slice_data(z_loan(slice)),
+      .remaining = z_slice_len(z_loan(slice)),
+  };
+  dispatch.message_reader_callback(reply_keyexpr, cursor.remaining,
+                                   &ReadSliceBytes, &cursor, &metadata,
+                                   dispatch.user_context);
+  z_drop(z_move(slice));
 }
 
 bool ValidateSetArgs(const z_owned_session_t& session, const char* keyexpr,
@@ -230,8 +315,16 @@ bool ValidateQueryArgs(const z_owned_session_t& session,
     LOG(ERROR) << "Invalid session in IMWZenoh::query";
     return false;
   }
-  if (params.keyexpr == nullptr ||
-      (params.callback == nullptr && params.message_callback == nullptr)) {
+  // `message_reader_callback` delivers DELETE tombstones alongside PUT replies,
+  // so it is restricted to `imw_query_messages` and rejected on PUT-only
+  // `imw_query`.
+  const bool has_callback =
+      params.is_message_query
+          ? (params.message_callback != nullptr ||
+             params.options.message_reader_callback != nullptr)
+          : (params.callback != nullptr &&
+             params.options.message_reader_callback == nullptr);
+  if (params.keyexpr == nullptr || !has_callback) {
     LOG(ERROR) << "Invalid arguments for query";
     return false;
   }
@@ -1197,26 +1290,39 @@ void IMWZenoh::query_callback(const char* keyexpr,
       std::string_view(z_string_data(z_loan(reply_keyexpr)),
                        z_string_len(z_loan(reply_keyexpr))));
   const imw_message_metadata_t metadata = ExtractMessageMetadata(sample);
-  const bool raw_override = (options != nullptr) && options->call_ros_service;
-  if (metadata.kind == IMW_MESSAGE_KIND_DELETE) {
-    if (message_callback != nullptr) {
-      message_callback(reply_keyexpr_str.c_str(), nullptr, 0, &metadata,
-                       user_context);
-    }
+  const QueryReplyDispatch dispatch{
+      .user_callback = user_callback,
+      .message_callback = message_callback,
+      .message_reader_callback =
+          options != nullptr ? options->message_reader_callback : nullptr,
+      .user_context = user_context,
+      .raw_override = (options != nullptr) && options->call_ros_service,
+      .skip_payload = (options != nullptr) && options->skip_payload,
+  };
+  if (metadata.kind == IMW_MESSAGE_KIND_DELETE || dispatch.skip_payload) {
+    DeliverEmptyQueryReply(reply_keyexpr_str.c_str(), metadata, dispatch);
+    return;
+  }
+  if (dispatch.message_reader_callback != nullptr) {
+    DeliverReaderQueryReply(reply_keyexpr_str.c_str(), sample, metadata,
+                            dispatch);
     return;
   }
   z_owned_slice_t slice;
-  if (!DecodeMessagePayload(sample, metadata.encoding, raw_override, &slice)) {
+  if (!DecodeMessagePayload(sample, metadata.encoding, dispatch.raw_override,
+                            &slice)) {
     LOG(ERROR) << "Unable to deserialize reply slice for reply keyexpr "
                << reply_keyexpr_str;
     return;
   }
-  if (message_callback != nullptr) {
-    message_callback(reply_keyexpr_str.c_str(), z_slice_data(z_loan(slice)),
-                     z_slice_len(z_loan(slice)), &metadata, user_context);
-  } else if (user_callback != nullptr) {
-    user_callback(reply_keyexpr_str.c_str(), z_slice_data(z_loan(slice)),
-                  z_slice_len(z_loan(slice)), user_context);
+  if (dispatch.message_callback != nullptr) {
+    dispatch.message_callback(
+        reply_keyexpr_str.c_str(), z_slice_data(z_loan(slice)),
+        z_slice_len(z_loan(slice)), &metadata, dispatch.user_context);
+  } else if (dispatch.user_callback != nullptr) {
+    dispatch.user_callback(reply_keyexpr_str.c_str(),
+                           z_slice_data(z_loan(slice)),
+                           z_slice_len(z_loan(slice)), dispatch.user_context);
   }
   z_drop(z_move(slice));
 }
@@ -1306,6 +1412,7 @@ imw_ret_t IMWZenoh::query(const char* keyexpr, imw_query_callback_fn* callback,
           .on_done = on_done,
           .user_context = user_context,
           .options = options != nullptr ? *options : imw_query_options_t{},
+          .is_message_query = false,
       },
       query_payload, query_payload_len);
 }
@@ -1325,6 +1432,7 @@ imw_ret_t IMWZenoh::query_messages(const char* keyexpr,
           .on_done = on_done,
           .user_context = user_context,
           .options = options != nullptr ? *options : imw_query_options_t{},
+          .is_message_query = true,
       },
       query_payload, query_payload_len);
 }

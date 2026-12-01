@@ -97,6 +97,27 @@ typedef void imw_query_message_callback_fn(
     const size_t response_bytes_len, const imw_message_metadata_t* metadata,
     void* user_context);
 
+// Reads up to `dst_len` bytes from the current reply payload into `dst`,
+// returning the number of bytes actually read (`0` at EOF or on invalid args).
+// Only valid synchronously while the enclosing
+// `imw_query_message_reader_callback_fn` invocation is active.
+typedef size_t imw_payload_read_fn(void* reader_ctx, void* dst, size_t dst_len);
+
+// Streaming reply callback for `imw_query_messages`. Receives `metadata` and
+// exact `payload_len` before any intermediate Zenoh slice copy for unframed
+// encodings; legacy `IMW_ENCODING_VARINT_PREFIXED_BYTES` replies are decoded
+// first (undecodable replies are logged and skipped) unless `call_ros_service`
+// is set (which streams raw wire bytes). This lets callers inspect `metadata`,
+// allocate destination storage (for example, from a custom `BufferAllocator`),
+// and pull payload bytes directly via `read_fn`.
+//
+// `read_fn` and `reader_ctx` are `nullptr` (with `payload_len == 0`) on
+// `IMW_MESSAGE_KIND_DELETE` tombstones or when `skip_payload` is true.
+typedef void imw_query_message_reader_callback_fn(
+    const char* keyexpr, size_t payload_len, imw_payload_read_fn* read_fn,
+    void* reader_ctx, const imw_message_metadata_t* metadata,
+    void* user_context);
+
 typedef void imw_query_on_done_callback_fn(const char* keyexpr,
                                            void* user_context);
 
@@ -113,6 +134,20 @@ struct imw_query_options_t {
   // arguments). Must be thread-safe; never runs concurrently with reply
   // callbacks or `on_done`.
   imw_query_context_deleter_fn* user_context_deleter = nullptr;
+  // When true, skips decoding and copying reply payloads and delivers
+  // `(nullptr, 0)` (or `(0, nullptr, nullptr)` for `message_reader_callback`)
+  // while still populating `metadata` (encoding and message kind). Useful for
+  // key listing and encoding-only verification polls.
+  bool skip_payload = false;
+  // Optional streaming reply callback for `imw_query_messages` (rejected with
+  // `IMW_ERROR` on PUT-only `imw_query`). When non-null, `imw_zenoh` invokes
+  // this callback instead of `imw_query_message_callback_fn` so callers can
+  // read unframed reply payloads directly into caller-allocated storage without
+  // an intermediate Zenoh slice copy; legacy
+  // `IMW_ENCODING_VARINT_PREFIXED_BYTES` replies are decoded first (undecodable
+  // replies are logged and skipped) unless `call_ros_service` is set (which
+  // streams raw wire bytes).
+  imw_query_message_reader_callback_fn* message_reader_callback = nullptr;
 };
 
 imw_ret_t imw_init(const char* config);

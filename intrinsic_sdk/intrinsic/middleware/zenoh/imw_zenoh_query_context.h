@@ -39,6 +39,7 @@ struct IMWZenohQueryParams {
   imw_query_on_done_callback_fn* on_done = nullptr;
   void* user_context = nullptr;
   imw_query_options_t options;
+  bool is_message_query = false;
 };
 
 // Tracks a single in-flight IMWZenoh query and enforces its lifecycle:
