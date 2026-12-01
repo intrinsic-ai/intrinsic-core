@@ -739,10 +739,10 @@ oci.pull(
 )
 oci.pull(
     name = "tensorflow-gpu",
-    digest = "sha256:f325279f01a3e742a1285d8d736b7e600f72ccf8b55cc19ee0a90b8cbfce4c7a",
+    digest = "sha256:87c2a786ec1bd759e3c034ab2d5ab0411e5877d375e878af036660f4a5c23433",
     image = "us-central1-docker.pkg.dev/intrinsic-mirror/intrinsic-mirror-dockerhub/tensorflow/tensorflow",
     platforms = ["linux/amd64"],
-    tag = "2.21.0",  # tag needs to be specified for renovatebot to sync the digest
+    tag = "2.22.0",  # tag needs to be specified for renovatebot to sync the digest
 )
 oci.pull(
     name = "tensorflow_serving",
