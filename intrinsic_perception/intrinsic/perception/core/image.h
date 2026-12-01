@@ -120,7 +120,7 @@ class Image {
 
   // move constructor & assignment
   Image(Image&& rhs) noexcept
-      : dimensions_(rhs.dimensions()),
+      : dimensions_(std::exchange(rhs.dimensions_, {})),
         owning_ptr_(std::move(rhs.owning_ptr_)) {}
 
   Image& operator=(Image&& rhs) noexcept {
