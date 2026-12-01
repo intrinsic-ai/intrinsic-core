@@ -679,7 +679,6 @@ cc_library(
 skill_manifest(
     name = "move_gripper_joints_manifest_cc",
     src = "move_gripper_joints_manifest_cc.textproto",
-    incompatible_disallow_manifest_dependencies = False,
     visibility = [
         "//intrinsic:public_asset_users",
         "//intrinsic:release_tooling",
@@ -708,8 +707,7 @@ cc_library(
     hdrs = ["move_gripper_joints.h"],
     deps = [
         ":move_gripper_joints_cc_proto",
-        "//intrinsic_control/intrinsic/icon/equipment:channel_factory",
-        "//intrinsic_control/intrinsic/icon/equipment:equipment_utils",
+        "//intrinsic_control/intrinsic/icon/equipment:resolved_dependency_utils",
         "//intrinsic_control/intrinsic/icon/proto:joint_trajectory_conversion",
         "//intrinsic_control/intrinsic/icon/utils:realtime_status_macro",
         "//intrinsic_kinematics/intrinsic/kinematics:group",
@@ -727,7 +725,6 @@ cc_library(
         "//intrinsic_motion_planning/intrinsic/motion_planning/trajectory_planning/topp:topp_trajectory_result",
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/motion_planning:motion_planner_client",
-        "//intrinsic_sdk/intrinsic/skills/cc:equipment_pack",
         "//intrinsic_sdk/intrinsic/skills/cc:skill_interface",
         "//intrinsic_sdk/intrinsic/skills/cc:skill_utils",
         "//intrinsic_sdk/intrinsic/util:eigen",

@@ -154,6 +154,7 @@ class ConnectToIconResolvedDependencyTest(absltest.TestCase):
   ):
     mock_client = mock_client_cls.return_value
     mock_client.get_config.return_value = service_pb2.GetConfigResponse(
+        server_config=types_pb2.ServerConfig(name="icon_server"),
         part_configs=[
             types_pb2.PartConfig(
                 name="robot_arm_2",
@@ -190,7 +191,7 @@ class ConnectToIconResolvedDependencyTest(absltest.TestCase):
                 part_type_name="SomeOtherPart",
                 hardware_resource_name="custom_part_1",
             ),
-        ]
+        ],
     )
 
     dep = _make_icon_resolved_dependency()
@@ -200,6 +201,7 @@ class ConnectToIconResolvedDependencyTest(absltest.TestCase):
 
     mock_ready_future.return_value.result.assert_called_once_with(timeout=5)
     self.assertEqual(icon_resolved_dependency.client, mock_client)
+    self.assertEqual(icon_resolved_dependency.server_name, "icon_server")
     self.assertEqual(
         icon_resolved_dependency.parts,
         {

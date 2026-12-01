@@ -188,6 +188,7 @@ TEST_F(ResolvedDependencyUtilsTestFixture, ConnectToIconResolvedDependency) {
       IconResolvedDependency icon_resolved_dependency,
       ConnectToIconResolvedDependency(resolved_dependency, absl::Seconds(1)));
 
+  EXPECT_EQ(icon_resolved_dependency.server_name, kIconServerName);
   EXPECT_THAT(
       icon_resolved_dependency.parts,
       UnorderedElementsAre(

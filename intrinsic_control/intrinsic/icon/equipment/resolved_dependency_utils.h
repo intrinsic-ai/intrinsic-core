@@ -70,6 +70,9 @@ struct IconResolvedDependency {
   // Maps each `PartConfig::name` to the full `PartConfig` returned by the ICON
   // server's `GetConfig()`.
   PartConfigByPartName part_configs;
+  // The ICON server name (`ServerConfig::name`) returned by `GetConfig()`. When
+  // ICON runs as an asset, this is the name of its asset instance.
+  std::string server_name;
 
   // Resolves a position part name and its corresponding `KinematicObject` in
   // `world` from `parts`.
@@ -124,8 +127,8 @@ struct IconResolvedDependency {
 
 // Connects to the ICON Application Layer at `resolved_dependency`, queries
 // `GetConfig()`, and populates `IconResolvedDependency::parts` keyed by
-// `part_type_name` and `name` as well as `IconResolvedDependency::part_configs`
-// keyed by `name`.
+// `part_type_name` and `name`, `IconResolvedDependency::part_configs` keyed by
+// `name`, and `IconResolvedDependency::server_name`.
 //
 // Returns an error if the connection is not made within `timeout`, if the
 // dependency configuration is malformed, or if any part in the ICON server

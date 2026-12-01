@@ -153,6 +153,7 @@ absl::StatusOr<IconResolvedDependency> ConnectToIconResolvedDependency(
 
   IconResolvedDependency out;
   out.channel = std::make_shared<intrinsic::Channel>(grpc_channel);
+  out.server_name = response.server_config().name();
   for (const auto& part_config : response.part_configs()) {
     if (part_config.part_type_name().empty()) {
       return absl::InternalError(

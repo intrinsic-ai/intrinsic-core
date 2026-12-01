@@ -153,6 +153,9 @@ class IconResolvedDependency:
       `PartConfig.hardware_resource_name`.
     part_configs: Maps each `PartConfig.name` to the full `PartConfig` returned
       by the ICON server's `get_config()`.
+    server_name: The ICON server name (`ServerConfig.name`) returned by
+      `get_config()`. When ICON runs as an asset, this is the name of its asset
+      instance.
   """
 
   client: icon_api.Client
@@ -160,6 +163,7 @@ class IconResolvedDependency:
       default_factory=dict
   )
   part_configs: PartConfigByPartName = dataclasses.field(default_factory=dict)
+  server_name: str = ""
 
   def get_position_part_and_kinematic_object(
       self,
@@ -353,7 +357,8 @@ def connect_to_icon_resolved_dependency(
   """Connects to an ICON server and extracts part names and hardware resources.
 
   Queries `get_config()` on the ICON server to populate `parts` keyed by
-  `part_type_name` and `name` as well as `part_configs` keyed by `name`.
+  `part_type_name` and `name`, `part_configs` keyed by `name`, and
+  `server_name`.
 
   Args:
     resolved_dependency: The resolved dependency for the robot we want to
@@ -362,9 +367,10 @@ def connect_to_icon_resolved_dependency(
       ready.
 
   Returns:
-    An IconResolvedDependency instance with the connected client, a `parts`
-    mapping of `part_type_name` -> `part_name` -> `hardware_resource_name`, and
-    a `part_configs` mapping of `part_name` -> `PartConfig`.
+    An IconResolvedDependency instance with the connected client, `server_name`,
+    a `parts` mapping of `part_type_name` -> `part_name` ->
+    `hardware_resource_name`, and a `part_configs` mapping of `part_name` ->
+    `PartConfig`.
 
   Raises:
     KeyError: If resolved_dependency does not include any connection config.
@@ -387,9 +393,11 @@ def connect_to_icon_resolved_dependency(
     raise errors.Client.ServerError("Failed to connect to ICON server") from e
 
   client = icon_api.Client(service_pb2_grpc.IconApiStub(channel))
-  out = IconResolvedDependency(client=client)
-
   config = client.get_config()
+  out = IconResolvedDependency(
+      client=client, server_name=config.server_config.name
+  )
+
   for part_config in config.part_configs:
     if not part_config.part_type_name:
       raise errors.Client.ServerError(

@@ -29,23 +29,14 @@ options {
     create_skill: "::intrinsic::skills::MoveGripperJoints::CreateSkill"
   }
 }
-dependencies {
-  required_equipment {
-    key: "gripper"
-    value {
-      capability_names: "intrinsic_proto.icon.v1.IconApi"
-      capability_names: "Icon2PositionPart"
-    }
-  }
-}
 parameter {
   message_full_name: "intrinsic_proto.skills.MoveGripperJointsParams"
 }
 documentation {
   description:
-    "Skill to move the gripper joints of an Icon2PositionPart."
-    "Uses the ICON Application Layer API to move the joints to a specified"
-    "configuration. This skill does not perform collision checking."
+    "Skill to move the gripper joints of an ICON part. Uses the ICON "
+    "Application Layer API to move the joints to a specified configuration. "
+    "This skill performs collision checking."
 }
 
 status_info: [
