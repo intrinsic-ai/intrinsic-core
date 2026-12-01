@@ -219,23 +219,41 @@ class IocTrainService(train_service_pb2_grpc.TrainServiceServicer):
           " POSE_ESTIMATOR_TYPE_UNSPECIFIED)."
       )
 
+    if not request.pose_estimation_config.targets:
+      raise ValueError(
+          "CreateTrainingJobRequest must contain at least one target in"
+          " pose_estimation_config.targets."
+      )
+
     if not request.pose_estimation_config.HasField("inference_params"):
       raise ValueError(
           "CreateTrainingJobRequest must include inference_params in"
           " pose_estimation_config."
       )
-    ioc_params = ioc_pose_estimator_params_pb2.FoundationPoseEstimatorParams()
-    if not request.pose_estimation_config.inference_params.Unpack(ioc_params):
+    inference_params = request.pose_estimation_config.inference_params
+
+    fp_params = ioc_pose_estimator_params_pb2.FoundationPoseEstimatorParams()
+    if inference_params.Is(
+        ioc_pose_estimator_params_pb2.FoundationPoseEstimatorParams.DESCRIPTOR
+    ) and inference_params.Unpack(fp_params):
+      if fp_params.HasField("confidence_threshold") and not (
+          0.0 <= fp_params.confidence_threshold <= 1.0
+      ):
+        raise ValueError(
+            "confidence_threshold must be in [0.0, 1.0], got"
+            f" {fp_params.confidence_threshold}"
+        )
+      if fp_params.HasField("visibility_threshold") and not (
+          0.0 <= fp_params.visibility_threshold <= 1.0
+      ):
+        raise ValueError(
+            "visibility_threshold must be in [0.0, 1.0], got"
+            f" {fp_params.visibility_threshold}"
+        )
+    else:
       raise ValueError(
           "inference_params must contain a FoundationPoseEstimatorParams"
-          " message. Found type_url:"
-          f" {request.pose_estimation_config.inference_params.type_url}"
-      )
-
-    if not request.pose_estimation_config.targets:
-      raise ValueError(
-          "CreateTrainingJobRequest must contain at least one target in"
-          " pose_estimation_config.targets."
+          f" message. Found type_url: {inference_params.type_url}"
       )
 
   def CreateTrainingJob(
@@ -297,6 +315,10 @@ class IocTrainService(train_service_pb2_grpc.TrainServiceServicer):
       target_entry.mesh.target_t_mesh.translation.CopyFrom(
           proto_conversion.ndarray_to_point_proto(target_t_mesh[:3, 3])
       )
+      if req_target.HasField("pose_range"):
+        target_entry.pose_range.CopyFrom(req_target.pose_range)
+      if req_target.symmetry:
+        target_entry.symmetry.extend(req_target.symmetry)
       logging.info(
           "Linked real CAD target '%s' -> mesh '%s' (%s) with"
           " target_t_mesh:\n%s",

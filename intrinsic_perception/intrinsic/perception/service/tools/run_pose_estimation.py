@@ -18,9 +18,6 @@ Connects to a running Intrinsic solution, sets up the `capture_images` and
 `estimate_pose_multi_view` skills connected to the pose estimator service,
 executes the pose estimation process on the solution executive, and retrieves
 and displays the estimated 6D object poses.
-
-NOTE: `ioc_pose_estimator_service` is currently unimplemented and calling
-`RunPoseEstimation` on it always raises an `UNIMPLEMENTED` error.
 """
 
 from typing import Any
@@ -89,8 +86,7 @@ _SERVICE_NAME = flags.DEFINE_enum(
     _POSE_ESTIMATOR_SERVICES,
     help=(
         "Name of the pose estimator service resource to use (or auto-detected "
-        "from solution resources if omitted). Note that "
-        "'ioc_pose_estimator_service' is currently unimplemented."
+        "from solution resources if omitted)."
     ),
 )
 _MIN_NUM_INSTANCES = flags.DEFINE_integer(

@@ -87,6 +87,16 @@ _TEXT_PROMPT = flags.DEFINE_string(
     None,
     help="Optional text prompt for SAM 3 zero-shot instance segmentation.",
 )
+_MIN_DISTANCE = flags.DEFINE_float(
+    "min_distance",
+    0.3,
+    help="Minimum camera distance in meters for Target.pose_range.",
+)
+_MAX_DISTANCE = flags.DEFINE_float(
+    "max_distance",
+    1.2,
+    help="Maximum camera distance in meters for Target.pose_range.",
+)
 
 FLAGS = flags.FLAGS
 
@@ -135,7 +145,6 @@ def get_create_training_job_request(
     params.visibility_threshold = visibility_threshold
   if text_prompt is not None:
     params.text_prompt = text_prompt
-
   pose_estimation_config.inference_params.Pack(params)
 
   package = id_utils.package_from(pose_estimator_id)
@@ -338,7 +347,8 @@ def main(argv: Sequence[str]) -> None:
 
   print(
       "Submitting training job to generate Pose Estimator:"
-      f" {pose_estimator_name} (conf: {_CONFIDENCE_THRESHOLD.value}, vis:"
+      f" {pose_estimator_name} ("
+      f"conf: {_CONFIDENCE_THRESHOLD.value}, vis:"
       f" {_VISIBILITY_THRESHOLD.value}, prompt: {_TEXT_PROMPT.value!r})"
   )
   create_training_job_request = get_create_training_job_request(
@@ -348,6 +358,8 @@ def main(argv: Sequence[str]) -> None:
       confidence_threshold=_CONFIDENCE_THRESHOLD.value,
       visibility_threshold=_VISIBILITY_THRESHOLD.value,
       text_prompt=_TEXT_PROMPT.value,
+      min_distance=_MIN_DISTANCE.value,
+      max_distance=_MAX_DISTANCE.value,
   )
 
   try:

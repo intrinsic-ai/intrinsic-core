@@ -22,17 +22,28 @@ package(default_visibility = [
 ])
 
 py_library(
+    name = "keyed_rwlock",
+    srcs = ["util/keyed_rwlock.py"],
+)
+
+py_library(
     name = "ioc_pose_estimator_service",
     srcs = ["service/ioc_pose_estimator_service.py"],
     deps = [
+        ":keyed_rwlock",
         "//intrinsic_perception/intrinsic/perception/service/ioc_pose_estimator/proto:ioc_service_config_py_pb2",
+        "//intrinsic_perception/intrinsic/perception/skills/multi_view:multi_view_pose_utils",
+        "//intrinsic_sdk/intrinsic/assets:id_utils_py",
         "//intrinsic_sdk/intrinsic/assets:interface_utils_py",
         "//intrinsic_sdk/intrinsic/assets/dependencies:utils_py",
         "//intrinsic_sdk/intrinsic/assets/install:installed_assets_client",
+        "//intrinsic_sdk/intrinsic/platform/pubsub/python:pubsub",
         "//intrinsic_sdk/intrinsic/util/grpc:interceptor",
+        "@ai_intrinsic_sdks_pip_deps//numpy",
         "@com_github_grpc_grpc//src/python/grpcio/grpc:grpcio",
         "@com_google_googleapis//google/longrunning:operations_py_proto",
         "@com_google_protobuf//:protobuf_python",
+        "@intrinsic_apis//intrinsic/assets/proto:id_py_pb2",
         "@intrinsic_apis//intrinsic/assets/proto:installed_assets_pb2_grpc",
         "@intrinsic_apis//intrinsic/assets/proto:installed_assets_py_pb2",
         "@intrinsic_apis//intrinsic/assets/proto/v1:resolved_dependency_py_pb2",
@@ -43,7 +54,7 @@ py_library(
         "@intrinsic_apis//intrinsic/perception/proto/v1:pose_estimation_service_py_pb2_grpc",
         "@intrinsic_apis//intrinsic/storage/content_addressable_storage/proto:cas_service_py_pb2_grpc",
         "@open_inference_protocol//:open_inference_grpc_py_pb2_grpc",
-    ],
+    ] + [],
 )
 
 py_binary(
