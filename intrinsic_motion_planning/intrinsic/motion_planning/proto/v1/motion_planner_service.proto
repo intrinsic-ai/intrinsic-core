@@ -180,6 +180,10 @@ message MotionPlanningRequest {
 
   // The logging context for the skill sending the request.
   optional intrinsic_proto.data_logger.Context context = 7;
+
+  // If false, skips structured debug data logging and automated recordings for
+  // this request. Defaults to true when unset.
+  optional bool enable_logging = 12;
 }
 message TrajectoryPlanningResponse {
   oneof trajectory {

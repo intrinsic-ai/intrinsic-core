@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "absl/container/flat_hash_set.h"
+#include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
 
@@ -69,6 +70,15 @@ void TryPinCurrentThreadToPerformanceCores(
     absl::string_view performance_cpus_path = kDefaultPerformanceCpusPath,
     absl::string_view cmdline_path = kDefaultProcCmdlinePath,
     int min_performance_cores = kMinPerformanceCoresForPinning);
+
+// Queries the calling thread's current allowed CPU set via
+// `sched_getaffinity()`. Returns `absl::InternalError` if the syscall fails.
+absl::StatusOr<absl::flat_hash_set<int>> GetCurrentAllowedCpus();
+
+// Sets the calling thread's CPU affinity to `cpus` (a no-op returning
+// `absl::OkStatus()` if `cpus` is empty). Returns an error if `SetAffinity()`
+// fails.
+absl::Status SetCurrentThreadCpuAffinity(const absl::flat_hash_set<int>& cpus);
 
 }  // namespace intrinsic
 

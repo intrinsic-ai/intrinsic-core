@@ -76,24 +76,6 @@ absl::StatusOr<std::string> ReadSmallTextFile(const absl::string_view path) {
   return buffer.str();
 }
 
-// Queries the calling thread's current allowed CPU set via
-// `sched_getaffinity()`. Returns `absl::InternalError` if the syscall fails.
-absl::StatusOr<absl::flat_hash_set<int>> GetCurrentAllowedCpus() {
-  cpu_set_t cpu_set;
-  CPU_ZERO(&cpu_set);
-  if (sched_getaffinity(/*pid=*/0, sizeof(cpu_set_t), &cpu_set) != 0) {
-    return absl::InternalError(
-        absl::StrCat("sched_getaffinity failed: ", std::strerror(errno)));
-  }
-  absl::flat_hash_set<int> allowed_cpus;
-  for (int cpu_index = 0; cpu_index < CPU_SETSIZE; ++cpu_index) {
-    if (CPU_ISSET(cpu_index, &cpu_set)) {
-      allowed_cpus.insert(cpu_index);
-    }
-  }
-  return allowed_cpus;
-}
-
 // Parses a single cpulist `token` (either a single index like `"4"` or an
 // inclusive range like `"0-7"`) into `{range_start, range_end}`.
 // Returns `absl::InvalidArgumentError` on malformed or out-of-range entries.
@@ -222,6 +204,31 @@ absl::StatusOr<std::optional<std::vector<int>>> SelectPerformanceCoresToPin(
   }
 
   return allowed_performance_cpus;
+}
+
+absl::StatusOr<absl::flat_hash_set<int>> GetCurrentAllowedCpus() {
+  cpu_set_t cpu_set;
+  CPU_ZERO(&cpu_set);
+  if (sched_getaffinity(/*pid=*/0, sizeof(cpu_set_t), &cpu_set) != 0) {
+    return absl::InternalError(
+        absl::StrCat("sched_getaffinity failed: ", std::strerror(errno)));
+  }
+  absl::flat_hash_set<int> allowed_cpus;
+  for (int cpu_index = 0; cpu_index < CPU_SETSIZE; ++cpu_index) {
+    if (CPU_ISSET(cpu_index, &cpu_set)) {
+      allowed_cpus.insert(cpu_index);
+    }
+  }
+  return allowed_cpus;
+}
+
+absl::Status SetCurrentThreadCpuAffinity(const absl::flat_hash_set<int>& cpus) {
+  if (cpus.empty()) {
+    return absl::OkStatus();
+  }
+  ThreadOptions thread_options;
+  thread_options.SetAffinity(std::vector<int>(cpus.begin(), cpus.end()));
+  return SetAffinity(thread_options, pthread_self());
 }
 
 absl::StatusOr<std::optional<std::vector<int>>>
