@@ -169,14 +169,27 @@ service InstalledAssetsReader {
 
   // Lists the currently installed assets.
   rpc ListInstalledAssets(ListInstalledAssetsRequest)
-      returns (ListInstalledAssetsResponse);
+      returns (ListInstalledAssetsResponse) {
+    option (google.api.http) = {
+      get: "/installedAssetsReader/v1/installedAssets"
+    };
+  }
 
   // Gets a specific installed asset.
-  rpc GetInstalledAsset(GetInstalledAssetRequest) returns (InstalledAsset);
+  rpc GetInstalledAsset(GetInstalledAssetRequest) returns (InstalledAsset) {
+    option (google.api.http) = {
+      get: "/installedAssetsReader/v1/installedAssets/{id.package}/{id.name}"
+    };
+  }
 
   // Gets a batch of installed assets.
   rpc BatchGetInstalledAssets(BatchGetInstalledAssetsRequest)
-      returns (BatchGetInstalledAssetsResponse);
+      returns (BatchGetInstalledAssetsResponse) {
+    option (google.api.http) = {
+      post: "/installedAssetsReader/v1/installedAssets:batchGet"
+      body: "*"
+    };
+  }
 }
 
 message ListInstalledAssetsRequest {
