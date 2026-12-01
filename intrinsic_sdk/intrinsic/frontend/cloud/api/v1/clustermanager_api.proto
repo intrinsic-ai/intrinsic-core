@@ -896,10 +896,13 @@ service ClustersService {
     option (aclType) = "can_configure";
   }
 
-  // Clears a platform update fault state for a specific cluster.
+  // Clears a platform update fault state (and any failed `pending_replacement`
+  // state) for a specific cluster.
   //
   // If the cluster's `update_state` is `UPDATE_STATE_FAULT`, this RPC will
-  // clear the fault, allowing further update operations.
+  // clear the fault, allowing further update operations. If the cluster has a
+  // failed pending replacement (`PHASE_FAILED`), this RPC also dismisses it
+  // (leaving active non-failed pending replacements intact).
   //
   // NOTE: If the cluster's `update_mode` (PlatformUpdateMode) is enabled
   // (value >= 2, i.e., ON, AUTOMATIC, MANUAL_WITH_ACCEPT, or
