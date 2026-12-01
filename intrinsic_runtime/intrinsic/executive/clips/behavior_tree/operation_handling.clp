@@ -24,6 +24,8 @@
 (deffunction behavior-tree-stepwise-step-through-tree (?top-tree-id))
 ; defined in task_node.clp
 (deffunction behavior-tree-task-node-print-active-actions (?op))
+; defined in state_proto_update.clp
+(deffunction run-metadata-proto-update-tracing-info (?operation-name))
 ; defined in behavior_tree/tracing.clp
 (deffunction tracing-end-condition-span-failure
   (?condition ?status-code ?status-msg))
@@ -155,6 +157,7 @@
       (span-reference-id ?*TRACING-INVALID-SPAN-ID*) (scene-id "")
       (extended-status-proto-id 0) (recovery-state-proto 0)
       (skill-instances-are-reset FALSE))
+    (run-metadata-proto-update-tracing-info ?operation-name)
   )
   (return (result-create TRUE ""))
 )
@@ -500,6 +503,11 @@
               (execution-mode ?execution-mode)
               (logged-on-suspend FALSE))
   (retract ?uf)
+  ; trace-id and trace-url can only be set by the user when starting the
+  ; operation (=transition into PREPARING).
+  (if (eq ?target-state PREPARING) then
+    (run-metadata-proto-update-tracing-info ?operation-name)
+  )
 )
 
 (defrule operation-mode-update

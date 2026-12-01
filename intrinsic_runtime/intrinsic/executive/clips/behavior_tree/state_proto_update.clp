@@ -100,6 +100,34 @@
   )
 )
 
+; Sets tracing_info in the RunMetadata proto from the operation-envelope's
+; skill-trace-handling, trace-id and trace-url slots.
+;
+; trace_id and trace_url are only set if the flag
+; tracing-add-tracing-info-to-state is TRUE.
+;
+; These slots only change when starting or resetting an operation, so this
+; function is only called in these cases. Like in GetOperationMetadata,
+; tracing_info is not set before the operation is started for the first time.
+;
+; Args:
+;   ?operation-name: Name of the operation
+(deffunction run-metadata-proto-update-tracing-info (?operation-name)
+  (do-for-fact ((?op operation-envelope)) (eq ?op:name ?operation-name)
+    (run-metadata-proto-update-field "tracing_info.skill_trace_handling"
+      (operation-skill-trace-handling-to-proto-mode ?op:skill-trace-handling)
+      ?operation-name)
+    (if (get-flag-value tracing-add-tracing-info-to-state)
+     then
+      ; Setting an empty string clears the field (no field presence).
+      (run-metadata-proto-update-field "tracing_info.trace_id" ?op:trace-id
+                                       ?operation-name)
+      (run-metadata-proto-update-field "tracing_info.trace_url" ?op:trace-url
+                                       ?operation-name)
+    )
+  )
+)
+
 ; Clears decorators field in state proto if no decorators set.
 ;
 ; Args:
