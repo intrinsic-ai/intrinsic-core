@@ -12,27 +12,21 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("@rules_python//python:defs.bzl", "py_binary")
+load("@rules_python//python:defs.bzl", "py_binary", "py_library")
 
 package(default_visibility = ["//visibility:public"])
 
-py_binary(
-    name = "register_using_ioc_train_service",
-    srcs = ["register_using_ioc_train_service.py"],
+py_library(
+    name = "register_using_ioc_train_service_lib",
+    srcs = ["register_using_ioc_train_service_lib.py"],
     deps = [
-        "//intrinsic_perception/intrinsic/perception/service/ioc_train_service:ioc_train_service_lib",
         "//intrinsic_perception/intrinsic/perception/service/ioc_train_service/proto:ioc_pose_estimator_params_py_pb2",
-        "//intrinsic_sdk/intrinsic/solutions:deployments",
-        "@com_github_grpc_grpc//src/python/grpcio/grpc:grpcio",
-        "@com_google_absl_py//absl:app",
-        "@com_google_absl_py//absl/flags",
+        "//intrinsic_sdk/intrinsic/assets:id_utils_py",
+        "@com_google_absl_py//absl/logging",
         "@com_google_googleapis//google/longrunning:operations_py_proto",
-        "@com_google_protobuf//:protobuf_python",
-        "@intrinsic_apis//intrinsic/assets/data/proto/v1:data_asset_py_pb2",
         "@intrinsic_apis//intrinsic/assets/proto:id_py_pb2",
         "@intrinsic_apis//intrinsic/assets/proto:installed_assets_pb2_grpc",
         "@intrinsic_apis//intrinsic/assets/proto:installed_assets_py_pb2",
-        "@intrinsic_apis//intrinsic/assets/proto:metadata_py_pb2",
         "@intrinsic_apis//intrinsic/assets/proto:view_py_pb2",
         "@intrinsic_apis//intrinsic/perception/proto/v1:pose_estimation_config_py_pb2",
         "@intrinsic_apis//intrinsic/perception/proto/v1:pose_range_py_pb2",
@@ -40,6 +34,21 @@ py_binary(
         "@intrinsic_apis//intrinsic/perception/proto/v1:train_service_py_pb2",
         "@intrinsic_apis//intrinsic/perception/proto/v1:train_service_py_pb2_grpc",
         "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_py_pb2",
+    ],
+)
+
+py_binary(
+    name = "register_using_ioc_train_service",
+    srcs = ["register_using_ioc_train_service.py"],
+    deps = [
+        ":register_using_ioc_train_service_lib",
+        "//intrinsic_perception/intrinsic/perception/service/ioc_train_service:ioc_train_service_lib",
+        "//intrinsic_sdk/intrinsic/assets:id_utils_py",
+        "//intrinsic_sdk/intrinsic/solutions:deployments",
+        "@com_github_grpc_grpc//src/python/grpcio/grpc:grpcio",
+        "@com_google_absl_py//absl:app",
+        "@com_google_absl_py//absl/flags",
+        "@intrinsic_apis//intrinsic/assets/proto:installed_assets_pb2_grpc",
     ],
 )
 
