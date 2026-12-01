@@ -502,6 +502,49 @@ cc_test(
 )
 
 proto_library(
+    name = "multi_trajectory_tracking_action_proto",
+    srcs = ["multi_trajectory_tracking_action.proto"],
+    deps = ["@intrinsic_apis//intrinsic/icon/proto:joint_space_proto"],
+)
+
+cc_proto_library(
+    name = "multi_trajectory_tracking_action_cc_proto",
+    deps = [":multi_trajectory_tracking_action_proto"],
+)
+
+py_proto_library(
+    name = "multi_trajectory_tracking_action_py_pb2",
+    deps = [":multi_trajectory_tracking_action_proto"],
+)
+
+cc_library(
+    name = "multi_trajectory_tracking_action_info",
+    hdrs = ["multi_trajectory_tracking_action_info.h"],
+    deps = [
+        ":multi_trajectory_tracking_action_cc_proto",
+        ":trajectory_tracking_action_info",
+        "//intrinsic_control/intrinsic/icon/testing:realtime_annotations",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/strings:string_view",
+    ],
+)
+
+cc_library(
+    name = "multi_trajectory_tracking_action_signature",
+    srcs = ["multi_trajectory_tracking_action_signature.cc"],
+    hdrs = ["multi_trajectory_tracking_action_signature.h"],
+    deps = [
+        ":action_utils",
+        ":multi_trajectory_tracking_action_info",
+        ":trajectory_tracking_action_info",
+        "//intrinsic_control/intrinsic/icon/common:builtins",
+        "@abseil-cpp//absl/container:flat_hash_set",
+        "@abseil-cpp//absl/log:check",
+        "@intrinsic_apis//intrinsic/icon/proto/v1:types_cc_proto",
+    ],
+)
+
+proto_library(
     name = "homing_action_proto",
     srcs = ["homing_action.proto"],
 )
