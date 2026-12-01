@@ -523,7 +523,7 @@ bazel_dep(name = "bazel_lib", version = "3.8.0")
 bazel_dep(name = "bazel_linux_packages", version = "0.4.1")
 bazel_dep(name = "bazel_skylib", version = "1.9.2")
 bazel_dep(name = "boost.bimap", version = "1.92.0")  
-bazel_dep(name = "boost.container", version = "1.90.0.bcr.1")  
+bazel_dep(name = "boost.container", version = "1.92.0")  
 bazel_dep(name = "boost.context", version = "1.92.0")  
 bazel_dep(name = "boost.filesystem", version = "1.90.0.bcr.1")  # used by coal
 bazel_dep(name = "boost.format", version = "1.92.0")  # used by cgal 
