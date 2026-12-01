@@ -20,7 +20,6 @@ import (
 	"net/http"
 	"os"
 
-	env "intrinsic/config/environments"
 	"intrinsic/tools/inctl/auth/auth"
 	"intrinsic/tools/inctl/util/orgutil"
 	"intrinsic/tools/inctl/util/viperutil"
@@ -42,19 +41,14 @@ func init() {
 }
 
 func loadCredentials(vipr *viper.Viper) (*auth.ProjectToken, string, error) {
+	org := vipr.GetString(orgutil.KeyOrganization)
 	project := vipr.GetString(orgutil.KeyProject)
 	flagEnv := vipr.GetString(orgutil.KeyEnvironment)
 	if project == "" && flagEnv == "" {
 		return nil, "", fmt.Errorf("expected --%s=<org>", orgutil.KeyOrganization)
 	}
 
-	// TODO(b/410760339, b/530456416): Once inctl auth login persists Environment in
-	// OrgInfo (and the local project->env index), read env from OrgInfo/index instead of
-	// deriving it from project via env.FromComputeProject, and drop the environments import.
-	resolvedEnv := flagEnv
-	if resolvedEnv == "" {
-		resolvedEnv = env.FromComputeProject(project)
-	}
+	resolvedEnv := authStore.ResolveEnv(flagEnv, org, project)
 
 	store, err := authStore.GetEnvConfiguration(resolvedEnv)
 	// TODO(b/530456416): Remove fallback to per-project configuration.

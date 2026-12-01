@@ -23,7 +23,6 @@ import (
 	"time"
 
 	"intrinsic/assets/cmdutils"
-	"intrinsic/config/environments"
 	"intrinsic/tools/inctl/auth/auth"
 	"intrinsic/tools/inctl/cmd/root"
 	"intrinsic/tools/inctl/cmd/vm/pool/pool"
@@ -137,9 +136,11 @@ func newLeaseClient(ctx context.Context, opts ...auth.ConnectionOptsFunc) (lease
 	return leaseapigrpcpb.NewVMPoolLeaseServiceClient(conn), nil
 }
 
-func getPortalURL(project, cluster string) string {
-	e := environments.FromComputeProject(project)
-	d := environments.PortalDomain(e)
+func getPortalURL(env, project, cluster string) string {
+	d := auth.PortalDomain(auth.DefaultStore.ResolveEnv(env, "", project))
+	if d == "" {
+		d = auth.PortalDomain(auth.EnvProd)
+	}
 	return fmt.Sprintf("https://%s/solution-editor/%s/%s/", d, project, cluster)
 }
 

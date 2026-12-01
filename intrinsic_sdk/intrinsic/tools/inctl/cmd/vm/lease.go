@@ -98,6 +98,7 @@ var vmLeaseCmd = &cobra.Command{
 			Retry:         flagRetry,
 			Pool:          flagPool,
 			Project:       vmCmdFlags.GetFlagProject(),
+			Env:           vmCmdFlags.GetFlagEnvironment(),
 			SetContext:    flagSetContext,
 			ContextAlias:  flagContextAlias,
 			Runtime:       flagRuntime,
@@ -126,6 +127,7 @@ type LeaseOptions struct {
 	Retry         bool
 	Pool          string
 	Project       string
+	Env           string
 	SetContext    bool
 	ContextAlias  string
 	Runtime       string
@@ -200,7 +202,7 @@ func Lease(ctx context.Context, leaseClient leaseapigrpcpb.VMPoolLeaseServiceCli
 	fmt.Println("- Instance:", l.GetInstance())
 	span.AddAttributes(trace.StringAttribute("instance", l.GetInstance()))
 	fmt.Println("- Pool:", l.GetPool())
-	color.C.BlueBackground().White().Printf("- Frontend URL: %s", getPortalURL(opts.Project, l.GetInstance()))
+	color.C.BlueBackground().White().Printf("- Frontend URL: %s", getPortalURL(opts.Env, opts.Project, l.GetInstance()))
 	fmt.Println("")
 	gotExpires := l.GetExpires().AsTime()
 	fmt.Printf("- Lease expires: %s (in %s)\n", gotExpires.Format(time.RFC3339), time.Until(gotExpires).Round(time.Second))

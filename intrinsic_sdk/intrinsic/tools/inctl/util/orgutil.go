@@ -20,7 +20,6 @@ import (
 	"os"
 	"strings"
 
-	env "intrinsic/config/environments"
 	"intrinsic/tools/inctl/auth/auth"
 	"intrinsic/tools/inctl/config/config" 
 	"intrinsic/tools/inctl/util/color"    
@@ -173,23 +172,9 @@ func viprOrConfigOrg(vipr *viper.Viper, viprKey string) string {
 // ValidateEnvironment validates the environment value in a cobra command.
 func ValidateEnvironment(vipr *viper.Viper) error {
 	e := vipr.GetString(KeyEnvironment)
-
-	switch e {
-	case env.Prod, env.Staging, env.Dev, "":
-		// Valid environments
-	default:
-		return fmt.Errorf("invalid --%s value %q. It must be one of %v", KeyEnvironment, e, strings.Join(env.All, ", "))
+	if e != "" && !auth.IsValidEnv(e) {
+		return fmt.Errorf("invalid --%s value %q. It must be one of %v", KeyEnvironment, e, strings.Join(auth.AllEnvs, ", "))
 	}
-
-	// If a project is explicitly set, check if it's a known central project
-	// and reject contradicting explicit environment values.
-	project := vipr.GetString(KeyProject)
-	if e != "" && project != "" {
-		if inferred := env.FromAnyProject(project); inferred != e && env.IsKnownProject(project) {
-			return fmt.Errorf("environment mismatch: explicitly provided environment %q contradicts environment %q inferred from project name %q", e, inferred, project)
-		}
-	}
-
 	return nil
 }
 
@@ -319,6 +304,22 @@ func validateProjectOrg(cmd *cobra.Command, vipr *viper.Viper, enableOrgExistsCh
 
 	projectFlag.Value.Set(resolved.Project)
 	vipr.Set(KeyProject, resolved.Project)
+	if vipr.GetString(KeyEnvironment) == "" {
+		var resolvedEnv string
+		if auth.IsValidEnv(resolved.Environment) {
+			resolvedEnv = resolved.Environment
+		} else if resolved.Project != "" {
+			if env, ok := authStore.LookupProjectEnv(resolved.Project); ok {
+				resolvedEnv = env
+			}
+		}
+		if resolvedEnv != "" {
+			if envFlag := cmd.PersistentFlags().Lookup(KeyEnvironment); envFlag != nil {
+				envFlag.Value.Set(resolvedEnv)
+			}
+			vipr.Set(KeyEnvironment, resolvedEnv)
+		}
+	}
 
 	return nil
 }
@@ -386,8 +387,8 @@ func WrapCmdOptional(cmd *cobra.Command, vipr *viper.Viper, options ...WrapCmdOp
 	cmd.PersistentFlags().StringP(KeyOrganization, "", "",
 		`The Intrinsic organization to use. You can set the environment variable
 	INTRINSIC_ORG=organization to set a default organization.`)
-	envUsage := fmt.Sprintf("Auth environment to use. This should be one of %v. The environment is automatically inferred from the project by default, or explicitly defaults to %q if the project is unknown. "+
-		"Each cloud project is associated with exactly one environment.", strings.Join(env.All, ", "), env.Prod)
+	envUsage := fmt.Sprintf("Auth environment to use. This should be one of %v. The environment is read from local login metadata by default, or defaults to %q if unknown. "+
+		"Each cloud project is associated with exactly one environment.", strings.Join(auth.AllEnvs, ", "), auth.EnvProd)
 	cmd.PersistentFlags().String(KeyEnvironment, "", envUsage)
 	_ = cmd.PersistentFlags().MarkHidden(KeyEnvironment)
 	oldPreRunE := cmd.PersistentPreRunE

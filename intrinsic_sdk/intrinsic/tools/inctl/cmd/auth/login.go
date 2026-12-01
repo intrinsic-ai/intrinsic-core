@@ -26,7 +26,6 @@ import (
 	"slices"
 	"strings"
 
-	envs "intrinsic/config/environments"
 	"intrinsic/tools/inctl/auth/auth"
 	"intrinsic/tools/inctl/util/accounts/accounts"
 	"intrinsic/tools/inctl/util/agents"
@@ -94,16 +93,36 @@ func readAPIKeyFromPipe(reader *bufio.Reader) (string, error) {
 	return "", nil
 }
 
+
+func isGlobalProject(project string) bool {
+	if project == "intrinsic-ops" {
+		return true
+	}
+	for _, prefix := range []string{
+		"intrinsic-accounts-",
+		"intrinsic-assets-",
+		"intrinsic-portal-",
+		"intrinsic-dsm-",
+	} {
+		if strings.HasPrefix(project, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+
+
 func queryForAPIKey(ctx context.Context, writer io.Writer, in *bufio.Reader, organization, project, env string) (string, error) {
 
 	// for assets and accounts `inctl accounts generate-api-key` is required
-	if envs.IsGlobalProject(project) {
+	if isGlobalProject(project) {
 		return "", fmt.Errorf("Project %q not supported for `inctl auth login`. Use `inctl accounts tokens generate-api-key --org %q` instead.",
 			project, organization) // organization is already in format "orgid@project" here
 	}
 
 
-	portal := envs.PortalDomain(env)
+	portal := auth.PortalDomain(env)
 	if portal == "" {
 		return "", fmt.Errorf("unknown environment %q", env)
 	}
@@ -187,10 +206,12 @@ func loginCmdE(cmd *cobra.Command, _ []string) (err error) {
 	in := bufio.NewReader(cmd.InOrStdin())
 	isBatch := loginParams.GetBool(keyBatch)
 
-	env := loginParams.GetString(orgutil.KeyEnvironment)
-	if env == "" {
-		env = envs.FromComputeProject(projectName)
+	mockPath := loginParams.GetString(keyInternalMockDiscovery)
+	orgForEnv, projectForEnv := orgName, projectName
+	if mockPath != "" {
+		orgForEnv, projectForEnv = "", ""
 	}
+	env := authStore.ResolveEnv(loginParams.GetString(orgutil.KeyEnvironment), orgForEnv, projectForEnv)
 
 	apiKey, err := readAPIKeyFromPipe(in)
 	if err != nil {
@@ -209,7 +230,7 @@ func loginCmdE(cmd *cobra.Command, _ []string) (err error) {
 	}
 
 	var orgToProjects map[string][]string
-	if mockPath := loginParams.GetString(keyInternalMockDiscovery); mockPath != "" {
+	if mockPath != "" {
 		orgToProjects, err = loadMockDiscovery(mockPath)
 	} else {
 		orgToProjects, err = discoverOrgsFunc(cmd.Context(), apiKey, env)
@@ -231,11 +252,11 @@ func loginCmdE(cmd *cobra.Command, _ []string) (err error) {
 		fmt.Fprintln(writer)
 	}
 
-	if err := writeOrganizations(orgToProjects, apiKey); err != nil {
+	if err := writeOrganizations(orgToProjects, apiKey, env); err != nil {
 		return fmt.Errorf("write organizations: %w", err)
 	}
 
-	if err := reconcileInvalidOrgConfigs(writer, authStore, orgName, orgToProjects); err != nil {
+	if err := reconcileInvalidOrgConfigs(writer, authStore, orgName, env, orgToProjects); err != nil {
 		return fmt.Errorf("reconcile invalid org configs: %w", err)
 	}
 
@@ -294,13 +315,14 @@ func hasRequestedAccess(orgToProjects map[string][]string, org, project string) 
 }
 
 // writeOrganizations saves org to project mapping to the local auth storage.
-func writeOrganizations(orgToProjects map[string][]string, apiKey string) error {
+func writeOrganizations(orgToProjects map[string][]string, apiKey, env string) error {
 	for o, ps := range orgToProjects {
 		for _, p := range ps {
 			// Always write the fully-qualified name: org@project.json
 			if err := authStore.WriteOrgInfo(&auth.OrgInfo{
 				Organization: o + "@" + p,
 				Project:      p,
+				Environment:  env,
 			}); err != nil {
 				return fmt.Errorf("write org info: %w", err)
 			}
@@ -309,6 +331,7 @@ func writeOrganizations(orgToProjects map[string][]string, apiKey string) error 
 				if err := authStore.WriteOrgInfo(&auth.OrgInfo{
 					Organization: o,
 					Project:      p,
+					Environment:  env,
 				}); err != nil {
 					return fmt.Errorf("write org info: %w", err)
 				}
@@ -322,7 +345,7 @@ func writeOrganizations(orgToProjects map[string][]string, apiKey string) error 
 }
 
 // reconcileInvalidOrgConfigs cleans up stale or ambiguous organization configurations.
-func reconcileInvalidOrgConfigs(writer io.Writer, store *auth.Store, orgName string, orgToProjects map[string][]string) error {
+func reconcileInvalidOrgConfigs(writer io.Writer, store *auth.Store, orgName, env string, orgToProjects map[string][]string) error {
 	hasRemoved := false
 	// 1. Clean up stale config for discovered orgs
 	for o, ps := range orgToProjects {
@@ -336,6 +359,13 @@ func reconcileInvalidOrgConfigs(writer io.Writer, store *auth.Store, orgName str
 			}
 
 			if slices.Contains(ps, orgInfo.Project) {
+				if env != "" && orgInfo.Environment != env {
+					orgInfo.Organization = o
+					orgInfo.Environment = env
+					if err := store.WriteOrgInfo(&orgInfo); err != nil {
+						return fmt.Errorf("update org config %q environment: %w", o, err)
+					}
+				}
 				continue
 			}
 

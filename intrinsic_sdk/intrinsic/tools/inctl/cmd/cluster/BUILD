@@ -45,7 +45,6 @@ go_library(
     deps = [
         "//intrinsic_sdk/intrinsic/assets:clientutils",
         "//intrinsic_sdk/intrinsic/cloud/devicemanager/version",
-        "//intrinsic_sdk/intrinsic/config:environments",
         "//intrinsic_sdk/intrinsic/frontend/cloud/api/v1:clustermanager_api_go_proto",
         "//intrinsic_sdk/intrinsic/frontend/cloud/api/v1:clustermigration_api_go_proto",
         "//intrinsic_sdk/intrinsic/skills/tools/skill/cmd:dialerutil",

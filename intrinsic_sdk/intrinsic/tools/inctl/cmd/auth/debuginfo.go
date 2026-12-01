@@ -26,7 +26,6 @@ import (
 	"os"
 	"strings"
 
-	"intrinsic/config/environments"
 	"intrinsic/tools/inctl/auth/auth"
 	"intrinsic/tools/inctl/util/accounts/accounts"
 	"intrinsic/tools/inctl/util/orgutil"
@@ -43,31 +42,21 @@ func init() {
 	AuthCmd.AddCommand(printDebugInfoCmd)
 }
 
-// TODO(b/410760339): Once the environments package is removed, resolve the portal
-// and accounts domains for --env via inctl/auth (defaulting to prod).
 func domainsForEnv(e string) []string {
 	return []string{
-		environments.PortalDomain(e),
-		environments.AccountsDomain(e),
+		auth.PortalDomain(e),
+		auth.AccountsDomain(e),
 		"edge.intrinsic.ai",
 		"ghcr.io",
 	}
 }
 
-// TODO(b/410760339, b/530456416): Once inctl auth login persists Environment in
-// OrgInfo (and the local project->env index), read env from OrgInfo/index instead of
-// deriving it from project via environments.FromAnyProject.
-func resolveDebugEnv(vipr *viper.Viper, fallbackProject string) string {
-	if e := vipr.GetString(orgutil.KeyEnvironment); e != "" {
-		return e
-	}
-	if p := vipr.GetString(orgutil.KeyProject); p != "" {
-		return environments.FromAnyProject(p)
-	}
-	if fallbackProject != "" {
-		return environments.FromAnyProject(fallbackProject)
-	}
-	return environments.Prod
+func resolveDebugEnv(vipr *viper.Viper) string {
+	return authStore.ResolveEnv(
+		vipr.GetString(orgutil.KeyEnvironment),
+		vipr.GetString(orgutil.KeyOrganization),
+		vipr.GetString(orgutil.KeyProject),
+	)
 }
 
 var printDebugInfoCmdHelp = `
@@ -82,13 +71,7 @@ var printDebugInfoCmd = orgutil.WrapCmd(&cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		flagOrg := printDebugInfoParams.GetString(orgutil.KeyOrganization)
 		flagEnv := printDebugInfoParams.GetString(orgutil.KeyEnvironment)
-		var fallbackProject string
-		if printDebugInfoParams.GetString(orgutil.KeyProject) == "" && flagOrg != "" {
-			if info, err := authStore.ReadOrgInfo(flagOrg); err == nil {
-				fallbackProject = info.Project
-			}
-		}
-		e := resolveDebugEnv(printDebugInfoParams, fallbackProject)
+		e := resolveDebugEnv(printDebugInfoParams)
 		ctx := cmd.Context()
 		for _, domain := range domainsForEnv(e) {
 			debugDomain(ctx, domain)
@@ -110,13 +93,11 @@ func debugAuthStore(ctx context.Context, org, flagEnv string) {
 	fmt.Println("OK")
 	fmt.Printf(" Organization: %s\n", orgInfo.Organization)
 	fmt.Printf(" Project: %s\n", orgInfo.Project)
-
-	// TODO(b/410760339, b/530456416): Read orgInfo.Environment directly once persisted by
-	// inctl auth login instead of deriving it via environments.FromAnyProject.
-	resolvedEnv := flagEnv
-	if resolvedEnv == "" {
-		resolvedEnv = environments.FromAnyProject(orgInfo.Project)
+	if orgInfo.Environment != "" {
+		fmt.Printf(" Environment: %s\n", orgInfo.Environment)
 	}
+
+	resolvedEnv := authStore.ResolveEnv(flagEnv, org, orgInfo.Project)
 
 	fmt.Printf("Project configuration %s (env %s): ", orgInfo.Project, resolvedEnv)
 	store, err := authStore.GetEnvConfiguration(resolvedEnv)
@@ -141,9 +122,7 @@ func debugAuthStore(ctx context.Context, org, flagEnv string) {
 	// Token exchange uses the HTTP/JSON gRPC-gateway (/api/v1/accountstokens:idtoken)
 	// hosted on the portal domain (flowstate*.intrinsic.ai), which proxies requests
 	// to AccountsTokensService in the accounts service.
-	// TODO(b/410760339): Resolve the token exchange gateway domain via inctl/auth once
-	// the environments package is removed.
-	debugUserRecord(ctx, environments.PortalDomain(resolvedEnv), cred.APIKey)
+	debugUserRecord(ctx, auth.PortalDomain(resolvedEnv), cred.APIKey)
 }
 
 func debugDomain(ctx context.Context, domain string) {
@@ -237,9 +216,7 @@ func decodePayload(jwtk string) ([]byte, error) {
 }
 
 func debugAccountsDiscovery(ctx context.Context, apiKey, env string) {
-	// TODO(b/410760339): Resolve the accounts domain via inctl/auth once the
-	// environments package is removed.
-	fmt.Printf("Organizations Discovery (%q):\n", environments.AccountsDomain(env))
+	fmt.Printf("Organizations Discovery (%q):\n", auth.AccountsDomain(env))
 	fmt.Printf(" Connection: ")
 	client, closer, err := accounts.DialDiscoveryV1Client(ctx, env, apiKey)
 	if err != nil {

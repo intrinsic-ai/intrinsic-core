@@ -29,8 +29,6 @@ import (
 	"sync"
 	"time"
 
-	"intrinsic/config/environments"
-
 	log "github.com/golang/glog"
 	"google.golang.org/grpc/metadata"
 )
@@ -395,23 +393,31 @@ func NewConfiguration(name string) *ProjectConfiguration {
 	}
 }
 
-// GetConfiguration resolves the environment of the project from the local
-// project-to-environment index (falling back to config/environments until callers
-// persist env at login time). If there's no configuration for that environment,
-// it falls back to the per-project configuration.
+// GetConfiguration loads the credentials configuration for projectName. When
+// the project's environment is recorded in the local project-to-environment
+// index (or resolved by a registered fallback resolver), it prefers the
+// environment configuration and falls back to the per-project configuration.
+// When the environment is unknown locally, it checks for an existing
+// per-project configuration first before falling back to the prod environment
+// configuration so non-prod projects do not silently load prod credentials.
 func (s *Store) GetConfiguration(projectName string) (*ProjectConfiguration, error) {
-	env, ok := s.LookupProjectEnv(projectName)
-	if !ok {
-		env = environments.FromAnyProject(projectName)
-	}
-	if cfg, err := s.GetEnvConfiguration(env); err == nil {
-		return cfg, nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("failed to load environment configuration for %q: %w", env, err)
+	if env, ok := s.LookupProjectEnv(projectName); ok {
+		if cfg, err := s.GetEnvConfiguration(env); err == nil {
+			return cfg, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("failed to load environment configuration for %q: %w", env, err)
+		}
+		// TODO: (b/530456416) remove fallback to project
+		return s.GetProjectConfiguration(projectName)
 	}
 
 	// TODO: (b/530456416) remove fallback to project
-	return s.GetProjectConfiguration(projectName)
+	if cfg, err := s.GetProjectConfiguration(projectName); err == nil {
+		return cfg, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	return s.GetEnvConfiguration(EnvProd)
 }
 
 // GetProjectConfiguration reads the configuration for a given project from persistent storage.

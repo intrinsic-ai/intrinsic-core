@@ -53,15 +53,7 @@ go_library(
     name = "environments",
     srcs = ["environments.go"],
     importpath = "intrinsic/config/environments",
-    visibility = [
-        "//intrinsic_sdk/intrinsic/assets:__pkg__",
-        "//intrinsic_sdk/intrinsic/tools/inctl/auth:__pkg__",
-        "//intrinsic_sdk/intrinsic/tools/inctl/cmd/auth:__pkg__",
-        "//intrinsic_sdk/intrinsic/tools/inctl/cmd/cluster:__pkg__",
-        "//intrinsic_sdk/intrinsic/tools/inctl/cmd/vm:__pkg__",
-        "//intrinsic_sdk/intrinsic/tools/inctl/util:__pkg__",
-        "//intrinsic_sdk/intrinsic/tools/inctl/util/accounts:__pkg__",
-    ],
+    visibility = ["//intrinsic_sdk/intrinsic/assets:__pkg__"],
 )
 
 go_library(

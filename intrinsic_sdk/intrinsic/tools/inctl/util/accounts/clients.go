@@ -20,7 +20,6 @@ import (
 	"io"
 	"strings"
 
-	"intrinsic/config/environments"
 	"intrinsic/tools/inctl/auth/auth"
 	"intrinsic/tools/inctl/util/orgutil"
 
@@ -105,11 +104,9 @@ func newConn(ctx context.Context, vipr *viper.Viper) (*grpc.ClientConn, error) {
 }
 
 func dialAccounts(ctx context.Context, env string, extraOpts ...auth.ConnectionOptsFunc) (*grpc.ClientConn, error) {
-	// TODO(b/410760339): Once the environments package is removed, resolve the
-	// accounts domain for --env via inctl/auth (defaulting to "accounts.intrinsic.ai").
-	addr := environments.AccountsDomain(env)
+	addr := auth.AccountsDomain(env)
 	if addr == "" {
-		return nil, fmt.Errorf("unknown environment %q; must be one of %s", env, strings.Join(environments.All, ", "))
+		return nil, fmt.Errorf("unknown environment %q; must be one of %s", env, strings.Join(auth.AllEnvs, ", "))
 	}
 	opts := append([]auth.ConnectionOptsFunc{
 		auth.WithAddress(addr),
@@ -121,27 +118,16 @@ func dialAccounts(ctx context.Context, env string, extraOpts ...auth.ConnectionO
 func resolveEnvAndProject(vipr *viper.Viper, store *auth.Store) (string, string) {
 	env := vipr.GetString(orgutil.KeyEnvironment)
 	project := vipr.GetString(orgutil.KeyProject)
-	if project == "" {
-		if org := vipr.GetString(orgutil.KeyOrganization); org != "" {
-			project = orgutil.ProjectFromOrg(org)
-			if project == "" && store != nil {
-				if info, err := store.ReadOrgInfo(org); err == nil {
-					project = info.Project
-				}
+	org := vipr.GetString(orgutil.KeyOrganization)
+	if org != "" && project == "" {
+		project = orgutil.ProjectFromOrg(org)
+		if project == "" && store != nil {
+			if info, err := store.ReadOrgInfo(org); err == nil {
+				project = info.Project
 			}
 		}
 	}
-	// TODO(b/410760339, b/530456416): Once inctl auth login persists Environment in
-	// OrgInfo, read info.Environment directly from store.ReadOrgInfo(org) (defaulting to
-	// "prod") instead of inferring it from project via environments.FromAnyProject.
-	if env == "" {
-		if project != "" {
-			env = environments.FromAnyProject(project)
-		} else {
-			env = environments.Prod
-		}
-	}
-	return env, project
+	return store.ResolveEnv(env, org, project), project
 }
 
 // ResourceManagerV1Client is the client for the ResourceManagerService.

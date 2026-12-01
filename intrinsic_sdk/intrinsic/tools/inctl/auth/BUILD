@@ -28,7 +28,6 @@ go_library(
     ],
     importpath = "intrinsic/tools/inctl/auth/auth",
     deps = [
-        "//intrinsic_sdk/intrinsic/config:environments",
         "//intrinsic_sdk/intrinsic/kubernetes/acl:cookies",
         "//intrinsic_sdk/intrinsic/kubernetes/acl:identity",
         "//intrinsic_sdk/intrinsic/kubernetes/acl:jwt",

@@ -21,7 +21,6 @@ import (
 	"fmt"
 	"time"
 
-	env "intrinsic/config/environments"
 	"intrinsic/tools/inctl/auth/auth"
 	"intrinsic/tools/inctl/cmd/root"
 	"intrinsic/tools/inctl/util/agents"
@@ -52,18 +51,19 @@ Example:
 )
 
 func newPortalMigrationConn(ctx context.Context, sourceProject string) (*grpc.ClientConn, error) {
-	envName := ClusterCmdViper.GetString(orgutil.KeyEnvironment)
-	if envName == "" {
-		envName = env.FromAnyProject(sourceProject)
-	}
-	portalProject := env.PortalProject(envName)
-	if portalProject == "" {
-		portalProject = env.PortalProject(env.Prod)
+	envName := auth.DefaultStore.ResolveEnv(
+		ClusterCmdViper.GetString(orgutil.KeyEnvironment),
+		ClusterCmdViper.GetString(orgutil.KeyOrganization),
+		sourceProject,
+	)
+	portalAddr := auth.PortalDomain(envName)
+	if portalAddr == "" {
+		return nil, fmt.Errorf("unknown environment %q", envName)
 	}
 	return auth.NewCloudConnection(
 		ctx,
 		auth.WithFlagValues(ClusterCmdViper),
-		auth.WithTargetProject(portalProject),
+		auth.WithAddress(portalAddr),
 		auth.WithEnv(envName),
 	)
 }
