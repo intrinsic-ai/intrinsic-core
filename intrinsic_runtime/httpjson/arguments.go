@@ -26,6 +26,8 @@ type CLIArguments struct {
 	PrometheusPort                        int64
 	OpencensusTracing                     bool
 	AssetConfigurationServiceAddress      string
+	AssetInstancesAddress                 string
+	AssetInstancesReaderAddress           string
 	BlackboardServiceAddress              string
 	ClusterServiceAddress                 string
 	ExecutiveServiceAddress               string
@@ -73,6 +75,8 @@ func Get() *CLIArguments {
 		flag.Int64Var(&instance.PrometheusPort, "opencensus_metrics_port", 9101, "Which port to serve the prometheus endpoint on.")
 		flag.BoolVar(&instance.OpencensusTracing, "opencensus_tracing", false, "Whether to send traces to opencensus.")
 		flag.StringVar(&instance.AssetConfigurationServiceAddress, "asset-configuration-service-endpoint", ingressAddress, "Asset configuration service endpoint")
+		flag.StringVar(&instance.AssetInstancesAddress, "asset-instances-endpoint", ingressAddress, "Asset instances service endpoint")
+		flag.StringVar(&instance.AssetInstancesReaderAddress, "asset-instances-reader-endpoint", ingressAddress, "Asset instances reader service endpoint")
 		flag.StringVar(&instance.BlackboardServiceAddress, "blackboard-service-endpoint", ingressAddress, "Blackboard service endpoint")
 		flag.StringVar(&instance.ClusterServiceAddress, "cluster-service-endpoint", ingressAddress, "Cluster service endpoint")
 		flag.StringVar(&instance.ExecutiveServiceAddress, "executive-service-endpoint", ingressAddress, "Executive service endpoint")
