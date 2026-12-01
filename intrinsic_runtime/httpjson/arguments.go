@@ -30,6 +30,7 @@ type CLIArguments struct {
 	AssetInstancesReaderAddress           string
 	BlackboardServiceAddress              string
 	ClusterServiceAddress                 string
+	DataAssetsAddress                     string
 	ExecutiveServiceAddress               string
 	GeometryServiceAddress                string
 	IPCUpdaterServiceAddress              string
@@ -79,6 +80,7 @@ func Get() *CLIArguments {
 		flag.StringVar(&instance.AssetInstancesReaderAddress, "asset-instances-reader-endpoint", ingressAddress, "Asset instances reader service endpoint")
 		flag.StringVar(&instance.BlackboardServiceAddress, "blackboard-service-endpoint", ingressAddress, "Blackboard service endpoint")
 		flag.StringVar(&instance.ClusterServiceAddress, "cluster-service-endpoint", ingressAddress, "Cluster service endpoint")
+		flag.StringVar(&instance.DataAssetsAddress, "data-assets-endpoint", ingressAddress, "Data assets service endpoint")
 		flag.StringVar(&instance.ExecutiveServiceAddress, "executive-service-endpoint", ingressAddress, "Executive service endpoint")
 		flag.StringVar(&instance.GeometryServiceAddress, "geometry-service-endpoint", ingressAddress, "Geometry service endpoint")
 		flag.StringVar(&instance.IPCUpdaterServiceAddress, "ipc-updater-service-endpoint", ingressAddress, "IPC updater service endpoint")
