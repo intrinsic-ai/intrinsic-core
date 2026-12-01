@@ -435,8 +435,14 @@ nvidia_libs_ext.nccl_libs(
 )
 use_repo(
     nvidia_libs_ext,
-    "cuda_redist_for_tf",
-    "cudnn_redist_for_tf",
+    "cuda_redist_for_tf_cuda_cudart",
+    "cuda_redist_for_tf_cuda_nvcc",
+    "cuda_redist_for_tf_libcublas",
+    "cuda_redist_for_tf_libcufft",
+    "cuda_redist_for_tf_libcusolver",
+    "cuda_redist_for_tf_libcusparse",
+    "cuda_redist_for_tf_libnvjitlink",
+    "cudnn_redist_for_tf_cudnn",
     "nccl_redist_for_tf",
 )
 
