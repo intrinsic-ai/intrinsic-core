@@ -123,6 +123,17 @@ func validationPolicyNames() []string {
 	return names
 }
 
+// validationPolicyName returns the flag value that maps to policy. Policies without a flag value
+// map to "" (SOLUTION_VALIDATION_POLICY_UNSPECIFIED).
+func validationPolicyName(policy svpb.SolutionValidationPolicy) string {
+	for name, value := range validationPolicyMap {
+		if value == policy {
+			return name
+		}
+	}
+	return ""
+}
+
 // CmdFlags abstracts interaction with inctl command flags.
 type CmdFlags struct {
 	cmd        *cobra.Command
@@ -320,13 +331,33 @@ func (cf *CmdFlags) GetFlagPolicy() (iapb.UpdatePolicy, error) {
 	return iapb.UpdatePolicy_UPDATE_POLICY_UNSPECIFIED, fmt.Errorf("%q provided for --%v is invalid; valid values are: %v", policy, keyPolicy, maps.Keys(policyMap))
 }
 
+type validationPolicyOptions struct {
+	defaultPolicy svpb.SolutionValidationPolicy
+}
+
+// ValidationPolicyOption configures the flag added by AddFlagValidationPolicy.
+type ValidationPolicyOption func(*validationPolicyOptions)
+
+// WithDefault sets the Solution validation policy to use when the flag is unset.
+func WithDefault(policy svpb.SolutionValidationPolicy) ValidationPolicyOption {
+	return func(opts *validationPolicyOptions) {
+		opts.defaultPolicy = policy
+	}
+}
+
 // AddFlagValidationPolicy adds a flag for the Solution validation policy to apply during the
 // operation.
-func (cf *CmdFlags) AddFlagValidationPolicy() {
-	cf.OptionalString(keyValidationPolicy, "", fmt.Sprintf(
+func (cf *CmdFlags) AddFlagValidationPolicy(options ...ValidationPolicyOption) {
+	opts := &validationPolicyOptions{
+		defaultPolicy: svpb.SolutionValidationPolicy_SOLUTION_VALIDATION_POLICY_UNSPECIFIED,
+	}
+	for _, opt := range options {
+		opt(opts)
+	}
+	cf.OptionalString(keyValidationPolicy, validationPolicyName(opts.defaultPolicy), fmt.Sprintf(
 		"Solution validation policy for this operation: \"strict\" fails on any validation issue; "+
 			"\"recoverable\" reports issues that don't prevent the Solution from being deployed as "+
-			"warnings. If unset, the service chooses its default. Can be: %q",
+			"warnings. Can be: %q",
 		validationPolicyNames()))
 }
 
