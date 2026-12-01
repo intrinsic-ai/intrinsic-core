@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -43,6 +44,7 @@
 #include "grpcpp/create_channel.h"
 #include "grpcpp/security/credentials.h"
 #include "grpcpp/support/channel_arguments.h"
+#include "intrinsic_sdk/intrinsic/middleware/buffers/allocators/buffer_allocator.h"
 #include "intrinsic_sdk/intrinsic/middleware/buffers/buffer_factory.h"
 #include "intrinsic_sdk/intrinsic/middleware/buffers/immutable_buffer.h"
 #include "intrinsic_sdk/intrinsic/middleware/buffers/mutable_buffer.h"
@@ -325,25 +327,101 @@ absl::Status DispatchAndCheckImwSet(const std::string& prefixed_name,
   return CheckImwSetResult(ret);
 }
 
-template <typename ResultT, typename OnMessageFn>
+absl::Status ValidateRawEncoding(absl::string_view raw_key,
+                                 imw_encoding_t encoding) {
+  if (IsRawEncoding(encoding)) {
+    return absl::OkStatus();
+  }
+  if (IsProtobufEncoding(encoding)) {
+    return absl::InvalidArgumentError(absl::StrFormat(
+        "Key '%s' stores a Protobuf message, not raw bytes", raw_key));
+  }
+  return absl::InvalidArgumentError(
+      absl::StrFormat("Key '%s' has unsupported encoding (%d), not raw bytes",
+                      raw_key, static_cast<int>(encoding)));
+}
+
+absl::StatusOr<ImmutableBuffer> ReadPayloadToImmutableBuffer(
+    size_t payload_len, imw_payload_read_fn* read_fn, void* reader_ctx,
+    const BufferAllocator& allocator) {
+  if (payload_len > 0 && read_fn == nullptr) {
+    return absl::InternalError(
+        "Missing payload reader for non-empty raw query reply");
+  }
+  INTR_ASSIGN_OR_RETURN(MutableBuffer buffer,
+                        AllocateMutableBuffer(payload_len, allocator));
+  size_t total_read = 0;
+  while (total_read < payload_len) {
+    const size_t remaining = payload_len - total_read;
+    const size_t n = read_fn(reader_ctx, buffer.data() + total_read, remaining);
+    if (n == 0) {
+      return absl::InternalError(absl::StrFormat(
+          "Truncated raw query payload: expected %zu bytes, read %zu",
+          payload_len, total_read));
+    }
+    if (n > remaining) {
+      return absl::InternalError(absl::StrFormat(
+          "Raw query payload reader exceeded buffer size: requested %zu bytes, "
+          "reported %zu (read %zu of %zu)",
+          remaining, n, total_read, payload_len));
+    }
+    total_read += n;
+  }
+  return FreezeMutableBuffer(std::move(buffer));
+}
+
+using imw_message_reader_functor_t =
+    std::function<void(const char*, size_t, imw_payload_read_fn*, void*,
+                       const imw_message_metadata_t*)>;
+
+template <typename ResultT, typename OnMessageFn,
+          typename OnReaderFn = std::nullptr_t>
 struct SingleMessageQueryState {
   absl::Mutex mutex;
   absl::Notification notif;
-  ResultT value{};
-  absl::Status status = absl::NotFoundError("Key not found");
-  bool finished = false;
-  std::optional<OnMessageFn> handler;
-  std::unique_ptr<stats::ScopedSpan> query_span;  
+  ResultT value ABSL_GUARDED_BY(mutex){};
+  absl::Status status ABSL_GUARDED_BY(mutex) =
+      absl::NotFoundError("Key not found");
+  bool finished ABSL_GUARDED_BY(mutex) = false;
+  std::optional<OnMessageFn> handler ABSL_GUARDED_BY(mutex);
+  std::optional<OnReaderFn> reader_handler ABSL_GUARDED_BY(mutex);
 
-  explicit SingleMessageQueryState(OnMessageFn fn) : handler(std::move(fn)) {}
+  std::unique_ptr<stats::ScopedSpan> query_span ABSL_GUARDED_BY(mutex);
 
-  void HandleMessage(const void* response_bytes, size_t response_bytes_len,
-                     const imw_message_metadata_t* metadata) {
+
+  SingleMessageQueryState(OnMessageFn fn, OnReaderFn reader_fn)
+      : handler(std::move(fn)), reader_handler(std::move(reader_fn)) {}
+
+  template <bool kUseReader>
+  bool HasHandlerLocked() const ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex) {
+    if constexpr (kUseReader) {
+      return reader_handler.has_value();
+    } else {
+      return handler.has_value();
+    }
+  }
+
+  template <bool kUseReader, typename InvokeFn>
+  absl::Status InvokeHandlerLocked(imw_encoding_t encoding, InvokeFn&& invoke)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex) {
+    if constexpr (kUseReader) {
+      return invoke(*reader_handler, encoding, value);
+    } else {
+      return invoke(*handler, encoding, value);
+    }
+  }
+
+  template <bool kUseReader, typename InvokeFn>
+  void DispatchReply(const imw_message_metadata_t* metadata,
+                     InvokeFn&& invoke) {
     if (metadata != nullptr && metadata->kind == IMW_MESSAGE_KIND_DELETE) {
       return;
     }
+    // Holding `mutex` across `invoke` establishes a happens-before edge with
+    // `QuerySingleMessage`'s post-wait lock (`finished = true`), so callers can
+    // safely borrow a stack or member `BufferAllocator` even on timeout.
     absl::MutexLock lock(&mutex);
-    if (finished || status.ok() || !handler.has_value()) {
+    if (finished || status.ok() || !HasHandlerLocked<kUseReader>()) {
       return;
     }
 
@@ -356,9 +434,32 @@ struct SingleMessageQueryState {
                                         ? metadata->encoding
                                         : IMW_ENCODING_VARINT_PREFIXED_BYTES;
     if (absl::Status message_status =
-            (*handler)(response_bytes, response_bytes_len, encoding, value);
+            InvokeHandlerLocked<kUseReader>(encoding, invoke);
         message_status.ok() || absl::IsNotFound(status)) {
       status = std::move(message_status);
+    }
+  }
+
+  void HandleMessage(const void* response_bytes, size_t response_bytes_len,
+                     const imw_message_metadata_t* metadata) {
+    DispatchReply</*kUseReader=*/false>(
+        metadata,
+        [&](OnMessageFn& fn, imw_encoding_t encoding,
+            ResultT& out) -> absl::Status {
+          return fn(response_bytes, response_bytes_len, encoding, out);
+        });
+  }
+
+  void HandleMessageReader(size_t payload_len, imw_payload_read_fn* read_fn,
+                           void* reader_ctx,
+                           const imw_message_metadata_t* metadata) {
+    if constexpr (!std::is_same_v<OnReaderFn, std::nullptr_t>) {
+      DispatchReply</*kUseReader=*/true>(
+          metadata,
+          [&](OnReaderFn& fn, imw_encoding_t encoding,
+              ResultT& out) -> absl::Status {
+            return fn(payload_len, read_fn, reader_ctx, encoding, out);
+          });
     }
   }
 };
@@ -369,6 +470,7 @@ struct SingleMessageQueryState {
 struct OwnedQueryContext : public QueryContext {
   imw_callback_functor_t owned_callback;
   imw_message_callback_functor_t owned_message_callback;
+  imw_message_reader_functor_t owned_message_reader_callback;
   imw_on_done_functor_t owned_on_done;
 
   OwnedQueryContext(imw_callback_functor_t cb, imw_on_done_functor_t done)
@@ -383,7 +485,31 @@ struct OwnedQueryContext : public QueryContext {
     message_callback = &owned_message_callback;
     on_done = &owned_on_done;
   }
+
+  OwnedQueryContext(imw_message_callback_functor_t cb,
+                    imw_message_reader_functor_t reader_cb,
+                    imw_on_done_functor_t done)
+      : owned_message_callback(std::move(cb)),
+        owned_message_reader_callback(std::move(reader_cb)),
+        owned_on_done(std::move(done)) {
+    message_callback = &owned_message_callback;
+    on_done = &owned_on_done;
+  }
 };
+
+void KvStoreQueryMessageReaderCallback(const char* keyexpr,
+                                       const size_t payload_len,
+                                       imw_payload_read_fn* read_fn,
+                                       void* reader_ctx,
+                                       const imw_message_metadata_t* metadata,
+                                       void* user_context) {
+  auto* owned_ctx =
+      static_cast<OwnedQueryContext*>(static_cast<QueryContext*>(user_context));
+  if (owned_ctx != nullptr && owned_ctx->owned_message_reader_callback) {
+    owned_ctx->owned_message_reader_callback(keyexpr, payload_len, read_fn,
+                                             reader_ctx, metadata);
+  }
+}
 
 void DeleteOwnedQueryContext(void* user_context) {
   delete static_cast<OwnedQueryContext*>(
@@ -392,10 +518,10 @@ void DeleteOwnedQueryContext(void* user_context) {
 
 }  // namespace
 
-template <typename ResultT, typename OnMessageFn>
+template <typename ResultT, typename OnMessageFn, typename OnReaderFn>
 absl::StatusOr<ResultT> KeyValueStore::QuerySingleMessage(
     const std::string& raw_key, absl::Duration timeout,
-    OnMessageFn&& on_message) {
+    OnMessageFn&& on_message, bool skip_payload, OnReaderFn&& on_reader) {
   if (timeout < absl::ZeroDuration()) {
     return absl::InvalidArgumentError("Timeout must be zero or positive");
   }
@@ -406,51 +532,91 @@ absl::StatusOr<ResultT> KeyValueStore::QuerySingleMessage(
       "KVStoreClient::ZenohTransportQuery", get_span.span());
 
 
-  using State = SingleMessageQueryState<ResultT, std::decay_t<OnMessageFn>>;
-  auto state = std::make_shared<State>(std::forward<OnMessageFn>(on_message));
+  using DecayReaderFn = std::decay_t<OnReaderFn>;
+  using State = SingleMessageQueryState<ResultT, std::decay_t<OnMessageFn>,
+                                        DecayReaderFn>;
+  auto state = std::make_shared<State>(std::forward<OnMessageFn>(on_message),
+                                       std::forward<OnReaderFn>(on_reader));
 
-  state->query_span = std::move(transport_span);
+  {
+    absl::MutexLock lock(&state->mutex);
+    state->query_span = std::move(transport_span);
+  }
 
 
-  auto owned_ctx = std::make_unique<OwnedQueryContext>(
-      imw_message_callback_functor_t(
-          [state](const char* unused_keyexpr, const void* response_bytes,
-                  const size_t response_bytes_len,
-                  const imw_message_metadata_t* metadata) {
-            state->HandleMessage(response_bytes, response_bytes_len, metadata);
-          }),
-      imw_on_done_functor_t(
-          [state](const char* unused_keyexpr) { state->notif.Notify(); }));
+  imw_message_callback_functor_t message_cb(
+      [state](const char* unused_keyexpr, const void* response_bytes,
+              const size_t response_bytes_len,
+              const imw_message_metadata_t* metadata) {
+        state->HandleMessage(response_bytes, response_bytes_len, metadata);
+      });
+  imw_on_done_functor_t on_done_cb(
+      [state](const char* unused_keyexpr) { state->notif.Notify(); });
 
   imw_query_options_t query_options{
       .timeout_ms = static_cast<uint64_t>(std::max<int64_t>(
           kMinZenohQueryTimeoutMs, absl::ToInt64Milliseconds(timeout))),
       .user_context_deleter = &DeleteOwnedQueryContext,
+      .skip_payload = skip_payload,
   };
+  std::unique_ptr<OwnedQueryContext> owned_ctx;
+  if constexpr (!std::is_same_v<DecayReaderFn, std::nullptr_t>) {
+    owned_ctx = std::make_unique<OwnedQueryContext>(
+        std::move(message_cb),
+        imw_message_reader_functor_t(
+            [state](const char* unused_keyexpr, const size_t payload_len,
+                    imw_payload_read_fn* read_fn, void* reader_ctx,
+                    const imw_message_metadata_t* metadata) {
+              state->HandleMessageReader(payload_len, read_fn, reader_ctx,
+                                         metadata);
+            }),
+        std::move(on_done_cb));
+    query_options.message_reader_callback = &KvStoreQueryMessageReaderCallback;
+  } else {
+    owned_ctx = std::make_unique<OwnedQueryContext>(std::move(message_cb),
+                                                    std::move(on_done_cb));
+  }
+
   imw_ret ret = Zenoh().imw_query_messages(
       raw_key.c_str(), zenoh_query_message_static_callback,
       zenoh_query_static_on_done, /*query_payload=*/nullptr,
       /*query_payload_len=*/0, static_cast<QueryContext*>(owned_ctx.release()),
       &query_options);
   if (ret != IMW_OK) {
+    ResultT discarded_value{};
+    {
+      absl::MutexLock lock(&state->mutex);
+      state->finished = true;
+      state->handler.reset();
+      state->reader_handler.reset();
+      discarded_value = std::move(state->value);
+      state->query_span.reset();  
+    }
     return absl::InternalError(
         absl::StrFormat("Error getting a key, return code: %d", ret));
   }
 
   const bool notified =
       state->notif.WaitForNotificationWithTimeout(timeout + absl::Seconds(1));
-  absl::MutexLock lock(&state->mutex);
-  state->finished = true;
-  state->handler.reset();
-  state->query_span.reset();  
+  ResultT result_value{};
+  absl::Status result_status;
+  {
+    absl::MutexLock lock(&state->mutex);
+    state->finished = true;
+    state->handler.reset();
+    state->reader_handler.reset();
+    state->query_span.reset();  
+    result_value = std::move(state->value);
+    result_status = std::move(state->status);
+  }
   if (!notified) {
     return absl::DeadlineExceededError("Timeout waiting for key");
   }
-  if (!state->status.ok()) {
-    return state->status;
+  if (!result_status.ok()) {
+    return result_status;
   }
 
-  return std::move(state->value);
+  return result_value;
 }
 
 // Out-of-line destructor keeps KVQuery non-trivially destructible so callers
@@ -750,7 +916,8 @@ absl::Status KeyValueStore::VerifyFirstReply(const std::string& prefixed_name,
                 return absl::FailedPreconditionError("Reply encoding mismatch");
               }
               return absl::OkStatus();
-            })
+            },
+            /*skip_payload=*/true)
             .status();
     if (reply_status.ok()) {
       return absl::OkStatus();
@@ -829,27 +996,31 @@ absl::StatusOr<google::protobuf::Any> KeyValueStore::GetAny(
   return GetAnyWithRawKey(raw_key, timeout);
 }
 
-absl::StatusOr<ImmutableBuffer> KeyValueStore::GetRaw(absl::string_view key,
-                                                      absl::Duration timeout) {
+absl::StatusOr<ImmutableBuffer> KeyValueStore::GetRaw(
+    absl::string_view key, absl::Duration timeout,
+    const BufferAllocator& allocator) {
   INTR_RETURN_IF_ERROR(intrinsic::ValidZenohKey(key));
   INTR_ASSIGN_OR_RETURN(std::string raw_key,
                         ZenohHandle::add_key_prefix(key, key_prefix_));
   return QuerySingleMessage<ImmutableBuffer>(
       raw_key, timeout,
-      [raw_key](const void* response_bytes, const size_t response_bytes_len,
-                const imw_encoding_t encoding,
-                ImmutableBuffer& out) -> absl::Status {
-        if (!IsRawEncoding(encoding)) {
-          if (IsProtobufEncoding(encoding)) {
-            return absl::InvalidArgumentError(absl::StrFormat(
-                "Key '%s' stores a Protobuf message, not raw bytes", raw_key));
-          }
-          return absl::InvalidArgumentError(absl::StrFormat(
-              "Key '%s' has unsupported encoding (%d), not raw bytes", raw_key,
-              static_cast<int>(encoding)));
-        }
+      [raw_key, &allocator](
+          const void* response_bytes, const size_t response_bytes_len,
+          const imw_encoding_t encoding, ImmutableBuffer& out) -> absl::Status {
+        INTR_RETURN_IF_ERROR(ValidateRawEncoding(raw_key, encoding));
         INTR_ASSIGN_OR_RETURN(
-            out, CopyToImmutableBuffer(response_bytes, response_bytes_len));
+            out, CopyToImmutableBuffer(response_bytes, response_bytes_len,
+                                       allocator));
+        return absl::OkStatus();
+      },
+      /*skip_payload=*/false,
+      [raw_key, &allocator](size_t payload_len, imw_payload_read_fn* read_fn,
+                            void* reader_ctx, const imw_encoding_t encoding,
+                            ImmutableBuffer& out) -> absl::Status {
+        INTR_RETURN_IF_ERROR(ValidateRawEncoding(raw_key, encoding));
+        INTR_ASSIGN_OR_RETURN(
+            out, ReadPayloadToImmutableBuffer(payload_len, read_fn, reader_ctx,
+                                              allocator));
         return absl::OkStatus();
       });
 }
@@ -1118,6 +1289,7 @@ absl::StatusOr<std::vector<std::string>> KeyValueStore::ExecuteList(
       .timeout_ms = static_cast<uint64_t>(std::max<int64_t>(
           kMinZenohQueryTimeoutMs, absl::ToInt64Milliseconds(timeout))),
       .user_context_deleter = &DeleteOwnedQueryContext,
+      .skip_payload = true,
   };
   std::string keyexpr_str(keyexpr);
   imw_ret ret = Zenoh().imw_query(

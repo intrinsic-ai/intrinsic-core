@@ -37,6 +37,8 @@
 #include "absl/synchronization/mutex.h"
 #include "absl/time/time.h"
 #include "google/protobuf/any.pb.h"
+#include "intrinsic_sdk/intrinsic/middleware/buffers/allocators/buffer_allocator.h"
+#include "intrinsic_sdk/intrinsic/middleware/buffers/allocators/heap_buffer_allocator.h"
 #include "intrinsic_sdk/intrinsic/middleware/buffers/buffer_factory.h"
 #include "intrinsic_sdk/intrinsic/middleware/buffers/immutable_buffer.h"
 #include "intrinsic/platform/pubsub/kvstore.h"
@@ -249,9 +251,20 @@ absl::Status FakeKeyValueStore::SetRawWithVerification(
 }
 
 absl::StatusOr<ImmutableBuffer> FakeKeyValueStore::GetRaw(
-    absl::string_view key, absl::Duration timeout) {
-  return GetTyped<ImmutableBuffer>(
-      key, timeout, "' stores a Protobuf message, not raw bytes");
+    absl::string_view key, absl::Duration timeout,
+    const BufferAllocator& allocator) {
+  INTR_ASSIGN_OR_RETURN(
+      ImmutableBuffer stored,
+      GetTyped<ImmutableBuffer>(key, timeout,
+                                "' stores a Protobuf message, not raw bytes"));
+  // Share the already-aligned in-memory buffer for the default allocator (just
+  // like shared-memory zero-copy reads), while routing custom allocators
+  // through `CopyToImmutableBuffer` so unit tests exercise pool stats and
+  // allocation failures.
+  if (&allocator == &HeapBufferAllocator::Instance()) {
+    return stored;
+  }
+  return CopyToImmutableBuffer(stored.data(), stored.size(), allocator);
 }
 
 absl::StatusOr<KVQuery> FakeKeyValueStore::GetAll(absl::string_view key,

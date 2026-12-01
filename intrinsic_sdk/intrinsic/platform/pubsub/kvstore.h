@@ -36,6 +36,8 @@
 #include "absl/time/time.h"
 #include "google/protobuf/any.pb.h"
 #include "google/protobuf/message.h"
+#include "intrinsic_sdk/intrinsic/middleware/buffers/allocators/buffer_allocator.h"
+#include "intrinsic_sdk/intrinsic/middleware/buffers/allocators/heap_buffer_allocator.h"
 #include "intrinsic_sdk/intrinsic/middleware/buffers/immutable_buffer.h"
 #include "intrinsic_sdk/intrinsic/middleware/buffers/mutable_buffer.h"
 #include "intrinsic_sdk/intrinsic/middleware/imw.h"
@@ -295,16 +297,46 @@ class KeyValueStore {
   }
 
   // Retrieves raw unparsed payload bytes stored at `key` as a 256-byte aligned
-  // ImmutableBuffer. Returns `absl::StatusCode::kNotFound` if `key` has no
-  // value, `absl::StatusCode::kDeadlineExceeded` if the query times out,
+  // ImmutableBuffer.
+  //
+  // Allocation and lifetime:
+  // - On host-copy transports (TCP/loopback), allocates the destination buffer
+  //   directly from `allocator` so Zenoh streams the reply straight into the
+  //   returned buffer without an intermediate slice copy. Future shared-memory
+  //   reads may return writer-owned shared memory directly without calling
+  //   `allocator`.
+  // - `allocator` is borrowed only for the duration of this blocking call (a
+  //   stack or member allocator is safe, and the returned `ImmutableBuffer`
+  //   safely outlives `allocator`). On timeout, the call waits for any
+  //   in-flight reply read to finish before returning so `allocator` is never
+  //   touched afterward. Rvalue temporaries are rejected at compile time so
+  //   callers do not accidentally construct a fresh pool per read.
+  //
+  // Returns `absl::StatusCode::kNotFound` if `key` has no value,
+  // `absl::StatusCode::kDeadlineExceeded` if the query times out,
   // `absl::StatusCode::kInvalidArgument` if `timeout` is negative, `key` is
-  // invalid, or `key` stores Protobuf or another unsupported encoding, or
-  // `absl::StatusCode::kResourceExhausted` if buffer allocation fails.
+  // invalid, or `key` stores Protobuf or another unsupported encoding,
+  // `absl::StatusCode::kResourceExhausted` if buffer allocation fails, or
+  // `absl::StatusCode::kInternal` on transport or payload read errors.
   absl::StatusOr<ImmutableBuffer> GetRaw(absl::string_view key) {
-    return GetRaw(key, kDefaultGetTimeout);
+    return GetRaw(key, kDefaultGetTimeout, HeapBufferAllocator::Instance());
   }
-  virtual absl::StatusOr<ImmutableBuffer> GetRaw(absl::string_view key,
-                                                 absl::Duration timeout);
+  absl::StatusOr<ImmutableBuffer> GetRaw(absl::string_view key,
+                                         absl::Duration timeout) {
+    return GetRaw(key, timeout, HeapBufferAllocator::Instance());
+  }
+  absl::StatusOr<ImmutableBuffer> GetRaw(absl::string_view key,
+                                         const BufferAllocator& allocator) {
+    return GetRaw(key, kDefaultGetTimeout, allocator);
+  }
+  absl::StatusOr<ImmutableBuffer> GetRaw(absl::string_view key,
+                                         const BufferAllocator&&) = delete;
+  virtual absl::StatusOr<ImmutableBuffer> GetRaw(
+      absl::string_view key, absl::Duration timeout,
+      const BufferAllocator& allocator);
+  absl::StatusOr<ImmutableBuffer> GetRaw(absl::string_view key,
+                                         absl::Duration timeout,
+                                         const BufferAllocator&&) = delete;
 
   // For a given key and WildcardQueryConfig, the KeyValueCallback will be
   // invoked for each key that matches the expression. The returned `KVQuery` is
@@ -565,10 +597,12 @@ class KeyValueStore {
     return any;
   }
 
-  template <typename ResultT, typename OnMessageFn>
-  static absl::StatusOr<ResultT> QuerySingleMessage(const std::string& raw_key,
-                                                    absl::Duration timeout,
-                                                    OnMessageFn&& on_message);
+  template <typename ResultT, typename OnMessageFn,
+            typename OnReaderFn = std::nullptr_t>
+  static absl::StatusOr<ResultT> QuerySingleMessage(
+      const std::string& raw_key, absl::Duration timeout,
+      OnMessageFn&& on_message, bool skip_payload = false,
+      OnReaderFn&& on_reader = nullptr);
 
   static std::string MakeKeyImpl(
       std::initializer_list<absl::string_view> parts);

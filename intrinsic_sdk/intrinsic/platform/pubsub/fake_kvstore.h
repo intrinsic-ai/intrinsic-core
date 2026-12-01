@@ -32,6 +32,7 @@
 #include "absl/synchronization/mutex.h"
 #include "absl/time/time.h"
 #include "google/protobuf/any.pb.h"
+#include "intrinsic_sdk/intrinsic/middleware/buffers/allocators/buffer_allocator.h"
 #include "intrinsic_sdk/intrinsic/middleware/buffers/immutable_buffer.h"
 #include "intrinsic/platform/pubsub/kvstore.h"
 #include "intrinsic/platform/pubsub/pubsub_callbacks.h"
@@ -82,8 +83,9 @@ class FakeKeyValueStore : public KeyValueStore {
       absl::string_view key, ImmutableBuffer value,
       const SetWithVerificationOptions& options) override;
 
-  absl::StatusOr<ImmutableBuffer> GetRaw(absl::string_view key,
-                                         absl::Duration timeout) override;
+  absl::StatusOr<ImmutableBuffer> GetRaw(
+      absl::string_view key, absl::Duration timeout,
+      const BufferAllocator& allocator) override;
 
   absl::StatusOr<KVQuery> GetAll(absl::string_view key,
                                  KeyValueCallback callback,
