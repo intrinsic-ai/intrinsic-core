@@ -83,7 +83,7 @@ service ClusterMigrationService {
   rpc GetOperation(google.longrunning.GetOperationRequest)
       returns (google.longrunning.Operation) {
     option (google.api.http) = {
-      get: "/v1/project/*/org/*/clusterMigrations/{name=*}"
+      get: "/v1/project/*/org/*/clusterMigrations/{name=operations/*}"
     };
   }
 }
