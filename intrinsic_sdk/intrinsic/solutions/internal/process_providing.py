@@ -18,7 +18,6 @@ import dataclasses
 from typing import cast
 from typing import Iterable
 from typing import Iterator
-import warnings
 
 from google.protobuf import duration_pb2
 import grpc
@@ -93,30 +92,13 @@ class Processes(providers.ProcessProvider):
       raise KeyError(f'Process "{identifier}" not found')
     return process.create_behavior_tree()
 
-  def __setitem__(self, identifier: str, value: behavior_tree.BehaviorTree):
-    warnings.warn(
-        '__setitem__ is deprecated. Please use Solution.processes.save()'
-        ' instead.',
-        DeprecationWarning,
-        stacklevel=2,
-    )
-    if not isinstance(value, behavior_tree.BehaviorTree):
-      raise TypeError(f'Expected a BehaviorTree, got {type(value)}.')
-    if value.asset_metadata_proto is not None:
-      raise ValueError(
-          'BehaviorTree represents a Process asset and must be saved using'
-          ' Solution.processes.save().'
-      )
-
-    # Update the legacy process
-    value.name = identifier
-    self._save_legacy_process(value)
-
   def save(self, bt: behavior_tree.BehaviorTree):
     if bt.asset_metadata_proto is None:
-      self._save_legacy_process(bt)
-    else:
-      self._save_process_asset(bt)
+      raise ValueError(
+          f'Cannot save Process "{bt.name}" without Asset metadata. Set Asset'
+          ' metadata with BehaviorTree.set_asset_metadata() before saving.'
+      )
+    self._save_process_asset(bt)
 
   def __delitem__(self, identifier: str):
     try:
@@ -244,28 +226,6 @@ class Processes(providers.ProcessProvider):
       next_page_token = response.next_page_token
 
     return result
-
-  def _save_legacy_process(self, bt: behavior_tree.BehaviorTree):
-    # Warn outside of the retried RPC so that retries don't repeat the warning.
-    # The stack level points at the caller of `save()` or `__setitem__`.
-    warnings.warn(
-        f'Saving Process "{bt.name}" as a legacy process because it has no'
-        ' Asset metadata. Saving legacy processes is deprecated and will not'
-        ' be supported in a following release. Set Asset metadata with'
-        ' BehaviorTree.set_asset_metadata() before saving.',
-        DeprecationWarning,
-        stacklevel=3,
-    )
-    self._update_legacy_process(bt)
-
-  @error_handling.retry_on_grpc_unavailable
-  def _update_legacy_process(self, bt: behavior_tree.BehaviorTree):
-    self._solution.UpdateBehaviorTree(
-        solution_service_pb2.UpdateBehaviorTreeRequest(
-            behavior_tree=bt.proto,
-            allow_missing=True,
-        )
-    )
 
   def _save_process_asset(self, bt: behavior_tree.BehaviorTree):
     # The installed assets service requires the version and output-only fields
