@@ -52,7 +52,7 @@ helm_chart(
     images = {
         # keep-sorted start
         "artifacts_service": "//intrinsic/storage/artifacts:artifacts-service-image.tar",
-        "geometry": "//intrinsic/geometry/service:geometry-image.tar",
+        "geometry": "//intrinsic_runtime/intrinsic/geometry/service:geometry-image.tar",
         "hot_shared_state": "//intrinsic/storage/hot_shared_state:hot-shared-state-image.tar",
         "http_gateway_service": "//intrinsic_runtime/httpjson:http-gateway-image.tar",
         "kvstore_service": "//intrinsic/platform/pubsub/kvstore_grpc:kvservice-image.tar",
@@ -79,7 +79,6 @@ helm_chart(
     templates = [
         # keep-sorted start
         "//intrinsic/frontend/onprem:solution-service-template",
-        "//intrinsic/geometry/service:geomservice_template",
         "//intrinsic/kubernetes/workcell_spec:workcell-cluster-service-template",
         "//intrinsic/platform/pubsub/kvstore_grpc:kvservice-template",
         "//intrinsic/platform/pubsub:fds-template",
@@ -88,6 +87,7 @@ helm_chart(
         "//intrinsic/skills/templates:skill-registry-template",
         "//intrinsic/storage/artifacts:artifacts-service-template",
         "//intrinsic_runtime/httpjson:http-gateway-template",
+        "//intrinsic_runtime/intrinsic/geometry/service:geomservice_template",
         "//intrinsic_runtime/intrinsic/proto_tools/templates:proto-builder-template",
         "//intrinsic_runtime/intrinsic/scene/service:scene_object_import_template",  # needed for scene_object_import
         "//intrinsic_runtime/intrinsic/world/binary:world-template",

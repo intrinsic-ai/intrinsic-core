@@ -60,12 +60,12 @@ cc_library(
     hdrs = ["utils.h"],
     deps = [
         ":world_service_fake",
-        "//intrinsic/geometry/service:in_memory_geometry_service",
         "//intrinsic/geometry/storage:geometry_service_storage",
         "//intrinsic/production/external/tsl:net",
         "//intrinsic/world",
         "//intrinsic/world/objects:object_world",
         "//intrinsic/world/util:world_from_gzf",
+        "//intrinsic_runtime/intrinsic/geometry/service:in_memory_geometry_service",
         "//intrinsic_runtime/intrinsic/world/service/objects:object_world_updates_utils",
         "//intrinsic_sdk/intrinsic/geometry/proto:geometry_service_cc_grpc_proto",
         "//intrinsic_sdk/intrinsic/util/path_resolver",
