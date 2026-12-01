@@ -127,7 +127,23 @@ message HttpService {
   string instance = 1;
 }
 
-// next number is 30
+message PendingReplacement {
+  enum Phase {
+    PHASE_UNSPECIFIED = 0;
+    PHASE_WAITING_FOR_CLUSTER = 1;
+    PHASE_DEPLOYING_SOLUTION = 2;
+    PHASE_FAILED = 3;
+  }
+  string source_cluster_id = 1;
+  string solution_branch_id = 2;
+  string solution_display_name = 3;
+  Phase phase = 4;
+  string error_message = 5 [(google.api.field_behavior) = OPTIONAL];
+  google.protobuf.Timestamp created_at = 6
+      [(google.api.field_behavior) = OPTIONAL];
+}
+
+// next number is 31
 message Cluster {
   // name shown to admins - globally unique
   string cluster_name = 1;
@@ -158,6 +174,8 @@ message Cluster {
   intrinsic_proto.cluster.v1.RemoteAccessSettings remote_access_settings = 27;
   ActiveSolution active_solution = 28 [(google.api.field_behavior) = OPTIONAL];
   repeated HttpService http_services = 29
+      [(google.api.field_behavior) = OPTIONAL];
+  PendingReplacement pending_replacement = 30
       [(google.api.field_behavior) = OPTIONAL];
 
   // removed fields:
@@ -359,6 +377,12 @@ message CreateClusterRequest {
   // registering this device. It is used to label the resources (in particular
   // the Robot CR) so they can be cleaned up.
   string created_by_test = 6 [(google.api.field_behavior) = OPTIONAL];
+  // If true, captures the running solution from copy_cluster (or the colliding
+  // cluster on same-device replacement), releases it from the old IPC without
+  // deleting the old IPC, and automatically redeploys it in SIMULATION mode
+  // once the new IPC finishes setup. When copy_cluster is omitted, implies
+  // preserve_versions = true.
+  bool redeploy_solution = 7 [(google.api.field_behavior) = OPTIONAL];
 }
 
 message CreateClusterResponse {}
@@ -388,6 +412,7 @@ message CreateOperationMetadata {
     CREATE_OPERATION_PROGRESS_DONE = 3;
     CREATE_OPERATION_PROGRESS_UPDATING = 4;
     CREATE_OPERATION_PROGRESS_SETUP_CLUSTER = 5;
+    CREATE_OPERATION_PROGRESS_REDEPLOYING_SOLUTION = 6;
   }
   CreateOperationProgress progress = 1 [(google.api.field_behavior) = REQUIRED];
 
