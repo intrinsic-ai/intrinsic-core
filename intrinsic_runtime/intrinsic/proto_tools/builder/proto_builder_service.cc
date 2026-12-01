@@ -101,8 +101,7 @@ ProtoBuilderService::ProtoBuilderService() {
   well_known_types_loaded_pool_ = std::move(*loaded_pool);
 
   // Manually register types from the well-known type file descriptor set that
-  // should be exposed as well-known types. The containing proto files must have
-  // been added to //intrinsic/executive/tools:well_known_types.
+  // should be exposed as well-known types.
   RegisterWellKnownType("google.protobuf.Any");
   RegisterWellKnownType("google.protobuf.BoolValue");
   RegisterWellKnownType("google.protobuf.BytesValue");
