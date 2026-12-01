@@ -67,10 +67,11 @@
 
   ; The proto representing this operation.
   ; Refers a google.longrunning.Operation.
-  ; It's metadata Any field is *never set*. This is tracked independently in
+  ; The name, done, response and error fields are maintained by CLIPS: name is
+  ; set on creation (it equals the name slot and never changes), done, response
+  ; and error follow the operation state (see operation-state-proto-update).
+  ; Its metadata Any field is *never set*. This is tracked independently in
   ; run-metadata-proto and will have to be serialized on request.
-  ; TODO(493547558, 493546738): For now the contents are not initialized or
-  ; updated. Do that to make this usable.
   (slot operation-proto (type INTEGER))
   ; An instance of the RunMetadata proto from this operation. Holds the current
   ; state of the behavior tree.

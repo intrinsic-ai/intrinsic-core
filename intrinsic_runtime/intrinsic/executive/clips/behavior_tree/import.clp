@@ -1585,6 +1585,9 @@
   )
 
   (bind ?operation-proto (pb-create "google.longrunning.Operation"))
+  ; The name never changes as operations are deleted and re-created, but not
+  ; renamed. Thus it is only set here and kept on reset.
+  (pb-set-field ?operation-proto "name" ?operation-name)
   (bind ?s-metadata-proto (pb-create "intrinsic_proto.executive.RunMetadata"))
   (pb-set-field ?s-metadata-proto "behavior_tree" ?bt-proto)
 
