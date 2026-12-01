@@ -30,7 +30,6 @@ import (
 	"intrinsic/util/pagination/pagetoken"
 
 	log "github.com/golang/glog"
-	"github.com/pkg/errors"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -40,7 +39,6 @@ import (
 	iagrpcpb "intrinsic/assets/proto/installed_assets_go_proto"
 	iapb "intrinsic/assets/proto/installed_assets_go_proto"
 	viewpb "intrinsic/assets/proto/view_go_proto"
-	apb "intrinsic/config/proto/application_go_proto"
 	opmodepb "intrinsic/config/proto/operation_mode_go_proto"
 	ppb "intrinsic/config/proto/process_go_proto"
 	btpb "intrinsic/executive/proto/behavior_tree_go_proto"
@@ -61,8 +59,7 @@ import (
 )
 
 const (
-	maxBatchGetBehaviorTrees    = 50
-	maxBatchUpdateBehaviorTrees = 50
+	maxBatchGetBehaviorTrees = 50
 
 	// Maximum number of log items to fetch from the logger in a single request
 	// when building a sequence list page. Each log item contains the full
@@ -373,118 +370,6 @@ func (s *Server) ListBehaviorTrees(ctx context.Context, req *svcpb.ListBehaviorT
 	return r, nil
 }
 
-func (s *Server) CreateBehaviorTree(ctx context.Context, req *svcpb.CreateBehaviorTreeRequest) (*btpb.BehaviorTree, error) {
-	if req.GetBehaviorTreeId() == "" {
-		return nil, status.Errorf(codes.InvalidArgument, "behavior_tree_id must be specified")
-	}
-	if req.GetBehaviorTree() == nil {
-		return nil, status.Errorf(codes.InvalidArgument, "behavior_tree must be specified")
-	}
-	getRes, err := s.hss.GetCurrentApplication(ctx, &aspb.GetCurrentApplicationRequest{})
-	if err != nil {
-		return nil, status.Errorf(codes.FailedPrecondition, "failed to get solution information: %v", err)
-	}
-	app := getRes.GetApplication()
-	if _, ok := app.GetProcess().GetRunnables()[req.GetBehaviorTreeId()]; ok {
-		return nil, status.Errorf(codes.AlreadyExists, "runnable %q already exists", req.GetBehaviorTreeId())
-	}
-
-	bt := req.GetBehaviorTree()
-	bt.Name = req.GetBehaviorTreeId()
-
-	if err := s.setBehaviorTreeUnsafe(ctx, bt, getRes); err != nil {
-		return nil, status.Error(codes.Internal, err.Error())
-	}
-
-	if err := s.saveIfAuthenticated(ctx); err != nil {
-		return nil, status.Errorf(codes.Internal, "failed to save solution: %v", err)
-	}
-
-	return bt, nil
-}
-
-func (s *Server) UpdateBehaviorTree(ctx context.Context, req *svcpb.UpdateBehaviorTreeRequest) (*btpb.BehaviorTree, error) {
-	name := req.GetBehaviorTree().GetName()
-	if name == "" {
-		return nil, status.Errorf(codes.InvalidArgument, "behavior_tree.name must be specified")
-	}
-	getRes, err := s.hss.GetCurrentApplication(ctx, &aspb.GetCurrentApplicationRequest{})
-	if err != nil {
-		return nil, status.Errorf(codes.FailedPrecondition, "failed to get solution information: %v", err)
-	}
-	app := getRes.GetApplication()
-
-	if !req.GetAllowMissing() {
-		if _, ok := app.GetProcess().GetRunnables()[name]; !ok {
-			return nil, status.Errorf(codes.NotFound, "runnable %q does not exist", name)
-		}
-	}
-
-	if err := s.setBehaviorTreeUnsafe(ctx, req.GetBehaviorTree(), getRes); err != nil {
-		return nil, status.Error(codes.Internal, err.Error())
-	}
-
-	if err := s.saveIfAuthenticated(ctx); err != nil {
-		return nil, status.Errorf(codes.Internal, "failed to save solution: %v", err)
-	}
-
-	return req.GetBehaviorTree(), nil
-}
-
-func (s *Server) BatchUpdateBehaviorTrees(ctx context.Context, req *svcpb.BatchUpdateBehaviorTreesRequest) (*svcpb.BatchUpdateBehaviorTreesResponse, error) {
-	if len(req.GetRequests()) == 0 {
-		return nil, status.Errorf(codes.InvalidArgument, "no behavior trees specified")
-	}
-	if len(req.GetRequests()) > maxBatchUpdateBehaviorTrees {
-		return nil, status.Errorf(codes.InvalidArgument, "too many behavior trees in request, maximum is %d", maxBatchUpdateBehaviorTrees)
-	}
-
-	for _, updateReq := range req.GetRequests() {
-		if updateReq.GetBehaviorTree().GetName() == "" {
-			return nil, status.Errorf(codes.InvalidArgument, "behavior_tree.name must be specified for all requests")
-		}
-	}
-
-	appRes, err := s.hss.GetCurrentApplication(ctx, &aspb.GetCurrentApplicationRequest{})
-	if err != nil {
-		return nil, status.Errorf(codes.FailedPrecondition, "failed to get solution information: %v", err)
-	}
-	app := appRes.GetApplication()
-	ensureRunnablesMap(app)
-
-	updatedBehaviorTrees := make([]*btpb.BehaviorTree, len(req.GetRequests()))
-	for i, updateReq := range req.GetRequests() {
-		if !updateReq.GetAllowMissing() {
-			if _, ok := app.GetProcess().GetRunnables()[updateReq.GetBehaviorTree().GetName()]; !ok {
-				return nil, status.Errorf(codes.NotFound, "runnable %q does not exist", updateReq.GetBehaviorTree().GetName())
-			}
-		}
-
-		app.GetProcess().GetRunnables()[updateReq.GetBehaviorTree().GetName()] = &ppb.Process_Runnable{
-			Runnable: &ppb.Process_Runnable_BehaviorTree{
-				BehaviorTree: updateReq.GetBehaviorTree(),
-			},
-		}
-
-		updatedBehaviorTrees[i] = updateReq.GetBehaviorTree()
-	}
-
-	if _, err := s.hss.SetCurrentApplication(ctx, &aspb.SetCurrentApplicationRequest{
-		Application:   app,
-		RevisionToken: appRes.GetRevisionToken(),
-	}); err != nil {
-		return nil, status.Errorf(codes.Internal, "failed to update solution: %v", err)
-	}
-
-	if err := s.saveIfAuthenticated(ctx); err != nil {
-		return nil, status.Errorf(codes.Internal, "failed to save solution: %v", err)
-	}
-
-	return &svcpb.BatchUpdateBehaviorTreesResponse{
-		BehaviorTrees: updatedBehaviorTrees,
-	}, nil
-}
-
 func (s *Server) DeleteBehaviorTree(ctx context.Context, req *svcpb.DeleteBehaviorTreeRequest) (*epb.Empty, error) {
 	if req.GetName() == "" {
 		return nil, status.Errorf(codes.InvalidArgument, "name must be specified")
@@ -597,25 +482,6 @@ func (s *Server) GetSequenceList(ctx context.Context, req *svcpb.GetSequenceList
 	return resp, nil
 }
 
-func (s *Server) setBehaviorTreeUnsafe(ctx context.Context, bt *btpb.BehaviorTree, appRes *aspb.GetCurrentApplicationResponse) error {
-	app := appRes.GetApplication()
-	ensureRunnablesMap(app)
-	app.GetProcess().GetRunnables()[bt.GetName()] = &ppb.Process_Runnable{
-		Runnable: &ppb.Process_Runnable_BehaviorTree{
-			BehaviorTree: bt,
-		},
-	}
-
-	if _, err := s.hss.SetCurrentApplication(ctx, &aspb.SetCurrentApplicationRequest{
-		Application:   app,
-		RevisionToken: appRes.GetRevisionToken(),
-	}); err != nil {
-		return errors.Wrap(err, "failed to update solution")
-	}
-
-	return nil
-}
-
 // saveIfAuthenticated attempts to save the current application. If the context
 // does not have authentication information, this function logs a warning and
 // returns without error.
@@ -644,16 +510,6 @@ func ensureConsistentName(runnableName string, bt *btpb.BehaviorTree) *btpb.Beha
 		bt.Name = runnableName
 	}
 	return bt
-}
-
-func ensureRunnablesMap(app *apb.Application) {
-	if app.GetProcess() == nil {
-		app.Process = &ppb.Process{
-			Runnables: make(map[string]*ppb.Process_Runnable),
-		}
-	} else if app.GetProcess().GetRunnables() == nil {
-		app.GetProcess().Runnables = make(map[string]*ppb.Process_Runnable)
-	}
 }
 
 func applyBasicView(bt *btpb.BehaviorTree) {

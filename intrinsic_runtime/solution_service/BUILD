@@ -22,7 +22,6 @@ go_library(
     srcs = ["solution_service.go"],
     importpath = "intrinsic_runtime/solution_service/solutionservice",
     deps = [
-        "//intrinsic/config/proto:application_go_proto",
         "//intrinsic/config/proto:process_go_proto",
         "//intrinsic/kubernetes/workcell_spec/proto:solution_internal_go_proto",
         "//intrinsic/storage/hot_shared_state/proto:application_service_go_proto",
@@ -33,7 +32,6 @@ go_library(
         "//intrinsic_sdk/intrinsic/kubernetes/acl:clientcontext",
         "//intrinsic_sdk/intrinsic/logging/proto:logger_service_go_proto",
         "@com_github_golang_glog//:go_default_library",
-        "@com_github_pkg_errors//:go_default_library",
         "@intrinsic_apis//intrinsic/assets/proto:asset_type_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto:id_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto:installed_assets_go_proto",

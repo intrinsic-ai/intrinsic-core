@@ -74,11 +74,11 @@ service SolutionService {
     };
   }
 
-  // Creates a new behavior tree in the running solution.
+  // Deletes a behavior tree in the running solution.
 
   // Changes will be saved automatically if and only if there is authentication
-  // information available on the context of the request. The created tree will
-  // be available in the solution even if saving fails.
+  // information available on the context of the request. The tree will be
+  // deleted from the solution even if saving fails.
   //
   // Authentication information is required for saving because data is saved to
   // the cloud. It must be provided in the form of a JWT token or API key that's
@@ -89,54 +89,6 @@ service SolutionService {
   // able to provide an API key using the `Authorization` header with a "Bearer"
   // prefix. The 1P Intrinsic frontend always provides authentication in the
   // form of a JWT in a cookie.
-
-  //
-  // Deprecated: Only supports legacy processes. Use the `InstalledAssets`
-  // service to manage Process Assets instead.
-  rpc CreateBehaviorTree(CreateBehaviorTreeRequest)
-      returns (intrinsic_proto.executive.BehaviorTree) {
-    option deprecated = true;
-    option (google.api.http) = {
-      post: "/solution/v1/behaviorTrees"
-      body: "behavior_tree"
-    };
-  };
-
-  // Updates an existing behavior tree in the running solution.
-
-  // See `CreateBehaviorTree` for details on saving.
-
-  //
-  // Deprecated: Only supports legacy processes. Use the `InstalledAssets`
-  // service to manage Process Assets instead.
-  rpc UpdateBehaviorTree(UpdateBehaviorTreeRequest)
-      returns (intrinsic_proto.executive.BehaviorTree) {
-    option deprecated = true;
-    option (google.api.http) = {
-      patch: "/solution/v1/behaviorTrees/{behavior_tree.name}"
-      body: "behavior_tree"
-    };
-  };
-
-  // Updates multiple behavior trees in the running solution.
-
-  // See `CreateBehaviorTree` for details on saving.
-
-  //
-  // Deprecated: Only supports legacy processes. Use the `InstalledAssets`
-  // service to manage Process Assets instead.
-  rpc BatchUpdateBehaviorTrees(BatchUpdateBehaviorTreesRequest)
-      returns (BatchUpdateBehaviorTreesResponse) {
-    option deprecated = true;
-    option (google.api.http) = {
-      post: "/solution/v1/behaviorTrees:batchUpdate"
-      body: "*"
-    };
-  };
-
-  // Deletes a behavior tree in the running solution.
-
-  // See `CreateBehaviorTree` for details on saving.
 
   //
   // Deprecated: Only supports legacy processes. Use the `InstalledAssets`
@@ -254,36 +206,6 @@ message ListBehaviorTreesResponse {
   // A token, which can be sent as `page_token` to retrieve the next page. If
   // this field is omitted, there are no subsequent pages.
   string next_page_token = 2;
-}
-
-message CreateBehaviorTreeRequest {
-  // The ID (`name`) to use for the behavior tree. Must always be specified.
-  // This is also sometimes called the "process name". The name must be unique
-  // within the running solution and should ideally be meaningful to the user.
-  string behavior_tree_id = 1;
-
-  // The behavior tree to create. The `name` field will be ignored.
-  intrinsic_proto.executive.BehaviorTree behavior_tree = 2;
-}
-
-message UpdateBehaviorTreeRequest {
-  // The updated behavior tree. The `name` field is used to identify the
-  // behavior tree to update.
-  intrinsic_proto.executive.BehaviorTree behavior_tree = 1;
-
-  // If set to `true`, a new behavior tree will be created if it does not exist.
-  bool allow_missing = 2;
-}
-
-message BatchUpdateBehaviorTreesRequest {
-  // The request message specifying the behavior trees to update. A maximum of
-  // 50 behavior trees can be updated in a batch.
-  repeated UpdateBehaviorTreeRequest requests = 1;
-}
-
-message BatchUpdateBehaviorTreesResponse {
-  // The updated behavior trees.
-  repeated intrinsic_proto.executive.BehaviorTree behavior_trees = 1;
 }
 
 message DeleteBehaviorTreeRequest {
