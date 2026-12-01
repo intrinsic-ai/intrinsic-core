@@ -134,6 +134,12 @@ func RegisterHandlers(
 		return err
 	}
 
+	// Register handlers for the InstalledAssetsReader service
+	err = iaggp.RegisterInstalledAssetsReaderHandlerFromEndpoint(ctx, mux, cliArgs.InstalledAssetsReaderAddress, insecureOpts)
+	if err != nil {
+		return err
+	}
+
 	// Register handlers for the Geometry service
 	err = gsggp.RegisterGeometryServiceHandlerFromEndpoint(ctx, mux, cliArgs.GeometryServiceAddress, insecureOpts)
 	if err != nil {

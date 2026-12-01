@@ -35,6 +35,7 @@ type CLIArguments struct {
 	GeometryServiceAddress                string
 	IPCUpdaterServiceAddress              string
 	InstalledAssetsAddress                string
+	InstalledAssetsReaderAddress          string
 	ObjectWorldServiceAddress             string
 	ProtoBuilderAddress                   string
 	ProtoRegistryAddress                  string
@@ -85,6 +86,7 @@ func Get() *CLIArguments {
 		flag.StringVar(&instance.GeometryServiceAddress, "geometry-service-endpoint", ingressAddress, "Geometry service endpoint")
 		flag.StringVar(&instance.IPCUpdaterServiceAddress, "ipc-updater-service-endpoint", ingressAddress, "IPC updater service endpoint")
 		flag.StringVar(&instance.InstalledAssetsAddress, "installed-assets-endpoint", ingressAddress, "Installed Assets service endpoint")
+		flag.StringVar(&instance.InstalledAssetsReaderAddress, "installed-assets-reader-endpoint", ingressAddress, "Installed Assets Reader service endpoint")
 		flag.StringVar(&instance.ObjectWorldServiceAddress, "object-world-service-endpoint", ingressAddress, "Object world service endpoint")
 		flag.StringVar(&instance.ProtoBuilderAddress, "proto-builder-endpoint", ingressAddress, "Proto Builder endpoint")
 		flag.StringVar(&instance.ProtoRegistryAddress, "proto-registry-endpoint", ingressAddress, "Proto Registry service endpoint")
