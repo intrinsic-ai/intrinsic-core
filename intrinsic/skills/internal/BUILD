@@ -194,7 +194,6 @@ go_library(
         ":skillcomposer",
         ":skillfilter",
         ":skillruntime",
-        "//intrinsic/skills/proto:skill_runtime_go_proto",
         "//intrinsic/util/pagination:pagetoken",
         "//intrinsic/util/proto:descriptorcompatibility",
         "//intrinsic_sdk/intrinsic/assets:idutils",

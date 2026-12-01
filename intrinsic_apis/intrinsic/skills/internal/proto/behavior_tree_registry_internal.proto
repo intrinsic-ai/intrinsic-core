@@ -22,8 +22,8 @@ option go_package = "intrinsic/skills/internal/proto/behavior_tree_registry_inte
 
 message GetBehaviorTreeRequest {
   // The identifier for the skill as in intrinsic_proto.skills.Skill.id.
-  // This must refer to a parameterizable behavior tree registered via
-  // RegisterOrUpdateBehaviorTree.
+  // This must refer to a legacy reusable process registered in the skill
+  // registry.
   string id = 1;
 }
 

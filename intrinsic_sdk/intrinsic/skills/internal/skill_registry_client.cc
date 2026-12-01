@@ -181,28 +181,6 @@ absl::Status SkillRegistryClient::RegisterOrUpdateSkill(
       stub_internal_->RegisterOrUpdateSkill(&context, request, &response));
 }
 
-absl::Status SkillRegistryClient::RegisterOrUpdateBehaviorTree(
-    intrinsic_proto::skills::BehaviorTreeRegistration
-        behavior_tree_registration) const {
-  return RegisterOrUpdateBehaviorTree(behavior_tree_registration,
-                                      kClientDefaultTimeout);
-}
-
-absl::Status SkillRegistryClient::RegisterOrUpdateBehaviorTree(
-    intrinsic_proto::skills::BehaviorTreeRegistration
-        behavior_tree_registration,
-    absl::Duration timeout) const {
-  ::grpc::ClientContext context;
-  context.set_deadline(absl::ToChronoTime(absl::Now() + timeout));
-
-  intrinsic_proto::skills::RegisterOrUpdateBehaviorTreeRequest request;
-  *request.mutable_registration() = behavior_tree_registration;
-
-  intrinsic_proto::skills::RegisterOrUpdateBehaviorTreeResponse response;
-  return ToAbslStatus(
-      bt_stub_->RegisterOrUpdateBehaviorTree(&context, request, &response));
-}
-
 absl::Status SkillRegistryClient::UnregisterBehaviorTree(
     std::string skill_id) const {
   return UnregisterBehaviorTree(skill_id, kClientDefaultTimeout);
