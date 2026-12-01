@@ -28,12 +28,42 @@
 #include "tbb/task_group.h"      // IWYU pragma: export
 
 namespace intrinsic::perception {
+namespace internal {
+
+// Attaches a `tbb::task_scheduler_handle` on first TBB entry and registers an
+// `std::atexit` handler to finalize it before file-scope static destructors
+// such as TBB's `__TBB_InitOnce`. See `parallel.cc` for lifetime and
+// `dlclose()` caveats, plus:
+// https://github.com/uxlfoundation/oneTBB/issues/977
+// https://github.com/uxlfoundation/oneDNN/blob/v3.9.1/tests/test_thread.hpp#L324-L337
+void EnsureTbbFinalizedAtExit();
+
+// Registers the exit finalizer as the enclosing TBB call exits (including via
+// exception), guaranteeing oneTBB's one-time initialization has already run and
+// the calling thread's scheduler reference is still alive.
+struct ScopedEnsureTbbFinalizedAtExit {
+  ScopedEnsureTbbFinalizedAtExit() = default;
+  ScopedEnsureTbbFinalizedAtExit(const ScopedEnsureTbbFinalizedAtExit&) =
+      delete;
+  ScopedEnsureTbbFinalizedAtExit& operator=(
+      const ScopedEnsureTbbFinalizedAtExit&) = delete;
+  ~ScopedEnsureTbbFinalizedAtExit() { EnsureTbbFinalizedAtExit(); }
+};
+
+}  // namespace internal
 
 // Mutex to handle parallel processing.
 using ParallelMutex = absl::Mutex;
 
-// Struct that allows groups of actions to be performed in parallel.
-using ParallelTaskGroup = tbb::task_group;
+// Class that allows groups of actions to be performed in parallel.
+class ParallelTaskGroup : public tbb::task_group {
+ public:
+  ParallelTaskGroup() { internal::EnsureTbbFinalizedAtExit(); }
+  explicit ParallelTaskGroup(tbb::task_group_context& ctx)
+      : tbb::task_group(ctx) {
+    internal::EnsureTbbFinalizedAtExit();
+  }
+};
 
 // ParallelScopedLock takes a ParallelMutex to block parallel processing of
 // succeeding scopes.
@@ -44,6 +74,7 @@ using ParallelScopedLock = absl::MutexLock;
 // returns void and util::Status otherwise.
 template <typename Index, typename Func>
 auto ParallelFor(Index first, Index last, const Func& func) {
+  const internal::ScopedEnsureTbbFinalizedAtExit ensure_tbb_finalized;
   if constexpr (std::is_void_v<std::invoke_result_t<Func, Index>>) {
     tbb::parallel_for(first, last, func);
   } else {
@@ -66,6 +97,7 @@ auto ParallelFor(Index first, Index last, const Func& func) {
 // void if func returns void and util::Status otherwise.
 template <typename Index, typename Func>
 auto ParallelFor(Index first, Index last, Index step, const Func& func) {
+  const internal::ScopedEnsureTbbFinalizedAtExit ensure_tbb_finalized;
   if constexpr (std::is_same_v<std::invoke_result_t<Func, Index>, void>) {
     tbb::parallel_for(first, last, step, func);
   } else {
@@ -92,6 +124,7 @@ auto ParallelFor(Index first, Index last, Index step, const Func& func) {
 // otherwise.
 template <typename Index, typename Func>
 auto IsolatedParallelFor(Index first, Index last, const Func& func) {
+  const internal::ScopedEnsureTbbFinalizedAtExit ensure_tbb_finalized;
   // Nested tbb::parallel_for functions need to be executed within an arena
   // to avoid deadlocks by resource starving.
   if constexpr (std::is_same_v<std::invoke_result_t<Func, Index>, void>) {
@@ -125,6 +158,7 @@ auto IsolatedParallelFor(Index first, Index last, const Func& func) {
 template <typename Index, typename Func>
 auto IsolatedLockedParallelFor(Index first, Index last, const Func& func,
                                ParallelMutex& mutex) {
+  const internal::ScopedEnsureTbbFinalizedAtExit ensure_tbb_finalized;
   // Nested tbb::parallel_for functions need to be executed within an arena
   // to avoid deadlocks by resource starving.
   if constexpr (std::is_same_v<std::invoke_result_t<Func, Index>, void>) {
@@ -162,6 +196,7 @@ auto IsolatedLockedParallelFor(Index first, Index last, const Func& func,
 template <typename Index, typename Func>
 auto IsolatedParallelFor(Index first, Index last, Index step,
                          const Func& func) {
+  const internal::ScopedEnsureTbbFinalizedAtExit ensure_tbb_finalized;
   // Nested tbb::parallel_for functions need to be executed within an arena
   // to avoid deadlocks by resource starving.
   if constexpr (std::is_same_v<std::invoke_result_t<Func, Index>, void>) {
@@ -196,6 +231,7 @@ auto IsolatedParallelFor(Index first, Index last, Index step,
 template <typename Index, typename Func>
 auto IsolatedLockedParallelFor(Index first, Index last, Index step,
                                const Func& func, ParallelMutex& mutex) {
+  const internal::ScopedEnsureTbbFinalizedAtExit ensure_tbb_finalized;
   // Nested tbb::parallel_for functions need to be executed within an arena
   // to avoid deadlocks by resource starving.
   if constexpr (std::is_same_v<std::invoke_result_t<Func, Index>, void>) {

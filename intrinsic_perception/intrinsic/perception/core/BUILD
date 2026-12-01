@@ -415,8 +415,10 @@ cc_library(
 
 cc_library(
     name = "parallel",
+    srcs = ["parallel.cc"],
     hdrs = ["parallel.h"],
     deps = [
+        "@abseil-cpp//absl/base:no_destructor",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/synchronization",
         "@onetbb//:tbb",
