@@ -29,18 +29,32 @@ namespace intrinsic {
 // Allocates a writable 256-byte-aligned buffer of `size` uninitialized bytes
 // using `allocator` (defaulting to `HeapBufferAllocator::Instance()`). Returns
 // `absl::StatusCode::kResourceExhausted` if allocation fails.
+//
+// Lifetime: `allocator` only needs to remain alive for the duration of this
+// call; the returned `MutableBuffer` can safely outlive `allocator`.
 absl::StatusOr<MutableBuffer> AllocateMutableBuffer(
     size_t size,
     const BufferAllocator& allocator = HeapBufferAllocator::Instance());
+// Disallow temporary allocators (for example `PooledHeapBufferAllocator()`) so
+// callers cannot accidentally create and immediately destroy a stateful pool on
+// every allocation, which would silently disable caching.
+absl::StatusOr<MutableBuffer> AllocateMutableBuffer(
+    size_t size, const BufferAllocator&& allocator) = delete;
 
 // Allocates a read-only 256-byte-aligned buffer of `size` bytes using
 // `allocator` (defaulting to `HeapBufferAllocator::Instance()`) and copies
 // `[data, data + size)` into it. Returns `absl::StatusCode::kInvalidArgument`
 // if `size > 0` and `data == nullptr`, or forwards the allocation error if
 // `allocator.Allocate(size)` fails.
+//
+// Lifetime: `allocator` only needs to remain alive for the duration of this
+// call; the returned `ImmutableBuffer` can safely outlive `allocator`.
 absl::StatusOr<ImmutableBuffer> CopyToImmutableBuffer(
     const void* data, size_t size,
     const BufferAllocator& allocator = HeapBufferAllocator::Instance());
+// Disallow temporary allocators for the same reason as `AllocateMutableBuffer`.
+absl::StatusOr<ImmutableBuffer> CopyToImmutableBuffer(
+    const void* data, size_t size, const BufferAllocator&& allocator) = delete;
 
 // Transfers ownership of a valid `MutableBuffer`'s underlying allocation into
 // a new `ImmutableBuffer` in O(1) without copying payload bytes or allocating

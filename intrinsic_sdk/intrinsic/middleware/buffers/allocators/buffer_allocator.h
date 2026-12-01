@@ -29,6 +29,19 @@ namespace intrinsic {
 // inherit from it so the middleware controls all supported buffer lifecycles
 // and `BufferControlBlock` representations.
 //
+// Lifetime:
+//   Callers own concrete allocators (for example as a process singleton or a
+//   long-lived member on a service or client) and pass them by
+//   `const BufferAllocator&`.
+//   - Blocking calls (such as `AllocateMutableBuffer` or synchronous reads)
+//     only access the allocator before returning.
+//   - Async or callback-based APIs that accept a `const BufferAllocator&`
+//     require the caller to keep the allocator alive until all callbacks have
+//     finished (for example until the query completes or the subscription is
+//     destroyed).
+//   - Buffers already returned by `Allocate()` manage their own backing memory
+//     and remain valid even after the allocator is destroyed.
+//
 // Thread safety:
 //   All `BufferAllocator` implementations must be thread-safe (`Allocate` may
 //   be called concurrently from multiple threads without external
@@ -45,10 +58,13 @@ class BufferAllocator {
       size_t size) const = 0;
 
  protected:
+  // Protected and non-virtual because callers own concrete allocators directly
+  // rather than deleting them through a `BufferAllocator*` base pointer.
   ~BufferAllocator() = default;
 
  private:
   friend class HeapBufferAllocator;
+  friend class PooledHeapBufferAllocator;
 
   constexpr BufferAllocator() noexcept = default;
 };

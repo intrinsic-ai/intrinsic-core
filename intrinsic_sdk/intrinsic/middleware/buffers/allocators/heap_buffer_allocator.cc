@@ -16,7 +16,6 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <memory>
 #include <new>
 #include <utility>
 
@@ -28,17 +27,10 @@
 namespace intrinsic {
 namespace {
 
+using ::intrinsic::buffer_internal::AlignedBytePtr;
+using ::intrinsic::buffer_internal::AllocateAlignedBytes;
 using ::intrinsic::buffer_internal::BufferControlBlock;
-using ::intrinsic::buffer_internal::kBufferAlignment;
 using ::intrinsic::buffer_internal::PrivateAccessor;
-
-struct AlignedDeleter {
-  void operator()(uint8_t* ptr) const noexcept {
-    ::operator delete[](ptr, std::align_val_t{kBufferAlignment});
-  }
-};
-
-using AlignedBytePtr = std::unique_ptr<uint8_t[], AlignedDeleter>;
 
 class HeapBufferControlBlock final : public BufferControlBlock {
  public:
@@ -54,15 +46,6 @@ class HeapBufferControlBlock final : public BufferControlBlock {
 // Shared 256-byte-aligned dummy byte used as the non-null `data()` address for
 // valid zero-length (`size() == 0`) buffers without allocating heap storage.
 alignas(MutableBuffer::kAlignment) uint8_t kEmptyAlignedByte = 0;
-
-// Allocates a `MutableBuffer::kAlignment`-aligned (256-byte) heap buffer of
-// `size` bytes. Returns `nullptr` if allocation fails.
-// REQUIRES: `size > 0`.
-[[nodiscard]] AlignedBytePtr AllocateAlignedBytes(size_t size) noexcept {
-  auto* raw = static_cast<uint8_t*>(::operator new[](
-      size, std::align_val_t{MutableBuffer::kAlignment}, std::nothrow));
-  return AlignedBytePtr(raw);
-}
 
 }  // namespace
 

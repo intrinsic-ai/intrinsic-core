@@ -18,6 +18,8 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
+#include <new>
 #include <optional>
 
 namespace intrinsic {
@@ -28,6 +30,23 @@ class MutableBuffer;
 namespace buffer_internal {
 
 inline constexpr size_t kBufferAlignment = 256;
+
+struct AlignedDeleter {
+  void operator()(uint8_t* ptr) const noexcept {
+    ::operator delete[](ptr, std::align_val_t{kBufferAlignment});
+  }
+};
+
+using AlignedBytePtr = std::unique_ptr<uint8_t[], AlignedDeleter>;
+
+// Allocates a `kBufferAlignment`-aligned (256-byte) host heap buffer of `size`
+// uninitialized bytes. Returns nullptr if allocation fails.
+// REQUIRES: `size > 0`.
+[[nodiscard]] inline AlignedBytePtr AllocateAlignedBytes(size_t size) noexcept {
+  auto* raw = static_cast<uint8_t*>(
+      ::operator new[](size, std::align_val_t{kBufferAlignment}, std::nothrow));
+  return AlignedBytePtr(raw);
+}
 
 // Refcounted polymorphic backing-storage control block shared by
 // `MutableBuffer` (`ref_count_ == 1` while uniquely owned) and
