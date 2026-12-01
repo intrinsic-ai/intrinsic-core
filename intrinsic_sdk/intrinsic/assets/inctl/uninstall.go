@@ -31,6 +31,7 @@ import (
 
 	iagrpcpb "intrinsic/assets/proto/installed_assets_go_proto"
 	iapb "intrinsic/assets/proto/installed_assets_go_proto"
+	svpb "intrinsic/assets/proto/v1/solution_validation_policy_go_proto"
 
 	lrogrpcpb "cloud.google.com/go/longrunning/autogen/longrunningpb"
 )
@@ -54,11 +55,11 @@ func GetCommand() *cobra.Command {
   or
   $ inctl asset uninstall <id> --project my_project --cluster my_cluster
 
-  Uninstall an asset, failing on any Solution validation issue:
+  Uninstall an asset, allowing non-blocking Solution validation issues:
   $ inctl asset uninstall ai.intrinsic.box \
       --project my_project \
       --solution my_solution_id \
-      --validation_policy=strict
+      --validation_policy=recoverable
 `,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -111,7 +112,8 @@ func GetCommand() *cobra.Command {
 	flags.SetCommand(cmd)
 	flags.AddFlagsAddressClusterSolution()
 	flags.AddFlagsProjectOrg()
-	flags.AddFlagValidationPolicy()
+	flags.AddFlagValidationPolicy(
+		cmdutils.WithDefault(svpb.SolutionValidationPolicy_SOLUTION_VALIDATION_POLICY_STRICT))
 
 	return cmd
 }

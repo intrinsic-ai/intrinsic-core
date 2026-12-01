@@ -36,6 +36,7 @@ import (
 
 	adgrpcpb "intrinsic/assets/proto/asset_deployment_go_proto"
 	adpb "intrinsic/assets/proto/asset_deployment_go_proto"
+	svpb "intrinsic/assets/proto/v1/solution_validation_policy_go_proto"
 
 	lrogrpcpb "cloud.google.com/go/longrunning/autogen/longrunningpb"
 	lropb "cloud.google.com/go/longrunning/autogen/longrunningpb"
@@ -51,9 +52,9 @@ func GetCommand() *cobra.Command {
 Delete a service instance with the specified name
 $ inctl service delete --project=my_project --cluster=some_cluster my_instance
 
-Delete a service instance, failing on any Solution validation issue
+Delete a service instance, allowing non-blocking Solution validation issues
 $ inctl service delete --project=my_project --cluster=some_cluster \
-    --validation_policy=strict my_instance
+    --validation_policy=recoverable my_instance
 `,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
@@ -123,7 +124,8 @@ $ inctl service delete --project=my_project --cluster=some_cluster \
 	flags.SetCommand(cmd)
 	flags.AddFlagsAddressClusterSolution()
 	flags.AddFlagsProjectOrg()
-	flags.AddFlagValidationPolicy()
+	flags.AddFlagValidationPolicy(
+		cmdutils.WithDefault(svpb.SolutionValidationPolicy_SOLUTION_VALIDATION_POLICY_STRICT))
 
 	return cmd
 }
