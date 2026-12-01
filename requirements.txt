@@ -271,6 +271,7 @@ anyio==4.13.0 \
     #   httpx
     #   jupyter-server
     #   mcp
+    #   mlflow-skinny
     #   openai
     #   sse-starlette
     #   starlette
@@ -3789,17 +3790,17 @@ ml-dtypes==0.5.4 \
     #   keras
     #   tensorflow
     #   tensorstore
-mlflow==3.13.0 \
-    --hash=sha256:7ca9cb2f623f300dabadaf5e985c85af77c5db3d7c36f56769d22c101b132f6c \
-    --hash=sha256:a95198d592a8a15fad3db7f56b228acc9422c09f0daa7c6c976a9996ab73c3e2
+mlflow==3.17.2 \
+    --hash=sha256:3fcdb58c683362763bf1cb124eea800b4e3253e16cb5e3adf5b5e562af1fdf2b \
+    --hash=sha256:4e44c03791beb518d8b0a40b0982d958c2634d902f46d67d7907c82107f21fac
     # via -r requirements.in
-mlflow-skinny==3.13.0 \
-    --hash=sha256:ced3d9a580564fae093d14732df8531fb180574f6483d4c642b6083879eb86fc \
-    --hash=sha256:d2273bfa21f776359f7d6ab2267967e3a6732a5fb00996ad433d0e777dfa3b71
+mlflow-skinny==3.17.2 \
+    --hash=sha256:31be9190494212ccd94774170fd06f6fe04d209aae3923eefd16f9bf7830d63c \
+    --hash=sha256:5f2a0812d019a8f517a58f1377922f75af4f42832be30c8f1441005b51288596
     # via mlflow
-mlflow-tracing==3.13.0 \
-    --hash=sha256:2f8187ce2b1af7419be71d2d8ab5fec53d207d4b8d703cd15e5db64939098d72 \
-    --hash=sha256:42c435b0fdcab00f1865cab4a52f7a85a2a08d68a959f36bcf90a1c9fe65db0a
+mlflow-tracing==3.17.2 \
+    --hash=sha256:1502aa892144cbe93b0c2a706b9564011be92903bbb343d19038dcd322ae5e7c \
+    --hash=sha256:35da9f6cc450feae7173941d0d119391f6fe3a41973c0a28ae4a021e6e285c99
     # via mlflow
 mmh3==5.1.0 \
     --hash=sha256:00f810647c22c179b6821079f7aa306d51953ac893587ee09cf1afb35adf87cb \

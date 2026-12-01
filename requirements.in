@@ -128,7 +128,7 @@ mcap-protobuf-support==0.5.3
 mcp==1.27.2
 mmh3==5.1.0
 ml-collections==1.1.0
-mlflow==3.13.0
+mlflow==3.17.2
 mujoco==3.17.0
 mujoco-warp==3.17.0
 natsort==7.1.1
