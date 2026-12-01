@@ -21,8 +21,8 @@ cc_library(
     srcs = ["scene_object_from_mesh_file.cc"],
     hdrs = ["scene_object_from_mesh_file.h"],
     deps = [
-        "//intrinsic/geometry/api:file_io",
         "//intrinsic/world/objects:object_world_creation_utils",
+        "//intrinsic_runtime/intrinsic/geometry/api:file_io",
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/geometry/api:affine_transform_of_geometry",
         "//intrinsic_sdk/intrinsic/geometry/api:compute_axis_aligned_bounding_box_3d",
@@ -58,7 +58,7 @@ cc_library(
     hdrs = ["scene_object_to_glb.h"],
     visibility = ["//visibility:public"],
     deps = [
-        "//intrinsic/geometry/api:geometric_transform",
+        "//intrinsic_runtime/intrinsic/geometry/api:geometric_transform",
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/geometry/api:geometry",
         "//intrinsic_sdk/intrinsic/geometry/api:io",

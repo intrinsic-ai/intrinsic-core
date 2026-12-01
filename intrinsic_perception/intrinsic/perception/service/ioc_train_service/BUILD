@@ -25,11 +25,11 @@ py_library(
     name = "ioc_train_service_lib",
     srcs = ["service/ioc_train_service.py"],
     deps = [
-        "//intrinsic/geometry/api/python:conversion_utils",
         "//intrinsic/world/python:geometry_component_utils",
         "//intrinsic/world/python:geometry_types",
         "//intrinsic_perception/intrinsic/perception/service/ioc_train_service/proto:ioc_pose_estimator_params_py_pb2",
         "//intrinsic_perception/intrinsic/perception/service/ioc_train_service/proto:ioc_train_service_config_py_pb2",
+        "//intrinsic_runtime/intrinsic/geometry/api/python:conversion_utils",
         "//intrinsic_sdk/intrinsic/assets:interface_utils_py",
         "//intrinsic_sdk/intrinsic/assets/dependencies:utils_py",
         "//intrinsic_sdk/intrinsic/math/python:proto_conversion",

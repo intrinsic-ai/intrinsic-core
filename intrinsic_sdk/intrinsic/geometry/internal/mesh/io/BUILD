@@ -59,7 +59,7 @@ cc_library(
     srcs = ["check_gltf_binary_header.cc"],
     hdrs = ["check_gltf_binary_header.h"],
     visibility = [
-        "//intrinsic/geometry/api:__pkg__",
+        "//intrinsic_runtime/intrinsic/geometry/api:__pkg__",
     ],
     deps = [
         "@abseil-cpp//absl/status",

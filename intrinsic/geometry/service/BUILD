@@ -59,10 +59,10 @@ cc_library(
         "//conditions:default": [],
     }),
     deps = [
-        "//intrinsic/geometry/api:fuse_geometries",
         "//intrinsic/geometry/service/util:geometry_data",
         "//intrinsic/geometry/storage:geo_cache",
         "//intrinsic/stats:tracing_utils",
+        "//intrinsic_runtime/intrinsic/geometry/api:fuse_geometries",
         "//intrinsic_runtime/intrinsic/geometry/compatibility:io",
         "//intrinsic_runtime/intrinsic/geometry/processing:pipeline",
         "//intrinsic_runtime/intrinsic/geometry/processing:pipeline_builder",

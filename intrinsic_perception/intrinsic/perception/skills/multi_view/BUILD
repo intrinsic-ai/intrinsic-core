@@ -108,11 +108,11 @@ py_library(
     name = "multi_view_pose_utils",
     srcs = ["multi_view_pose_utils.py"],
     deps = [
-        "//intrinsic/geometry/api/python:conversion_utils",
         "//intrinsic/world/python:geometry_component_utils",
         "//intrinsic/world/python:geometry_types",
         "//intrinsic_perception/intrinsic/perception/client/v1/python/camera:capture_result_storage",
         "//intrinsic_perception/intrinsic/perception/client/v1/python/camera:data_classes",
+        "//intrinsic_runtime/intrinsic/geometry/api/python:conversion_utils",
         "//intrinsic_sdk/intrinsic/geometry/proto:geometry_service_py_pb2_grpc",
         "//intrinsic_sdk/intrinsic/world/python:object_world_client",
         "//intrinsic_sdk/intrinsic/world/python:object_world_resources",

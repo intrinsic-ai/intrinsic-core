@@ -21,7 +21,7 @@ cc_library(
     srcs = ["geometry_data.cc"],
     hdrs = ["geometry_data.h"],
     deps = [
-        "//intrinsic/geometry/api:file_io",
+        "//intrinsic_runtime/intrinsic/geometry/api:file_io",
         "//intrinsic_runtime/intrinsic/geometry/compatibility:io",
         "//intrinsic_sdk/intrinsic/geometry/api:exact_geometry",
         "//intrinsic_sdk/intrinsic/geometry/api:geometry",

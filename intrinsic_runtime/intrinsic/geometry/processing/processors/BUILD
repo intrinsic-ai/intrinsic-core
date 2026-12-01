@@ -41,7 +41,7 @@ cc_library(
         "//conditions:default": [],
     }),
     deps = [
-        "//intrinsic/geometry/api:compute_convex_hull",
+        "//intrinsic_runtime/intrinsic/geometry/api:compute_convex_hull",
         "//intrinsic_runtime/intrinsic/geometry/processing:processor",
         "//intrinsic_runtime/intrinsic/longrunning/cc:operation_context",
         "//intrinsic_sdk/intrinsic/geometry/api:geometry",
@@ -61,7 +61,7 @@ cc_library(
         "//conditions:default": [],
     }),
     deps = [
-        "//intrinsic/geometry/api:construct_alpha_hull",
+        "//intrinsic_runtime/intrinsic/geometry/api:construct_alpha_hull",
         "//intrinsic_runtime/intrinsic/geometry/processing:processor",
         "//intrinsic_runtime/intrinsic/longrunning/cc:operation_context",
         "//intrinsic_sdk/intrinsic/geometry/api:geometry",
@@ -78,7 +78,7 @@ cc_library(
     srcs = ["mesh_simplification_processor.cc"],
     hdrs = ["mesh_simplification_processor.h"],
     deps = [
-        "//intrinsic/geometry/api:simplify_mesh_strict_memoize",
+        "//intrinsic_runtime/intrinsic/geometry/api:simplify_mesh_strict_memoize",
         "//intrinsic_runtime/intrinsic/geometry/internal/util:timeout_predicate",
         "//intrinsic_runtime/intrinsic/geometry/processing:processor",
         "//intrinsic_runtime/intrinsic/longrunning/cc:operation_context",
@@ -124,7 +124,7 @@ cc_library(
         "//conditions:default": [],
     }),
     deps = [
-        "//intrinsic/geometry/api:compute_coacd",
+        "//intrinsic_runtime/intrinsic/geometry/api:compute_coacd",
         "//intrinsic_runtime/intrinsic/geometry/processing:processor",
         "//intrinsic_runtime/intrinsic/longrunning/cc:operation_context",
         "//intrinsic_sdk/intrinsic/geometry/api:geometry",
@@ -142,8 +142,8 @@ cc_library(
     srcs = ["voxel_remeshing_processor.cc"],
     hdrs = ["voxel_remeshing_processor.h"],
     deps = [
-        "//intrinsic/geometry/api:remesh_mesh",
-        "//intrinsic/geometry/api:remesh_mesh_memoize",
+        "//intrinsic_runtime/intrinsic/geometry/api:remesh_mesh",
+        "//intrinsic_runtime/intrinsic/geometry/api:remesh_mesh_memoize",
         "//intrinsic_runtime/intrinsic/geometry/processing:processor",
         "//intrinsic_runtime/intrinsic/longrunning/cc:operation_context",
         "//intrinsic_sdk/intrinsic/geometry/api:geometry",
@@ -163,7 +163,7 @@ cc_library(
     srcs = ["visual_simplification_processor.cc"],
     hdrs = ["visual_simplification_processor.h"],
     deps = [
-        "//intrinsic/geometry/api:simplify_preserving_appearance_memoize",
+        "//intrinsic_runtime/intrinsic/geometry/api:simplify_preserving_appearance_memoize",
         "//intrinsic_runtime/intrinsic/geometry/processing:processor",
         "//intrinsic_runtime/intrinsic/longrunning/cc:operation_context",
         "//intrinsic_sdk/intrinsic/geometry/api:geometry",

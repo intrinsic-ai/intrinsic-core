@@ -28,7 +28,7 @@ cc_library(
     srcs = ["convert_to_sdf.cc"],
     hdrs = ["convert_to_sdf.h"],
     deps = [
-        "//intrinsic/geometry/api:geometric_transform",
+        "//intrinsic_runtime/intrinsic/geometry/api:geometric_transform",
         "//intrinsic_runtime/intrinsic/geometry/compatibility:io",
         "//intrinsic_sdk/intrinsic/eigenmath:rotation_utils",
         "//intrinsic_sdk/intrinsic/geometry/api:geometry",
