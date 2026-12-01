@@ -48,14 +48,6 @@ py_library(
     ],
 )
 
-# Deprecated (b/584140057): do not add new dependencies on environments.
-go_library(
-    name = "environments",
-    srcs = ["environments.go"],
-    importpath = "intrinsic/config/environments",
-    visibility = ["//intrinsic_sdk/intrinsic/assets:__pkg__"],
-)
-
 go_library(
     name = "operationmode",
     srcs = ["operation_mode.go"],

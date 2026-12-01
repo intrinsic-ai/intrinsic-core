@@ -61,7 +61,6 @@ go_library(
     deps = [
         ":baseclientutils",
         ":cmdutils",
-        "//intrinsic_sdk/intrinsic/config:environments",
         "//intrinsic_sdk/intrinsic/kubernetes/acl:identity",
         "//intrinsic_sdk/intrinsic/tools/inctl/auth",
         "//intrinsic_sdk/intrinsic/tools/inctl/util:vmalias",

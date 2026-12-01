@@ -23,7 +23,6 @@ import (
 
 	"intrinsic/assets/baseclientutils"
 	"intrinsic/assets/cmdutils"
-	"intrinsic/config/environments"
 	"intrinsic/kubernetes/acl/identity"
 	"intrinsic/tools/inctl/auth/auth"
 	"intrinsic/tools/inctl/util/vmalias" 
@@ -136,25 +135,25 @@ type DialCatalogOptions struct {
 
 func dialCatalogOptions(ctx context.Context, opts DialCatalogOptions) (context.Context, []grpc.DialOption, string, error) {
 	credProject := opts.Project
-	if credProject == "" && opts.Org != "" {
+	var orgEnv string
+	if opts.Org != "" {
 		info, err := getOrgInfo(opts.Org)
 		if err != nil {
 			return nil, nil, "", fmt.Errorf("cannot resolve organization %q: %w", opts.Org, err)
 		}
-		credProject = info.Project
-	}
-
-	// TODO(b/410760339, b/530456416): Once inctl auth login persists Environment in
-	// OrgInfo (and the local project->env index), read env from OrgInfo/index instead of
-	// deriving it from credProject via environments.FromAnyProject.
-	env := opts.Env
-	if env == "" {
-		if credProject != "" {
-			env = environments.FromAnyProject(credProject)
-		} else {
-			env = environments.Prod
+		if credProject == "" {
+			credProject = info.Project
+		}
+		if opts.Project == "" || opts.Project == info.Project {
+			orgEnv = info.Environment
 		}
 	}
+
+	env := opts.Env
+	if env == "" && auth.IsValidEnv(orgEnv) {
+		env = orgEnv
+	}
+	env = auth.NewStore().ResolveEnv(env, "", credProject)
 
 	address, err := resolveCatalogAddress(resolveCatalogAddressOptions{
 		Address: opts.Address,
@@ -203,16 +202,6 @@ func ResolveCatalogProject(project string) string {
 	return project
 }
 
-// GetAssetCatalogProject returns the AssetCatalog project that the specified project uses.
-func GetAssetCatalogProject(project string) string {
-	// Check whether this is an asset project.
-	if strings.HasPrefix(project, "intrinsic-assets-") {
-		return project
-	}
-
-	return environments.AssetsProjectFromProject(project)
-}
-
 type resolveCatalogAddressOptions struct {
 	Address string
 	Env     string
@@ -224,16 +213,10 @@ func resolveCatalogAddress(opts resolveCatalogAddressOptions) (string, error) {
 		return opts.Address, nil
 	}
 
-	// TODO(b/410760339): Once the environments package is removed, resolve the
-	// catalog domain directly (defaulting to "assets.intrinsic.ai" in external SDK
-	// builds and a 3-value --env switch in internal builds).
-	env := opts.Env
-	if env == "" {
-		env = environments.Prod
-	}
-	domain := environments.AssetsDomain(env)
+	env := auth.DefaultStore.ResolveEnv(opts.Env, "", "")
+	domain := auth.AssetsDomain(env)
 	if domain == "" {
-		return "", fmt.Errorf("unknown environment %q; must be one of %s", env, strings.Join(environments.All, ", "))
+		return "", fmt.Errorf("unknown environment %q; must be one of %s", env, strings.Join(auth.AllEnvs, ", "))
 	}
 	return fmt.Sprintf("dns:///%s:443", domain), nil
 }
@@ -251,12 +234,32 @@ type getDialContextOptionsOptions struct {
 	CredProject    string
 }
 
+func isGlobalProject(project string) bool {
+
+	if project == "intrinsic-ops" {
+		return true
+	}
+	for _, prefix := range []string{
+		"intrinsic-accounts-",
+		"intrinsic-assets-",
+		"intrinsic-portal-",
+		"intrinsic-dsm-",
+	} {
+		if strings.HasPrefix(project, prefix) {
+			return true
+		}
+	}
+
+	return false
+}
+
 // getDialContextOptions returns metadata for dialing a gRPC connection to a cloud/on-prem cluster.
 //
 // It uses the provided ctx to manage the lifecycle of connection created. ctx may be modified, so
 // the caller should use the returned context instead.
 func getDialContextOptions(ctx context.Context, opts getDialContextOptionsOptions) (context.Context, []grpc.DialOption, error) {
 	credProject := opts.CredProject
+	var orgEnv string
 	if opts.CredOrg != "" {
 		info, err := getOrgInfo(opts.CredOrg)
 		if err != nil {
@@ -266,11 +269,14 @@ func getDialContextOptions(ctx context.Context, opts getDialContextOptionsOption
 		if credProject == "" {
 			credProject = info.Project
 		}
+		if opts.CredProject == "" || opts.CredProject == info.Project {
+			orgEnv = info.Environment
+		}
 		computeProject := info.Project
-		// TODO(b/410760339, b/529359429): Remove IsGlobalProject check together with
+		// TODO(b/529359429): Remove isGlobalProject check together with
 		// identity.WithComputeProject once b/529359429 is complete and callers no longer
 		// pass global intrinsic-assets-* project IDs in CredProject.
-		if computeProject == "" && opts.CredProject != "" && !environments.IsGlobalProject(opts.CredProject) {
+		if computeProject == "" && opts.CredProject != "" && !isGlobalProject(opts.CredProject) {
 			computeProject = opts.CredProject
 		}
 		identityOpts := []identity.Option{identity.WithOptionalOrg(info.Organization)}
@@ -284,18 +290,21 @@ func getDialContextOptions(ctx context.Context, opts getDialContextOptionsOption
 		}
 	}
 
-	// TODO(b/410760339, b/530456416): Once inctl auth login persists Environment in
-	// OrgInfo (and the local project->env index), read env from OrgInfo/index instead of
-	// deriving it via environments.FromAnyProject.
 	resolvedEnv := opts.Env
 	if resolvedEnv == "" {
-		switch {
-		case opts.ClusterProject != "":
-			resolvedEnv = environments.FromAnyProject(opts.ClusterProject)
-		case credProject != "":
-			resolvedEnv = environments.FromAnyProject(credProject)
-		default:
-			resolvedEnv = environments.Prod
+		store := auth.NewStore()
+		if opts.ClusterProject != "" {
+			if env, ok := store.LookupProjectEnv(opts.ClusterProject); ok {
+				resolvedEnv = env
+			} else if opts.ClusterProject == credProject && auth.IsValidEnv(orgEnv) {
+				resolvedEnv = orgEnv
+			}
+			resolvedEnv = store.ResolveEnv(resolvedEnv, "", "")
+		} else {
+			if auth.IsValidEnv(orgEnv) {
+				resolvedEnv = orgEnv
+			}
+			resolvedEnv = store.ResolveEnv(resolvedEnv, "", credProject)
 		}
 	}
 
@@ -330,22 +339,24 @@ func getDialContextOptions(ctx context.Context, opts getDialContextOptionsOption
 }
 
 func getOrgInfo(org string) (auth.OrgInfo, error) {
-	// Try first to parse the org and project directly from the org string, so we don't read the
-	// org info from disk unless we need to.
-	orgAndProject := strings.Split(org, "@")
-	if len(orgAndProject) == 2 {
-		return auth.OrgInfo{
-			Organization: orgAndProject[0],
-			Project:      orgAndProject[1],
-		}, nil
-	}
-
+	orgName, project, hasProject := strings.Cut(org, "@")
 	info, err := auth.NewStore().ReadOrgInfo(org)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return auth.OrgInfo{Organization: org}, nil
+		if errors.Is(err, fs.ErrNotExist) || hasProject {
+			return auth.OrgInfo{
+				Organization: orgName,
+				Project:      project,
+			}, nil
 		}
 		return auth.OrgInfo{}, err
+	}
+	if info.Organization == "" {
+		info.Organization = orgName
+	} else {
+		info.Organization, _, _ = strings.Cut(info.Organization, "@")
+	}
+	if info.Project == "" {
+		info.Project = project
 	}
 	return info, nil
 }
@@ -364,13 +375,15 @@ func getPerRPCCredentials(opts getPerRPCCredentialsOptions) (credentials.PerRPCC
 	if apiKey == "" {
 		store := auth.NewStore()
 		cfg, err := store.GetEnvConfiguration(opts.Env)
-		// TODO(b/530456416): Remove fallback to per-project configuration (and
-		// environments.AssetsProject) once all credentials live in the per-environment store.
+		// TODO(b/530456416): Remove fallback to per-project configuration once all
+		// credentials live in the per-environment store.
 		if errors.Is(err, fs.ErrNotExist) {
 			fallbackProject := opts.CredProject
-			if fallbackProject == "" {
-				fallbackProject = environments.AssetsProject(opts.Env)
+
+			if fallbackProject == "" && auth.IsValidEnv(opts.Env) {
+				fallbackProject = "intrinsic-assets-" + opts.Env
 			}
+
 			if fallbackProject != "" {
 				cfg, err = store.GetProjectConfiguration(fallbackProject)
 			}
