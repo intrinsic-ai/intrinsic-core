@@ -3,6 +3,6 @@
 # Usage: source ./env.sh
 
 inctl() {
-  bazel run @intrinsic-core//intrinsic/tools/inctl:inctl_external -- "$@"
+  bazel run @intrinsic-core//intrinsic_sdk/intrinsic/tools/inctl:inctl -- "$@"
 }
 export -f inctl
