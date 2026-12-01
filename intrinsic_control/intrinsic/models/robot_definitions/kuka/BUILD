@@ -96,6 +96,10 @@ sdf_scene_object(
     ],
 )
 
+exports_files([
+    "init_test_with_ft_object_world_updates.pbtxt",
+])
+
 xacro_file(
     name = "kr10_r1100_2_xacro",
     src = "kr10_r1100_2/kr10_r1100_2.sdf.xacro",

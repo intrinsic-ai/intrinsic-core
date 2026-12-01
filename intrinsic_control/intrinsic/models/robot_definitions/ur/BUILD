@@ -15,6 +15,11 @@
 load("//bazel:xacro.bzl", "xacro_file")
 load("//intrinsic_sdk/intrinsic/scene/build_defs:sdf_scene_object.bzl", "sdf_scene_object")
 
+exports_files(
+    ["ur_axia_object_world_updates.pbtxt"],
+    visibility = ["//intrinsic_control/intrinsic/icon/machines/rtcl_ur:__pkg__"],
+)
+
 filegroup(
     name = "plugins",
     srcs = [
