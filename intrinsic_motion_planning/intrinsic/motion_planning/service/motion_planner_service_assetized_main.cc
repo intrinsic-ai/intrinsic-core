@@ -87,8 +87,7 @@ ABSL_FLAG(bool, pin_to_performance_cores, true,
 namespace intrinsic {
 
 int MainImpl() {
-  OpenCensusPlugin open_census(/*service_name=*/kMotionPlannerServiceName,
-                               /*use_otel_metrics=*/true);
+  OpenCensusPlugin open_census(/*service_name=*/kMotionPlannerServiceName);
 
   ASSIGN_OR_DIE(const auto context,
                 GetBinaryProto<intrinsic_proto::config::RuntimeContext>(
