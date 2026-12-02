@@ -120,7 +120,11 @@ service ExecutiveService {
   // operation proto is of interest. In particular when just checking on the
   // state of the operation.
   rpc GetOperationView(GetOperationViewRequest)
-      returns (google.longrunning.Operation) {}
+      returns (google.longrunning.Operation) {
+    option (google.api.http) = {
+      get: "/executive/v0/operations/{name}:view"
+    };
+  }
 
   // Deletes an operation. This method indicates that the client is no longer
   // interested in the operation result. It does not cancel the operation. This
