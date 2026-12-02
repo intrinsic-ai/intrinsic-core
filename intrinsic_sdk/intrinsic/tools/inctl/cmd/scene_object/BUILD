@@ -19,6 +19,7 @@ package(default_visibility = ["//visibility:public"])
 go_library(
     name = "sceneobject",
     srcs = [
+        "export.go",
         "import.go",
         "sceneobject.go",
     ],
@@ -32,9 +33,13 @@ go_library(
         "//intrinsic_sdk/intrinsic/util/grpc:lroutil",
         "@com_github_spf13_cobra//:go_default_library",
         "@com_google_cloud_go_longrunning//autogen/longrunningpb",
+        "@intrinsic_apis//intrinsic/scene/proto/v1:export_go_proto",
+        "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_export_go_proto",
         "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_go_proto",
         "@org_golang_google_grpc//:go_default_library",
+        "@org_golang_google_protobuf//encoding/protojson:go_default_library",
         "@org_golang_google_protobuf//encoding/prototext:go_default_library",
         "@org_golang_google_protobuf//proto",
+        "@org_golang_google_protobuf//types/descriptorpb",
     ],
 )

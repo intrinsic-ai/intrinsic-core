@@ -32,5 +32,6 @@ func init() {
 	flags.AddFlagsAddressClusterSolution()
 	flags.AddFlagsProjectOrg()
 
+	SceneObjectCmd.AddCommand(newExportCmd())
 	root.RootCmd.AddCommand(SceneObjectCmd)
 }
