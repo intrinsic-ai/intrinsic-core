@@ -779,8 +779,7 @@ int RunGazeboSimulationServerWithServices(int argc, char* argv[]) {
         << "Failed to block signals. Program may exit without cleaning up.";
   }
 
-  intrinsic::OpenCensusPlugin opencensus(/*service_name=*/"simulation-server",
-                                         /*use_otel_metrics=*/true);
+  intrinsic::OpenCensusPlugin opencensus(/*service_name=*/"gazebo_simulator");
 
   // Always start the gripper, camera, GPIO and SetSimulatedInputs singletons so
   // that their services are available independent of whether or not grippers or

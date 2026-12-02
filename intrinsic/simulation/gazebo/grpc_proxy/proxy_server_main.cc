@@ -561,6 +561,7 @@ absl::Status RunProxyServer() {
 
 int main(int argc, char* argv[]) {
   InitIntrinsic(argv[0], argc, argv);
-  intrinsic::OpenCensusPlugin opencensus;
+  intrinsic::OpenCensusPlugin opencensus(
+      /*service_name=*/"gazebo_simulator_proxy");
   CHECK_OK(intrinsic::simulation::RunProxyServer());
 }
