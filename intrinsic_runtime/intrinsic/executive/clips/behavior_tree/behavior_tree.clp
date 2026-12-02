@@ -491,6 +491,8 @@
   (?run-metadata-proto-path ?key ?value ?operation-name))
 (deffunction run-metadata-proto-reset-task-node-execution-info
   (?run-metadata-proto-path ?task-type ?operation-name))
+(deffunction run-metadata-proto-update-task-node-state
+  (?run-metadata-proto-path ?task-state ?operation-name))
 
 ; Defined in behavior_tree/behavior_call_instance.clp
 (deffunction behavior-call-instance-remove (?uid))
@@ -1053,15 +1055,22 @@
   (if (eq ?node-type TASK) then
     (debug-loop-reset-inc-task-nodes)
     (if (neq ?run-metadata-proto-path "") then
-        (bind ?s-task-path (proto-path-join ?run-metadata-proto-path "task.state"))
-        (run-metadata-proto-update-field ?s-task-path ACCEPTED ?operation-name)
-
         (bind ?node-task-type (fact-slot-value ?node task-type))
         (run-metadata-proto-reset-task-node-execution-info
           ?run-metadata-proto-path ?node-task-type ?operation-name)
     )
-    (if (neq (fact-slot-value ?node task-action-uid) nil) then
-      (plan-action-remove (fact-slot-value ?node task-action-uid)))
+    (bind ?task-action-uid (fact-slot-value ?node task-action-uid))
+    (if (neq ?task-action-uid nil) then
+      (if (neq ?run-metadata-proto-path "") then
+        ; The plan-action is retracted below, so its state sync rule never sees
+        ; it return to ACCEPTED. Behavior-call and code-execution instances are
+        ; only modified on reset (not retracted), so their sync rules cover
+        ; them.
+        (run-metadata-proto-update-task-node-state
+          ?run-metadata-proto-path ACCEPTED ?operation-name)
+      )
+      (plan-action-remove ?task-action-uid)
+    )
     (if (neq (fact-slot-value ?node behavior-call-instance-uid) nil) then
       (behavior-call-instance-reset
         (fact-slot-value ?node behavior-call-instance-uid) ?keep-counters))

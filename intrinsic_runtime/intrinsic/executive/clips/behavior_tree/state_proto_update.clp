@@ -223,6 +223,21 @@
   )
 )
 
+; Updates task.state in the RunMetadata proto and emits a
+; TaskNodeStateChangeEvent.
+;
+; Args:
+;   ?run-metadata-proto-path: Proto path for this task node
+;   ?task-state: TaskNode.State proto enum symbol
+;   ?operation-name: Name of the operation
+(deffunction run-metadata-proto-update-task-node-state
+  (?run-metadata-proto-path ?task-state ?operation-name)
+  (bind ?path (proto-path-join ?run-metadata-proto-path "task.state"))
+  (run-metadata-proto-update-field ?path ?task-state ?operation-name)
+  (operation-events-add-task-node-state-change-event
+    ?operation-name ?task-state ?run-metadata-proto-path)
+)
+
 ; Maps a plan-action state to a BehaviorTree.TaskNode.State proto value.
 ;
 ; Args:
@@ -396,14 +411,12 @@
   (modify ?action (run-metadata-proto-state ?state))
   ; Several plan-action states map to the same proto state. Only update the run
   ; metadata and publish an event if the proto-visible state changes.
-  (bind ?path (proto-path-join ?run-metadata-proto-path "task.state"))
   (bind ?task-state (task-node-proto-state-from-plan-action-state ?state))
   (bind ?previous-task-state
     (task-node-proto-state-from-plan-action-state ?proto-state))
   (if (neq ?task-state ?previous-task-state) then
-    (run-metadata-proto-update-field ?path ?task-state ?op)
-    (operation-events-add-task-node-state-change-event
-      ?op ?task-state ?run-metadata-proto-path)
+    (run-metadata-proto-update-task-node-state
+      ?run-metadata-proto-path ?task-state ?op)
   )
 )
 
@@ -421,15 +434,13 @@
   ; Several behavior-call-instance states map to the same proto state. Only
   ; update the run metadata and publish an event if the proto-visible state
   ; changes.
-  (bind ?path (proto-path-join ?run-metadata-proto-path "task.state"))
   (bind ?task-state
     (task-node-proto-state-from-behavior-call-instance-state ?state))
   (bind ?previous-task-state
     (task-node-proto-state-from-behavior-call-instance-state ?proto-state))
   (if (neq ?task-state ?previous-task-state) then
-    (run-metadata-proto-update-field ?path ?task-state ?op)
-    (operation-events-add-task-node-state-change-event
-      ?op ?task-state ?run-metadata-proto-path)
+    (run-metadata-proto-update-task-node-state
+      ?run-metadata-proto-path ?task-state ?op)
   )
 )
 
@@ -448,15 +459,13 @@
   ; Several code-execution-instance states map to the same proto state. Only
   ; update the run metadata and publish an event if the proto-visible state
   ; changes.
-  (bind ?path (proto-path-join ?run-metadata-proto-path "task.state"))
   (bind ?task-state
     (task-node-proto-state-from-code-execution-instance-state ?state))
   (bind ?previous-task-state
     (task-node-proto-state-from-code-execution-instance-state ?proto-state))
   (if (neq ?task-state ?previous-task-state) then
-    (run-metadata-proto-update-field ?path ?task-state ?op)
-    (operation-events-add-task-node-state-change-event
-      ?op ?task-state ?run-metadata-proto-path)
+    (run-metadata-proto-update-task-node-state
+      ?run-metadata-proto-path ?task-state ?op)
   )
 )
 
