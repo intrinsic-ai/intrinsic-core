@@ -96,7 +96,8 @@ absl::StatusOr<T> GetWithTransientKeyNotFoundRetry(
 // literal KeyValueStore key) in KeyValueStore, retrying transient `NotFound`
 // replies within a short bounded window (capped by `options.timeout`). Uses
 // `DefaultKeyValueStoreFactory()` lazily when `options.kvstore_factory` is
-// `std::nullopt`.
+// `std::nullopt`, and allocates from `*options.buffer_allocator` when non-null
+// (defaulting to `HeapBufferAllocator::Instance()` when `nullptr`).
 absl::StatusOr<ImmutableBuffer> GetRawBufferWithRetry(
     const intrinsic_proto::kvstore::StorageLocation& location,
     const KeyValueStoreReadOptions& options = {});

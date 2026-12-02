@@ -20,6 +20,7 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
 #include "absl/time/time.h"
+#include "intrinsic_sdk/intrinsic/middleware/buffers/allocators/buffer_allocator.h"
 #include "intrinsic/perception/cameras/capture_result.h"
 #include "intrinsic/perception/proto/v1/capture_result.pb.h"
 #include "intrinsic/perception/proto_conversion/v1/capture_result.h"
@@ -35,7 +36,8 @@ namespace intrinsic::perception {
 
 absl::StatusOr<perception::CaptureResult> GetCaptureResult(
     const intrinsic_proto::kvstore::StorageLocation& capture_result_location,
-    KeyValueStoreFactoryRef kvstore_factory, absl::Duration timeout) {
+    KeyValueStoreFactoryRef kvstore_factory, absl::Duration timeout,
+    const BufferAllocator& buffer_allocator) {
   const absl::Time deadline = ToDeadline(timeout);
   INTR_ASSIGN_OR_RETURN(
       std::shared_ptr<KeyValueStore> kvstore,
@@ -60,7 +62,8 @@ absl::StatusOr<perception::CaptureResult> GetCaptureResult(
 
   return intrinsic_proto::perception::v1::FromProto(
       std::move(capture_result_proto), {.kvstore_factory = single_store_factory,
-                                        .timeout = ToTimeout(deadline)});
+                                        .timeout = ToTimeout(deadline),
+                                        .buffer_allocator = &buffer_allocator});
 }
 
 }  // namespace intrinsic::perception

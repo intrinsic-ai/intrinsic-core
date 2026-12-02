@@ -17,7 +17,9 @@
 
 #include <optional>
 
+#include "absl/base/nullability.h"
 #include "absl/time/time.h"
+#include "intrinsic_sdk/intrinsic/middleware/buffers/allocators/buffer_allocator.h"
 #include "intrinsic/perception/storage/kvstore_factory.h"
 #include "intrinsic/platform/pubsub/storage_location.pb.h"
 
@@ -40,6 +42,13 @@ struct KeyValueStoreReadOptions {
   std::optional<KeyValueStoreFactoryRef> kvstore_factory;
   // Overall timeout for fetching external image buffers from KeyValueStore.
   absl::Duration timeout = kDefaultKeyValueStoreTimeout;
+  // Optional non-owning allocator for raw external buffer reads (and any
+  // shared-buffer copy fallback during `UnfreezeOrCopy`). Because this pointer
+  // is non-owning, the referenced allocator must remain alive for the duration
+  // of the read call; already-returned buffers and images safely outlive the
+  // allocator. Taking the address of a temporary allocator is ill-formed in
+  // C++. When `nullptr`, `HeapBufferAllocator::Instance()` is used.
+  const BufferAllocator* absl_nullable buffer_allocator = nullptr;
 };
 
 // Options controlling external buffer writes when converting images to protos

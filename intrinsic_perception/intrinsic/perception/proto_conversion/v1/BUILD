@@ -198,6 +198,8 @@ cc_library(
         "//intrinsic_sdk/intrinsic/middleware/buffers:buffer_factory",
         "//intrinsic_sdk/intrinsic/middleware/buffers:immutable_buffer",
         "//intrinsic_sdk/intrinsic/middleware/buffers:mutable_buffer",
+        "//intrinsic_sdk/intrinsic/middleware/buffers/allocators:buffer_allocator",
+        "//intrinsic_sdk/intrinsic/middleware/buffers/allocators:heap_buffer_allocator",
         "//intrinsic_sdk/intrinsic/util/status:ret_check",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/log",

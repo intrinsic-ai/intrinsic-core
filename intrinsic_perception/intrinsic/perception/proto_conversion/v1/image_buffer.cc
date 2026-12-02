@@ -35,6 +35,8 @@
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
 #include "absl/types/span.h"
+#include "intrinsic_sdk/intrinsic/middleware/buffers/allocators/buffer_allocator.h"
+#include "intrinsic_sdk/intrinsic/middleware/buffers/allocators/heap_buffer_allocator.h"
 #include "intrinsic_sdk/intrinsic/middleware/buffers/buffer_factory.h"
 #include "intrinsic_sdk/intrinsic/middleware/buffers/immutable_buffer.h"
 #include "intrinsic_sdk/intrinsic/middleware/buffers/mutable_buffer.h"
@@ -969,14 +971,16 @@ template <typename ImageTrait>
 absl::StatusOr<intrinsic::perception::Image<ImageTrait>>
 CreateImageFromUnencodedExternalBuffer(
     const UnencodedImageMetadata& metadata,
-    intrinsic::ImmutableBuffer&& external_buffer) {
+    intrinsic::ImmutableBuffer&& external_buffer,
+    const intrinsic::BufferAllocator& allocator) {
   if (external_buffer.size() != metadata.expected_size) {
     return absl::InvalidArgumentError(absl::StrCat(
         "External image buffer size mismatch: got ", external_buffer.size(),
         " bytes, expected ", metadata.expected_size));
   }
-  INTR_ASSIGN_OR_RETURN(intrinsic::MutableBuffer mutable_buffer,
-                        intrinsic::UnfreezeOrCopy(std::move(external_buffer)));
+  INTR_ASSIGN_OR_RETURN(
+      intrinsic::MutableBuffer mutable_buffer,
+      intrinsic::UnfreezeOrCopy(std::move(external_buffer), allocator));
   static_assert(alignof(typename ImageTrait::PixelType) <=
                     intrinsic::MutableBuffer::kAlignment,
                 "PixelType alignment must not exceed MutableBuffer alignment.");
@@ -1053,8 +1057,12 @@ absl::StatusOr<intrinsic::perception::Image<ImageTrait>> FromProto(
           "External image buffer in KeyValueStore is empty");
     }
     if (unencoded_metadata.has_value()) {
+      const intrinsic::BufferAllocator& allocator =
+          kvstore_options.buffer_allocator != nullptr
+              ? *kvstore_options.buffer_allocator
+              : intrinsic::HeapBufferAllocator::Instance();
       return CreateImageFromUnencodedExternalBuffer<ImageTrait>(
-          *unencoded_metadata, std::move(raw_buffer));
+          *unencoded_metadata, std::move(raw_buffer), allocator);
     }
     return DecodeEncodedImageFromSpan<ImageTrait>(
         image_buffer,

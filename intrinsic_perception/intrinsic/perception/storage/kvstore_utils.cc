@@ -30,6 +30,8 @@
 #include "absl/strings/string_view.h"
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
+#include "intrinsic_sdk/intrinsic/middleware/buffers/allocators/buffer_allocator.h"
+#include "intrinsic_sdk/intrinsic/middleware/buffers/allocators/heap_buffer_allocator.h"
 #include "intrinsic_sdk/intrinsic/middleware/buffers/buffer_factory.h"
 #include "intrinsic_sdk/intrinsic/middleware/buffers/immutable_buffer.h"
 #include "intrinsic_sdk/intrinsic/middleware/buffers/mutable_buffer.h"
@@ -211,9 +213,12 @@ absl::StatusOr<ImmutableBuffer> GetRawBufferWithRetry(
   INTR_ASSIGN_OR_RETURN(
       std::shared_ptr<KeyValueStore> kvstore,
       ResolveKeyValueStore(location.store(), options.kvstore_factory));
+  const BufferAllocator& allocator = options.buffer_allocator != nullptr
+                                         ? *options.buffer_allocator
+                                         : HeapBufferAllocator::Instance();
   return GetWithTransientKeyNotFoundRetry<ImmutableBuffer>(
       location.key(), deadline, [&](absl::Duration remaining_timeout) {
-        return kvstore->GetRaw(location.key(), remaining_timeout);
+        return kvstore->GetRaw(location.key(), remaining_timeout, allocator);
       });
 }
 
