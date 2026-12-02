@@ -26,8 +26,8 @@ package(default_visibility = [
 # tests.
 # New tests should use the canonical UR5e definitions in
 # `//intrinsic_control/intrinsic/models/robot_definitions/ur` (such as
-# `:ur5e_scene_object`, `:example_ur5e_world_with_calibrated_kinematics`, or
-# `<xacro:ur5e_sdf>` / `<xacro:ur5e_base_sdf>` from `:ur5e` with default
+# `:ur5e_scene_object`, `:example_ur5e_scene_object_with_calibrated_kinematics`,
+# or `<xacro:ur5e_sdf>` / `<xacro:ur5e_base_sdf>` from `:ur5e` with default
 # parameters).
 # Contact sesc@ if you would like to extend this allowlist.
 package_group(
