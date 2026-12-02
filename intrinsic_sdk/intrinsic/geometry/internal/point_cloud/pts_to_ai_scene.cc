@@ -28,6 +28,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/string_view.h"
 #include "assimp/color4.h"
 #include "assimp/color4.inl"
 #include "assimp/defs.h"
@@ -126,8 +127,8 @@ absl::StatusOr<std::unique_ptr<aiScene>> ToAiScene(
 }  // namespace
 
 absl::StatusOr<std::unique_ptr<aiScene>> PtsFileToAiScene(
-    const std::string& file_content, eigenmath::Vector3d scale) {
-  std::stringstream stream(file_content);
+    absl::string_view file_content, eigenmath::Vector3d scale) {
+  std::istringstream stream{std::string(file_content)};
   INTR_ASSIGN_OR_RETURN(
       const int num_vertices,
       ParseAndValidatePtsPointCount(stream, file_content.size()));

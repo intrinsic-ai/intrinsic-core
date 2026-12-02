@@ -103,7 +103,7 @@ absl::StatusOr<std::string> ExportAsGltfFromMesh(
 }
 
 absl::StatusOr<std::string> ExportAsGltfFromPoints(
-    const std::string& content, const eigenmath::Vector3d& scale) {
+    absl::string_view content, const eigenmath::Vector3d& scale) {
   // The importer must have the same lifetime as the scene. Otherwise we will
   // get into trouble when trying to access the scene later.
   Assimp::Importer importer;
@@ -134,7 +134,7 @@ absl::StatusOr<std::string> ExportAsGltfFromPoints(
 
 absl::StatusOr<Geometry> LoadPointsFileToGeometry(
     absl::string_view filename, const eigenmath::Vector3d& scale) {
-  const std::string extension(file::Extension(filename));
+  const absl::string_view extension = file::Extension(filename);
   if (!SupportedPointsExtensions().contains(absl::AsciiStrToLower(extension))) {
     return absl::InvalidArgumentError(absl::Substitute(
         "Extension '$0' is not supported. Please specify one of "
@@ -156,7 +156,7 @@ absl::StatusOr<Geometry> LoadPointsFileToGeometry(
 }
 
 absl::StatusOr<Geometry> LoadPointsBufferToGeometry(
-    const std::string& file_content, const std::string& extension,
+    absl::string_view file_content, absl::string_view extension,
     const eigenmath::Vector3d& scale) {
   if (!SupportedPointsExtensions().contains(absl::AsciiStrToLower(extension))) {
     return absl::InvalidArgumentError(absl::Substitute(
@@ -199,7 +199,7 @@ absl::StatusOr<Geometry> LoadPointsBufferToGeometry(
 
 absl::StatusOr<Geometry> LoadMeshFileToGeometry(
     absl::string_view filename, const eigenmath::Vector3d& scale) {
-  const std::string extension(file::Extension(filename));
+  const absl::string_view extension = file::Extension(filename);
 
   std::string file_content;
   INTR_RETURN_IF_ERROR(
@@ -212,7 +212,7 @@ absl::StatusOr<Geometry> LoadMeshFileToGeometry(
 }
 
 absl::StatusOr<Geometry> LoadMeshBufferToGeometry(
-    const std::string& file_content, const std::string& extension,
+    absl::string_view file_content, absl::string_view extension,
     const eigenmath::Vector3d& scale) {
   if (!SupportedMeshExtensions().contains(absl::AsciiStrToLower(extension))) {
     return absl::InvalidArgumentError(absl::Substitute(
@@ -234,8 +234,9 @@ absl::StatusOr<Geometry> LoadMeshBufferToGeometry(
                         aiProcess_SortByPType | aiProcess_PreTransformVertices |
                         aiProcess_FindDegenerates | aiProcess_EmbedTextures;
 
-  const aiScene* scene = importer.ReadFileFromMemory(
-      file_content.c_str(), file_content.size(), pFlags, extension.c_str());
+  const aiScene* scene =
+      importer.ReadFileFromMemory(file_content.data(), file_content.size(),
+                                  pFlags, std::string(extension).c_str());
 
   if (scene == nullptr) {
     return intrinsic::InternalErrorBuilder()

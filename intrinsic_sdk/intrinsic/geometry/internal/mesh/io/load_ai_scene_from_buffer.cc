@@ -29,6 +29,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/string_view.h"
 #include "assimp/IOSystem.hpp"
 #include "assimp/SceneCombiner.h"
 #include "assimp/config.h"
@@ -45,7 +46,7 @@ namespace {
 
 // Note that the returned `scene` is owned by `importer`.
 absl::StatusOr<const aiScene*> LoadAiSceneFromBuffer(
-    const std::string& file_content, const std::string& extension,
+    absl::string_view file_content, absl::string_view extension,
     Assimp::Importer& importer, bool remove_point_clouds) {
   // Make sure no extra transform is added by assimp.
   importer.SetPropertyInteger(AI_CONFIG_IMPORT_COLLADA_IGNORE_UP_DIRECTION, 1);
@@ -67,8 +68,8 @@ absl::StatusOr<const aiScene*> LoadAiSceneFromBuffer(
   }
 
   const aiScene* scene =
-      importer.ReadFileFromMemory(file_content.c_str(), file_content.size(),
-                                  read_options, extension.c_str());
+      importer.ReadFileFromMemory(file_content.data(), file_content.size(),
+                                  read_options, std::string(extension).c_str());
   if (scene == nullptr) {
     return absl::InternalError(
         absl::StrCat("Failed to load point cloud buffer. Error is\n",
@@ -80,7 +81,7 @@ absl::StatusOr<const aiScene*> LoadAiSceneFromBuffer(
 }  // namespace
 
 absl::StatusOr<std::unique_ptr<aiScene>> LoadAiSceneFromBuffer(
-    const std::string& file_content, const std::string& extension,
+    absl::string_view file_content, absl::string_view extension,
     const eigenmath::Vector3d& scale) {
   bool remove_point_clouds = true;
   if (extension == "pts") {

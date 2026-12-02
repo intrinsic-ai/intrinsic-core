@@ -43,7 +43,7 @@ absl::StatusOr<Geometry> LoadPointsFileToGeometry(
 
 // Returns a Geometry object after loading a pts file containing a point cloud.
 absl::StatusOr<Geometry> LoadPointsBufferToGeometry(
-    const std::string& file_content, const std::string& extension,
+    absl::string_view file_content, absl::string_view extension,
     const eigenmath::Vector3d& scale = eigenmath::Vector3d::Ones());
 
 // Returns a Geometry object after loading a obj/dae file.
@@ -53,7 +53,7 @@ absl::StatusOr<Geometry> LoadMeshFileToGeometry(
 
 // Returns a Geometry object after parsing the obj/dae file contents
 absl::StatusOr<Geometry> LoadMeshBufferToGeometry(
-    const std::string& file_content, const std::string& extension,
+    absl::string_view file_content, absl::string_view extension,
     const eigenmath::Vector3d& scale = eigenmath::Vector3d::Ones());
 
 // Returns the supported set of mesh file extensions for the Intrinsic platform.

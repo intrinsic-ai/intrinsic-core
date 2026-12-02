@@ -19,9 +19,9 @@
 #include <memory>
 #include <optional>
 #include <span>
-#include <string>
 
 #include "absl/status/statusor.h"
+#include "absl/strings/string_view.h"
 #include "assimp/scene.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/geometry/api/material.h"
@@ -31,7 +31,7 @@ namespace intrinsic::geo {
 
 // Returns assimp scene given the pts file.
 absl::StatusOr<std::unique_ptr<aiScene>> PtsFileToAiScene(
-    const std::string& file_content,
+    absl::string_view file_content,
     eigenmath::Vector3d scale = eigenmath::Vector3d::Ones());
 
 // Returns assimp scene for the given point cloud and optional colors and

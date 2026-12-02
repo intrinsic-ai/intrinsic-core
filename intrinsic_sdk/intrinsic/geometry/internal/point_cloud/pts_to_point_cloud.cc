@@ -22,6 +22,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/string_view.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/geometry/internal/point_cloud/validate_pts.h"
 #include "intrinsic/geometry/shapes/point_cloud.h"
@@ -29,14 +30,13 @@
 
 namespace intrinsic::geo {
 
-absl::StatusOr<PointCloud> PtsFileToPointCloud(
-    const std::string& file_content) {
+absl::StatusOr<PointCloud> PtsFileToPointCloud(absl::string_view file_content) {
   return PtsFileToPointCloud(file_content, eigenmath::Vector3d::Ones());
 }
 
 absl::StatusOr<PointCloud> PtsFileToPointCloud(
-    const std::string& file_content, const eigenmath::Vector3d& scale) {
-  std::stringstream stream(file_content);
+    absl::string_view file_content, const eigenmath::Vector3d& scale) {
+  std::istringstream stream{std::string(file_content)};
   INTR_ASSIGN_OR_RETURN(
       const int num_vertices,
       ParseAndValidatePtsPointCount(stream, file_content.size()));
