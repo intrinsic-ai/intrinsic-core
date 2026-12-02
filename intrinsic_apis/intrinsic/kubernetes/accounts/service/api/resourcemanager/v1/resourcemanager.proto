@@ -159,7 +159,8 @@ message CreateOrganizationPaymentPlanOperationMetadata {}
 message ServiceAccount {
   // The resource name of the service account.
   // Format: organizations/{organization}/serviceAccounts/{service_account}
-  // where {service_account} is a server-generated ID of the form sa-{xid}.
+  // where {service_account} is the ID chosen by the client on creation (see
+  // CreateServiceAccountRequest.service_account_id).
   string name = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   // The email address of the service account, which is the subject of its
@@ -167,9 +168,10 @@ message ServiceAccount {
   // server: read it from this field rather than deriving it from the ID.
   string email = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
 
-  // The human-readable display name of the service account. It must be 1 to
-  // 128 Unicode characters long and must not contain control characters.
-  string display_name = 3 [(google.api.field_behavior) = REQUIRED];
+  // The human-readable display name of the service account. It must be at
+  // most 128 Unicode characters long and must not contain control characters.
+  // If it is empty on creation, the ID is used. It can't be changed to empty.
+  string display_name = 3 [(google.api.field_behavior) = OPTIONAL];
 
   // The email address of the user who created the service account.
   string creator = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
@@ -195,8 +197,9 @@ message ServiceAccountKey {
   // organizations/{organization}/serviceAccounts/{service_account}/keys/{key}
   string name = 1 [(google.api.field_behavior) = OUTPUT_ONLY];
 
-  // The server-assigned ID of the key (a UUID), which clients set as the "kid"
-  // header of the JWTs they sign with the matching private key.
+  // The server-assigned ID of the key (a UUID). JWTs signed with the matching
+  // private key don't need a "kid" header: the server tries each key of the
+  // service account. If a JWT sets "kid", it must be this ID.
   string key_id = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   // The PEM-encoded public key. Only ECDSA P-256 keys and RSA keys of at least
@@ -232,6 +235,13 @@ message CreateServiceAccountRequest {
 
   // The service account to create. Only display_name may be set.
   ServiceAccount service_account = 2 [(google.api.field_behavior) = REQUIRED];
+
+  // The ID of the service account, which becomes the last segment of its
+  // resource name and the local part of its email. It must be "sa-" followed
+  // by 20 random characters from the lowercase base32hex alphabet
+  // ([0-9a-v]), e.g. "sa-9m4e2mr0ui3e8a215n4g". IDs are globally unique and
+  // can't be reused, even after the service account is deleted.
+  string service_account_id = 3 [(google.api.field_behavior) = REQUIRED];
 }
 
 // Request for listing the service accounts of an organization.
@@ -368,6 +378,11 @@ service ResourceManagerService {
 
   // Creates a service account in an organization. The service account has no
   // keys and no access until a key is added and a role binding is granted.
+  //
+  // The client chooses the ID, so that it can write a credential file before
+  // calling this. If the call fails, retrying with the same ID resumes the
+  // creation. If the ID is already in use (including by a deleted service
+  // account), it returns ALREADY_EXISTS.
   // Requires the service_account_create permission on the organization.
   rpc CreateServiceAccount(CreateServiceAccountRequest)
       returns (ServiceAccount) {
@@ -425,7 +440,8 @@ service ResourceManagerService {
 
   // Creates a public key for a service account. A service account can have at
   // most 10 keys. To rotate a key without downtime, add a new key, deploy it,
-  // then delete the old key.
+  // then delete the old key. If the service account already has this public
+  // key, it returns ALREADY_EXISTS.
   // Requires the service_account_update permission on the organization.
   rpc CreateServiceAccountKey(CreateServiceAccountKeyRequest)
       returns (ServiceAccountKey) {
