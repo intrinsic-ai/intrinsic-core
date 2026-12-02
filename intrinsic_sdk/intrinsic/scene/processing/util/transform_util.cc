@@ -17,6 +17,7 @@
 #include <ranges>
 
 #include "absl/status/status.h"
+#include "absl/strings/str_cat.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/geometry/api/io.h"
 #include "intrinsic/math/pose3.h"
@@ -26,12 +27,14 @@
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/world/proto/geometry_component.pb.h"
 #include "intrinsic/world/proto/kinematics_component.pb.h"
+#include "intrinsic/world/proto/physics_component.pb.h"
 
 namespace intrinsic {
 namespace scene_object {
 
 using ::intrinsic_proto::scene_object::v1::Entity;
 using ::intrinsic_proto::world::KinematicsComponent;
+using ::intrinsic_proto::world::PhysicsComponent;
 
 absl::Status TransformEntityByPose(Entity& entity,
                                    const Pose3d& new_parent_t_old_parent) {
@@ -114,5 +117,43 @@ absl::Status TransformLinkGeometry(Entity& entity,
   }
   return absl::OkStatus();
 }
+
+absl::Status TransformLinkPhysics(Entity& entity,
+                                  const Pose3d& new_parent_t_old_parent) {
+  if (!entity.has_link() || !entity.link().has_physics_component()) {
+    return absl::OkStatus();
+  }
+
+  const PhysicsComponent& current_physics = entity.link().physics_component();
+  if (!current_physics.has_this_t_center_of_mass() &&
+      !current_physics.has_inertia()) {
+    return absl::OkStatus();
+  }
+
+  Pose3d this_t_center_of_mass = Pose3d::Identity();
+  if (current_physics.has_this_t_center_of_mass()) {
+    INTR_ASSIGN_OR_RETURN(
+        this_t_center_of_mass,
+        FromProto(current_physics.this_t_center_of_mass()),
+        _ << "Failed to parse physics_component.this_t_center_of_mass for "
+             "entity '"
+          << entity.name() << "'");
+  }
+  const Pose3d new_this_t_center_of_mass =
+      new_parent_t_old_parent * this_t_center_of_mass;
+  if (!this_t_center_of_mass.translation().allFinite() ||
+      !new_this_t_center_of_mass.translation().allFinite()) {
+    return absl::InvalidArgumentError(
+        absl::StrCat("Entity '", entity.name(),
+                     "' physics_component.this_t_center_of_mass translation "
+                     "must be finite."));
+  }
+
+  *entity.mutable_link()
+       ->mutable_physics_component()
+       ->mutable_this_t_center_of_mass() = ToProto(new_this_t_center_of_mass);
+  return absl::OkStatus();
+}
+
 }  // namespace scene_object
 }  // namespace intrinsic

@@ -50,6 +50,8 @@ absl::StatusOr<SceneObject> TransformSceneObject(
     if (entity.name() == root_entity_name) {
       INTR_RETURN_IF_ERROR(
           TransformLinkGeometry(entity, new_parent_t_old_parent));
+      INTR_RETURN_IF_ERROR(
+          TransformLinkPhysics(entity, new_parent_t_old_parent));
     }
   }
 

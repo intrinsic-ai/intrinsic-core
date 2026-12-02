@@ -33,6 +33,25 @@ absl::Status TransformLinkGeometry(
     ::intrinsic_proto::scene_object::v1::Entity& entity,
     const Pose3d& new_parent_t_old_parent);
 
+// Applies `new_parent_t_old_parent` (old link frame to new link frame) to a
+// link entity's PhysicsComponent. Because PhysicsComponent::inertia is
+// expressed in the `this_t_center_of_mass` (inertial) frame, this function
+// premultiplies `this_t_center_of_mass` by `new_parent_t_old_parent` (treating
+// an unset `this_t_center_of_mass` as identity when `inertia` is set) and
+// leaves `inertia` unchanged.
+//
+// Non-link entities, links without `physics_component`, and physics components
+// with neither `this_t_center_of_mass` nor `inertia` are left unchanged. All
+// other PhysicsComponent fields (`mass_kg`, `friction`, `torsional`,
+// `contact_kp`, `contact_kd`, `kinematic`) are left unchanged.
+//
+// Returns INVALID_ARGUMENT without modifying `entity` if
+// `this_t_center_of_mass` cannot be parsed or has a non-finite translation
+// (before or after transform).
+absl::Status TransformLinkPhysics(
+    intrinsic_proto::scene_object::v1::Entity& entity,
+    const Pose3d& new_parent_t_old_parent);
+
 }  // namespace scene_object
 }  // namespace intrinsic
 
