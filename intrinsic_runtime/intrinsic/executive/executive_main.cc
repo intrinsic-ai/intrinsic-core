@@ -66,8 +66,7 @@ constexpr int kExecutiveGrpcMaxMessageSize = 64 * 1024 * 1024;
 
 int main(int argc, char** argv) {
   InitIntrinsic(argv[0], argc, argv);
-  intrinsic::OpenCensusPlugin open_census(/*service_name=*/"executive",
-                                          /*use_otel_metrics=*/true);
+  intrinsic::OpenCensusPlugin open_census(/*service_name=*/"executive");
   intrinsic::executive::RegisterExecutiveMetrics();
 
   INTR_RETURN_IF_ERROR(intrinsic::InitExtendedStatusSpecs(
