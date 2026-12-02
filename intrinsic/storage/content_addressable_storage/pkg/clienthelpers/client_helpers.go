@@ -610,6 +610,12 @@ const (
 	// both halves (chunkSize and flushInterval) are at least 1 byte so the writer can double-buffer
 	// flushes and always make progress.
 	minUploadBufferSize = 2 // 2 bytes
+
+	// defaultMaxStreamDuration is shorter than the 30-minute request timeout of the cloud CAS
+	// routes (requestTimeout in
+	// google3/intrinsic/storage/content_addressable_storage/templates/content_addressable_storage-routes.yaml)
+	// so that a stream is restarted gracefully before the proxy cuts it.
+	defaultMaxStreamDuration = 25 * time.Minute
 )
 
 type uploadOptions struct {
@@ -617,6 +623,7 @@ type uploadOptions struct {
 	bufferSize         int
 	expectedObjectSize *int64
 	uploadID           string
+	maxStreamDuration  time.Duration
 }
 
 // defaultUploadOptions returns the default options for resumable uploads. After a failed stream,
@@ -624,10 +631,11 @@ type uploadOptions struct {
 // about 30 seconds of backoff without progress, which outlasts the lease.
 func defaultUploadOptions() *uploadOptions {
 	return &uploadOptions{
-		maxRetries:     10,
-		initialBackoff: 500 * time.Millisecond,
-		maxBackoff:     5 * time.Second,
-		bufferSize:     DefaultUploadBufferSize,
+		maxRetries:        10,
+		initialBackoff:    500 * time.Millisecond,
+		maxBackoff:        5 * time.Second,
+		bufferSize:        DefaultUploadBufferSize,
+		maxStreamDuration: defaultMaxStreamDuration,
 	}
 }
 
@@ -658,6 +666,15 @@ func WithUploadID(uploadID string) UploadOption {
 	})
 }
 
+// WithMaxStreamDuration sets the duration after which [ResumableWriter] replaces a WriteObject
+// stream with a new one. It must be shorter than any timeout that proxies between the client and
+// the server apply to a single request. Defaults to 25 minutes.
+func WithMaxStreamDuration(d time.Duration) UploadOption {
+	return uploadOptionFunc(func(o *uploadOptions) {
+		o.maxStreamDuration = d
+	})
+}
+
 func (o *uploadOptions) validate() error {
 	if o.casClient == nil {
 		return status.Error(codes.InvalidArgument, "CAS client must not be nil")
@@ -667,6 +684,9 @@ func (o *uploadOptions) validate() error {
 	}
 	if o.expectedObjectSize != nil && *o.expectedObjectSize < 0 {
 		return status.Errorf(codes.InvalidArgument, "expected object size must be >= 0, got %d", *o.expectedObjectSize)
+	}
+	if o.maxStreamDuration <= 0 {
+		return status.Errorf(codes.InvalidArgument, "max stream duration must be > 0, got %v", o.maxStreamDuration)
 	}
 	return nil
 }
@@ -700,8 +720,9 @@ func (c *uploadChunk) end() int64 {
 
 // writeObjectStream is a single WriteObject stream and the goroutine receiving its responses.
 type writeObjectStream struct {
-	stream casgrpcpb.ContentAddressableStorageService_WriteObjectClient
-	cancel context.CancelFunc
+	stream   casgrpcpb.ContentAddressableStorageService_WriteObjectClient
+	cancel   context.CancelFunc
+	openedAt time.Time
 
 	// persisted is the highest persisted size received from the server.
 	persisted atomic.Int64
@@ -752,6 +773,9 @@ var _ io.WriteCloser = (*ResumableWriter)(nil)
 // [GetResumableWriter] and call Close. The bytes the server received stay persisted, so the
 // upload can be resumed later with [WithUploadID].
 //
+// If the server does not implement the resumable upload API, ResumableWriter falls back to
+// Create. In this case, a failure cannot be recovered from.
+//
 // ResumableWriter is not safe for concurrent use; this includes calling [ResumableWriter.Offset]
 // while Write or Close runs. Cancelling the context is safe at any time.
 type ResumableWriter struct {
@@ -767,6 +791,8 @@ type ResumableWriter struct {
 	flushInterval int64
 
 	uploadID string
+	// fallback is used instead of the resumable upload API if the server doesn't implement it.
+	fallback *createUploader
 
 	// chunks contain the bytes in [bufStart, written). Only the last chunk can be unsealed.
 	chunks []*uploadChunk
@@ -840,7 +866,7 @@ func GetResumableWriter(ctx context.Context, opts ...UploadOption) (*ResumableWr
 	return w, nil
 }
 
-// UploadID returns the ID of the upload session.
+// UploadID returns the ID of the upload session. It is empty if the writer fell back to Create.
 func (w *ResumableWriter) UploadID() string {
 	return w.uploadID
 }
@@ -873,6 +899,14 @@ func (w *ResumableWriter) Write(p []byte) (int, error) {
 	}
 	if exp := w.opts.expectedObjectSize; exp != nil && w.written+int64(len(p)) > *exp {
 		return 0, w.fail(status.Errorf(codes.InvalidArgument, "object size %d exceeds expected size %d", w.written+int64(len(p)), *exp))
+	}
+	if w.fallback != nil {
+		n, err := w.fallback.write(w.ctx, p)
+		w.written += int64(n)
+		if err != nil {
+			return n, w.fail(err)
+		}
+		return n, nil
 	}
 
 	sendAndWait := func() error {
@@ -913,6 +947,9 @@ func (w *ResumableWriter) Close() error {
 		w.fail(err)
 	}
 	w.closeStream()
+	if w.fallback != nil {
+		w.fallback.abort()
+	}
 	w.chunks = nil
 	w.cancel()
 	w.span.End()
@@ -933,6 +970,14 @@ func (w *ResumableWriter) finish() error {
 	if exp := w.opts.expectedObjectSize; exp != nil && w.written != *exp {
 		return status.Errorf(codes.InvalidArgument, "object size %d doesn't match expected size %d", w.written, *exp)
 	}
+	if w.fallback != nil {
+		id, err := w.fallback.close(w.ctx)
+		if err != nil {
+			return err
+		}
+		w.objectID = id
+		return nil
+	}
 	if n := len(w.chunks); n > 0 {
 		w.chunks[n-1].sealed = true
 	}
@@ -950,6 +995,9 @@ func (w *ResumableWriter) fail(err error) error {
 	// Cancelling the stream makes the server persist all received bytes and release the upload
 	// lease, so that the upload can be resumed later.
 	w.closeStream()
+	if w.fallback != nil {
+		w.fallback.abort()
+	}
 	w.chunks = nil
 	return w.err
 }
@@ -1059,6 +1107,11 @@ func (w *ResumableWriter) startSession() error {
 		return err
 	})
 	if err != nil {
+		// TODO: (b/592159894) remove the fallback to Create once Resumable Upload is implemented on every CAS server
+		if status.Code(err) == codes.Unimplemented {
+			w.fallback = &createUploader{casClient: w.casClient, chunkSize: w.chunkSize}
+			return nil
+		}
 		return err
 	}
 	w.uploadID = resp.GetUploadId()
@@ -1191,10 +1244,11 @@ func (w *ResumableWriter) openStream() error {
 		return err
 	}
 	s := &writeObjectStream{
-		stream: stream,
-		cancel: cancel,
-		acks:   make(chan struct{}, 1),
-		done:   make(chan struct{}),
+		stream:   stream,
+		cancel:   cancel,
+		openedAt: time.Now(),
+		acks:     make(chan struct{}, 1),
+		done:     make(chan struct{}),
 	}
 	s.persisted.Store(w.bufStart)
 	go s.receive()
@@ -1252,6 +1306,20 @@ func (w *ResumableWriter) halfClose() error {
 	return s.err
 }
 
+// rotateStream replaces the current stream with a new one before a proxy times it out.
+func (w *ResumableWriter) rotateStream() error {
+	if err := w.halfClose(); err != nil {
+		return err
+	}
+	// After a half-close, the server persists all received bytes and returns the persisted size.
+	p := w.stream.persisted.Load()
+	w.closeStream()
+	if p > w.sent {
+		return status.Errorf(codes.DataLoss, "server persisted %d bytes, but only %d bytes were sent", p, w.sent)
+	}
+	return w.resetTo(p)
+}
+
 // waitForAck blocks until the server acknowledges bytes on the current stream or the stream ends.
 func (w *ResumableWriter) waitForAck() error {
 	_, span := trace.StartSpan(w.ctx, "clienthelpers.ResumableWriter.waitForAck")
@@ -1299,6 +1367,15 @@ func (w *ResumableWriter) trySendPending(finish bool) error {
 	if err := w.consumeAcks(); err != nil {
 		return err
 	}
+	if s := w.stream; s != nil && time.Since(s.openedAt) >= w.opts.maxStreamDuration {
+		if err := w.rotateStream(); err != nil {
+			return err
+		}
+	}
+	hasSealed := w.sendIdx < len(w.chunks) && w.chunks[w.sendIdx].sealed
+	if !hasSealed && !finish {
+		return nil
+	}
 	if w.stream == nil {
 		if err := w.openStream(); err != nil {
 			return err
@@ -1338,4 +1415,94 @@ func (w *ResumableWriter) trySendPending(finish bool) error {
 		return err
 	}
 	return w.awaitFinalResponse()
+}
+
+// createUploader uploads an object with Create. It is used if the server doesn't implement the
+// resumable upload API.
+type createUploader struct {
+	casClient casgrpcpb.ContentAddressableStorageServiceClient
+	chunkSize int
+	stream    casgrpcpb.ContentAddressableStorageService_CreateClient
+	cancel    context.CancelFunc
+	buf       []byte
+}
+
+func (u *createUploader) write(ctx context.Context, p []byte) (int, error) {
+	var n int
+	for len(p) > 0 {
+		if u.buf == nil {
+			u.buf = make([]byte, 0, u.chunkSize)
+		}
+		k := min(len(p), u.chunkSize-len(u.buf))
+		u.buf = append(u.buf, p[:k]...)
+		p = p[k:]
+		n += k
+		if len(u.buf) == u.chunkSize {
+			if err := u.flush(ctx); err != nil {
+				return n, err
+			}
+		}
+	}
+	return n, nil
+}
+
+// flush sends the buffered bytes.
+func (u *createUploader) flush(ctx context.Context) error {
+	if u.stream == nil {
+		streamCtx, cancel := context.WithCancel(ctx)
+		stream, err := u.casClient.Create(streamCtx)
+		if err != nil {
+			cancel()
+			return err
+		}
+		u.stream = stream
+		u.cancel = cancel
+	}
+	if len(u.buf) == 0 {
+		return nil
+	}
+	req := &casgrpcpb.CreateRequest{
+		ChecksummedData: &casgrpcpb.ChecksummedData{
+			Content: u.buf,
+			Crc32C:  proto.Uint32(crc32.Checksum(u.buf, crc32Castagnoli)),
+		},
+	}
+	// Create is non-resumable (any Send error is fatal, so bytes are never retained for retries),
+	// and grpc-go may still read the request after Send returns, so drop u.buf instead of reusing it.
+	u.buf = nil
+	if err := u.stream.Send(req); err != nil {
+		if !errors.Is(err, io.EOF) {
+			return err
+		}
+		// The stream was terminated. Its status is returned by CloseAndRecv.
+		if _, err := u.stream.CloseAndRecv(); err != nil {
+			return err
+		}
+		return status.Error(codes.Internal, "Create stream ended unexpectedly")
+	}
+	return nil
+}
+
+func (u *createUploader) close(ctx context.Context) (string, error) {
+	if err := u.flush(ctx); err != nil {
+		return "", err
+	}
+	resp, err := u.stream.CloseAndRecv()
+	if err != nil {
+		return "", err
+	}
+	id := resp.GetObjectId()
+	if id == "" {
+		return "", status.Error(codes.Internal, "Create stream ended without an object ID")
+	}
+	return id, nil
+}
+
+func (u *createUploader) abort() {
+	if u.cancel != nil {
+		u.cancel()
+		u.cancel = nil
+	}
+	u.stream = nil
+	u.buf = nil
 }
