@@ -311,10 +311,13 @@ grpc::Status ProtoBuilderService::Compile(
   LOG(INFO) << "Compiling proto " << request->proto_filename();
   LOG_LINES(INFO, request->proto_schema());
 
+  LoadedDescriptorPool& pool =
+    *well_known_types_loaded_pool_;
+
   INTR_ASSIGN_OR_RETURN_GRPC(
       *response->mutable_file_descriptor_set(),
       CompileSchema(request->proto_filename(), request->proto_schema(),
-                    well_known_types_loaded_pool_->descriptor_db()),
+                    pool.descriptor_db()),
       _.LogError());
 
   return grpc::Status::OK;
