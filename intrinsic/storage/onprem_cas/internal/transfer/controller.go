@@ -48,16 +48,18 @@ func (to Timeout) Effective(size uint64) time.Duration {
 
 // Config defines the configuration for the Controller.
 type Config struct {
-	DownloadWorkers int
-	UploadWorkers   int
-	StatWorkers     int
-	DownloadTimeout Timeout
-	UploadTimeout   Timeout
-	StatCacheSize   int
-	StatCacheDir    string
+	DownloadWorkers       int
+	UploadWorkers         int
+	StatWorkers           int
+	DownloadTimeout       Timeout
+	UploadTimeout         Timeout
+	EnableResumableUpload bool
+	UploadBufferSize      int
+	StatCacheSize         int
+	StatCacheDir          string
 }
 
-// Validate adjusts invalid values (<= 0) to their defaults.
+// Validate adjusts invalid values to their defaults.
 func (c *Config) Validate() {
 	if c.DownloadWorkers <= 0 {
 		c.DownloadWorkers = defaultDownloadWorkers
@@ -86,6 +88,9 @@ func (c *Config) Validate() {
 	if c.UploadTimeout.MinSpeedBps <= 0 {
 		c.UploadTimeout.MinSpeedBps = defaultMinSpeedBps
 	}
+	if c.UploadBufferSize < MinUploadBufferSize {
+		c.UploadBufferSize = DefaultUploadBufferSize
+	}
 	if c.StatCacheSize <= 0 {
 		c.StatCacheSize = defaultStatCacheSize
 	}
@@ -107,12 +112,22 @@ func DefaultConfig() Config {
 			MinSpeedBps: defaultMinSpeedBps,
 			Min:         defaultMinTimeout,
 		},
-		StatCacheSize: defaultStatCacheSize,
-		StatCacheDir:  "",
+		UploadBufferSize: DefaultUploadBufferSize,
+		StatCacheSize:    defaultStatCacheSize,
+		StatCacheDir:     "",
 	}
 }
 
 const (
+	// DefaultUploadBufferSize is the default in-memory buffer size per resumable upstream upload.
+	// Cloud CAS persists data at most about once per second per stream and ResumableWriter flushes
+	// every half buffer, so 64 MiB saturates a ~160 Mbit/s (~19 MiB/s) factory uplink while keeping
+	// worst-case memory modest (2 upload workers * 64 MiB = 128 MiB).
+	DefaultUploadBufferSize = 64 * 1024 * 1024
+
+	// MinUploadBufferSize is the smallest upload buffer size accepted by clienthelpers.ResumableWriter.
+	MinUploadBufferSize = 2
+
 	defaultDownloadWorkers     = 4
 	defaultUploadWorkers       = 2
 	defaultStatWorkers         = 4
@@ -154,7 +169,14 @@ func NewController(
 		return nil, fmt.Errorf("failed to create dualStatter: %w", err)
 	}
 	dl := NewDownloader(upstreamClient, localClient, ds, finalCfg.DownloadTimeout)
-	ul := NewUploader(upstreamClient, localClient, ds, finalCfg.UploadTimeout)
+	ul := NewUploader(
+		upstreamClient,
+		localClient,
+		ds,
+		finalCfg.UploadTimeout,
+		WithResumableUpload(finalCfg.EnableResumableUpload),
+		WithUploadBufferSize(finalCfg.UploadBufferSize),
+	)
 
 	c := &Controller{
 		dl: dl,
