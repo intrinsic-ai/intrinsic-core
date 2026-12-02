@@ -161,7 +161,6 @@ ProtoBuilderService::
   // proto file could have been included in the file descriptor set without
   // registering a type from that file as a well-known type.
   CheckWellKnownTypesContainOnlyRequiredFiles(additional_required_files);
-
 }
 
 void ProtoBuilderService::RegisterWellKnownType(

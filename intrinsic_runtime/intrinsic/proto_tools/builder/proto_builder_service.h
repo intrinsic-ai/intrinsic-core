@@ -82,7 +82,7 @@ class ProtoBuilderService
   absl::flat_hash_set<std::string> well_known_types_names_;
   std::vector<intrinsic_proto::executive::TypeWithVersions>
       well_known_types_with_versions_;
-  std::shared_ptr<LoadedDescriptorPool> well_known_types_loaded_pool_;
+  std::unique_ptr<LoadedDescriptorPool> well_known_types_loaded_pool_;
 
 };
 
