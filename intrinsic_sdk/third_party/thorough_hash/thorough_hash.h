@@ -17,9 +17,15 @@
 // - Drops integral_types header (not needed).
 // - Changes namespace to instrinsic
 // - Prefixes header include guard with `THIRD_PARTY`.
+// - Uses std::memcpy instead of an unaligned uint64_t* load to avoid undefined
+//   behavior when hashing unaligned buffers.
 
 #ifndef THIRD_PARTY_THOROUGH_HASH_THOROUGH_HASH_H_
 #define THIRD_PARTY_THOROUGH_HASH_THOROUGH_HASH_H_
+
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
 
 namespace intrinsic {
 inline uint64_t MixTwoUInt64(uint64_t fp1, uint64_t fp2) {
@@ -40,7 +46,9 @@ inline uint64_t ThoroughHash(const char* bytes, size_t len) {
   uint64_t fp = 0xa5b85c5e198ed849ULL;
   const char* end = bytes + len;
   while (bytes + 8 <= end) {
-    fp = MixTwoUInt64(fp, *(reinterpret_cast<const uint64_t*>(bytes)));
+    uint64_t chunk;
+    std::memcpy(&chunk, bytes, sizeof(chunk));
+    fp = MixTwoUInt64(fp, chunk);
     bytes += 8;
   }
   // Note: we don't care about consistency (little or big endian) between
