@@ -17,6 +17,7 @@ load(
     "//intrinsic_sdk/intrinsic/util/proto/build_defs:descriptor_set.bzl",
     "proto_source_code_info_transitive_descriptor_set",
 )
+load("//intrinsic_sdk/intrinsic/util/proto/build_defs:proto_data.bzl", "proto_data")
 load("//intrinsic_sdk/bazel:cc_oci_image.bzl", "cc_oci_image")
 load(":well_known_proto_targets.bzl", "WELL_KNOWN_PROTO_TARGETS")
 
@@ -25,11 +26,53 @@ proto_source_code_info_transitive_descriptor_set(
     deps = WELL_KNOWN_PROTO_TARGETS,
 )
 
+proto_data(
+    name = "status_specs_message",
+    src = "proto_builder.status_specs.pbtxt",
+    proto_deps = [
+        "@intrinsic_apis//intrinsic/assets/proto:status_spec_proto",
+    ],
+    proto_name = "intrinsic_proto.assets.StatusSpecs",
+)
+
+cc_library(
+    name = "extended_status_codes",
+    hdrs = ["extended_status_codes.h"],
+)
+
+cc_library(
+    name = "descriptor_merge",
+    srcs = ["descriptor_merge.cc"],
+    hdrs = ["descriptor_merge.h"],
+    deps = [
+        ":extended_status_codes",
+        "//intrinsic/util/proto:descriptor_proto_visitor",
+        "//intrinsic_sdk/intrinsic/util/proto:descriptor_pools",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "//intrinsic_sdk/intrinsic/util/status:status_specs",
+        "@abseil-cpp//absl/algorithm:container",
+        "@abseil-cpp//absl/base:nullability",
+        "@abseil-cpp//absl/container:btree",
+        "@abseil-cpp//absl/container:flat_hash_map",
+        "@abseil-cpp//absl/container:flat_hash_set",
+        "@abseil-cpp//absl/functional:function_ref",
+        "@abseil-cpp//absl/log",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/types:span",
+        "@com_google_protobuf//:protobuf",
+        "@intrinsic_apis//intrinsic/util/status:extended_status_cc_proto",
+    ],
+)
+
 cc_library(
     name = "proto_builder_service",
     srcs = ["proto_builder_service.cc"],
     hdrs = ["proto_builder_service.h"],
-    data = [":well_known_types"],
+    data = [
+        ":well_known_types",
+    ],
     deps = [
         "//intrinsic/util/proto:compile_utils",
         "//intrinsic_runtime/intrinsic/proto_tools/util:descriptor_pool_loader",

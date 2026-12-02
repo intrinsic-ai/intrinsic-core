@@ -54,6 +54,22 @@ cc_library(
 )
 
 cc_library(
+    name = "descriptor_proto_visitor",
+    srcs = ["descriptor_proto_visitor.cc"],
+    hdrs = ["descriptor_proto_visitor.h"],
+    deps = [
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "@abseil-cpp//absl/base:nullability",
+        "@abseil-cpp//absl/functional:any_invocable",
+        "@abseil-cpp//absl/log:check",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/types:span",
+        "@com_google_protobuf//:protobuf",
+    ],
+)
+
+cc_library(
     name = "walk_messages",
     srcs = ["walk_messages.cc"],
     hdrs = ["walk_messages.h"],

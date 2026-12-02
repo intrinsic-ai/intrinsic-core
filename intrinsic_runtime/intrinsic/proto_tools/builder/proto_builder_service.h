@@ -24,7 +24,7 @@
 #include "absl/container/flat_hash_set.h"
 #include "absl/status/status.h"
 #include "google/protobuf/descriptor.h"
-#include "google/protobuf/descriptor_database.h"
+#include "google/protobuf/descriptor.pb.h"
 #include "grpcpp/server_context.h"
 #include "grpcpp/support/status.h"
 #include "intrinsic_runtime/intrinsic/proto_tools/util/descriptor_pool_loader.h"
@@ -37,6 +37,8 @@ class ProtoBuilderService
     : public intrinsic_proto::executive::ProtoBuilder::Service {
  public:
   ProtoBuilderService();
+  ProtoBuilderService(const ProtoBuilderService&) = delete;
+  ProtoBuilderService& operator=(const ProtoBuilderService&) = delete;
 
   grpc::Status Compile(
       grpc::ServerContext* context,
@@ -80,7 +82,8 @@ class ProtoBuilderService
   absl::flat_hash_set<std::string> well_known_types_names_;
   std::vector<intrinsic_proto::executive::TypeWithVersions>
       well_known_types_with_versions_;
-  std::unique_ptr<LoadedDescriptorPool> well_known_types_loaded_pool_;
+  std::shared_ptr<LoadedDescriptorPool> well_known_types_loaded_pool_;
+
 };
 
 }  // namespace intrinsic::executive
