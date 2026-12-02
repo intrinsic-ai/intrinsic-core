@@ -51,7 +51,6 @@ namespace intrinsic::executive {
 namespace {
 
 constexpr std::string_view kUnversioned = "unversioned";
-
 absl::Status ResolveImports(
     const google::protobuf::DescriptorProto& descriptor,
     const google::protobuf::DescriptorPool& descriptor_pool,
