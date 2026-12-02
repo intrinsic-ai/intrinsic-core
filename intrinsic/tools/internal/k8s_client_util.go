@@ -404,7 +404,7 @@ func FindClusterInCloud(ctx context.Context, projectName string, clusterName str
 	}
 
 	csrv := container.NewProjectsLocationsClustersService(srv)
-	clusters, err := csrv.List("projects/" + projectName + "/locations/-").Do()
+	clusters, err := csrv.List("projects/" + projectName + "/locations/-").Context(ctx).Do()
 	if err != nil {
 		return nil, fmt.Errorf("list clusters: %w", err)
 	}
