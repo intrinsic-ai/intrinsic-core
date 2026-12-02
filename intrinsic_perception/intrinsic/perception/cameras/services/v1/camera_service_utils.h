@@ -34,7 +34,7 @@
 #include "intrinsic/perception/cameras/image_source_interface.h"
 #include "intrinsic/perception/core/encoding.h"
 #include "intrinsic/perception/proto/v1/camera_service.pb.h"
-#include "intrinsic/perception/proto/v1/capture_result.pb.h"
+#include "intrinsic/perception/storage/kvstore_factory.h"
 #include "intrinsic/platform/pubsub/pubsub.h"
 
 namespace intrinsic::perception {
@@ -178,16 +178,26 @@ CreatePublishingCaptureCallback(const PubSub& pubsub,
 ImageSourceInterface::CaptureCallback CreateDebugLogsCaptureCallback(
     absl::string_view camera_log_id);
 
-absl::Status StoreCaptureResult(
-    intrinsic_proto::perception::v1::CaptureResult&& capture_result,
-    const PubSub& pubsub,
+// Encodes the capture result and stores it in the capture response or,
+// if `request.has_capture_result_location()`, in a KeyValueStore opened via
+// `pubsub`. When `request.store_image_buffers_separately()` is true, each
+// sensor's `ImageBuffer` payload is written to a separate KeyValueStore entry
+// referenced via `ImageBuffer.buffer_storage_location`. Returns
+// `InvalidArgumentError` if `request.store_image_buffers_separately()` is true
+// without `request.has_capture_result_location()`, or if
+// `request.capture_result_location().key()` is empty.
+absl::Status EncodeAndStoreCaptureResult(
+    const CaptureResult& capture_result, const PubSub& pubsub,
     const intrinsic_proto::perception::v1::CaptureRequest& request,
     intrinsic_proto::perception::v1::CaptureResponse& response);
 
-// Encodes the capture result and stores it in the capture response or,
-// if requested, in a kvstore.
+// Overload of `EncodeAndStoreCaptureResult` using `kvstore_factory` to resolve
+// the target `KeyValueStore` when `request.has_capture_result_location()` is
+// set. Applies `request.store_image_buffers_separately()` and returns
+// `InvalidArgumentError` under the same conditions as the `PubSub` overload.
 absl::Status EncodeAndStoreCaptureResult(
-    CaptureResult&& capture_result, const PubSub& pubsub,
+    const CaptureResult& capture_result,
+    KeyValueStoreFactoryRef kvstore_factory,
     const intrinsic_proto::perception::v1::CaptureRequest& request,
     intrinsic_proto::perception::v1::CaptureResponse& response);
 
