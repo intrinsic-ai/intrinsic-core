@@ -218,7 +218,12 @@ def _create_channel(
   call_credentials = []
 
   if auth_token is None:
-    token_source = auth.get_id_token_credentials(org_info.project)
+    if org_info.environment:
+      token_source = auth.get_id_token_credentials(
+          org_info.project, env=org_info.environment
+      )
+    else:
+      token_source = auth.get_id_token_credentials(org_info.project)
     call_credentials.append(
         grpc.metadata_call_credentials(token_source, name="TokenAuth")
     )

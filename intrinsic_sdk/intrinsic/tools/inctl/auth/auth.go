@@ -124,11 +124,10 @@ const (
 	storeDirectory      = "intrinsic/projects"
 	orgStoreDirectory   = "intrinsic/organizations"
 	envStoreDirectory   = "intrinsic/environments"
+	projectEnvIndexFile = "projects.json"
 	authConfigExtension = ".user-token"
 
 	// LINT.ThenChange(//intrinsic_sdk/intrinsic/util/grpc/auth.py, //intrinsic_sdk/intrinsic/util/grpc/auth.cc)
-
-	projectEnvIndexFile = "projects.json"
 
 	directoryMode os.FileMode = 0o700
 	fileMode      os.FileMode = 0o600

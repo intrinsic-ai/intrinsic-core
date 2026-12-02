@@ -12,8 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:cc_macros.bzl", "cc_library")
-load("//bazel:python.bzl", "py_library")
 load("//intrinsic_sdk/intrinsic/assets/build_defs:solution.bzl", "intrinsic_solution")
 load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
@@ -21,32 +19,6 @@ load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 # solution.
 
 package(default_visibility = ["//visibility:public"])
-
-# Deprecated (b/584140057): do not add new dependencies on environments_cc.
-cc_library(
-    name = "environments_cc",
-    srcs = ["environments.cc"],
-    hdrs = ["environments.h"],
-    visibility = [
-        "//intrinsic_sdk/intrinsic/util/grpc:__pkg__",
-    ],
-    deps = [
-        "@abseil-cpp//absl/status",
-        "@abseil-cpp//absl/status:statusor",
-        "@abseil-cpp//absl/strings",
-        "@abseil-cpp//absl/strings:string_view",
-        "@abseil-cpp//absl/types:span",
-    ],
-)
-
-# Deprecated (b/584140057): do not add new dependencies on environments_py.
-py_library(
-    name = "environments_py",
-    srcs = ["environments.py"],
-    visibility = [
-        "//intrinsic_sdk/intrinsic/util/grpc:__pkg__",
-    ],
-)
 
 go_library(
     name = "operationmode",

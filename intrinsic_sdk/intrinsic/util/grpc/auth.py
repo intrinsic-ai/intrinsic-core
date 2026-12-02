@@ -36,7 +36,6 @@ import urllib.request
 import grpc
 import retrying
 
-from intrinsic.config import environments
 from intrinsic.kubernetes.acl.py import jwt
 from intrinsic.util.grpc import userconfig
 
@@ -46,9 +45,71 @@ AUTH_CONFIG_EXTENSION = ".user-token"
 STORE_DIRECTORY = "intrinsic/projects"
 ORG_STORE_DIRECTORY = "intrinsic/organizations"
 ENV_STORE_DIRECTORY = "intrinsic/environments"
+PROJECT_ENV_INDEX_FILE = "projects.json"
 # LINT.ThenChange(//intrinsic_sdk/intrinsic/tools/inctl/auth/auth.go, //intrinsic_sdk/intrinsic/util/grpc/auth.cc)
 
+ENV_PROD = "prod"
+ENV_STAGING = "staging"
+ENV_DEV = "dev"
+
+_PORTAL_DOMAINS = {
+    ENV_PROD: "flowstate.intrinsic.ai",
+    ENV_STAGING: "flowstate-qa.intrinsic.ai",
+    ENV_DEV: "flowstate-dev.intrinsic.ai",
+}
+
 _MIN_TOKEN_LIFETIME = datetime.timedelta(minutes=1)
+
+
+def portal_domain(env: str) -> str:
+  """Returns the Flowstate portal domain for the given environment."""
+  if env not in _PORTAL_DOMAINS:
+    raise ValueError(f"Unknown environment: {env}")
+  return _PORTAL_DOMAINS[env]
+
+
+def lookup_project_env(project_name: str) -> Optional[str]:
+  """Looks up the validated environment for `project_name` in the local index.
+
+  Returns None if the index does not exist, cannot be parsed, does not contain
+  `project_name`, or records an unrecognized environment value.
+
+  Args:
+    project_name: name of the GCP project.
+
+  Returns:
+    Validated environment name ('prod', 'staging', or 'dev'), or None.
+  """
+  index_file_name = os.path.join(
+      userconfig.get_user_config_dir(),
+      ENV_STORE_DIRECTORY,
+      PROJECT_ENV_INDEX_FILE,
+  )
+  try:
+    with open(index_file_name, "r", encoding="utf-8") as f:
+      index = json.load(f)
+  except (FileNotFoundError, OSError, ValueError):
+    return None
+  if isinstance(index, dict):
+    env = index.get(project_name)
+    if isinstance(env, str) and env in _PORTAL_DOMAINS:
+      return env
+  return None
+
+
+def resolve_project_env(project_name: str) -> str:
+  """Resolves the environment for `project_name` from the local index.
+
+  Defaults to 'prod' if the index does not exist, cannot be parsed, or does not
+  contain a valid entry for `project_name`.
+
+  Args:
+    project_name: name of the GCP project.
+
+  Returns:
+    Environment name ('prod', 'staging', or 'dev').
+  """
+  return lookup_project_env(project_name) or ENV_PROD
 
 
 class APIKeyTokenSource(grpc.AuthMetadataPlugin):
@@ -248,49 +309,67 @@ def get_project_configuration(project_name: str) -> ProjectConfiguration:
     ) from e
 
 
-def get_configuration(name: str) -> ProjectConfiguration:
-  """
-  Retrieves the configuration for project `name`.
-  It first infers the environment of the project from its name and tries to
-  get the configuration for the environment.
-  If there's no configuration for the environment, it falls back to the project.
+def get_configuration(
+    name: str, env: Optional[str] = None
+) -> ProjectConfiguration:
+  """Retrieves the configuration for project `name`.
+
+  It first resolves the environment of the project from `env` or the local
+  project-to-environment index (defaulting to 'prod') and tries to get the
+  configuration for that environment. If there's no configuration for the
+  environment, it falls back to the project configuration.
 
   Args:
     name: name of the GCP project
+    env: optional explicit environment name
 
   Raises:
     CredentialsNotFoundError: if configuration could not be found.
 
   Returns:
-   configuration for the project or environment.
+    configuration for the project or environment.
   """
+  env_name = env or lookup_project_env(name)
+  if env_name:
+    try:
+      return get_env_configuration(env_name)
+    # TODO: (b/530456416) remove fallback to project
+    except CredentialsNotFoundError:
+      return get_project_configuration(name)
 
-  env_name = environments.from_any_project(name)
-
-  try:
-    return get_env_configuration(env_name)
   # TODO: (b/530456416) remove fallback to project
-  except CredentialsNotFoundError:
+  try:
     return get_project_configuration(name)
+  except CredentialsNotFoundError:
+    try:
+      return get_env_configuration(ENV_PROD)
+    except CredentialsNotFoundError as e:
+      raise CredentialsNotFoundError(
+          message="Configuration not found.", project_name=name
+      ) from e
 
 
-def get_id_token_credentials(project_name: str) -> APIKeyTokenSource:
+def get_id_token_credentials(
+    project_name: str, env: Optional[str] = None
+) -> APIKeyTokenSource:
   """Retrieves default credentials for a project as an ID token source.
 
   Args:
     project_name: name of the GCP project
+    env: optional explicit environment name
 
   Raises:
     CredentialsNotFoundError: if configuration could not be found.
+    ValueError: if `env` is not a recognized environment name.
 
   Returns:
     APIKeyTokenSource configured for the project's environment portal domain.
   """
-  env_name = environments.from_any_project(project_name)
-  token = get_configuration(project_name).get_default_credentials()
-  return token.as_id_token_credentials(
-      portal_domain=environments.portal_domain(env_name)
-  )
+  resolved_env = env or lookup_project_env(project_name)
+  domain = portal_domain(resolved_env or ENV_PROD)
+  config = get_configuration(project_name, env=resolved_env)
+  token = config.get_default_credentials()
+  return token.as_id_token_credentials(portal_domain=domain)
 
 
 def parse_config(f: TextIO, name: str) -> ProjectConfiguration:
@@ -330,6 +409,7 @@ class OrgInfo:
 
   organization: str
   project: str
+  environment: Optional[str] = None
 
 
 class OrgNotFoundError(ValueError):
@@ -392,6 +472,16 @@ def read_org_info(organization: str) -> OrgInfo:
   try:
     with open(file_name, "r") as f:
       org_info = json.load(f)
-      return OrgInfo(organization=org_info["org"], project=org_info["project"])
+      raw_env = org_info.get("env")
+      env = (
+          raw_env
+          if isinstance(raw_env, str) and raw_env in _PORTAL_DOMAINS
+          else None
+      )
+      return OrgInfo(
+          organization=org_info["org"],
+          project=org_info["project"],
+          environment=env,
+      )
   except FileNotFoundError as e:
     raise OrgNotFoundError(message=e.strerror, organization=organization) from e
