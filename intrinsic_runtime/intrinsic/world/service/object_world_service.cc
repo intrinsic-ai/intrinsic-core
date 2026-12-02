@@ -83,11 +83,9 @@
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/util/status/status_macros_grpc.h"
 #include "intrinsic/util/unique_id.h"
-#include "intrinsic/world/collision/coal_collision_checker.h"
 #include "intrinsic/world/collision/collision_checker_utils.h"
 #include "intrinsic/world/collision/collision_context.pb.h"
 #include "intrinsic/world/collision/util/make_collision_settings.h"
-#include "intrinsic/world/collision/util/make_rule_set.h"
 #include "intrinsic/world/component/attachment_component.h"
 #include "intrinsic/world/component/collections_component.h"
 #include "intrinsic/world/component/collision_component.h"
@@ -3126,62 +3124,6 @@ grpc::Status ObjectWorldService::ExtractResourceInstances(
 
   if (remaining_entity_count > 0) {
     RemainingEntitiesAfterResourceExtraction().Add(remaining_entity_count);
-  }
-
-  return grpc::Status::OK;
-}
-
-grpc::Status ObjectWorldService::CheckCollisions(
-    grpc::ServerContext* context,
-    const intrinsic_proto::world::CheckCollisionsRequest* request,
-    intrinsic_proto::world::CheckCollisionsResponse* response) {
-  const stats::ScopedSpan span("ObjectWorldService/CheckCollisions", context);
-
-  INTR_ASSIGN_OR_RETURN_GRPC(std::shared_ptr<WorldAndMutex> world_ptr,
-                             WorldStore().GetWorld(request->world_id()));
-
-  std::unique_ptr<World> world_copy;
-
-  {
-    // We make a copy here to avoid holding the lock while checking collisions.
-    // This check may become expensive if we have to prepare the geometry for
-    // distance queries, aka construct Octrees.
-    absl::MutexLock lock(*world_ptr->mtx);
-    world_copy = std::make_unique<World>(world_ptr->world.Clone());
-    if (request->has_collision_settings()) {
-      INTR_ASSIGN_OR_RETURN_GRPC(const auto world, world_ptr->GetObjectWorld());
-      INTR_ASSIGN_OR_RETURN_GRPC(
-          auto rule_set, MakeRuleSet(request->collision_settings(), *world));
-      INTR_RETURN_IF_ERROR_GRPC(world_copy->SetDefaultRuleSet(rule_set));
-    }
-  }
-
-  // Deserialize the geometries, since we need them for actual collision
-  // checking.
-  for (const auto entity_id :
-       world_copy->GetTypedEntityIds<GeometryEntityId>()) {
-    INTR_ASSIGN_OR_RETURN_GRPC(
-        GeometryComponent * geo_component,
-        world_copy->GetComponentByEntityId<GeometryComponent>(entity_id));
-
-    for (const std::string& geo_set_name : geo_component->GetGeometryNames()) {
-      INTR_RETURN_IF_ERROR_GRPC(
-          geo_component
-              ->GetGeometry(geo_set_name, GeoLib(context)->Deserializer())
-              .status());
-    }
-  }
-
-  std::vector<std::pair<PhysicalEntityId, PhysicalEntityId>> collision_pairs =
-      GetCollisionsBetweenSets(*world_copy, {}, {},
-                               /*check_upper_triangle_only=*/true);
-
-  for (const auto& collision_pair : collision_pairs) {
-    auto* pair = response->add_collision_pairs();
-    pair->set_left_entity_id(
-        ObjectWorldResourceIdForEntity(collision_pair.first).value());
-    pair->set_right_entity_id(
-        ObjectWorldResourceIdForEntity(collision_pair.second).value());
   }
 
   return grpc::Status::OK;

@@ -215,11 +215,6 @@ class ObjectWorldService final
       intrinsic_proto::world::ExtractResourceInstancesResponse* response)
       override;
 
-  grpc::Status CheckCollisions(
-      grpc::ServerContext* context,
-      const intrinsic_proto::world::CheckCollisionsRequest* request,
-      intrinsic_proto::world::CheckCollisionsResponse* response) override;
-
   grpc::Status CreateWorldFromResourceInstances(
       grpc::ServerContext* context,
       const intrinsic_proto::world::CreateWorldFromResourceInstancesRequest*

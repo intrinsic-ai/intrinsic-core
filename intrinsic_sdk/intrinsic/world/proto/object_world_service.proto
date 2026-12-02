@@ -527,10 +527,6 @@ service ObjectWorldService {
   rpc CreateWorldFromResourceSetData(CreateWorldFromResourceSetDataRequest)
       returns (CreateWorldFromResourceSetDataResponse) {}
 
-  // Checks and returns any collisions present in a given world.
-  rpc CheckCollisions(CheckCollisionsRequest)
-      returns (CheckCollisionsResponse) {}
-
 
   // Compares two worlds objectwise.
   // Added, modified and removed objects are returned.
@@ -1339,25 +1335,6 @@ message CreateWorldFromResourceSetDataResponse {
 
   reserved "update_errors", "world";
   reserved 1, 2;
-}
-
-message CheckCollisionsRequest {
-  // Id of the world to use.
-  string world_id = 1;
-
-  // Optional collisions settings to apply when performing the check.
-  CollisionSettings collision_settings = 2;
-}
-
-message CheckCollisionsResponse {
-  // A pair of collisions that was detected.
-  message CollisionPair {
-    string left_entity_id = 1;
-    string right_entity_id = 2;
-  }
-
-  // The collision pairs that were detected in the given world.
-  repeated CollisionPair collision_pairs = 1;
 }
 
 
