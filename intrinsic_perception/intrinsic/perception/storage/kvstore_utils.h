@@ -43,8 +43,20 @@ absl::Status RetryOnTransientKeyNotFound(
 
 }  // namespace kvstore_utils_internal
 
+// Validates that `key` is a non-empty literal KeyValueStore key without leading
+// or trailing `/`, empty `//` segments, `.` or `..` path segments, ASCII
+// control characters (`< 0x20` or `0x7f`, including NUL), or Zenoh
+// wildcard/selector characters (`*?$#[]`). Uses `field_name` in returned
+// `InvalidArgumentError` messages.
+absl::Status ValidateKeyValueStoreKey(
+    absl::string_view key,
+    absl::string_view field_name = "storage_location.key");
+
 // Resolves a non-null `KeyValueStore` for `store`, falling back to
 // `DefaultKeyValueStoreFactory()` when `kvstore_factory` is `std::nullopt`.
+// When `store` is non-empty, validates it with `ValidateKeyValueStoreKey` and
+// rejects reserved Zenoh/system root namespaces (`"in"`, any `"@"`-prefixed
+// root, `"interipc_ps"`, `"interipc_kv"`, and `"kv_store_repl"`).
 absl::StatusOr<absl_nonnull std::shared_ptr<KeyValueStore>>
 ResolveKeyValueStore(absl::string_view store,
                      std::optional<KeyValueStoreFactoryRef> kvstore_factory);
@@ -80,28 +92,27 @@ absl::StatusOr<T> GetWithTransientKeyNotFoundRetry(
   return *std::move(result);
 }
 
-// Fetches a raw byte buffer from `location` in KeyValueStore, retrying
-// transient `NotFound` replies within a short bounded window (capped by
-// `options.timeout`). Uses `DefaultKeyValueStoreFactory()` lazily when
-// `options.kvstore_factory` is `std::nullopt`.
+// Fetches a raw byte buffer from `location` (whose `key` must be a valid
+// literal KeyValueStore key) in KeyValueStore, retrying transient `NotFound`
+// replies within a short bounded window (capped by `options.timeout`). Uses
+// `DefaultKeyValueStoreFactory()` lazily when `options.kvstore_factory` is
+// `std::nullopt`.
 absl::StatusOr<ImmutableBuffer> GetRawBufferWithRetry(
     const intrinsic_proto::kvstore::StorageLocation& location,
     const KeyValueStoreReadOptions& options = {});
 
-// Writes `buffer` with `kFirstReply` verification to
-// `*options.storage_location` (which must be populated with a non-empty `key`).
-// - When `options.delete_existing` is `true` (default), deletes any prior entry
-//   at `*options.storage_location` first.
-// - When `options.delete_existing` is `false` (for batch callers that already
-//   issued an upfront wildcard `Delete`, such as `Delete("<base_key>/*")`),
-//   skips issuing a redundant per-key `Delete`, but still polls
-//   `WaitForKeyDeletion` to ensure the prior deletion has propagated before
-//   `kFirstReply` verification runs (returning `DeadlineExceededError` if an
-//   entry remains present at `*options.storage_location`).
+// Writes `buffer` (taking ownership unconditionally) to
+// `*options.storage_location` (which must be populated with a valid literal
+// KeyValueStore `key`).
+// - For `Mode::kDeleteAndVerify` (default), deletes any prior entry at
+//   `*options.storage_location`, polls `WaitForKeyDeletion` until `NotFound`,
+//   and writes via `SetRawWithVerification` (`kFirstReply`).
+// - For `Mode::kOverwriteUnverified`, overwrites directly via `SetRaw` without
+//   deleting, polling `WaitForKeyDeletion`, or verifying read-back.
 // Uses `DefaultKeyValueStoreFactory()` lazily when `options.kvstore_factory` is
 // `std::nullopt`.
-absl::Status SetRawBufferWithVerification(
-    MutableBuffer&& buffer, const KeyValueStoreWriteOptions& options);
+absl::Status SetRawBuffer(MutableBuffer buffer,
+                          const KeyValueStoreWriteOptions& options);
 
 }  // namespace intrinsic::perception
 

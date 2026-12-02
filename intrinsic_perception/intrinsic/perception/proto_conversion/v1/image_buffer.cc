@@ -778,10 +778,10 @@ absl::StatusOr<ImageBuffer> ToProto(
     intrinsic::perception::Encoding encoding,
     std::optional<int> compression_effort,
     const intrinsic::perception::KeyValueStoreWriteOptions& kvstore_options) {
-  if (kvstore_options.storage_location.has_value() &&
-      kvstore_options.storage_location->key().empty()) {
-    return absl::InvalidArgumentError(
-        "ImageBuffer buffer_storage_location.key is empty.");
+  if (kvstore_options.storage_location.has_value()) {
+    INTR_RETURN_IF_ERROR(intrinsic::perception::ValidateKeyValueStoreKey(
+        kvstore_options.storage_location->key(),
+        "ImageBuffer buffer_storage_location.key"));
   }
   if (image.empty()) return ImageBuffer{};
 
@@ -796,7 +796,7 @@ absl::StatusOr<ImageBuffer> ToProto(
   INTR_ASSIGN_OR_RETURN(
       PreparedImageBuffer prepared,
       PrepareMetadataAndRawBuffer(image, encoding, compression_effort));
-  INTR_RETURN_IF_ERROR(intrinsic::perception::SetRawBufferWithVerification(
+  INTR_RETURN_IF_ERROR(intrinsic::perception::SetRawBuffer(
       std::move(prepared.raw_buffer), kvstore_options));
   *prepared.metadata.mutable_buffer_storage_location() =
       *kvstore_options.storage_location;

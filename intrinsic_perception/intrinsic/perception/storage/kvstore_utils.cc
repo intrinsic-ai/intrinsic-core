@@ -15,6 +15,7 @@
 #include "intrinsic/perception/storage/kvstore_utils.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -24,6 +25,7 @@
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
 #include "absl/time/clock.h"
@@ -80,9 +82,52 @@ absl::Status RetryOnTransientKeyNotFound(
 
 }  // namespace kvstore_utils_internal
 
+absl::Status ValidateKeyValueStoreKey(absl::string_view key,
+                                      absl::string_view field_name) {
+  if (key.empty()) {
+    return absl::InvalidArgumentError(absl::StrCat(field_name, " is empty."));
+  }
+  const bool has_control_char =
+      std::any_of(key.begin(), key.end(), [](char ch) {
+        const auto byte = static_cast<unsigned char>(ch);
+        return byte < 0x20 || byte == 0x7f;
+      });
+  if (has_control_char ||
+      key.find_first_of("*?$#[]") != absl::string_view::npos) {
+    return absl::InvalidArgumentError(
+        absl::StrCat(field_name, " is invalid: ", key));
+  }
+  // Rejects leading/trailing `/`, empty `//` segments, and `.` / `..` segments.
+  for (absl::string_view remaining = key;;) {
+    const size_t slash = remaining.find('/');
+    const absl::string_view segment = remaining.substr(0, slash);
+    if (segment.empty() || segment == "." || segment == "..") {
+      return absl::InvalidArgumentError(
+          absl::StrCat(field_name, " is invalid: ", key));
+    }
+    if (slash == absl::string_view::npos) {
+      break;
+    }
+    remaining.remove_prefix(slash + 1);
+  }
+  return absl::OkStatus();
+}
+
 absl::StatusOr<absl_nonnull std::shared_ptr<KeyValueStore>>
 ResolveKeyValueStore(absl::string_view store,
                      std::optional<KeyValueStoreFactoryRef> kvstore_factory) {
+  if (!store.empty()) {
+    INTR_RETURN_IF_ERROR(
+        ValidateKeyValueStoreKey(store, "storage_location.store"));
+    const absl::string_view root = store.substr(0, store.find('/'));
+    if (root == "in" || absl::StartsWith(root, "@") || root == "interipc_ps" ||
+        root == "interipc_kv" || root == "kv_store_repl") {
+      return absl::InvalidArgumentError(absl::StrCat(
+          "storage_location.store must not target reserved Zenoh namespace "
+          "('in', '@*', 'interipc_ps', 'interipc_kv', or 'kv_store_repl'): ",
+          store));
+    }
+  }
   INTR_ASSIGN_OR_RETURN(std::shared_ptr<KeyValueStore> kvstore,
                         kvstore_factory.has_value()
                             ? (*kvstore_factory)(store)
@@ -134,9 +179,8 @@ absl::StatusOr<int> WaitForKeyDeletion(
 absl::StatusOr<ImmutableBuffer> GetRawBufferWithRetry(
     const intrinsic_proto::kvstore::StorageLocation& location,
     const KeyValueStoreReadOptions& options) {
-  if (location.key().empty()) {
-    return absl::InvalidArgumentError("StorageLocation key must not be empty.");
-  }
+  INTR_RETURN_IF_ERROR(
+      ValidateKeyValueStoreKey(location.key(), "StorageLocation.key"));
   if (options.timeout <= absl::ZeroDuration()) {
     return absl::DeadlineExceededError(
         absl::StrCat("Timed out before reading raw key: ", location.key()));
@@ -151,13 +195,15 @@ absl::StatusOr<ImmutableBuffer> GetRawBufferWithRetry(
       });
 }
 
-absl::Status SetRawBufferWithVerification(
-    MutableBuffer&& buffer, const KeyValueStoreWriteOptions& options) {
-  if (!options.storage_location.has_value() ||
-      options.storage_location->key().empty()) {
+absl::Status SetRawBuffer(MutableBuffer buffer,
+                          const KeyValueStoreWriteOptions& options) {
+  if (!options.storage_location.has_value()) {
     return absl::InvalidArgumentError(
         "KeyValueStoreWriteOptions::storage_location key must not be empty.");
   }
+  INTR_RETURN_IF_ERROR(ValidateKeyValueStoreKey(
+      options.storage_location->key(),
+      "KeyValueStoreWriteOptions::storage_location.key"));
   if (!buffer.valid()) {
     return absl::InvalidArgumentError("Cannot set an invalid MutableBuffer.");
   }
@@ -171,14 +217,20 @@ absl::Status SetRawBufferWithVerification(
   INTR_ASSIGN_OR_RETURN(
       std::shared_ptr<KeyValueStore> kvstore,
       ResolveKeyValueStore(location.store(), options.kvstore_factory));
-  if (options.delete_existing) {
-    INTR_RETURN_IF_ERROR(DeleteKeyIfPresent(*kvstore, location.key()));
+  if (options.mode == KeyValueStoreWriteOptions::Mode::kOverwriteUnverified) {
+    return kvstore->SetRaw(location.key(), std::move(buffer));
   }
+  INTR_RETURN_IF_ERROR(DeleteKeyIfPresent(*kvstore, location.key()));
   INTR_RETURN_IF_ERROR(
       WaitForKeyDeletion(
           location.key(), deadline,
           [&](absl::Duration poll_timeout) {
-            return kvstore->GetRaw(location.key(), poll_timeout).status();
+            const absl::Status status =
+                kvstore->GetRaw(location.key(), poll_timeout).status();
+            // While asynchronous deletion of a stale Protobuf entry is still
+            // propagating, `GetRaw` returns `InvalidArgumentError`; treat it as
+            // still present so polling continues until `NotFound`.
+            return absl::IsInvalidArgument(status) ? absl::OkStatus() : status;
           })
           .status());
 

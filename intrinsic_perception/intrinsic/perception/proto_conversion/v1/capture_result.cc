@@ -16,10 +16,13 @@
 
 #include <memory>
 #include <optional>
+#include <string>
 #include <type_traits>
 #include <utility>
 #include <vector>
 
+#include "absl/cleanup/cleanup.h"
+#include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
@@ -107,10 +110,9 @@ PrepareExternalStorage(
   if (!kvstore_options.storage_location.has_value()) {
     return nullptr;
   }
-  if (kvstore_options.storage_location->key().empty()) {
-    return absl::InvalidArgumentError(
-        "CaptureResult storage_location.key is empty.");
-  }
+  INTR_RETURN_IF_ERROR(intrinsic::perception::ValidateKeyValueStoreKey(
+      kvstore_options.storage_location->key(),
+      "CaptureResult storage_location.key"));
   if (!intrinsic::perception::IsUnique(
           capture_result.sensor_images,
           &intrinsic::perception::SensorImage::sensor_id)) {
@@ -128,7 +130,8 @@ PrepareExternalStorage(
       intrinsic::perception::ResolveKeyValueStore(
           kvstore_options.storage_location->store(),
           kvstore_options.kvstore_factory));
-  if (kvstore_options.delete_existing) {
+  if (kvstore_options.mode == intrinsic::perception::KeyValueStoreWriteOptions::
+                                  Mode::kDeleteAndVerify) {
     INTR_RETURN_IF_ERROR(intrinsic::perception::DeleteKeyIfPresent(
         *resolved_kvstore, intrinsic::KeyValueStore::MakeKey(
                                kvstore_options.storage_location->key(), "*")));
@@ -146,6 +149,23 @@ absl::StatusOr<std::vector<SensorImage>> ConvertSensorImagesToProto(
       -> absl::StatusOr<std::shared_ptr<intrinsic::KeyValueStore>> {
     return resolved_kvstore;
   };
+
+  auto cleanup_partial_writes = absl::MakeCleanup([&]() {
+    if (resolved_kvstore == nullptr ||
+        kvstore_options.mode !=
+            intrinsic::perception::KeyValueStoreWriteOptions::Mode::
+                kDeleteAndVerify) {
+      return;
+    }
+    const std::string pattern = intrinsic::KeyValueStore::MakeKey(
+        kvstore_options.storage_location->key(), "*");
+    if (const absl::Status status = intrinsic::perception::DeleteKeyIfPresent(
+            *resolved_kvstore, pattern);
+        !status.ok()) {
+      LOG(WARNING) << "Failed to clean up partial CaptureResult buffers '"
+                   << pattern << "': " << status;
+    }
+  });
 
   const int num_sensors = static_cast<int>(capture_result.sensor_images.size());
   std::vector<SensorImage> sensor_image_protos(num_sensors);
@@ -167,13 +187,13 @@ absl::StatusOr<std::vector<SensorImage>> ConvertSensorImagesToProto(
                   kvstore_options.storage_location->key(),
                   absl::StrCat(sensor_image.sensor_id())));
           sensor_options.timeout = intrinsic::ToTimeout(deadline);
-          sensor_options.delete_existing = false;
         }
 
         INTR_ASSIGN_OR_RETURN(sensor_image_protos[i],
                               ToProto(sensor_image, encoding, sensor_options));
         return absl::OkStatus();
       }));
+  std::move(cleanup_partial_writes).Cancel();
   return sensor_image_protos;
 }
 

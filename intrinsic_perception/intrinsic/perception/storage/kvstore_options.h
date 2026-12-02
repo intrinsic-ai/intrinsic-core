@@ -47,6 +47,22 @@ struct KeyValueStoreReadOptions {
 // written to KeyValueStore and `ImageBuffer::buffer_storage_location` is
 // populated instead of inline `data`.
 struct KeyValueStoreWriteOptions {
+  // Controls whether raw buffer writes delete prior entries and verify
+  // propagation before returning.
+  enum class Mode {
+    // Deletes any prior entry (and `<base_key>/*` for `CaptureResult`), polls
+    // `WaitForKeyDeletion` until `NotFound`, and writes via
+    // `SetRawWithVerification` (`kFirstReply`). Default for standalone
+    // `ToProto` callers.
+    kDeleteAndVerify,
+    // Writes target key(s) directly via `SetRaw` without upfront `Delete`,
+    // deletion polling, or read-back verification. Intended for batch callers
+    // (such as `EncodeAndStoreCaptureResultInKeyValueStore`) that write
+    // disjoint sub-keys and subsequently commit a top-level metadata key via
+    // `SetWithVerification` on the same `KeyValueStore` session.
+    kOverwriteUnverified,
+  };
+
   // Optional non-owning factory for opening KeyValueStores. Because
   // `KeyValueStoreFactoryRef` is non-owning, the referenced callable must
   // outlive this options struct (prefer inline call-site initialization or a
@@ -64,15 +80,8 @@ struct KeyValueStoreWriteOptions {
   std::optional<intrinsic_proto::kvstore::StorageLocation> storage_location;
   // Overall timeout for deleting stale keys and verifying raw buffer writes.
   absl::Duration timeout = kDefaultKeyValueStoreTimeout;
-  // Whether to issue a per-key `Delete` before writing.
-  // - When `true` (default), deletes any existing entry at `storage_location`
-  //   first.
-  // - When `false` (for batch callers that have already issued an upfront
-  //   wildcard `Delete`, such as `Delete("<base_key>/*")`), skips the redundant
-  //   per-key `Delete` while still polling until any prior entry disappears so
-  //   `kFirstReply` verification cannot match stale data (returning
-  //   `DeadlineExceededError` if an entry remains present).
-  bool delete_existing = true;
+  // Deletion and propagation-verification mode for external raw buffer writes.
+  Mode mode = Mode::kDeleteAndVerify;
 };
 
 }  // namespace intrinsic::perception

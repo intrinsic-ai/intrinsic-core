@@ -21,9 +21,12 @@
 #include <utility>
 #include <vector>
 
+#include "absl/cleanup/cleanup.h"
+#include "absl/container/flat_hash_set.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_join.h"
 #include "absl/strings/string_view.h"
@@ -38,6 +41,8 @@
 #include "intrinsic/perception/proto/v1/camera_config.pb.h"
 #include "intrinsic/perception/proto/v1/camera_service.pb.h"
 #include "intrinsic/perception/proto/v1/capture_result.pb.h"
+#include "intrinsic/perception/proto/v1/image_buffer.pb.h"
+#include "intrinsic/perception/proto/v1/sensor_image.pb.h"
 #include "intrinsic/perception/proto_conversion/v1/camera_config.h"
 #include "intrinsic/perception/proto_conversion/v1/capture_result.h"
 #include "intrinsic/perception/proto_conversion/v1/post_processing.h"
@@ -53,6 +58,7 @@
 #include "intrinsic/util/proto_time.h"
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/util/time/deadline_timeout.h"
+#include "intrinsic/util/unique_id.h"
 
 namespace intrinsic::perception {
 
@@ -78,117 +84,265 @@ absl::Status PublishCaptureResult(
   return absl::OkStatus();
 }
 
+absl::flat_hash_set<std::string> CollectSeparateBufferKeys(
+    const intrinsic_proto::perception::v1::CaptureResult& proto,
+    absl::string_view store, absl::string_view base_key) {
+  auto normalize_store = [](absl::string_view name) {
+    return name.empty() ? absl::string_view(kDefaultKeyPrefix) : name;
+  };
+  const absl::string_view normalized_store = normalize_store(store);
+  const std::string expected_prefix = absl::StrCat(base_key, "/");
+  absl::flat_hash_set<std::string> keys;
+  for (const auto& sensor_image : proto.sensor_images()) {
+    if (!sensor_image.buffer().has_buffer_storage_location()) {
+      continue;
+    }
+    const auto& buf_loc = sensor_image.buffer().buffer_storage_location();
+    if (normalize_store(buf_loc.store()) != normalized_store ||
+        buf_loc.key().empty()) {
+      continue;
+    }
+    if (!ValidateKeyValueStoreKey(buf_loc.key()).ok() ||
+        !absl::StartsWith(buf_loc.key(), expected_prefix)) {
+      LOG(WARNING) << "Ignoring unexpected prior buffer key '" << buf_loc.key()
+                   << "' outside prefix '" << expected_prefix
+                   << "' during prior cleanup.";
+      continue;
+    }
+    keys.insert(buf_loc.key());
+  }
+  return keys;
+}
+
+absl::StatusOr<absl::flat_hash_set<std::string>> GetPriorSeparateBufferKeys(
+    KeyValueStore& kvstore,
+    const intrinsic_proto::kvstore::StorageLocation& location,
+    absl::Time deadline) {
+  const absl::Duration timeout = ToTimeout(deadline);
+  if (timeout <= absl::ZeroDuration()) {
+    return absl::DeadlineExceededError(
+        absl::StrCat("Timed out before reading prior key: ", location.key()));
+  }
+  const absl::StatusOr<google::protobuf::Any> prior_any =
+      kvstore.Get<google::protobuf::Any>(location.key(), timeout);
+  if (absl::IsNotFound(prior_any.status())) {
+    return absl::flat_hash_set<std::string>{};
+  }
+  if (absl::IsInvalidArgument(prior_any.status())) {
+    LOG(WARNING) << "Prior entry at key '" << location.key()
+                 << "' is not a Protobuf message; skipping prior cleanup: "
+                 << prior_any.status();
+    return absl::flat_hash_set<std::string>{};
+  }
+  if (!prior_any.ok()) {
+    return prior_any.status();
+  }
+  intrinsic_proto::perception::v1::CaptureResult prior_capture;
+  if (!prior_any->UnpackTo(&prior_capture)) {
+    LOG(WARNING) << "Prior Protobuf entry at key '" << location.key()
+                 << "' has unexpected type '" << prior_any->type_url()
+                 << "'; skipping prior cleanup.";
+    return absl::flat_hash_set<std::string>{};
+  }
+  return CollectSeparateBufferKeys(prior_capture, location.store(),
+                                   location.key());
+}
+
+absl::StatusOr<int> WaitForMetadataKeyDeletion(KeyValueStore& kvstore,
+                                               absl::string_view key,
+                                               absl::Time deadline) {
+  return WaitForKeyDeletion(key, deadline, [&](absl::Duration poll_timeout) {
+    const absl::Status status =
+        kvstore.Get<google::protobuf::Any>(key, poll_timeout).status();
+    // While asynchronous deletion of a stale raw-byte entry is still
+    // propagating, `Get<Any>` returns `InvalidArgumentError`; treat it as
+    // still present so polling continues until `NotFound`.
+    return absl::IsInvalidArgument(status) ? absl::OkStatus() : status;
+  });
+}
+
+absl::StatusOr<intrinsic_proto::perception::v1::CaptureResult>
+EncodeSeparateCaptureResult(
+    const CaptureResult& capture_result,
+    const EncodingBySensorId& encoding_by_sensor_id,
+    const std::shared_ptr<KeyValueStore>& kvstore,
+    const intrinsic_proto::kvstore::StorageLocation& buffer_location,
+    absl::Time deadline) {
+  const stats::ScopedSpan encode_span("CameraService::EncodeImages");
+  auto single_store_factory = [&kvstore](absl::string_view /*store*/)
+      -> absl::StatusOr<std::shared_ptr<KeyValueStore>> { return kvstore; };
+  return intrinsic_proto::perception::v1::ToProto(
+      capture_result, encoding_by_sensor_id,
+      KeyValueStoreWriteOptions{
+          .kvstore_factory = single_store_factory,
+          .storage_location = buffer_location,
+          .timeout = ToTimeout(deadline),
+          .mode = KeyValueStoreWriteOptions::Mode::kOverwriteUnverified,
+      });
+}
+
+int DeletePriorBufferKeys(
+    KeyValueStore& kvstore,
+    const absl::flat_hash_set<std::string>& prior_buffer_keys) {
+  int deleted_count = 0;
+  for (const std::string& prior_key : prior_buffer_keys) {
+    if (const absl::Status status = DeleteKeyIfPresent(kvstore, prior_key);
+        !status.ok()) {
+      LOG(WARNING) << "Failed to delete prior buffer sub-key '" << prior_key
+                   << "': " << status;
+    } else {
+      ++deleted_count;
+    }
+  }
+  return deleted_count;
+}
+
+absl::Status StoreSeparateCaptureResultInKeyValueStore(
+    const CaptureResult& capture_result,
+    const EncodingBySensorId& encoding_by_sensor_id,
+    const std::shared_ptr<KeyValueStore>& kvstore,
+    const intrinsic_proto::kvstore::StorageLocation& location,
+    absl::Time deadline) {
+  const absl::Time total_start = absl::Now();
+
+  // Inspect prior `<key>` metadata, delete `<key>` and its validated prior
+  // `<key>/...` sub-keys upfront (never wildcard `<key>/**`) to keep `1x`
+  // router memory without racing against the new generation's `SetRaw` writes,
+  // write new buffers under a fresh `<key>/<gen>/<sensor_id>` prefix, poll
+  // `WaitForMetadataKeyDeletion` until `<key>` settles as `NotFound`, and
+  // commit `<key>` via `kHighConsistency`.
+  INTR_ASSIGN_OR_RETURN(
+      const absl::flat_hash_set<std::string> prior_buffer_keys,
+      GetPriorSeparateBufferKeys(*kvstore, location, deadline));
+  if (ToTimeout(deadline) <= absl::ZeroDuration()) {
+    return absl::DeadlineExceededError(
+        absl::StrCat("Timed out before deleting key: ", location.key()));
+  }
+  INTR_RETURN_IF_ERROR(DeleteKeyIfPresent(*kvstore, location.key()));
+  const int prior_deleted = DeletePriorBufferKeys(*kvstore, prior_buffer_keys);
+
+  intrinsic_proto::kvstore::StorageLocation generation_location = location;
+  generation_location.set_key(
+      KeyValueStore::MakeKey(location.key(), UniqueId()));
+  auto rollback_generation =
+      absl::MakeCleanup([&kvstore, gen_prefix = generation_location.key()]() {
+        const std::string pattern = KeyValueStore::MakeKey(gen_prefix, "**");
+        if (const absl::Status status = DeleteKeyIfPresent(*kvstore, pattern);
+            !status.ok()) {
+          LOG(WARNING) << "Failed to clean up uncommitted generation '"
+                       << pattern << "': " << status;
+        }
+      });
+
+  INTR_ASSIGN_OR_RETURN(
+      const intrinsic_proto::perception::v1::CaptureResult capture_result_proto,
+      EncodeSeparateCaptureResult(capture_result, encoding_by_sensor_id,
+                                  kvstore, generation_location, deadline));
+
+  const stats::ScopedSpan store_span("CameraService::StoreCaptureResult");
+  // Wait for the upfront `<key>` delete to settle so `kHighConsistency`'s
+  // initial read does not observe stale metadata and falsely abort on
+  // `NotFound`.
+  INTR_ASSIGN_OR_RETURN(
+      const int get_attempts,
+      WaitForMetadataKeyDeletion(*kvstore, location.key(), deadline));
+  const absl::Duration remaining_timeout = ToTimeout(deadline);
+  if (remaining_timeout <= absl::ZeroDuration()) {
+    return absl::DeadlineExceededError(
+        absl::StrCat("Timed out before writing key: ", location.key()));
+  }
+  // Cancel rollback once `SetWithVerification` is entered: it dispatches the
+  // `<key>` write before polling verification, and does not distinguish
+  // pre-dispatch transport failures from post-dispatch verification errors
+  // (`AbortedError`, `DeadlineExceededError`, or poll `InternalError`). Keeping
+  // `<gen>` prevents an in-flight `<key>` write from pointing to deleted
+  // sub-keys.
+  std::move(rollback_generation).Cancel();
+  INTR_RETURN_IF_ERROR(kvstore->SetWithVerification(
+      location.key(), capture_result_proto,
+      KeyValueStore::SetWithVerificationOptions{
+          .mode = KeyValueStore::SetWithVerificationOptions::VerificationMode::
+              kHighConsistency,
+          .timeout = remaining_timeout,
+      }));
+
+  VLOG(1) << "Stored capture result in KVStore at key: " << location.key()
+          << " (separate_buffers=1, generation_prefix="
+          << generation_location.key() << ", prior_deleted=" << prior_deleted
+          << ", poll_attempts=" << get_attempts << ", metadata_bytes="
+          << (ABSL_VLOG_IS_ON(1) ? capture_result_proto.ByteSizeLong() : 0)
+          << ") in " << (absl::Now() - total_start);
+  return absl::OkStatus();
+}
+
+absl::Status StoreInlineCaptureResultInKeyValueStore(
+    const CaptureResult& capture_result,
+    const EncodingBySensorId& encoding_by_sensor_id, KeyValueStore& kvstore,
+    const intrinsic_proto::kvstore::StorageLocation& location,
+    absl::Time deadline) {
+  const absl::Time total_start = absl::Now();
+  if (ToTimeout(deadline) <= absl::ZeroDuration()) {
+    return absl::DeadlineExceededError(
+        absl::StrCat("Timed out before deleting key: ", location.key()));
+  }
+  const std::string delete_pattern =
+      KeyValueStore::MakeKey(location.key(), "**");
+  INTR_RETURN_IF_ERROR(DeleteKeyIfPresent(kvstore, delete_pattern));
+
+  intrinsic_proto::perception::v1::CaptureResult capture_result_proto;
+  {
+    const stats::ScopedSpan encode_span("CameraService::EncodeImages");
+    INTR_ASSIGN_OR_RETURN(capture_result_proto,
+                          intrinsic_proto::perception::v1::ToProto(
+                              capture_result, encoding_by_sensor_id));
+  }
+
+  const stats::ScopedSpan store_span("CameraService::StoreCaptureResult");
+  INTR_ASSIGN_OR_RETURN(
+      const int get_attempts,
+      WaitForMetadataKeyDeletion(kvstore, location.key(), deadline));
+  const absl::Duration remaining_timeout = ToTimeout(deadline);
+  if (remaining_timeout <= absl::ZeroDuration()) {
+    return absl::DeadlineExceededError(
+        absl::StrCat("Timed out before writing key: ", location.key()));
+  }
+  INTR_RETURN_IF_ERROR(kvstore.SetWithVerification(
+      location.key(), capture_result_proto,
+      KeyValueStore::SetWithVerificationOptions{
+          .mode = KeyValueStore::SetWithVerificationOptions::VerificationMode::
+              kFirstReply,
+          .timeout = remaining_timeout,
+      }));
+
+  VLOG(1) << "Stored capture result in KVStore at key: " << location.key()
+          << " (separate_buffers=0, delete=" << delete_pattern
+          << ", poll_attempts=" << get_attempts << ", metadata_bytes="
+          << (ABSL_VLOG_IS_ON(1) ? capture_result_proto.ByteSizeLong() : 0)
+          << ") in " << (absl::Now() - total_start);
+  return absl::OkStatus();
+}
+
 absl::Status EncodeAndStoreCaptureResultInKeyValueStore(
     const CaptureResult& capture_result,
     const EncodingBySensorId& encoding_by_sensor_id,
     KeyValueStoreFactoryRef kvstore_factory,
     const intrinsic_proto::perception::v1::CaptureRequest& request,
     intrinsic_proto::perception::v1::CaptureResponse& response) {
-  const absl::Time total_start = absl::Now();
   const absl::Time deadline = ToDeadline(kDefaultKeyValueStoreTimeout);
   const auto& location = request.capture_result_location();
-  if (location.key().empty()) {
-    return absl::InvalidArgumentError(
-        "CaptureRequest capture_result_location.key is empty.");
-  }
-
+  INTR_RETURN_IF_ERROR(ValidateKeyValueStoreKey(
+      location.key(), "CaptureRequest capture_result_location.key"));
   INTR_ASSIGN_OR_RETURN(
       std::shared_ptr<KeyValueStore> kvstore,
       ResolveKeyValueStore(location.store(), kvstore_factory));
 
-  const bool store_image_buffers_separately =
-      request.store_image_buffers_separately();
-  // Dispatch an async fire-and-forget `Delete("<key>/**")` once upfront so
-  // delete propagation overlaps with image encoding below. In Zenoh key
-  // expressions, `**` matches zero or more segments (including `<key>`
-  // itself), so this single delete removes `<key>` and any prior sensor buffer
-  // sub-keys—both when storing separately (`ToProto` with `delete_existing`
-  // only deletes `<key>/*`, not `<key>`) and when overwriting a prior
-  // separate-buffer capture with inline buffers (where `ToProto` deletes
-  // nothing). Deletion propagation is awaited right before each write below:
-  // `SetRawBufferWithVerification` polls `WaitForKeyDeletion` for each
-  // `<key>/<sensor_id>` sub-key even when `delete_existing` is false, and
-  // `WaitForKeyDeletion(location.key(), ...)` waits for `<key>` itself.
-  const std::string delete_pattern =
-      KeyValueStore::MakeKey(location.key(), "**");
-  const absl::Time delete_start = absl::Now();
-  INTR_RETURN_IF_ERROR(DeleteKeyIfPresent(*kvstore, delete_pattern));
-  const absl::Duration delete_duration = absl::Now() - delete_start;
-
-  intrinsic_proto::perception::v1::CaptureResult capture_result_proto;
-  absl::Duration encode_and_set_separate_duration;
-  {
-    const stats::ScopedSpan encode_span("CameraService::EncodeImages");
-    const absl::Time encode_start = absl::Now();
-    if (store_image_buffers_separately) {
-      auto single_store_factory = [&kvstore](absl::string_view /*store*/)
-          -> absl::StatusOr<std::shared_ptr<KeyValueStore>> { return kvstore; };
-      INTR_ASSIGN_OR_RETURN(capture_result_proto,
-                            intrinsic_proto::perception::v1::ToProto(
-                                capture_result, encoding_by_sensor_id,
-                                KeyValueStoreWriteOptions{
-                                    .kvstore_factory = single_store_factory,
-                                    .storage_location = location,
-                                    .timeout = ToTimeout(deadline),
-                                    // Upfront `<key>/**` already dispatched
-                                    // the delete; sub-keys still poll
-                                    // `WaitForKeyDeletion` before writing.
-                                    .delete_existing = false,
-                                }));
-    } else {
-      INTR_ASSIGN_OR_RETURN(capture_result_proto,
-                            intrinsic_proto::perception::v1::ToProto(
-                                capture_result, encoding_by_sensor_id));
-    }
-    encode_and_set_separate_duration = absl::Now() - encode_start;
+  if (request.store_image_buffers_separately()) {
+    INTR_RETURN_IF_ERROR(StoreSeparateCaptureResultInKeyValueStore(
+        capture_result, encoding_by_sensor_id, kvstore, location, deadline));
+  } else {
+    INTR_RETURN_IF_ERROR(StoreInlineCaptureResultInKeyValueStore(
+        capture_result, encoding_by_sensor_id, *kvstore, location, deadline));
   }
-
-  const stats::ScopedSpan store_span("CameraService::StoreCaptureResult");
-  // `Delete("<key>/**")` above is fire-and-forget, and `ToProto` only polls
-  // deletion for `<key>/<sensor_id>` sub-keys. Confirm `<key>` returns
-  // `NotFound` before `SetWithVerification(..., kFirstReply)` so `kFirstReply`
-  // cannot match the stale previous metadata proto.
-  const absl::Time get_start = absl::Now();
-  INTR_ASSIGN_OR_RETURN(
-      const int get_attempts,
-      WaitForKeyDeletion(
-          location.key(), deadline, [&](absl::Duration poll_timeout) {
-            return kvstore
-                ->Get<google::protobuf::Any>(location.key(), poll_timeout)
-                .status();
-          }));
-  const absl::Duration get_duration = absl::Now() - get_start;
-
-  const absl::Duration remaining_timeout = ToTimeout(deadline);
-  if (remaining_timeout <= absl::ZeroDuration()) {
-    return absl::DeadlineExceededError(
-        absl::StrCat("Timed out before writing key: ", location.key()));
-  }
-  const KeyValueStore::SetWithVerificationOptions set_options{
-      .mode = KeyValueStore::SetWithVerificationOptions::VerificationMode::
-          kFirstReply,
-      .timeout = remaining_timeout,
-  };
-  const size_t metadata_bytes =
-      ABSL_VLOG_IS_ON(1) ? capture_result_proto.ByteSizeLong() : 0;
-  const absl::Time set_meta_start = absl::Now();
-  INTR_RETURN_IF_ERROR(kvstore->SetWithVerification(
-      location.key(), std::move(capture_result_proto), set_options));
-  const absl::Duration set_meta_duration = absl::Now() - set_meta_start;
-  const absl::Duration total_duration = absl::Now() - total_start;
-
-  VLOG(1) << "Stored capture result in KVStore at key: " << location.key()
-          << " (separate_buffers=" << store_image_buffers_separately << ")"
-          << " | Delete (" << delete_pattern << "): " << delete_duration
-          << (store_image_buffers_separately
-                  ? " | ToProto + SetRawWithVerification: "
-                  : " | ToProto (inline): ")
-          << encode_and_set_separate_duration
-          << " | Get (poll NotFound, attempts: " << get_attempts
-          << "): " << get_duration
-          << " | SetWithVerification (metadata): " << set_meta_duration
-          << " | Total: " << total_duration
-          << " | Metadata proto size: " << metadata_bytes << " bytes";
 
   *response.mutable_capture_result_location() = location;
   return absl::OkStatus();

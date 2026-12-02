@@ -183,9 +183,36 @@ ImageSourceInterface::CaptureCallback CreateDebugLogsCaptureCallback(
 // `pubsub`. When `request.store_image_buffers_separately()` is true, each
 // sensor's `ImageBuffer` payload is written to a separate KeyValueStore entry
 // referenced via `ImageBuffer.buffer_storage_location`. Returns
-// `InvalidArgumentError` if `request.store_image_buffers_separately()` is true
-// without `request.has_capture_result_location()`, or if
-// `request.capture_result_location().key()` is empty.
+// `InvalidArgumentError` (without mutating storage) if
+// `request.store_image_buffers_separately()` is true without
+// `request.has_capture_result_location()`, if
+// `request.capture_result_location().key()` is empty or malformed (leading or
+// trailing `/`, empty `//` segments, `.` or `..` segments, ASCII control bytes
+// `< 0x20` or `0x7f`, or `*?$#[]`), or if a non-empty
+// `request.capture_result_location().store()` is malformed or targets a
+// reserved Zenoh namespace (`"in"`, `"@*"`, `"interipc_ps"`, `"interipc_kv"`,
+// or `"kv_store_repl"`).
+//
+// Separate-buffer writes read prior `<key>` metadata, delete `<key>` and its
+// validated prior `<key>/...` sub-keys upfront (never wildcard `<key>/**`) to
+// keep `1x` router memory, write new sensor buffers under a fresh 128-bit
+// generation prefix `<key>/<gen>/<sensor_id>` via unverified `SetRaw`, poll
+// `WaitForMetadataKeyDeletion` so the upfront delete settles before
+// verification reads initial state, and commit `<key>` via
+// `SetWithVerification` (`kHighConsistency`). Uncommitted `<key>/<gen>/**`
+// sub-keys are rolled back on failures prior to dispatching
+// `SetWithVerification`, and preserved once dispatch begins so an in-flight
+// metadata write can never reference deleted sub-keys.
+//
+// Because each separate-buffer write targets a disjoint `<gen>` prefix,
+// concurrent separate-buffer writers (even across processes) cannot corrupt
+// each other's sub-keys or produce torn frames. Inline writes still issue
+// `Delete("<key>/**")` to sweep the subtree, so callers must not mix
+// concurrent inline and separate-buffer captures on the same `<key>` without
+// external serialization. Readers should call `GetCaptureResult` after the
+// `Capture` RPC completes (upfront deletion leaves `<key>` absent mid-write),
+// and a losing or verification-failing concurrent writer can leave an
+// unreferenced generation in memory until cleared.
 absl::Status EncodeAndStoreCaptureResult(
     const CaptureResult& capture_result, const PubSub& pubsub,
     const intrinsic_proto::perception::v1::CaptureRequest& request,
