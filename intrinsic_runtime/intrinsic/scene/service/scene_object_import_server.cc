@@ -120,7 +120,7 @@ CreateInstalledAssetsStub(absl::string_view workcell_cluster_service_address) {
 
 absl::Status RunSceneObjectImportServer(
     const SceneObjectImportServerOptions& options) {
-  OpenCensusPlugin open_census;
+  OpenCensusPlugin open_census(/*service_name=*/"scene_object_import_service");
 
   const std::string server_address = absl::StrCat("[::]:", options.port);
 
