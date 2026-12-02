@@ -39,6 +39,7 @@ go_binary(
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd/organization",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd/process",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd/recordings",
+        "//intrinsic_sdk/intrinsic/tools/inctl/cmd/scene_object:sceneobject",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd/solution",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd/solution_version:solutionversion",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd/version",

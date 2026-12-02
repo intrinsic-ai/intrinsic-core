@@ -113,7 +113,6 @@ message SceneFileData {
     STEP = 6;
     // A SDF file.
     SDF = 7;
-
     // Different USD file formats (.usdz, .usda, .usdc, and .usd)
     // See docs:
     // https://docs.nvidia.com/learn-openusd/latest/stage-setting/usd-file-formats.html
@@ -123,7 +122,6 @@ message SceneFileData {
     USD = 11;
     // A Parasolid file (.x_t text or .x_b binary transmit format).
     PARASOLID = 12;
-
   }
   // The type of the scene file.
   Type file_type = 3;
