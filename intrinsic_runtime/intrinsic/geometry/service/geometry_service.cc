@@ -35,7 +35,7 @@ ABSL_FLAG(absl::Duration, shutdown_grace_period, absl::Seconds(10),
 
 int main(int argc, char** argv) {
   InitIntrinsic(argv[0], argc, argv);
-  intrinsic::OpenCensusPlugin open_census;
+  intrinsic::OpenCensusPlugin open_census(/*service_name=*/"geometry_service");
 
   absl::Notification handlers_registered;
   intrinsic::geo::GeometryServerOptions options = {
