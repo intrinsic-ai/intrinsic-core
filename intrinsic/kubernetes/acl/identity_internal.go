@@ -43,6 +43,13 @@ func ServiceAccountEmail(id string) string {
 	return id + externalServiceAccountEmailSuffix
 }
 
+// ServiceAccountIDFromEmail returns the ID of the service account with the
+// given email, and whether the email belongs to an external service account.
+// It doesn't validate the format of the ID.
+func ServiceAccountIDFromEmail(email string) (string, bool) {
+	return strings.CutSuffix(email, externalServiceAccountEmailSuffix)
+}
+
 // RegistryAuthenticator returns a go-containerregistry authenticator that
 // authenticates registry requests (e.g. to GAR Proxy) as the given user.
 //
