@@ -170,6 +170,9 @@ CreateCaptureRequest(
     *capture_request.mutable_context() = data_logger_context;
   }
 
+  capture_request.set_store_image_buffers_separately(
+      params.store_image_buffers_separately());
+
   return capture_request;
 }
 

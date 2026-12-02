@@ -75,6 +75,13 @@ message CaptureImagesParams {
   // provided, reference_t_camera is not set. Note that world_t_camera is always
   // expressed in the world root frame.
   optional world.TransformNodeReference reference_frame = 9;
+  // Whether to store each sensor's `ImageBuffer` payload as a separate opaque
+  // `KeyValueStore` entry referenced via `ImageBuffer.buffer_storage_location`
+  // instead of inline `ImageBuffer.data`. When true, the
+  // `capture_result_location.key` prefix is reserved for these entries and
+  // existing keys under it may be deleted on capture. Defaults to false for
+  // backward compatibility with skills that read `ImageBuffer.data` directly.
+  bool store_image_buffers_separately = 11;
 }
 
 message CaptureImagesResult {
