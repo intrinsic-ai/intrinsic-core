@@ -149,7 +149,11 @@ absl::StatusOr<std::string> ZenohHandle::add_topic_prefix(
     topic_without_leading_slash.remove_prefix(1);
   }
 
-  if (absl::StartsWith(topic_without_leading_slash, "interipc_ps")) {
+  if (topic_without_leading_slash.empty()) {
+    return absl::InvalidArgumentError("Empty topic string");
+  }
+
+  if (absl::StartsWith(topic_without_leading_slash, "interipc_ps/")) {
     return std::string(topic_without_leading_slash);
   }
 

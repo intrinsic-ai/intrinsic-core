@@ -695,6 +695,9 @@ func (kv *kvStoreHandle) addKeyPrefix(key string) string {
 	if kv.keyPrefix != "" {
 		keyPrefix = kv.keyPrefix
 	}
+	if key == "" {
+		return keyPrefix
+	}
 	if key[0] == '/' {
 		return keyPrefix + key
 	}
@@ -1039,6 +1042,9 @@ func (ps *Handle) CreateQueryable(keyexpr string, callback func(string, []byte, 
 }
 
 func (kv *kvStoreHandle) GetAll(key string, valueCallback func(*anypb.Any), ondoneCallback func(string)) (kvstore.KVQuery, error) {
+	if key == "" {
+		return nil, fmt.Errorf("Keyexpr must not be empty")
+	}
 	queryCallback := func(keyexpr string, bytes []byte, _ imwEncoding) {
 		val := &anypb.Any{}
 		if err := proto.Unmarshal(bytes, val); err != nil {
@@ -1053,6 +1059,9 @@ func (kv *kvStoreHandle) GetAll(key string, valueCallback func(*anypb.Any), ondo
 }
 
 func (kv *kvStoreHandle) ListAllKeys(key string, keyCallback func(string), ondoneCallback func(string)) (kvstore.KVQuery, error) {
+	if key == "" {
+		return nil, fmt.Errorf("Keyexpr must not be empty")
+	}
 	queryCallback := func(keyexpr string, _ []byte, _ imwEncoding) {
 		if keyCallback != nil {
 			keyCallback(keyexpr)
@@ -1095,6 +1104,9 @@ func (kv *kvStoreHandle) queryMessages(rawKey string, onMessage func(keyexpr str
 }
 
 func (kv *kvStoreHandle) Get(key string, timeout *time.Duration) (*anypb.Any, error) {
+	if key == "" {
+		return nil, fmt.Errorf("Keyexpr must not be empty")
+	}
 	prefixedKey := kv.addKeyPrefix(key)
 	log.Infof("KVStore Get for key: %s", prefixedKey)
 	return kv.getRaw(prefixedKey, timeout)
@@ -1234,6 +1246,9 @@ func (kv *kvStoreHandle) getEncodedMessage(ctx context.Context, rawKey string, t
 }
 
 func (kv *kvStoreHandle) Delete(key string) error {
+	if key == "" {
+		return fmt.Errorf("Keyexpr must not be empty")
+	}
 	prefixedKey := kv.addKeyPrefix(key)
 	log.Infof("KVStore Delete for key: %s", prefixedKey)
 
@@ -1290,6 +1305,9 @@ func (kv *kvStoreHandle) Subscribe(
 	deletionCallback func(string),
 	errCallback func(string, *anypb.Any, error),
 ) (pubsubinterface.Subscription, error) {
+	if keyExpression == "" {
+		return nil, fmt.Errorf("Keyexpr must not be empty")
+	}
 	typeCheckingCallback := func(key string, any *anypb.Any) {
 		msg := exemplar.ProtoReflect().New().Interface()
 		if err := any.UnmarshalTo(msg); err != nil {
@@ -1316,6 +1334,9 @@ func (kv *kvStoreHandle) SubscribeToRawValues(
 	msgCallback func(string, *anypb.Any),
 	deletionCallback func(string),
 ) (pubsubinterface.Subscription, error) {
+	if keyExpression == "" {
+		return nil, fmt.Errorf("Keyexpr must not be empty")
+	}
 	return kv.ps.NewKVStoreSubscription(
 		kv.addKeyPrefix(keyExpression),
 		config,
