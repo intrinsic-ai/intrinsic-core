@@ -16,9 +16,32 @@ package identity
 
 import (
 	"errors"
+	"strings"
 
 	"github.com/google/go-containerregistry/pkg/authn"
 )
+
+// externalServiceAccountEmailSuffix is the email domain for service accounts
+// that customer org admins create for their own software. Not to be confused
+// with IntrinsicServiceAccountEmailSuffix, which is for Intrinsic's internal
+// automation.
+//
+// This is only in the internal part of the package: clients get the email of
+// a service account from the server rather than deriving it from the ID.
+const externalServiceAccountEmailSuffix = "@serviceaccounts.intrinsic.equipment"
+
+// IsExternalServiceAccount returns whether the email belongs to a service
+// account that a customer org admin created.
+func IsExternalServiceAccount(email string) bool {
+	return strings.HasSuffix(email, externalServiceAccountEmailSuffix)
+}
+
+// ServiceAccountEmail returns the email of the service account with the given
+// ID, which a customer org admin created.
+// Example: "sa-9m4e2mr0ui3e8a215n4g" -> "sa-9m4e2mr0ui3e8a215n4g@serviceaccounts.intrinsic.equipment"
+func ServiceAccountEmail(id string) string {
+	return id + externalServiceAccountEmailSuffix
+}
 
 // RegistryAuthenticator returns a go-containerregistry authenticator that
 // authenticates registry requests (e.g. to GAR Proxy) as the given user.
