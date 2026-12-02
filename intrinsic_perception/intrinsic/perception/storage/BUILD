@@ -56,6 +56,7 @@ cc_library(
     deps = [
         ":kvstore_factory",
         ":kvstore_options",
+        "//intrinsic_sdk/intrinsic/middleware/buffers:buffer_factory",
         "//intrinsic_sdk/intrinsic/middleware/buffers:immutable_buffer",
         "//intrinsic_sdk/intrinsic/middleware/buffers:mutable_buffer",
         "//intrinsic_sdk/intrinsic/platform/pubsub:kvstore",

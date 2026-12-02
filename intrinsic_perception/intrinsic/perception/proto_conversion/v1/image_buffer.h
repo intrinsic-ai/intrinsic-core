@@ -88,6 +88,65 @@ extern template absl::StatusOr<ImageBuffer> ToProto(
     std::optional<int> compression_effort,
     const intrinsic::perception::KeyValueStoreWriteOptions& kvstore_options);
 
+// Converts `image` to a v1 `ImageBuffer` proto, optionally encoding it and/or
+// writing its payload to external KeyValueStore storage.
+//
+// Moves `image` only when `kvstore_options.storage_location` is set with a
+// non-empty `key()`, `encoding` is `kUnspecified`, and `image` is non-empty,
+// adopting its pixel storage without copying into an `ImmutableBuffer`. Any
+// custom deleter on `image` must be thread-safe and non-throwing, as it may
+// run after this call returns (potentially on another thread) when the final
+// `ImmutableBuffer` reference drops. Inline and encoded writes delegate to the
+// `const&` overload without moving `image`. Returns an empty `ImageBuffer`
+// without writing when `image` is empty (after `storage_location.key()`
+// validation).
+//
+// `compression_effort` overrides codec defaults when encoding (JPEG: 0-100,
+// default 80; WebP: 0-101 with >100 lossless, default 101; PNG: 0-9,
+// default 1; unused for `kUnspecified` and `kYuv420p`).
+//
+// Returns `InvalidArgumentError` on empty `storage_location.key()`, invalid or
+// overflowing dimensions (> `INT32_MAX` bytes), unsupported `encoding`, or odd
+// dimensions for `kYuv420p`; propagates KeyValueStore and encoding errors.
+template <typename ImageTrait>
+absl::StatusOr<ImageBuffer> ToProto(
+    intrinsic::perception::Image<ImageTrait>&& image,
+    intrinsic::perception::Encoding encoding =
+        intrinsic::perception::Encoding::kUnspecified,
+    std::optional<int> compression_effort = std::nullopt,
+    const intrinsic::perception::KeyValueStoreWriteOptions& kvstore_options =
+        {});
+extern template absl::StatusOr<ImageBuffer> ToProto(
+    intrinsic::perception::Image<intrinsic::perception::Rgb8u>&& image,
+    intrinsic::perception::Encoding encoding,
+    std::optional<int> compression_effort,
+    const intrinsic::perception::KeyValueStoreWriteOptions& kvstore_options);
+extern template absl::StatusOr<ImageBuffer> ToProto(
+    intrinsic::perception::Image<intrinsic::perception::Gray8u>&& image,
+    intrinsic::perception::Encoding encoding,
+    std::optional<int> compression_effort,
+    const intrinsic::perception::KeyValueStoreWriteOptions& kvstore_options);
+extern template absl::StatusOr<ImageBuffer> ToProto(
+    intrinsic::perception::Image<intrinsic::perception::Gray32f>&& image,
+    intrinsic::perception::Encoding encoding,
+    std::optional<int> compression_effort,
+    const intrinsic::perception::KeyValueStoreWriteOptions& kvstore_options);
+extern template absl::StatusOr<ImageBuffer> ToProto(
+    intrinsic::perception::Image<intrinsic::perception::Depth32f>&& image,
+    intrinsic::perception::Encoding encoding,
+    std::optional<int> compression_effort,
+    const intrinsic::perception::KeyValueStoreWriteOptions& kvstore_options);
+extern template absl::StatusOr<ImageBuffer> ToProto(
+    intrinsic::perception::Image<intrinsic::perception::Normal32f>&& image,
+    intrinsic::perception::Encoding encoding,
+    std::optional<int> compression_effort,
+    const intrinsic::perception::KeyValueStoreWriteOptions& kvstore_options);
+extern template absl::StatusOr<ImageBuffer> ToProto(
+    intrinsic::perception::Image<intrinsic::perception::Point32f>&& image,
+    intrinsic::perception::Encoding encoding,
+    std::optional<int> compression_effort,
+    const intrinsic::perception::KeyValueStoreWriteOptions& kvstore_options);
+
 template <typename ImageTrait>
 absl::StatusOr<intrinsic::perception::Image<ImageTrait>> FromProto(
     const ImageBuffer& image_buffer,

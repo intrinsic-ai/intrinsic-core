@@ -147,29 +147,63 @@ absl::StatusOr<SensorImage> CreateSensorImageMetadataProto(
   return sensor_image_proto;
 }
 
-template <typename ExportImageFn>
+template <typename SensorImageRef, typename ExportImageFn>
 absl::StatusOr<ImageBuffer> ExportSensorImageBuffer(
-    const intrinsic::perception::SensorImage& sensor_image,
-    ExportImageFn&& export_fn) {
+    SensorImageRef&& sensor_image, ExportImageFn&& export_fn) {
   if (sensor_image.rgb8u().has_value()) {
-    return export_fn(sensor_image.rgb8u().value());
+    return export_fn(
+        std::forward<SensorImageRef>(sensor_image).rgb8u().value());
   }
   if (sensor_image.gray8u().has_value()) {
-    return export_fn(sensor_image.gray8u().value());
+    return export_fn(
+        std::forward<SensorImageRef>(sensor_image).gray8u().value());
   }
   if (sensor_image.gray32f().has_value()) {
-    return export_fn(sensor_image.gray32f().value());
+    return export_fn(
+        std::forward<SensorImageRef>(sensor_image).gray32f().value());
   }
   if (sensor_image.depth32f().has_value()) {
-    return export_fn(sensor_image.depth32f().value());
+    return export_fn(
+        std::forward<SensorImageRef>(sensor_image).depth32f().value());
   }
   if (sensor_image.point32f().has_value()) {
-    return export_fn(sensor_image.point32f().value());
+    return export_fn(
+        std::forward<SensorImageRef>(sensor_image).point32f().value());
   }
   if (sensor_image.normal32f().has_value()) {
-    return export_fn(sensor_image.normal32f().value());
+    return export_fn(
+        std::forward<SensorImageRef>(sensor_image).normal32f().value());
   }
   return absl::InvalidArgumentError("No image to export!");
+}
+
+template <typename SensorImageRef>
+absl::StatusOr<SensorImage> ToProtoImpl(
+    SensorImageRef&& sensor_image, intrinsic::perception::Encoding encoding,
+    const intrinsic::perception::KeyValueStoreWriteOptions& kvstore_options) {
+  if (kvstore_options.storage_location.has_value() &&
+      kvstore_options.storage_location->key().empty()) {
+    return absl::InvalidArgumentError(
+        "SensorImage storage_location.key is empty.");
+  }
+
+  INTR_ASSIGN_OR_RETURN(SensorImage sensor_image_proto,
+                        CreateSensorImageMetadataProto(sensor_image));
+  if (sensor_image.IsEmpty()) {
+    return sensor_image_proto;
+  }
+
+  INTR_ASSIGN_OR_RETURN(
+      ImageBuffer buffer,
+      ExportSensorImageBuffer(
+          std::forward<SensorImageRef>(sensor_image), [&](auto&& image) {
+            return ToProto(std::forward<decltype(image)>(image), encoding,
+                           /*compression_effort=*/std::nullopt,
+                           kvstore_options);
+          }));
+  buffer.set_packing_type(PACKING_TYPE_INTERLEAVED);
+  *sensor_image_proto.mutable_buffer() = std::move(buffer);
+  return sensor_image_proto;
 }
 
 }  // namespace
@@ -191,27 +225,18 @@ absl::StatusOr<SensorImage> ToProto(
     const intrinsic::perception::SensorImage& sensor_image,
     intrinsic::perception::Encoding encoding,
     const intrinsic::perception::KeyValueStoreWriteOptions& kvstore_options) {
-  if (kvstore_options.storage_location.has_value() &&
-      kvstore_options.storage_location->key().empty()) {
-    return absl::InvalidArgumentError(
-        "SensorImage storage_location.key is empty.");
-  }
+  return ToProtoImpl(sensor_image, encoding, kvstore_options);
+}
 
-  INTR_ASSIGN_OR_RETURN(SensorImage sensor_image_proto,
-                        CreateSensorImageMetadataProto(sensor_image));
-  if (sensor_image.IsEmpty()) {
-    return sensor_image_proto;
+absl::StatusOr<SensorImage> ToProto(
+    intrinsic::perception::SensorImage&& sensor_image,
+    intrinsic::perception::Encoding encoding,
+    const intrinsic::perception::KeyValueStoreWriteOptions& kvstore_options) {
+  if (!kvstore_options.storage_location.has_value() ||
+      encoding != intrinsic::perception::Encoding::kUnspecified) {
+    return ToProto(std::as_const(sensor_image), encoding, kvstore_options);
   }
-
-  INTR_ASSIGN_OR_RETURN(
-      ImageBuffer buffer,
-      ExportSensorImageBuffer(sensor_image, [&](const auto& image) {
-        return ToProto(image, encoding, /*compression_effort=*/std::nullopt,
-                       kvstore_options);
-      }));
-  buffer.set_packing_type(PACKING_TYPE_INTERLEAVED);
-  *sensor_image_proto.mutable_buffer() = std::move(buffer);
-  return sensor_image_proto;
+  return ToProtoImpl(std::move(sensor_image), encoding, kvstore_options);
 }
 
 }  // namespace intrinsic_proto::perception::v1

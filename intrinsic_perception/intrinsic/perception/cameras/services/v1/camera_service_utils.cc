@@ -161,9 +161,10 @@ absl::StatusOr<int> WaitForMetadataKeyDeletion(KeyValueStore& kvstore,
   });
 }
 
+template <typename CaptureResultRef>
 absl::StatusOr<intrinsic_proto::perception::v1::CaptureResult>
 EncodeSeparateCaptureResult(
-    const CaptureResult& capture_result,
+    CaptureResultRef&& capture_result,
     const EncodingBySensorId& encoding_by_sensor_id,
     const std::shared_ptr<KeyValueStore>& kvstore,
     const intrinsic_proto::kvstore::StorageLocation& buffer_location,
@@ -172,7 +173,7 @@ EncodeSeparateCaptureResult(
   auto single_store_factory = [&kvstore](absl::string_view /*store*/)
       -> absl::StatusOr<std::shared_ptr<KeyValueStore>> { return kvstore; };
   return intrinsic_proto::perception::v1::ToProto(
-      capture_result, encoding_by_sensor_id,
+      std::forward<CaptureResultRef>(capture_result), encoding_by_sensor_id,
       KeyValueStoreWriteOptions{
           .kvstore_factory = single_store_factory,
           .storage_location = buffer_location,
@@ -197,8 +198,9 @@ int DeletePriorBufferKeys(
   return deleted_count;
 }
 
+template <typename CaptureResultRef>
 absl::Status StoreSeparateCaptureResultInKeyValueStore(
-    const CaptureResult& capture_result,
+    CaptureResultRef&& capture_result,
     const EncodingBySensorId& encoding_by_sensor_id,
     const std::shared_ptr<KeyValueStore>& kvstore,
     const intrinsic_proto::kvstore::StorageLocation& location,
@@ -236,8 +238,9 @@ absl::Status StoreSeparateCaptureResultInKeyValueStore(
 
   INTR_ASSIGN_OR_RETURN(
       const intrinsic_proto::perception::v1::CaptureResult capture_result_proto,
-      EncodeSeparateCaptureResult(capture_result, encoding_by_sensor_id,
-                                  kvstore, generation_location, deadline));
+      EncodeSeparateCaptureResult(
+          std::forward<CaptureResultRef>(capture_result), encoding_by_sensor_id,
+          kvstore, generation_location, deadline));
 
   const stats::ScopedSpan store_span("CameraService::StoreCaptureResult");
   // Wait for the upfront `<key>` delete to settle so `kHighConsistency`'s
@@ -322,8 +325,9 @@ absl::Status StoreInlineCaptureResultInKeyValueStore(
   return absl::OkStatus();
 }
 
+template <typename CaptureResultRef>
 absl::Status EncodeAndStoreCaptureResultInKeyValueStore(
-    const CaptureResult& capture_result,
+    CaptureResultRef&& capture_result,
     const EncodingBySensorId& encoding_by_sensor_id,
     KeyValueStoreFactoryRef kvstore_factory,
     const intrinsic_proto::perception::v1::CaptureRequest& request,
@@ -338,7 +342,8 @@ absl::Status EncodeAndStoreCaptureResultInKeyValueStore(
 
   if (request.store_image_buffers_separately()) {
     INTR_RETURN_IF_ERROR(StoreSeparateCaptureResultInKeyValueStore(
-        capture_result, encoding_by_sensor_id, kvstore, location, deadline));
+        std::forward<CaptureResultRef>(capture_result), encoding_by_sensor_id,
+        kvstore, location, deadline));
   } else {
     INTR_RETURN_IF_ERROR(StoreInlineCaptureResultInKeyValueStore(
         capture_result, encoding_by_sensor_id, *kvstore, location, deadline));
@@ -346,6 +351,54 @@ absl::Status EncodeAndStoreCaptureResultInKeyValueStore(
 
   *response.mutable_capture_result_location() = location;
   return absl::OkStatus();
+}
+
+template <typename CaptureResultRef>
+absl::Status EncodeAndStoreCaptureResultImpl(
+    CaptureResultRef&& capture_result, KeyValueStoreFactoryRef kvstore_factory,
+    const intrinsic_proto::perception::v1::CaptureRequest& request,
+    intrinsic_proto::perception::v1::CaptureResponse& response) {
+  if (!request.has_capture_result_location() &&
+      request.store_image_buffers_separately()) {
+    return absl::InvalidArgumentError(
+        "CaptureRequest.store_image_buffers_separately requires "
+        "capture_result_location to be set.");
+  }
+  const EncodingBySensorId encoding_by_sensor_id =
+      FromProto(request.post_processing_by_sensor_id()).second;
+  if (!request.has_capture_result_location()) {
+    intrinsic_proto::perception::v1::CaptureResult capture_result_proto;
+    {
+      const stats::ScopedSpan encode_span("CameraService::EncodeImages");
+      INTR_ASSIGN_OR_RETURN(capture_result_proto,
+                            intrinsic_proto::perception::v1::ToProto(
+                                capture_result, encoding_by_sensor_id));
+    }
+    const stats::ScopedSpan store_span("CameraService::StoreCaptureResult");
+    *response.mutable_capture_result() = std::move(capture_result_proto);
+    return absl::OkStatus();
+  }
+  return EncodeAndStoreCaptureResultInKeyValueStore(
+      std::forward<CaptureResultRef>(capture_result), encoding_by_sensor_id,
+      kvstore_factory, request, response);
+}
+
+template <typename CaptureResultRef>
+absl::Status EncodeAndStoreCaptureResultWithPubSubImpl(
+    CaptureResultRef&& capture_result, const PubSub& pubsub,
+    const intrinsic_proto::perception::v1::CaptureRequest& request,
+    intrinsic_proto::perception::v1::CaptureResponse& response) {
+  auto pubsub_kvstore_factory = [&pubsub](absl::string_view store)
+      -> absl::StatusOr<std::shared_ptr<KeyValueStore>> {
+    std::optional<std::string> store_prefix =
+        store.empty() ? std::nullopt : std::make_optional(std::string(store));
+    INTR_ASSIGN_OR_RETURN(KeyValueStore kvstore,
+                          pubsub.KeyValueStore(std::move(store_prefix)));
+    return std::make_shared<KeyValueStore>(std::move(kvstore));
+  };
+  return EncodeAndStoreCaptureResultImpl(
+      std::forward<CaptureResultRef>(capture_result), pubsub_kvstore_factory,
+      request, response);
 }
 
 }  // namespace
@@ -503,45 +556,32 @@ absl::Status EncodeAndStoreCaptureResult(
     KeyValueStoreFactoryRef kvstore_factory,
     const intrinsic_proto::perception::v1::CaptureRequest& request,
     intrinsic_proto::perception::v1::CaptureResponse& response) {
-  if (!request.has_capture_result_location() &&
-      request.store_image_buffers_separately()) {
-    return absl::InvalidArgumentError(
-        "CaptureRequest.store_image_buffers_separately requires "
-        "capture_result_location to be set.");
-  }
-  const EncodingBySensorId encoding_by_sensor_id =
-      FromProto(request.post_processing_by_sensor_id()).second;
-  if (!request.has_capture_result_location()) {
-    intrinsic_proto::perception::v1::CaptureResult capture_result_proto;
-    {
-      const stats::ScopedSpan encode_span("CameraService::EncodeImages");
-      INTR_ASSIGN_OR_RETURN(capture_result_proto,
-                            intrinsic_proto::perception::v1::ToProto(
-                                capture_result, encoding_by_sensor_id));
-    }
-    const stats::ScopedSpan store_span("CameraService::StoreCaptureResult");
-    *response.mutable_capture_result() = std::move(capture_result_proto);
-    return absl::OkStatus();
-  }
-  return EncodeAndStoreCaptureResultInKeyValueStore(
-      capture_result, encoding_by_sensor_id, kvstore_factory, request,
-      response);
+  return EncodeAndStoreCaptureResultImpl(capture_result, kvstore_factory,
+                                         request, response);
+}
+
+absl::Status EncodeAndStoreCaptureResult(
+    CaptureResult&& capture_result, KeyValueStoreFactoryRef kvstore_factory,
+    const intrinsic_proto::perception::v1::CaptureRequest& request,
+    intrinsic_proto::perception::v1::CaptureResponse& response) {
+  return EncodeAndStoreCaptureResultImpl(std::move(capture_result),
+                                         kvstore_factory, request, response);
 }
 
 absl::Status EncodeAndStoreCaptureResult(
     const CaptureResult& capture_result, const PubSub& pubsub,
     const intrinsic_proto::perception::v1::CaptureRequest& request,
     intrinsic_proto::perception::v1::CaptureResponse& response) {
-  auto pubsub_kvstore_factory = [&pubsub](absl::string_view store)
-      -> absl::StatusOr<std::shared_ptr<KeyValueStore>> {
-    std::optional<std::string> store_prefix =
-        store.empty() ? std::nullopt : std::make_optional(std::string(store));
-    INTR_ASSIGN_OR_RETURN(KeyValueStore kvstore,
-                          pubsub.KeyValueStore(std::move(store_prefix)));
-    return std::make_shared<KeyValueStore>(std::move(kvstore));
-  };
-  return EncodeAndStoreCaptureResult(capture_result, pubsub_kvstore_factory,
-                                     request, response);
+  return EncodeAndStoreCaptureResultWithPubSubImpl(capture_result, pubsub,
+                                                   request, response);
+}
+
+absl::Status EncodeAndStoreCaptureResult(
+    CaptureResult&& capture_result, const PubSub& pubsub,
+    const intrinsic_proto::perception::v1::CaptureRequest& request,
+    intrinsic_proto::perception::v1::CaptureResponse& response) {
+  return EncodeAndStoreCaptureResultWithPubSubImpl(std::move(capture_result),
+                                                   pubsub, request, response);
 }
 
 }  // namespace intrinsic::perception

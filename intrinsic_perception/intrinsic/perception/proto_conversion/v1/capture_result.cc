@@ -139,8 +139,9 @@ PrepareExternalStorage(
   return resolved_kvstore;
 }
 
+template <typename CaptureResultRef>
 absl::StatusOr<std::vector<SensorImage>> ConvertSensorImagesToProto(
-    const intrinsic::perception::CaptureResult& capture_result,
+    CaptureResultRef&& capture_result,
     const intrinsic::perception::EncodingBySensorId& encoding_by_sensor_id,
     const intrinsic::perception::KeyValueStoreWriteOptions& kvstore_options,
     const std::shared_ptr<intrinsic::KeyValueStore>& resolved_kvstore,
@@ -171,8 +172,7 @@ absl::StatusOr<std::vector<SensorImage>> ConvertSensorImagesToProto(
   std::vector<SensorImage> sensor_image_protos(num_sensors);
   INTR_RETURN_IF_ERROR(intrinsic::perception::IsolatedParallelFor(
       0, num_sensors, [&](int i) -> absl::Status {
-        const intrinsic::perception::SensorImage& sensor_image =
-            capture_result.sensor_images[i];
+        auto& sensor_image = capture_result.sensor_images[i];
         const intrinsic::perception::Encoding encoding =
             intrinsic::perception::OptionalCopyAt(encoding_by_sensor_id,
                                                   sensor_image.sensor_id())
@@ -189,12 +189,53 @@ absl::StatusOr<std::vector<SensorImage>> ConvertSensorImagesToProto(
           sensor_options.timeout = intrinsic::ToTimeout(deadline);
         }
 
-        INTR_ASSIGN_OR_RETURN(sensor_image_protos[i],
-                              ToProto(sensor_image, encoding, sensor_options));
+        if constexpr (std::is_rvalue_reference_v<CaptureResultRef&&>) {
+          INTR_ASSIGN_OR_RETURN(
+              sensor_image_protos[i],
+              ToProto(std::move(sensor_image), encoding, sensor_options));
+        } else {
+          INTR_ASSIGN_OR_RETURN(
+              sensor_image_protos[i],
+              ToProto(sensor_image, encoding, sensor_options));
+        }
         return absl::OkStatus();
       }));
   std::move(cleanup_partial_writes).Cancel();
   return sensor_image_protos;
+}
+
+template <typename CaptureResultRef>
+absl::StatusOr<CaptureResult> ToProtoImpl(
+    CaptureResultRef&& capture_result,
+    const intrinsic::perception::EncodingBySensorId& encoding_by_sensor_id,
+    const intrinsic::perception::KeyValueStoreWriteOptions& kvstore_options) {
+  CaptureResult result;
+
+  INTR_ASSIGN_OR_RETURN(*result.mutable_capture_at(),
+                        intrinsic::FromAbslTime(capture_result.capture_at));
+  if (capture_result.capture_duration.has_value()) {
+    INTR_ASSIGN_OR_RETURN(
+        *result.mutable_capture_duration(),
+        intrinsic::FromAbslDuration(capture_result.capture_duration.value()));
+  }
+
+  const absl::Time deadline = intrinsic::ToDeadline(kvstore_options.timeout);
+  INTR_ASSIGN_OR_RETURN(
+      std::shared_ptr<intrinsic::KeyValueStore> resolved_kvstore,
+      PrepareExternalStorage(capture_result, kvstore_options));
+  INTR_ASSIGN_OR_RETURN(
+      std::vector<SensorImage> sensor_image_protos,
+      ConvertSensorImagesToProto(std::forward<CaptureResultRef>(capture_result),
+                                 encoding_by_sensor_id, kvstore_options,
+                                 resolved_kvstore, deadline));
+
+  result.mutable_sensor_images()->Reserve(
+      static_cast<int>(sensor_image_protos.size()));
+  for (SensorImage& sensor_image_proto : sensor_image_protos) {
+    *result.add_sensor_images() = std::move(sensor_image_proto);
+  }
+
+  return result;
 }
 
 }  // namespace
@@ -215,32 +256,15 @@ absl::StatusOr<CaptureResult> ToProto(
     const intrinsic::perception::CaptureResult& capture_result,
     const intrinsic::perception::EncodingBySensorId& encoding_by_sensor_id,
     const intrinsic::perception::KeyValueStoreWriteOptions& kvstore_options) {
-  CaptureResult result;
+  return ToProtoImpl(capture_result, encoding_by_sensor_id, kvstore_options);
+}
 
-  INTR_ASSIGN_OR_RETURN(*result.mutable_capture_at(),
-                        intrinsic::FromAbslTime(capture_result.capture_at));
-  if (capture_result.capture_duration.has_value()) {
-    INTR_ASSIGN_OR_RETURN(
-        *result.mutable_capture_duration(),
-        intrinsic::FromAbslDuration(capture_result.capture_duration.value()));
-  }
-
-  const absl::Time deadline = intrinsic::ToDeadline(kvstore_options.timeout);
-  INTR_ASSIGN_OR_RETURN(
-      std::shared_ptr<intrinsic::KeyValueStore> resolved_kvstore,
-      PrepareExternalStorage(capture_result, kvstore_options));
-  INTR_ASSIGN_OR_RETURN(
-      std::vector<SensorImage> sensor_image_protos,
-      ConvertSensorImagesToProto(capture_result, encoding_by_sensor_id,
-                                 kvstore_options, resolved_kvstore, deadline));
-
-  result.mutable_sensor_images()->Reserve(
-      static_cast<int>(sensor_image_protos.size()));
-  for (SensorImage& sensor_image_proto : sensor_image_protos) {
-    *result.add_sensor_images() = std::move(sensor_image_proto);
-  }
-
-  return result;
+absl::StatusOr<CaptureResult> ToProto(
+    intrinsic::perception::CaptureResult&& capture_result,
+    const intrinsic::perception::EncodingBySensorId& encoding_by_sensor_id,
+    const intrinsic::perception::KeyValueStoreWriteOptions& kvstore_options) {
+  return ToProtoImpl(std::move(capture_result), encoding_by_sensor_id,
+                     kvstore_options);
 }
 
 }  // namespace intrinsic_proto::perception::v1

@@ -114,6 +114,13 @@ absl::StatusOr<ImmutableBuffer> GetRawBufferWithRetry(
 absl::Status SetRawBuffer(MutableBuffer buffer,
                           const KeyValueStoreWriteOptions& options);
 
+// Overload accepting an already-frozen or adopted `ImmutableBuffer` by value
+// without copying its payload bytes (pass `std::move(buffer)` to transfer
+// ownership with zero atomic refcount overhead, or pass an lvalue to share
+// ownership and keep the caller's handle valid).
+absl::Status SetRawBuffer(ImmutableBuffer buffer,
+                          const KeyValueStoreWriteOptions& options);
+
 }  // namespace intrinsic::perception
 
 #endif  // INTRINSIC_PERCEPTION_STORAGE_KVSTORE_UTILS_H_

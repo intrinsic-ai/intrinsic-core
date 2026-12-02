@@ -44,6 +44,20 @@ absl::StatusOr<CaptureResult> ToProto(
     const intrinsic::perception::KeyValueStoreWriteOptions& kvstore_options =
         {});
 
+// Converts `capture_result` as above. After upfront validation, when
+// `kvstore_options.storage_location` is set, non-empty unencoded sensor
+// buffers are moved out and adopted zero-copy into `ImmutableBuffer`s (kept
+// alive until the store releases all references; any custom deleter must be
+// thread-safe and non-throwing; partial moves may occur if a per-sensor
+// conversion fails). Inline (`!storage_location.has_value()`) and encoded
+// sensor writes copy their payloads and leave those `SensorImage` elements
+// untouched.
+absl::StatusOr<CaptureResult> ToProto(
+    intrinsic::perception::CaptureResult&& capture_result,
+    const intrinsic::perception::EncodingBySensorId& encoding_by_sensor_id = {},
+    const intrinsic::perception::KeyValueStoreWriteOptions& kvstore_options =
+        {});
+
 }  // namespace intrinsic_proto::perception::v1
 
 // Convenience ToProto aliases to allow argument-dependent lookup. Directly use

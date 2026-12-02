@@ -30,6 +30,7 @@
 #include "absl/strings/string_view.h"
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
+#include "intrinsic_sdk/intrinsic/middleware/buffers/buffer_factory.h"
 #include "intrinsic_sdk/intrinsic/middleware/buffers/immutable_buffer.h"
 #include "intrinsic_sdk/intrinsic/middleware/buffers/mutable_buffer.h"
 #include "intrinsic/perception/storage/kvstore_factory.h"
@@ -54,6 +55,27 @@ constexpr double kRetryDelayFactor = 2.0;
 // LINT.ThenChange(//intrinsic_perception/intrinsic/perception/client/v1/python/_kvstore_utils.py:kvstore_not_found_retry)
 
 constexpr absl::Duration kDeletePollTimeout = absl::Milliseconds(100);
+
+absl::Status ValidateRawWriteOptions(const KeyValueStoreWriteOptions& options,
+                                     bool buffer_valid,
+                                     absl::string_view buffer_type_name) {
+  if (!options.storage_location.has_value()) {
+    return absl::InvalidArgumentError(
+        "KeyValueStoreWriteOptions::storage_location key must not be empty.");
+  }
+  INTR_RETURN_IF_ERROR(ValidateKeyValueStoreKey(
+      options.storage_location->key(),
+      "KeyValueStoreWriteOptions::storage_location.key"));
+  if (!buffer_valid) {
+    return absl::InvalidArgumentError(
+        absl::StrCat("Cannot set an invalid ", buffer_type_name, "."));
+  }
+  if (options.timeout <= absl::ZeroDuration()) {
+    return absl::DeadlineExceededError(absl::StrCat(
+        "Timed out before writing raw key: ", options.storage_location->key()));
+  }
+  return absl::OkStatus();
+}
 
 }  // namespace
 
@@ -197,22 +219,19 @@ absl::StatusOr<ImmutableBuffer> GetRawBufferWithRetry(
 
 absl::Status SetRawBuffer(MutableBuffer buffer,
                           const KeyValueStoreWriteOptions& options) {
-  if (!options.storage_location.has_value()) {
-    return absl::InvalidArgumentError(
-        "KeyValueStoreWriteOptions::storage_location key must not be empty.");
-  }
-  INTR_RETURN_IF_ERROR(ValidateKeyValueStoreKey(
-      options.storage_location->key(),
-      "KeyValueStoreWriteOptions::storage_location.key"));
-  if (!buffer.valid()) {
-    return absl::InvalidArgumentError("Cannot set an invalid MutableBuffer.");
-  }
+  INTR_RETURN_IF_ERROR(
+      ValidateRawWriteOptions(options, buffer.valid(), "MutableBuffer"));
+  INTR_ASSIGN_OR_RETURN(ImmutableBuffer frozen,
+                        FreezeMutableBuffer(std::move(buffer)));
+  return SetRawBuffer(std::move(frozen), options);
+}
+
+absl::Status SetRawBuffer(ImmutableBuffer buffer,
+                          const KeyValueStoreWriteOptions& options) {
+  INTR_RETURN_IF_ERROR(
+      ValidateRawWriteOptions(options, buffer.valid(), "ImmutableBuffer"));
   const intrinsic_proto::kvstore::StorageLocation& location =
       *options.storage_location;
-  if (options.timeout <= absl::ZeroDuration()) {
-    return absl::DeadlineExceededError(
-        absl::StrCat("Timed out before writing raw key: ", location.key()));
-  }
   const absl::Time deadline = ToDeadline(options.timeout);
   INTR_ASSIGN_OR_RETURN(
       std::shared_ptr<KeyValueStore> kvstore,

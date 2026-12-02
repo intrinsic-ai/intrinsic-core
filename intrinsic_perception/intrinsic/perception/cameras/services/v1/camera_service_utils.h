@@ -218,6 +218,21 @@ absl::Status EncodeAndStoreCaptureResult(
     const intrinsic_proto::perception::v1::CaptureRequest& request,
     intrinsic_proto::perception::v1::CaptureResponse& response);
 
+// Rvalue overload adopting non-empty unencoded `Image<T>` buffers zero-copy
+// into `ImmutableBuffer`s when `request.has_capture_result_location()` and
+// `request.store_image_buffers_separately()` are true. Adopted buffers may
+// remain referenced after this call returns until the store/middleware
+// releases all `ImmutableBuffer` references, so callers must not move
+// non-owning `Image<T>` views whose backing memory expires sooner, and any
+// custom deleter must be thread-safe and non-throwing (it may run on
+// middleware threads). Partial moves may occur if a per-sensor conversion or
+// storage write fails. Inline writes and encoded sensor writes copy payloads
+// and leave those `SensorImage` elements untouched.
+absl::Status EncodeAndStoreCaptureResult(
+    CaptureResult&& capture_result, const PubSub& pubsub,
+    const intrinsic_proto::perception::v1::CaptureRequest& request,
+    intrinsic_proto::perception::v1::CaptureResponse& response);
+
 // Overload of `EncodeAndStoreCaptureResult` using `kvstore_factory` to resolve
 // the target `KeyValueStore` when `request.has_capture_result_location()` is
 // set. Applies `request.store_image_buffers_separately()` and returns
@@ -225,6 +240,17 @@ absl::Status EncodeAndStoreCaptureResult(
 absl::Status EncodeAndStoreCaptureResult(
     const CaptureResult& capture_result,
     KeyValueStoreFactoryRef kvstore_factory,
+    const intrinsic_proto::perception::v1::CaptureRequest& request,
+    intrinsic_proto::perception::v1::CaptureResponse& response);
+
+// Rvalue overload adopting non-empty unencoded `Image<T>` buffers zero-copy
+// when `request.has_capture_result_location()` and
+// `request.store_image_buffers_separately()` are true, with the same extended
+// buffer lifetime, thread-safe non-throwing custom deleter, partial-move on
+// error, and untouched inline/encoded sensor semantics as the `PubSub` rvalue
+// overload above.
+absl::Status EncodeAndStoreCaptureResult(
+    CaptureResult&& capture_result, KeyValueStoreFactoryRef kvstore_factory,
     const intrinsic_proto::perception::v1::CaptureRequest& request,
     intrinsic_proto::perception::v1::CaptureResponse& response);
 
