@@ -196,13 +196,6 @@ filegroup(
         sha256 = "7022570bc17af774bdf42c5214e3b270c9250ace8f3df1d6377583c5efb785df",  # OSS_LICENSES_SHA256
     )
 
-    http_file(
-        name = "libkmsp11",
-        downloaded_file_path = "libkmsp11-1.1-linux-amd64.tar.gz",
-        urls = ["https://github.com/GoogleCloudPlatform/kms-integrations/releases/download/v1.1/libkmsp11-1.1-linux-amd64.tar.gz"],
-        sha256 = "d75c991cbf3fa391b1b95b95358feaa41894a608c8ded21028cdfa6fc5f0c378",
-    )
-
 
 
     # The set of generated repos is deterministic and does not depend on the environment, so

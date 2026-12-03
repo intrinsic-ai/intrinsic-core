@@ -175,6 +175,7 @@ use_repo(
     "com_google_cloud_go_cloudtasks",  
     "com_google_cloud_go_compute_metadata",  
     "com_google_cloud_go_firestore",  
+    "com_google_cloud_go_kms",  
     "com_google_cloud_go_logging",  
     "com_google_cloud_go_longrunning",
     "com_google_cloud_go_monitoring",  
@@ -842,15 +843,6 @@ oci.pull(
     platforms = ["linux/amd64"],
 )
 
-# This image is built with the Dockerfile in lab/ssh_certificate_provider.
-# The Dockerfile only uses upstream ubuntu as input. There's not Intrinsic IP in the base image.
-oci.pull(
-    name = "ssh_certificate_provider_base",
-    digest = "sha256:d0504473c91f263143d74598fb1dab13e9664cfead5bf13b10aaa0a4a1526849",
-    image = "us-central1-docker.pkg.dev/intrinsic-os-build/intrinsic-edge/ssh-certificate-provider-base",
-    platforms = ["linux/amd64"],
-)
-
 
 
 oci.pull(
@@ -914,8 +906,6 @@ use_repo(
     "nginx_base_linux_amd64",  
     "python3",  
     "python3_linux_amd64",  
-    "ssh_certificate_provider_base",  
-    "ssh_certificate_provider_base_linux_amd64",  
     "tensorflow-gpu",  
     "tensorflow-gpu_linux_amd64",  
     "tensorflow_serving",  
@@ -953,7 +943,6 @@ use_repo(
     "com_github_openxla_xla_tsl_net_cc",  
     "com_github_openxla_xla_tsl_net_h",  
     "com_google_glog_googleinit_h",  
-    "libkmsp11",  
     "oss_licenses",  
 )
 
