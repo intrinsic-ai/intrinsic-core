@@ -75,6 +75,14 @@ _TEXT_PROMPT = flags.DEFINE_string(
     None,
     help="Optional text prompt for SAM 3 zero-shot instance segmentation.",
 )
+_PIPELINE_TYPE = flags.DEFINE_enum(
+    "pipeline_type",
+    "foundation_pose",
+    [
+        "foundation_pose",
+    ],
+    help="Pose estimation pipeline type ('foundation_pose').",
+)
 _MIN_DISTANCE = flags.DEFINE_float(
     "min_distance",
     0.3,
@@ -157,19 +165,22 @@ def main(argv: Sequence[str]) -> None:
 
   print(
       "Submitting training job to generate Pose Estimator:"
-      f" {pose_estimator_name} ("
-      f"conf: {_CONFIDENCE_THRESHOLD.value}, vis:"
-      f" {_VISIBILITY_THRESHOLD.value}, prompt: {_TEXT_PROMPT.value!r})"
+      f" {pose_estimator_name} (pipeline: {_PIPELINE_TYPE.value}, conf:"
+      f" {_CONFIDENCE_THRESHOLD.value}, vis: {_VISIBILITY_THRESHOLD.value},"
+      f" prompt: {_TEXT_PROMPT.value!r})"
   )
-  create_training_job_request = register_using_ioc_train_service_lib.get_create_training_job_request(
-      scene_object=scene_object,
-      part_name=scene_object_name,
-      pose_estimator_id=_POSE_ESTIMATOR_ID.value,
-      confidence_threshold=_CONFIDENCE_THRESHOLD.value,
-      visibility_threshold=_VISIBILITY_THRESHOLD.value,
-      text_prompt=_TEXT_PROMPT.value,
-      min_distance=_MIN_DISTANCE.value,
-      max_distance=_MAX_DISTANCE.value,
+  create_training_job_request = (
+      register_using_ioc_train_service_lib.get_create_training_job_request(
+          scene_object=scene_object,
+          part_name=scene_object_name,
+          pose_estimator_id=_POSE_ESTIMATOR_ID.value,
+          confidence_threshold=_CONFIDENCE_THRESHOLD.value,
+          visibility_threshold=_VISIBILITY_THRESHOLD.value,
+          text_prompt=_TEXT_PROMPT.value,
+          min_distance=_MIN_DISTANCE.value,
+          max_distance=_MAX_DISTANCE.value,
+          pipeline_type=_PIPELINE_TYPE.value,
+      )
   )
 
   try:

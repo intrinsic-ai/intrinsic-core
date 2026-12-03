@@ -42,6 +42,7 @@ def get_create_training_job_request(
     text_prompt: str | None = None,
     min_distance: float = 0.5,
     max_distance: float = 1.5,
+    pipeline_type: str = "foundation_pose",
 ) -> train_service_pb2.CreateTrainingJobRequest:
   """Returns a CreateTrainingJobRequest for a custom pose estimator.
 
@@ -54,6 +55,7 @@ def get_create_training_job_request(
     text_prompt: Optional text prompt for SAM 3 zero-shot segmentation.
     min_distance: Minimum camera distance in meters.
     max_distance: Maximum camera distance in meters.
+    pipeline_type: Pipeline type ('foundation_pose').
 
   Returns:
     Configured CreateTrainingJobRequest proto.
@@ -61,6 +63,7 @@ def get_create_training_job_request(
   Raises:
     id_utils.IdValidationError: If pose_estimator_id is not a valid
       '<package>.<name>' asset ID.
+    ValueError: If pipeline_type is unsupported.
   """
   pose_estimation_config = pose_estimation_config_pb2.PoseEstimationConfig()
 
@@ -74,13 +77,17 @@ def get_create_training_job_request(
   )
   pose_estimation_config.targets.append(target)
 
-  params = ioc_pose_estimator_params_pb2.FoundationPoseEstimatorParams()
-  if confidence_threshold is not None:
-    params.confidence_threshold = confidence_threshold
-  if visibility_threshold is not None:
-    params.visibility_threshold = visibility_threshold
-  if text_prompt is not None:
-    params.text_prompt = text_prompt
+  if pipeline_type == "foundation_pose":
+    params = ioc_pose_estimator_params_pb2.FoundationPoseEstimatorParams()
+    if confidence_threshold is not None:
+      params.confidence_threshold = confidence_threshold
+    if visibility_threshold is not None:
+      params.visibility_threshold = visibility_threshold
+    if text_prompt is not None:
+      params.text_prompt = text_prompt
+  else:
+    raise ValueError(f"Unsupported pipeline_type: {pipeline_type!r}")
+
   pose_estimation_config.inference_params.Pack(params)
 
   package = id_utils.package_from(pose_estimator_id)
