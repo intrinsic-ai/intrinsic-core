@@ -192,12 +192,15 @@ py_library(
     deps = [
         ":errors",
         ":provided",
+        ":utils",
+        "//intrinsic_sdk/intrinsic/assets:id_utils_py",
         "//intrinsic_sdk/intrinsic/solutions/internal:skill_utils",
         "//intrinsic_sdk/intrinsic/util/grpc:error_handling",
         "@com_github_grpc_grpc//src/python/grpcio/grpc:grpcio",
         "@com_google_protobuf//:protobuf_python",
         "@intrinsic_apis//intrinsic/executive/proto:proto_builder_py_pb2",
         "@intrinsic_apis//intrinsic/executive/proto:proto_builder_py_pb2_grpc",
+        "@intrinsic_apis//intrinsic/util/status:extended_status_py_pb2",
     ],
 )
 
