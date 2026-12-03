@@ -23,6 +23,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"intrinsic/frontend/go/origin"
 	"intrinsic/kubernetes/acl/clientcontext"
@@ -105,7 +106,7 @@ func ErrHTTP(w http.ResponseWriter, err error) {
 type User struct {
 	jwt string
 	// Unmarshalled jwt cache.
-	data *jwt.Data
+	data atomic.Pointer[jwt.Data]
 	// Org is the organization of the user, populated dynamically when extracted from context/request.
 	org *org.Organization
 	// Project is the compute project of the user, populated dynamically when extracted from context/request.
@@ -365,15 +366,15 @@ func (i *User) EmailCanonicalized() string {
 }
 
 func (i *User) lazyUnmarshalAndReturnData() (*jwt.Data, error) {
-	if i.data != nil {
-		return i.data, nil
+	if d := i.data.Load(); d != nil {
+		return d, nil
 	}
 	d, err := jwt.UnmarshalUnsafe(i.jwt)
 	if err != nil {
 		return nil, errors.Join(ErrUnauthenticated, errJWTUnmarshal, err)
 	}
-	i.data = d // last write wins for parallel access
-	return i.data, nil
+	i.data.Store(d) // last write wins for parallel access
+	return d, nil
 }
 
 // LoggableID returns an obfuscated name by which to identify a user in a log message.
@@ -569,6 +570,9 @@ var (
 
 // CanonicalizeEmail ensures that different valid forms of emails map to the same user account.
 func CanonicalizeEmail(email string) (string, error) {
+	if strings.ContainsAny(email, "<> \t\r\n") {
+		return "", fmt.Errorf("%w: email address contains whitespace or angle brackets: %q", errEmailInvalid, email)
+	}
 	// convert everything to lowercase (RFC 5321)
 	parts := strings.Split(strings.ToLower(email), "@")
 	if len(parts) != 2 {
@@ -598,6 +602,9 @@ func CanonicalizeEmail(email string) (string, error) {
 	} else {
 		// replace all non email-supported characters before the @ sign
 		user = stripNonEmailChars.ReplaceAllString(user, "")
+	}
+	if user == "" {
+		return "", fmt.Errorf("%w: email address has an empty user part after canonicalization: %q", errEmailInvalid, email)
 	}
 
 	return user + "@" + provider, nil
