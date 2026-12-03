@@ -21,6 +21,7 @@ import (
 	"strings"
 
 	"intrinsic/tools/inctl/cmd/root"
+	"intrinsic/tools/inctl/cmd/serviceaccount/credential"
 	"intrinsic/tools/inctl/util/accounts/accounts"
 	"intrinsic/tools/inctl/util/cobrautil"
 	"intrinsic/tools/inctl/util/orgutil"
@@ -31,7 +32,10 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-const orgPrefix = "organizations/"
+const (
+	orgPrefix            = "organizations/"
+	serviceAccountsInfix = "/serviceAccounts/"
+)
 
 var vipr = viper.New()
 
@@ -98,6 +102,23 @@ func processOptionalOrgFlag() (string, error) {
 		return "", fmt.Errorf("`--org=<org>@<project>` syntax is not supported and not required by `inctl service-account`")
 	}
 	return org, nil
+}
+
+// serviceAccountName returns the resource name of a service account. id can be
+// the ID (sa-<id>) or the resource name of the service account.
+func serviceAccountName(org, id string) (string, error) {
+	prefix := orgPrefix + org + serviceAccountsInfix
+	saID := id
+	if strings.HasPrefix(saID, orgPrefix) {
+		if !strings.HasPrefix(saID, prefix) {
+			return "", fmt.Errorf("service account %q is not in organization %q", id, org)
+		}
+		saID = strings.TrimPrefix(saID, prefix)
+	}
+	if credential.ValidateID(saID) != nil {
+		return "", fmt.Errorf("invalid service account %q, expected sa-<id> or its resource name", id)
+	}
+	return prefix + saID, nil
 }
 
 // lastSegment returns the last segment of a resource name, i.e. the ID.

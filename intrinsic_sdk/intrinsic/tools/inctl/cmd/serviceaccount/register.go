@@ -74,7 +74,7 @@ var registerCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		saName := orgPrefix + org + "/serviceAccounts/" + m.ClientID
+		saName := orgPrefix + org + serviceAccountsInfix + m.ClientID
 		req := &rmpb.CreateServiceAccountRequest{
 			Parent:           orgPrefix + org,
 			ServiceAccountId: m.ClientID,
