@@ -214,5 +214,20 @@ TEST(ComputePostSensorDynamicLoadTest, CentrifugalLoad) {
   }
 }
 
+TEST(ConstSensorReadingsCounterTest, ResetClearsCount) {
+  ConstSensorReadingsCounter<eigenmath::Vector6d> counter;
+  const eigenmath::Vector6d reading = eigenmath::Vector6d::Ones();
+
+  counter.AddReading(reading, reading);
+  counter.AddReading(reading, reading);
+  EXPECT_EQ(counter.num_constant_readings(), 2);
+
+  counter.Reset();
+  EXPECT_EQ(counter.num_constant_readings(), 0);
+
+  counter.AddReading(reading, reading);
+  EXPECT_EQ(counter.num_constant_readings(), 1);
+}
+
 }  // namespace
 }  // namespace intrinsic::icon
