@@ -2938,6 +2938,57 @@ absl::StatusOr<ProtoMessageId> ProtobufManager::CastToAnyClips(
   return AddGeneratedProto(any_proto);
 }
 
+absl::Status ProtobufManager::PackToAny(google::protobuf::Message& any,
+                                        ProtoMessageId value_proto_id) const {
+  const Descriptor* any_desc = any.GetDescriptor();
+  if (any_desc->full_name() !=
+      google::protobuf::Any::descriptor()->full_name()) {
+    return absl::InvalidArgumentError(absl::StrFormat(
+        "Target message is of type %s, expected %s", any_desc->full_name(),
+        google::protobuf::Any::descriptor()->full_name()));
+  }
+
+  const FieldDescriptor* type_field = any_desc->FindFieldByName("type_url");
+  if (type_field == nullptr ||
+      type_field->type() != FieldDescriptor::TYPE_STRING) {
+    // User-supplied invalid Any proto, shouldn't happen...
+    return absl::InvalidArgumentError(
+        "Any proto lacks string 'type_url' field");
+  }
+  const FieldDescriptor* value_field = any_desc->FindFieldByName("value");
+  if (value_field == nullptr ||
+      value_field->type() != FieldDescriptor::TYPE_BYTES) {
+    // User-supplied invalid Any proto, shouldn't happen...
+    return absl::InvalidArgumentError("Any proto lacks bytes 'value' field");
+  }
+
+  std::string type_url;
+  std::string serialized_value;
+  {
+    absl::MutexLock lock(protos_mutex_);
+    INTR_ASSIGN_OR_RETURN(const ManagedProto& value_msg,
+                          GetManagedProto(value_proto_id));
+
+    if (value_msg.pool_info != nullptr) {
+      type_url = AddTypeUrlPrefix(value_msg.get(),
+                                  value_msg.pool_info->type_url_prefix);
+    } else {
+      type_url = AddTypeUrlPrefix(value_msg.get());
+    }
+    if (!value_msg->SerializeToString(&serialized_value)) {
+      return absl::InternalError(absl::StrFormat(
+          "Failed to serialize proto of type '%s' (internal id: %d) for Any.",
+          value_msg->GetDescriptor()->full_name(), value_proto_id.value()));
+    }
+
+    any.Clear();
+    const Reflection* any_refl = any.GetReflection();
+    any_refl->SetString(&any, type_field, std::move(type_url));
+    any_refl->SetString(&any, value_field, std::move(serialized_value));
+  }
+  return absl::OkStatus();
+}
+
 absl::Status ProtobufManager::PackToAnyField(ProtoMessageId proto_id,
                                              absl::string_view field_path,
                                              ProtoMessageId value_proto_id) {
@@ -2963,38 +3014,7 @@ absl::Status ProtobufManager::PackToAnyField(ProtoMessageId proto_id,
       field.index.IsAbsent() ? refl->MutableMessage(field.msg, field.descriptor)
                              : refl->MutableRepeatedMessage(
                                    field.msg, field.descriptor, *field.index);
-  const Reflection* mutable_refl = mutable_msg->GetReflection();
-  const google::protobuf::FieldDescriptor* type_field =
-      mutable_msg->GetDescriptor()->FindFieldByName("type_url");
-  if (type_field == nullptr) {
-    // User-supplied invalid Any proto, shouldn't happen...
-    return absl::InvalidArgumentError("Any proto lacks type_url field");
-  }
-  const google::protobuf::FieldDescriptor* value_field =
-      mutable_msg->GetDescriptor()->FindFieldByName("value");
-  if (value_field == nullptr) {
-    // User-supplied invalid Any proto, shouldn't happen...
-    return absl::InvalidArgumentError("Any proto lacks value field");
-  }
-
-  {
-    absl::MutexLock lock(protos_mutex_);
-    INTR_ASSIGN_OR_RETURN(const ManagedProto& value_msg,
-                          GetManagedProto(value_proto_id));
-
-    std::string type_url;
-    if (value_msg.pool_info != nullptr) {
-      type_url = AddTypeUrlPrefix(value_msg.get(),
-                                  value_msg.pool_info->type_url_prefix);
-    } else {
-      type_url = AddTypeUrlPrefix(value_msg.get());
-    }
-
-    mutable_refl->SetString(mutable_msg, type_field, type_url);
-    mutable_refl->SetString(mutable_msg, value_field,
-                            value_msg->SerializeAsString());
-  }
-  return absl::OkStatus();
+  return PackToAny(*mutable_msg, value_proto_id);
 }
 
 absl::StatusOr<ProtoMessageId> ProtobufManager::CreateUpdatedProtoFromAny(

@@ -411,6 +411,16 @@ class ProtobufManager {
 
   absl::StatusOr<google::protobuf::Any> CastToAny(ProtoMessageId proto_id)
       ABSL_LOCKS_EXCLUDED(protos_mutex_);
+  // Packs the proto stored at value_proto_id into `any`, using the type URL
+  // prefix of the descriptor pool the proto was created from. Overwrites any
+  // previous content of `any`.
+  // `any` must be a google.protobuf.Any message. It may be a generated
+  // google::protobuf::Any (e.g., *operation.mutable_metadata()) or a dynamic
+  // message created from another descriptor pool (e.g., an Any field of a
+  // managed proto, see PackToAnyField).
+  absl::Status PackToAny(google::protobuf::Message& any,
+                         ProtoMessageId value_proto_id) const
+      ABSL_LOCKS_EXCLUDED(protos_mutex_);
   absl::Status PackToAnyField(ProtoMessageId proto_id,
                               absl::string_view field_path,
                               ProtoMessageId value_proto_id)
