@@ -85,7 +85,10 @@ using ::intrinsic_proto::skills::SkillServiceConfig;
 
 int main(int argc, char** argv) {
   InitIntrinsic(argv[0], argc, argv);
-  intrinsic::OpenCensusPlugin open_census;  
+
+  intrinsic::OpenCensusPlugin open_census(
+      /*service_name=*/"{{.SkillID}}");
+
 
   absl::StatusOr<SkillServiceConfig> service_config =
       GetSkillServiceConfig(absl::GetFlag(FLAGS_skill_service_config_filename));

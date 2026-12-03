@@ -40,7 +40,10 @@ go_library(
         "//intrinsic_sdk/intrinsic/skills:__subpackages__",
         "//intrinsic_sdk/intrinsic/tools/inbuild:__subpackages__",
     ],
-    deps = ["@intrinsic_apis//intrinsic/skills/proto:skill_manifest_go_proto"],
+    deps = [
+        "//intrinsic_sdk/intrinsic/assets:idutils",
+        "@intrinsic_apis//intrinsic/skills/proto:skill_manifest_go_proto",
+    ],
 )
 
 proto_source_code_info_transitive_descriptor_set(
