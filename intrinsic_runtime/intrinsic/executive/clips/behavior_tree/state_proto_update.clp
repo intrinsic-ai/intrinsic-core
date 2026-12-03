@@ -690,6 +690,11 @@
   )
  =>
   (run-metadata-proto-update-field "operation_state" ?state ?operation-name)
+  ; TODO(b/591735105): Remove once deprecated behavior_tree_state is removed.
+  (run-metadata-proto-update-field
+    "behavior_tree_state"
+    (if (eq ?state PREPARING) then RUNNING else ?state)
+    ?operation-name)
   (modify ?op (run-metadata-proto-state ?state))
   (operation-events-add-operation-state-change-event ?operation-name ?state)
 

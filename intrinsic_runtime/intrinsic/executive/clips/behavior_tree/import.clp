@@ -1597,6 +1597,8 @@
   ; Set the initial values on the proto to match the default values of the
   ; operation-envelope slots and their run-metadata-proto-* default slots.
   (pb-set-field ?s-metadata-proto "operation_state" ACCEPTED)
+  ; TODO(b/591735105): Remove once deprecated behavior_tree_state is removed.
+  (pb-set-field ?s-metadata-proto "behavior_tree_state" ACCEPTED)
   (pb-set-field ?s-metadata-proto "execution_mode"
                 (operation-execution-mode-to-proto-mode NORMAL))
   (pb-set-field ?s-metadata-proto "simulation_mode"
