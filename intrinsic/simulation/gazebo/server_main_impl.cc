@@ -59,6 +59,7 @@
 #include "intrinsic/icon/release/file_helpers.h"
 #include "intrinsic/icon/release/portable/init_intrinsic.h"
 #include "intrinsic/logging/data_logger_client.h"
+#include "intrinsic/logging/proto/logger_service.grpc.pb.h"
 #include "intrinsic/perception/proto/v1/camera_config.pb.h"
 #include "intrinsic/platform/pubsub/pubsub.h"
 #include "intrinsic/resources/proto/runtime_context.pb.h"
@@ -138,7 +139,8 @@ ABSL_FLAG(std::string, physics_mode, "",
 
 ABSL_FLAG(std::string, data_logger_grpc_service_address, "",
           "(optional) Address of the gRPC service to send logs to, in the form "
-          "'host:port'.");
+          "'host:port'. If empty and running as an Asset, the DataLogger "
+          "provided by the Intrinsic runtime is used.");
 
 ABSL_FLAG(std::string, simulator_world_id_testonly, "",
           "Sets the simulator world id directly, bypassing the simulation "
@@ -748,6 +750,24 @@ absl::StatusOr<std::string> GetSimulatorWorldIdFromSimulationService(
   return response.simulator_world_id();
 }
 
+// Starts the data logger client using the DataLogger provided by the Intrinsic
+// Runtime.
+absl::Status StartUpIntrinsicLoggerViaDependency(
+    const intrinsic_proto::assets::v1::ResolvedDependency&
+        intrinsic_runtime_dep) {
+  INTR_ASSIGN_OR_RETURN(
+      std::shared_ptr<grpc::Channel> data_logger_channel,
+      assets::dependencies::
+          ConnectWithRuntimeAssetFallbackForAssetMigrationOnly(
+              intrinsic_runtime_dep,
+              "grpc://intrinsic_proto.data_logger.DataLogger",
+              connect::UnlimitedMessageSizeGrpcChannelArgs()));
+  INTR_RETURN_IF_ERROR(connect::WaitForChannelReady(data_logger_channel));
+  return data_logger::StartUpIntrinsicLoggerViaStub(
+      intrinsic_proto::data_logger::DataLogger::NewStub(
+          std::move(data_logger_channel)));
+}
+
 std::unique_ptr<GazeboService> CreateGazeboServiceFromEnv() {
   const char* gz_partition_env = getenv("GZ_PARTITION");
   std::string gz_transport_partition =
@@ -763,6 +783,19 @@ int RunGazeboSimulationServerWithServices(int argc, char* argv[]) {
   const absl::StatusOr<intrinsic_proto::config::RuntimeContext>
       runtime_context = GetBinaryProto<intrinsic_proto::config::RuntimeContext>(
           absl::GetFlag(FLAGS_runtime_context_file));
+
+  // The service config. Only set if running as an Asset (i.e., if the runtime
+  // context could be read).
+  std::optional<intrinsic_proto::simulation::gazebo::v1::GazeboConfig>
+      gazebo_config;
+  if (runtime_context.ok()) {
+    gazebo_config.emplace();
+    if (runtime_context->has_config()) {
+      QCHECK(runtime_context->config().UnpackTo(&*gazebo_config))
+          << "Failed to unpack RuntimeContext config of type "
+          << runtime_context->config().type_url() << " to GazeboConfig.";
+    }
+  }
 
   // Block SIGINT and SIGTERM in this thread and all created threads. This
   // ensures that only the sigwait below will catch the signal and cleanly
@@ -839,15 +872,9 @@ int RunGazeboSimulationServerWithServices(int argc, char* argv[]) {
       if (!runtime_context->name().empty()) {
         simulator_name = runtime_context->name();
       }
-      intrinsic_proto::simulation::gazebo::v1::GazeboConfig gazebo_config;
-      if (runtime_context->has_config()) {
-        QCHECK(runtime_context->config().UnpackTo(&gazebo_config))
-            << "Failed to unpack RuntimeContext config of type "
-            << runtime_context->config().type_url() << " to GazeboConfig.";
-      }
       factory_fn =
-          [gazebo_config, simulation_service_address, simulator_name,
-           &gazebo_service, &pubsub](
+          [gazebo_config = *gazebo_config, simulation_service_address,
+           simulator_name, &gazebo_service, &pubsub](
               const simulation::SimulatorControlService::GazeboRunnerInitParams&
                   init_params)
           -> absl::StatusOr<std::unique_ptr<GazeboRunner>> {
@@ -908,14 +935,24 @@ int RunGazeboSimulationServerWithServices(int argc, char* argv[]) {
                 simulation::SimulatorControlService::Create(
                     factory_fn, simulator_control_service_config));
 
-  std::unique_ptr<simulation::GazeboPerformanceLogger> performance_logger;
+  // Start the data logger. --data_logger_grpc_service_address takes precedence
+  // (e.g., for the non-Asset gzserver deployment). Otherwise, if running as an
+  // Asset, use the DataLogger provided by the Intrinsic runtime. Do not fail if
+  // the data logger is unavailable.
+  std::optional<absl::Status> start_logger_status;
   if (const std::string data_logger_address =
           absl::GetFlag(FLAGS_data_logger_grpc_service_address);
       !data_logger_address.empty()) {
-    if (absl::Status start_logger_status =
-            intrinsic::data_logger::StartUpIntrinsicLoggerViaGrpc(
-                data_logger_address);
-        start_logger_status.ok()) {
+    start_logger_status = intrinsic::data_logger::StartUpIntrinsicLoggerViaGrpc(
+        data_logger_address);
+  } else if (gazebo_config.has_value()) {
+    start_logger_status =
+        StartUpIntrinsicLoggerViaDependency(gazebo_config->intrinsic_runtime());
+  }
+
+  std::unique_ptr<simulation::GazeboPerformanceLogger> performance_logger;
+  if (start_logger_status.has_value()) {
+    if (start_logger_status->ok()) {
       absl::StatusOr<std::unique_ptr<simulation::GazeboPerformanceLogger>>
           logger_or = simulation::GazeboPerformanceLogger::CreateAndStart(
               &pubsub, /*config=*/{});
@@ -926,7 +963,8 @@ int RunGazeboSimulationServerWithServices(int argc, char* argv[]) {
                    << logger_or.status();
       }
     } else {
-      LOG(ERROR) << "Failed to connect to data logger: " << start_logger_status;
+      LOG(ERROR) << "Failed to connect to data logger: "
+                 << *start_logger_status;
     }
   }
 

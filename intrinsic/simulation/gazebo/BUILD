@@ -61,6 +61,7 @@ cc_library(
         "//intrinsic_sdk/intrinsic/connect/cc/grpc:channel",
         "//intrinsic_sdk/intrinsic/geometry/proto:geometry_service_cc_grpc_proto",
         "//intrinsic_sdk/intrinsic/logging:data_logger_client",
+        "//intrinsic_sdk/intrinsic/logging/proto:logger_service_cc_grpc",
         "//intrinsic_sdk/intrinsic/platform/pubsub",
         "//intrinsic_sdk/intrinsic/scene/sdf:separators",
         "//intrinsic_sdk/intrinsic/util:macros",
