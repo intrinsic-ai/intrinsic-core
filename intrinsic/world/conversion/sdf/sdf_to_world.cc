@@ -17,6 +17,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/container/flat_hash_map.h"
 #include "absl/flags/flag.h"
 #include "absl/log/check.h"
 #include "absl/log/log.h"
@@ -51,6 +52,10 @@ ABSL_FLAG(std::string, world_sdf_file, "",
 ABSL_FLAG(
     bool, generate_group_ids, false,
     "If set, the output world will have group ids generated for the models.");
+ABSL_FLAG(
+    bool, set_default_model_aliases, false,
+    "If set, sets a default global alias on every non-empty model collections "
+    "entity so that models can be referenced by name in ObjectWorld.");
 ABSL_FLAG(double, large_mesh_checks_max_mesh_diagonal, 100,
           "The maximum allowable size for the diagonal of any single mesh. "
           "The conversion will stop with an error if any mesh has a bounding "
@@ -179,6 +184,46 @@ absl::Status TagModelsAsResources(World* world,
   return absl::OkStatus();
 }
 
+// Sets the alias of every non-empty model collections entity so that models can
+// be referenced by name in ObjectWorld. Uses `local_name` when unique, falling
+// back to the entity's qualified SDF model label when multiple nested models
+// share a `local_name`.
+absl::Status SetDefaultModelAliases(World* world) {
+  absl::flat_hash_map<std::string, int> name_counts;
+  for (const CollectionsEntityId collections_id :
+       world->GetTypedEntityIds<CollectionsComponentType>()) {
+    INTR_ASSIGN_OR_RETURN(const WorldEntity* entity,
+                          world->GetEntityById(collections_id));
+    INTR_ASSIGN_OR_RETURN(const CollectionsComponent* collection,
+                          entity->GetComponent<CollectionsComponent>());
+    if (collection->GetAllCollectionMembers().empty()) {
+      continue;
+    }
+    if (!entity->GetLocalName().empty()) {
+      ++name_counts[entity->GetLocalName()];
+    }
+  }
+  for (const CollectionsEntityId collections_id :
+       world->GetTypedEntityIds<CollectionsComponentType>()) {
+    INTR_ASSIGN_OR_RETURN(const WorldEntity* entity,
+                          world->GetEntityById(collections_id));
+    INTR_ASSIGN_OR_RETURN(const CollectionsComponent* collection,
+                          entity->GetComponent<CollectionsComponent>());
+    if (collection->GetAllCollectionMembers().empty() ||
+        !entity->GetAlias().empty() || entity->GetLocalName().empty()) {
+      continue;
+    }
+    if (name_counts[entity->GetLocalName()] == 1) {
+      INTR_RETURN_IF_ERROR(
+          world->SetAlias(collections_id, entity->GetLocalName()));
+    } else if (entity->GetLabels().size() == 1) {
+      INTR_RETURN_IF_ERROR(world->SetAlias(
+          collections_id, entity->GetLabels().begin()->value()));
+    }
+  }
+  return absl::OkStatus();
+}
+
 }  // namespace
 
 // This will load a world into memory from some format (supported by world_load)
@@ -200,6 +245,9 @@ void MainImpl() {
 
   QCHECK_OK(world_from_sdf.Parse(sdf_data));
   ASSIGN_OR_DIE(auto world, world_from_sdf.GetWorld());
+  if (absl::GetFlag(FLAGS_set_default_model_aliases)) {
+    QCHECK_OK(SetDefaultModelAliases(world.get()));
+  }
 
   if (auto models_as_resources = absl::GetFlag(FLAGS_models_as_resources);
       !models_as_resources.empty()) {

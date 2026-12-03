@@ -62,12 +62,11 @@ sdf_world(
     name = "ur5e_world",
     testonly = True,
     src = "ur5e_non_intrinsic_default.sdf.xacro",
-    generate_group_ids = True,  # TODO(b/283374158): Set to False or remove
     model_resource_names = {
         "my_robot": "my_robot",
     },
     sdf_assets = ["//third_party/universal_robots:ur5e"],
-    updates_pbtxts = ["ur5e_world_updates.pbtxt"],
+    set_default_model_aliases = True,
     visibility = [":non_intrinsic_default_ur5e_world_users"],
     xacro_data = ["//intrinsic_control/intrinsic/models/robot_definitions/ur:ur5e"],
 )
