@@ -170,6 +170,11 @@ proto_library(
     ],
 )
 
+cc_proto_library(
+    name = "processed_skill_manifest_cc_proto",
+    deps = [":processed_skill_manifest_proto"],
+)
+
 go_proto_library(
     name = "processed_skill_manifest_go_proto",
     importpath = "intrinsic/skills/proto/processed_skill_manifest_go_proto",
