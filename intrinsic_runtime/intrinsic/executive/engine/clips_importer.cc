@@ -14,7 +14,9 @@
 
 #include "intrinsic/executive/engine/clips_importer.h"
 
+#include <cstdint>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/base/nullability.h"
@@ -25,9 +27,12 @@
 #include "absl/strings/str_format.h"
 #include "intrinsic/executive/clips/cc/id_handling.h"
 #include "intrinsic/executive/clips_cpp/environment.h"
+#include "intrinsic/executive/clips_cpp/fact.h"
 #include "intrinsic/executive/clips_cpp/protobuf.h"
+#include "intrinsic/executive/clips_cpp/value.h"
 #include "intrinsic/executive/engine/skill_client_generator.h"
 #include "intrinsic/executive/proto/behavior_tree.pb.h"
+#include "intrinsic/executive/proto/run_metadata.pb.h"
 #include "intrinsic/executive/validation/validate_behavior_tree.h"
 #include "intrinsic/util/status/extended_status.pb.h"
 #include "intrinsic/util/status/status_builder.h"
@@ -139,6 +144,26 @@ void DeleteClipsOperationIgnoringError(std::string_view operation_name,
   }
 }
 
+absl::Status SetRunMetadataDiagnostics(
+    std::string_view operation_name,
+    const intrinsic_proto::status::ExtendedStatus& diagnostics,
+    Environment& env, ProtobufManager& proto_manager)
+    ABSL_EXCLUSIVE_LOCKS_REQUIRED(env.mutex()) {
+  INTR_ASSIGN_OR_RETURN(
+      clips::Fact operation_fact,
+      env.GetUniqueFact("operation-envelope", {{"name", operation_name}}));
+  INTR_ASSIGN_OR_RETURN(clips::Value run_metadata_id_val,
+                        operation_fact.GetSlotValue("run-metadata-proto"));
+  INTR_ASSIGN_OR_RETURN(int64_t run_metadata_id,
+                        run_metadata_id_val.GetInteger());
+  INTR_ASSIGN_OR_RETURN(
+      intrinsic_proto::executive::RunMetadata * run_metadata,
+      proto_manager.GetMutableProtoAs<intrinsic_proto::executive::RunMetadata>(
+          ProtoMessageId(run_metadata_id)));
+  *run_metadata->mutable_diagnostics() = diagnostics;
+  return absl::OkStatus();
+}
+
 absl::Status PerformPostImportValidation(
     const intrinsic_proto::executive::BehaviorTree& behavior_tree,
     std::string_view operation_name,
@@ -181,8 +206,16 @@ absl::Status PerformPostImportValidation(
       DeleteClipsOperationIgnoringError(operation_name, env);
       return intrinsic::InvalidArgumentErrorBuilder().AttachExtendedStatus(es)
              << "Behavior tree is invalid";
-    } else if (diagnostics_for_import != nullptr) {
-      *diagnostics_for_import = es;
+    }
+    if (absl::Status s =
+            SetRunMetadataDiagnostics(operation_name, es, env, proto_manager);
+        !s.ok()) {
+      LOG(ERROR) << "Failed to store import diagnostics in RunMetadata of "
+                    "operation '"
+                 << operation_name << "': " << s;
+    }
+    if (diagnostics_for_import != nullptr) {
+      *diagnostics_for_import = std::move(es);
     }
   }
   return absl::OkStatus();

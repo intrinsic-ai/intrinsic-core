@@ -265,6 +265,7 @@ cc_library(
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings:str_format",
         "@intrinsic_apis//intrinsic/executive/proto:behavior_tree_cc_proto",
+        "@intrinsic_apis//intrinsic/executive/proto:run_metadata_cc_proto",
         "@intrinsic_apis//intrinsic/util/status:extended_status_cc_proto",
     ],
 )
