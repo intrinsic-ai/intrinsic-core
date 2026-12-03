@@ -67,7 +67,7 @@ message CollectionsComponent {
     // In brief, the sorting factors are in order:
     // 1. Motion type, in the same order as the KinematicsComponent::MotionType
     //    enum (see
-    //    intrinsic/world/public/proto/kinematics_component.proto&q=%22enum%20MotionType%22).
+    //    intrinsic/world/proto/kinematics_component.proto&q=%22enum%20MotionType%22).
     // 2. Translation component of KinematicsComponent::parent_t_inboard.
     // 3. Quaternion component of KinematicsComponent::parent_t_inboard.
     // 4. KinematicsComponent::axis.

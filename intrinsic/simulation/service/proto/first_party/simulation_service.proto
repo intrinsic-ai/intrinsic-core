@@ -138,7 +138,7 @@ message ResetSimulationRequest {
   // All objects marked as "disabled in sim" will be deleted from the start
   // world while cloning it to the simulator world.
   // See `SimulationComponent::disabled` in
-  // google3/intrinsic/world/public/proto/simulation_component.proto
+  // intrinsic_apis/intrinsic/world/proto/simulation_component.proto
   string start_world_id = 2;
 
   // Whether the simulator should start paused. Default is false, indicating
@@ -206,7 +206,7 @@ message StartSolutionRequest {
     // - All objects marked as "disabled in sim" will be deleted from the start
     //   world while cloning it to the simulator world.
     //   See `SimulationComponent::disabled` in
-    //   google3/intrinsic/world/public/proto/simulation_component.proto
+    //   intrinsic_apis/intrinsic/world/proto/simulation_component.proto
     //
     // It will be assumed that the `SimulationService` has exclusive write
     // access to this world after `StartSolution` is called, and up until

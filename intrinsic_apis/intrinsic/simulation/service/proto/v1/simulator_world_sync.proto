@@ -82,7 +82,7 @@ message SessionAck {
   // Intrinsic Pubsub topic name on which the simulator should publish periodic
   // state updates.
   // The simulator should publish `PubsubWorldUpdates` messages on this topic.
-  // See intrinsic/world/public/proto/v1/pubsub_world_updates.proto for details.
+  // See intrinsic/world/proto/v1/pubsub_world_updates.proto for details.
   // The simulator should only publish state updates while the stream is open.
   // These updates are applied in the World Service to the simulator world. We
   // recommend publishing updates at 30-120Hz for optimal latency and
