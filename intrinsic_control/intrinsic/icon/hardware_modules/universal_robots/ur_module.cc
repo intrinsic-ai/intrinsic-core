@@ -669,9 +669,7 @@ RealtimeStatus UniversalRobotsModule::GetCyclicLoopStatus() const {
       return FailedPreconditionError(
           "Cyclic loop was commanded to stop sending robot commands.");
     case CyclicLoopState::kReadError:
-      return NotFoundError(
-          "Error reading RTDE data package. See logs for missing variable "
-          "name.");
+      return NotFoundError("Error reading RTDE data package.");
   }
   return InternalError("Unknown cyclic loop status.");
 }
@@ -1923,6 +1921,12 @@ void UniversalRobotsModule::RealtimeLoop() {
         cyclic_loop_status_.store(state, std::memory_order_release);
       }
     } catch (const std::exception& e) {
+      // Mark the cyclic loop as errored so ReadStatus() does not publish stale
+      // ur_status_ as healthy, and stamp cycle_start_time so the error-branch
+      // sleep calculation uses a valid timestamp.
+      cyclic_loop_status_.store(CyclicLoopState::kReadError,
+                                std::memory_order_release);
+      cycle_start_time = Clock::Now();
       INTRINSIC_RT_LOG_THROTTLED(WARNING)
           << "UR driver error during CyclicRead: " << e.what();
     }
@@ -2316,6 +2320,11 @@ absl::Status UniversalRobotsModule::Init(
       ft_status_,
       interface_registry.AdvertiseMutableInterface<ForceTorqueStatus>(
           "force_torque_status"));
+  // CreateFbsForceTorqueStatus() defaults status_code to GenericError. Set Ok
+  // and disabled here so an early ReadStatus() return before the first RTDE
+  // packet does not crash ICON on startup.
+  ft_status_->mutate_status_code(intrinsic_fbs::ForceSensorStatusCode::Ok);
+  ft_status_->mutate_enabled(false);
 
   INTR_ASSIGN_OR_RETURN(
       safety_status_,
@@ -2381,6 +2390,10 @@ icon::RealtimeStatus UniversalRobotsModule::ReadStatus() {
   // Returns an error if reading from the robot in RealtimeLoop failed.
   if (const RealtimeStatus cyclic_loop_status = GetCyclicLoopStatus();
       !cyclic_loop_status.ok()) {
+    // Mark the internal F/T sensor disabled so ICON ignores stale wrench data
+    // in its constant-reading check. Do not call UpdatedAt() because no new
+    // robot status was read this cycle.
+    ft_status_->mutate_enabled(false);
     INTRINSIC_RT_LOG_THROTTLED(WARNING)
         << "Cyclic loop reported error: " << cyclic_loop_status.message();
     return cyclic_loop_status;
@@ -2389,6 +2402,7 @@ icon::RealtimeStatus UniversalRobotsModule::ReadStatus() {
   if (motion_enabled_.load(std::memory_order_acquire) &&
       resend_robot_program_state_.load(std::memory_order_acquire) ==
           ResendProgramState::kFailed) {
+    ft_status_->mutate_enabled(false);
     return FailedPreconditionError("Failed to resend robot program");
   }
 
@@ -2396,6 +2410,11 @@ icon::RealtimeStatus UniversalRobotsModule::ReadStatus() {
 
   const RUNTIME_STATE current_runtime_state =
       runtime_state_.load(std::memory_order_relaxed);
+  const bool motion_controllable =
+      motion_enabled_.load(std::memory_order_acquire) &&
+      ur_status_.robot_mode == urcl::RobotMode::RUNNING &&
+      (ur_status_.safety_mode == urcl::SafetyMode::NORMAL ||
+       ur_status_.safety_mode == urcl::SafetyMode::REDUCED);
   // Auto-resending the robot program in ReadStatus is specifically used for
   // Safeguard Stop (SS2) recovery.
   // During an SS2 stop (e.g. an operator enters a safety scanner zone), the
@@ -2409,10 +2428,7 @@ icon::RealtimeStatus UniversalRobotsModule::ReadStatus() {
   // (motion_enabled_) AND the arm is RUNNING. In kActivated or after an E-Stop,
   // the arm is IDLE with brakes engaged and cannot execute URScript; program
   // upload in those states is owned solely by EnableMotion().
-  if (motion_enabled_.load(std::memory_order_acquire) &&
-      ur_status_.robot_mode == urcl::RobotMode::RUNNING &&
-      (ur_status_.safety_mode == urcl::SafetyMode::NORMAL ||
-       ur_status_.safety_mode == urcl::SafetyMode::REDUCED) &&
+  if (motion_controllable &&
       (current_runtime_state == RUNTIME_STATE::PAUSED ||
        current_runtime_state == RUNTIME_STATE::STOPPED || !program_running_)) {
     // Resuming program execution (e.g., after an SS2 stop) may already have
@@ -2453,7 +2469,11 @@ icon::RealtimeStatus UniversalRobotsModule::ReadStatus() {
   ft_status_->mutable_wrench()->mutate_rz(wrench_at_ft[5]);
   ft_status_->mutate_status_code(intrinsic_fbs::ForceSensorStatusCode::Ok);
   ft_status_->mutate_raw_status_code(0);
-  ft_status_->mutate_enabled(true);
+  // The UR internal F/T sensor streams frozen cached actual_TCP_force when arm
+  // power is off or safety stops the arm (for example, E-stop, SS2, or
+  // EnableMotion() ramp-up). Report enabled only when motion is active in a
+  // controllable mode so ICON does not crash on an undamaged sensor.
+  ft_status_->mutate_enabled(motion_controllable);
   ft_status_.UpdatedAt(intrinsic::Clock::Now());
 
   // Assumes that taring only takes one cycle as the ur_driver doesn't seem to
