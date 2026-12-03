@@ -254,9 +254,16 @@ message ListAssetsRequest {
   optional AssetFilter strict_filter = 4;
 
   // Order by which to sort the assets.
+  //
+  // Must be unset when `strict_filter.id` is set. Versions of an asset are
+  // then listed newest first, by descending `metadata.update_time`. Versions
+  // with the same update time are listed in lexicographic order of
+  // `metadata.id_version.version`.
   intrinsic_proto.assets.v1.OrderBy order_by = 5;
 
   // If true, sort assets in descending order.
+  //
+  // Must be false when `strict_filter.id` is set.
   bool sort_descending = 6;
 }
 
