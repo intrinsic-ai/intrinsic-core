@@ -652,6 +652,30 @@ func (s *Store) ReadOrgInfo(orgName string) (OrgInfo, error) {
 	return ret, nil
 }
 
+// ReadOrgInfoForProject reads the stored OrgInfo matching (org, project).
+// When org is unqualified and project is non-empty, it checks the qualified
+// "org@project" entry first before falling back to bare "org" (only when the
+// bare entry does not belong to a different project).
+func (s *Store) ReadOrgInfoForProject(org, project string) (OrgInfo, error) {
+	if project != "" && !strings.Contains(org, "@") {
+		qualified := org + "@" + project
+		info, err := s.ReadOrgInfo(qualified)
+		if err == nil {
+			return info, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return OrgInfo{}, err
+		}
+		if bareInfo, bareErr := s.ReadOrgInfo(org); bareErr == nil {
+			if bareInfo.Project == "" || bareInfo.Project == project {
+				return bareInfo, nil
+			}
+		}
+		return OrgInfo{}, err
+	}
+	return s.ReadOrgInfo(org)
+}
+
 // RemoveOrgInfo deletes the organization configuration file.
 // Note that if a user still has access to this organization,
 // this configuration will be recreated on the next `inctl auth login`.
@@ -1036,27 +1060,7 @@ func (s *Store) resolveEnvFromOrg(org, project string) (env, orgProject string) 
 	if org == "" {
 		return "", ""
 	}
-
-	// When org is unqualified and a project is known, check the qualified
-	// "org@project" entry first. If it exists (even as a legacy file without
-	// env), stop here so a bare "org" entry for a different project cannot
-	// override it.
-	if project != "" && !strings.Contains(org, "@") {
-		if info, err := s.ReadOrgInfo(org + "@" + project); err == nil {
-			if IsValidEnv(info.Environment) {
-				return info.Environment, ""
-			}
-			return "", info.Project
-		}
-	}
-
-	// Look up org directly ("org@project" or bare "org").
-	if info, err := s.ReadOrgInfo(org); err == nil {
-		// Do not let a bare "org" file belonging to a different project supply
-		// the environment when the caller specified an explicit project.
-		if project != "" && !strings.Contains(org, "@") && info.Project != "" && info.Project != project {
-			return "", ""
-		}
+	if info, err := s.ReadOrgInfoForProject(org, project); err == nil {
 		if IsValidEnv(info.Environment) {
 			return info.Environment, ""
 		}

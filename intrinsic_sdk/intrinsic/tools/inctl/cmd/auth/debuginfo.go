@@ -70,40 +70,53 @@ var printDebugInfoCmd = orgutil.WrapCmd(&cobra.Command{
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		flagOrg := printDebugInfoParams.GetString(orgutil.KeyOrganization)
+		flagProject := printDebugInfoParams.GetString(orgutil.KeyProject)
 		flagEnv := printDebugInfoParams.GetString(orgutil.KeyEnvironment)
 		e := resolveDebugEnv(printDebugInfoParams)
 		ctx := cmd.Context()
 		for _, domain := range domainsForEnv(e) {
 			debugDomain(ctx, domain)
 		}
-		debugAuthStore(ctx, flagOrg, flagEnv)
+		debugAuthStore(ctx, flagOrg, flagProject, flagEnv)
 		return nil
 	},
 }, printDebugInfoParams, orgutil.WithOrgExistsCheck(func() bool {
 	return checkOrgExists && printDebugInfoParams.GetString(orgutil.KeyEnvironment) == ""
 }))
 
-func debugAuthStore(ctx context.Context, org, flagEnv string) {
-	fmt.Printf("Configuration for org %s: ", org)
-	orgInfo, err := authStore.ReadOrgInfo(org)
-	if err != nil {
-		fmt.Printf("ERROR (%v)\n", err)
-		return
-	}
-	fmt.Println("OK")
-	fmt.Printf(" Organization: %s\n", orgInfo.Organization)
-	fmt.Printf(" Project: %s\n", orgInfo.Project)
-	if orgInfo.Environment != "" {
-		fmt.Printf(" Environment: %s\n", orgInfo.Environment)
+func debugAuthStore(ctx context.Context, org, project, flagEnv string) {
+	resolvedProject := project
+	lookupOrg := org
+	if org != "" {
+		orgInfo, err := authStore.ReadOrgInfoForProject(org, project)
+		if err == nil && orgInfo.Organization != "" {
+			lookupOrg = orgInfo.Organization
+		} else if project != "" && !strings.Contains(org, "@") {
+			lookupOrg = org + "@" + project
+		}
+		fmt.Printf("Configuration for org %s: ", lookupOrg)
+		if err != nil {
+			fmt.Printf("ERROR (%v)\n", err)
+			return
+		}
+		fmt.Println("OK")
+		fmt.Printf(" Organization: %s\n", orgInfo.Organization)
+		fmt.Printf(" Project: %s\n", orgInfo.Project)
+		if orgInfo.Environment != "" {
+			fmt.Printf(" Environment: %s\n", orgInfo.Environment)
+		}
+		if orgInfo.Project != "" {
+			resolvedProject = orgInfo.Project
+		}
 	}
 
-	resolvedEnv := authStore.ResolveEnv(flagEnv, org, orgInfo.Project)
+	resolvedEnv := authStore.ResolveEnv(flagEnv, lookupOrg, resolvedProject)
 
-	fmt.Printf("Project configuration %s (env %s): ", orgInfo.Project, resolvedEnv)
+	fmt.Printf("Project configuration %s (env %s): ", resolvedProject, resolvedEnv)
 	store, err := authStore.GetEnvConfiguration(resolvedEnv)
 	// TODO(b/530456416): Remove fallback to per-project configuration.
-	if errors.Is(err, os.ErrNotExist) && orgInfo.Project != "" {
-		store, err = authStore.GetProjectConfiguration(orgInfo.Project)
+	if errors.Is(err, os.ErrNotExist) && resolvedProject != "" {
+		store, err = authStore.GetProjectConfiguration(resolvedProject)
 	}
 	if err != nil {
 		fmt.Printf("ERROR (%v)\n", err)
