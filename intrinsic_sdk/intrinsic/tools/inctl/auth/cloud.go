@@ -34,16 +34,34 @@ import (
 	"google.golang.org/grpc/credentials"
 )
 
+// defaultRetryPolicy is the default gRPC retry policy applied to cloud connections created by
+// NewCloudConnection. It retries transient UNAVAILABLE errors up to 5 times with exponential
+// backoff. Callers can opt out with WithDisableRetries or override it via WithDialOptions and
+// grpc.WithDefaultServiceConfig.
+const defaultRetryPolicy = `{
+  "methodConfig": [{
+    "name": [{}],
+    "retryPolicy": {
+      "maxAttempts": 5,
+      "initialBackoff": "1s",
+      "maxBackoff": "10s",
+      "backoffMultiplier": 2.0,
+      "retryableStatusCodes": ["UNAVAILABLE"]
+    }
+  }]
+}`
+
 // ConnectionOpts contains the options for creating a new gRPC connection to a cloud service.
 type ConnectionOpts struct {
-	env           string
-	address       string
-	project       string
-	targetProject string
-	org           string
-	opts          []grpc.DialOption
-	apiKey        string
-	cluster       string
+	env            string
+	address        string
+	project        string
+	targetProject  string
+	org            string
+	opts           []grpc.DialOption
+	apiKey         string
+	cluster        string
+	disableRetries bool
 
 	// callbacks
 	onIdentity func(u *identity.User)
@@ -145,6 +163,13 @@ func WithCluster(cluster string) ConnectionOptsFunc {
 	}
 }
 
+// WithDisableRetries disables the default gRPC retry policy on the cloud connection.
+func WithDisableRetries() ConnectionOptsFunc {
+	return func(c *ConnectionOpts) {
+		c.disableRetries = true
+	}
+}
+
 // ErrorDetails contains the error details for a failed connection.
 // This is used to provide more details about the error to the user in PrintErrorDetails.
 type ErrorDetails struct {
@@ -186,6 +211,10 @@ var ErrCredentialsRequired = errors.New("credentials required")
 // This should be used for all connections to cloud services from inctl. This ensures that the
 // connection uses the correct authentication and adds the necessary metadata to the requests. It
 // makes sure that the API key is valid before the connection is established.
+//
+// By default, transient UNAVAILABLE RPC errors are retried using exponential backoff. Pass
+// WithDisableRetries to opt out, or WithDialOptions(grpc.WithDefaultServiceConfig(...)) to
+// override the retry policy.
 //
 // Use either with:
 //   - WithFlagValues (preferred): The organization and project to use for the connection will be read from
@@ -332,6 +361,9 @@ func newConnection(ctx context.Context, opts *ConnectionOpts, tkSource *cachedTo
 		grpc.WithPerRPCCredentials(&perRPCCreds{ts: tkSource, md: md, staticOpts: staticOpts}),
 		grpc.WithStatsHandler(new(ocgrpc.ClientHandler)),
 		grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{})),
+	}
+	if !opts.disableRetries {
+		grpcOpts = append(grpcOpts, grpc.WithDefaultServiceConfig(defaultRetryPolicy))
 	}
 
 	var addr string
