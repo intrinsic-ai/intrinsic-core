@@ -36,8 +36,7 @@ ABSL_FLAG(int, port, 8080, "Port to listen on.");
 
 int main(int argc, char* argv[]) {
   InitIntrinsic(argv[0], argc, argv);
-  intrinsic::OpenCensusPlugin opencensus(/*service_name=*/"kvstore_service",
-                                         /*use_otel_metrics=*/true);
+  intrinsic::OpenCensusPlugin opencensus(/*service_name=*/"kvstore_service");
   intrinsic::kvstore::RegisterKvstoreGrpcMetrics();
 
   intrinsic::kvstore::KVStoreServerImpl kvstore;

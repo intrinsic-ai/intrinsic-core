@@ -133,7 +133,7 @@ int main(int argc, char** argv) {
   }
 
   intrinsic::OpenCensusPlugin open_census(
-      /*service_name=*/"zenoh_introspection", /*use_otel_metrics=*/true);
+      /*service_name=*/"zenoh_introspection");
   intrinsic::zenoh_introspection::RegisterZenohIntrospectionMetrics();
 
   const std::string config = intrinsic::LoadZenohConfig();
