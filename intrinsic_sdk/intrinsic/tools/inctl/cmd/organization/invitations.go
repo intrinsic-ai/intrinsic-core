@@ -167,7 +167,7 @@ func (il *invitationsList) String() string {
 }
 
 func (il *invitationsList) MarshalJSON() ([]byte, error) {
-	return marshalProtoSlice(il.is)
+	return accounts.MarshalProtoSlice(il.is)
 }
 
 func listInvitations(ctx context.Context, cl accounts.AccessControlV1Client, org string) ([]*pb.OrganizationInvitation, error) {

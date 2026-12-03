@@ -63,7 +63,7 @@ func (r printableRoles) String() string {
 }
 
 func (r printableRoles) MarshalJSON() ([]byte, error) {
-	return marshalProtoSlice(r)
+	return accounts.MarshalProtoSlice(r)
 }
 
 var listRolesCmd = &cobra.Command{

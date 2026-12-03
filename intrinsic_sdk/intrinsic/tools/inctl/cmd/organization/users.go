@@ -198,7 +198,7 @@ func (ml *membersList) String() string {
 }
 
 func (ml *membersList) MarshalJSON() ([]byte, error) {
-	return marshalProtoSlice(ml.ms)
+	return accounts.MarshalProtoSlice(ml.ms)
 }
 
 func listMemberships(ctx context.Context, cl accounts.AccessControlV1Client, org string) ([]*pb.OrganizationMembership, error) {

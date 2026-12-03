@@ -165,7 +165,7 @@ func (r printableRoleBindings) String() string {
 }
 
 func (r printableRoleBindings) MarshalJSON() ([]byte, error) {
-	return marshalProtoSlice(r)
+	return accounts.MarshalProtoSlice(r)
 }
 
 var listRoleBindingsCmdHelp = `

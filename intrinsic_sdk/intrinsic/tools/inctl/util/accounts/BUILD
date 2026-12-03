@@ -20,6 +20,7 @@ go_library(
         "accounts.go",
         "clients.go",
         "operations.go",
+        "protoprint.go",
     ],
     importpath = "intrinsic/tools/inctl/util/accounts/accounts",
     visibility = [
@@ -37,5 +38,7 @@ go_library(
         "@intrinsic_apis//intrinsic/kubernetes/accounts/service/api/resourcemanager/v1:resourcemanager_go_proto",
         "@intrinsic_apis//intrinsic/kubernetes/accounts/service/api/v1:discoveryapi_go_proto",
         "@org_golang_google_grpc//:go_default_library",
+        "@org_golang_google_protobuf//encoding/protojson:go_default_library",
+        "@org_golang_google_protobuf//proto",
     ],
 )
