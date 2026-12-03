@@ -82,9 +82,9 @@ import (
 	asgrpcpb "intrinsic/storage/hot_shared_state/proto/application_service_go_proto"
 	aspb "intrinsic/storage/hot_shared_state/proto/application_service_go_proto"
 	statuspb "intrinsic/util/status/extended_status_go_proto"
-	owsgrpcpb "intrinsic/world/public/proto/object_world_service_go_proto"
-	owspb "intrinsic/world/public/proto/object_world_service_go_proto"
-	owupb "intrinsic/world/public/proto/object_world_updates_go_proto"
+	owsgrpcpb "intrinsic/world/proto/object_world_service_go_proto"
+	owspb "intrinsic/world/proto/object_world_service_go_proto"
+	owupb "intrinsic/world/proto/object_world_updates_go_proto"
 
 	lropb "cloud.google.com/go/longrunning/autogen/longrunningpb"
 	emptypb "google.golang.org/protobuf/types/known/emptypb"

@@ -94,7 +94,7 @@ import (
 	appservicepb "intrinsic/storage/hot_shared_state/proto/application_service_go_proto"
 	clusterservicepb "intrinsic/storage/hot_shared_state/proto/v1/cluster_service_go_proto"
 	rsgrpcpb "intrinsic/storage/hot_shared_state/proto/v1/resource_set_service_go_proto"
-	owsgrpcpb "intrinsic/world/public/proto/object_world_service_go_proto"
+	owsgrpcpb "intrinsic/world/proto/object_world_service_go_proto"
 
 	lrogrpcpb "cloud.google.com/go/longrunning/autogen/longrunningpb"
 )

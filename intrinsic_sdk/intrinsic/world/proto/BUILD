@@ -73,7 +73,6 @@ go_proto_library(
         "//intrinsic_sdk/bazel:go_gen_grpc_gateway",
     ],
     importpath = "intrinsic/world/proto/object_world_service_go_proto",
-    importpath_aliases = ["intrinsic/world/public/proto/object_world_service_go_proto"],
     protos = [":object_world_service_proto"],
     visibility = ["//intrinsic:public_api_users"],
     deps = [

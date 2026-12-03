@@ -37,7 +37,7 @@ import (
 	rrpb "intrinsic/resources/proto/resource_registry_go_proto"
 	rtrpb "intrinsic/resources/proto/resource_type_runtime_go_proto"
 	asgrpcpb "intrinsic/storage/hot_shared_state/proto/application_service_go_proto"
-	owupb "intrinsic/world/public/proto/object_world_updates_go_proto"
+	owupb "intrinsic/world/proto/object_world_updates_go_proto"
 )
 
 // ResourceReader has methods to retrieve resource instances from the currently

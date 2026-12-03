@@ -32,7 +32,6 @@ cc_proto_library(
 go_proto_library(
     name = "collision_action_go_proto",
     importpath = "intrinsic/world/proto/collision_action_go_proto",
-    importpath_aliases = ["intrinsic/world/public/proto/collision_action_go_proto"],
     protos = [":collision_action_proto"],
 )
 
@@ -54,7 +53,6 @@ cc_proto_library(
 go_proto_library(
     name = "collision_checker_config_go_proto",
     importpath = "intrinsic/world/proto/collision_checker_config_go_proto",
-    importpath_aliases = ["intrinsic/world/public/proto/collision_checker_config_go_proto"],
     protos = [":collision_checker_config_proto"],
 )
 
@@ -76,7 +74,6 @@ cc_proto_library(
 go_proto_library(
     name = "object_world_refs_go_proto",
     importpath = "intrinsic/world/proto/object_world_refs_go_proto",
-    importpath_aliases = ["intrinsic/world/public/proto/object_world_refs_go_proto"],
     protos = [":object_world_refs_proto"],
 )
 
@@ -103,7 +100,6 @@ cc_proto_library(
 go_proto_library(
     name = "collision_settings_go_proto",
     importpath = "intrinsic/world/proto/collision_settings_go_proto",
-    importpath_aliases = ["intrinsic/world/public/proto/collision_settings_go_proto"],
     protos = [":collision_settings_proto"],
     deps = [
         ":collision_action_go_proto",
@@ -130,7 +126,6 @@ cc_proto_library(
 go_proto_library(
     name = "entity_search_go_proto",
     importpath = "intrinsic/world/proto/entity_search_go_proto",
-    importpath_aliases = ["intrinsic/world/public/proto/entity_search_go_proto"],
     protos = [":entity_search_proto"],
 )
 
@@ -158,7 +153,6 @@ cc_proto_library(
 go_proto_library(
     name = "geometry_component_go_proto",
     importpath = "intrinsic/world/proto/geometry_component_go_proto",
-    importpath_aliases = ["intrinsic/world/public/proto/geometry_component_go_proto"],
     protos = [":geometry_component_proto"],
     deps = [
         "@intrinsic_apis//intrinsic/geometry/proto:geometry_storage_refs_go_proto",
@@ -191,7 +185,6 @@ cc_proto_library(
 go_proto_library(
     name = "kinematics_component_go_proto",
     importpath = "intrinsic/world/proto/kinematics_component_go_proto",
-    importpath_aliases = ["intrinsic/world/public/proto/kinematics_component_go_proto"],
     protos = [":kinematics_component_proto"],
     deps = [
         "@intrinsic_apis//intrinsic/math/proto:pose_go_proto",
@@ -217,7 +210,6 @@ cc_proto_library(
 go_proto_library(
     name = "physics_component_go_proto",
     importpath = "intrinsic/world/proto/physics_component_go_proto",
-    importpath_aliases = ["intrinsic/world/public/proto/physics_component_go_proto"],
     protos = [":physics_component_proto"],
     deps = [
         "@intrinsic_apis//intrinsic/math/proto:matrix_go_proto",
@@ -248,7 +240,6 @@ cc_proto_library(
 go_proto_library(
     name = "robot_payload_go_proto",
     importpath = "intrinsic/world/proto/robot_payload_go_proto",
-    importpath_aliases = ["intrinsic/world/public/proto/robot_payload_go_proto"],
     protos = [":robot_payload_proto"],
     deps = [
         "@intrinsic_apis//intrinsic/math/proto:matrix_go_proto",
@@ -274,7 +265,6 @@ cc_proto_library(
 go_proto_library(
     name = "sensor_component_go_proto",
     importpath = "intrinsic/world/proto/sensor_component_go_proto",
-    importpath_aliases = ["intrinsic/world/public/proto/sensor_component_go_proto"],
     protos = ["sensor_component_proto"],
 )
 
@@ -291,7 +281,6 @@ cc_proto_library(
 go_proto_library(
     name = "simulation_component_go_proto",
     importpath = "intrinsic/world/proto/simulation_component_go_proto",
-    importpath_aliases = ["intrinsic/world/public/proto/simulation_component_go_proto"],
     protos = [":simulation_component_proto"],
 )
 
@@ -314,7 +303,6 @@ cc_proto_library(
 go_proto_library(
     name = "user_data_go_proto",
     importpath = "intrinsic/world/proto/user_data_go_proto",
-    importpath_aliases = ["intrinsic/world/public/proto/user_data_go_proto"],
     protos = [":user_data_proto"],
     deps = [
         "@intrinsic_apis//intrinsic/math/proto:matrix_go_proto",
@@ -344,7 +332,6 @@ cc_proto_library(
 go_proto_library(
     name = "world_updates_go_proto",
     importpath = "intrinsic/world/proto/world_updates_go_proto",
-    importpath_aliases = ["intrinsic/world/public/proto/world_updates_go_proto"],
     protos = [":world_updates_proto"],
     deps = [
         ":collision_settings_go_proto",
@@ -389,7 +376,6 @@ py_proto_library(
 go_proto_library(
     name = "object_world_updates_go_proto",
     importpath = "intrinsic/world/proto/object_world_updates_go_proto",
-    importpath_aliases = ["intrinsic/world/public/proto/object_world_updates_go_proto"],
     protos = [":object_world_updates_proto"],
     deps = [
         ":collision_action_go_proto",

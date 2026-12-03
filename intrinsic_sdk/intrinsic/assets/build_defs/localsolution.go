@@ -31,7 +31,7 @@ import (
 	assetpb "intrinsic/assets/build_defs/asset_go_proto"
 	icpb "intrinsic/assets/proto/v1/instance_config_go_proto"
 	opmodepb "intrinsic/config/proto/operation_mode_go_proto"
-	owupb "intrinsic/world/public/proto/object_world_updates_go_proto"
+	owupb "intrinsic/world/proto/object_world_updates_go_proto"
 )
 
 var validInstanceNameRegexp = regexp.MustCompile(`^[a-z]([a-z0-9_]*[a-z0-9])?$`)

@@ -40,7 +40,7 @@ import (
 	socpb "intrinsic/scene/proto/v1/scene_object_config_go_proto"
 	grpcrsspb "intrinsic/storage/hot_shared_state/proto/v1/resource_set_service_go_proto"
 	rsspb "intrinsic/storage/hot_shared_state/proto/v1/resource_set_service_go_proto"
-	owupb "intrinsic/world/public/proto/object_world_updates_go_proto"
+	owupb "intrinsic/world/proto/object_world_updates_go_proto"
 
 	anypb "google.golang.org/protobuf/types/known/anypb"
 )

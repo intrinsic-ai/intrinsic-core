@@ -28,7 +28,6 @@ proto_library(
 go_proto_library(
     name = "ppr_component_go_proto",
     importpath = "intrinsic/world/proto/ppr_component_go_proto",
-    importpath_aliases = ["intrinsic/world/public/proto/ppr_component_go_proto"],
     protos = [":ppr_component_proto"],
     visibility = ["//intrinsic:internal_api_users"],
 )
@@ -72,7 +71,6 @@ proto_library(
 go_proto_library(
     name = "world_entity_go_proto",
     importpath = "intrinsic/world/proto/world_entity_go_proto",
-    importpath_aliases = ["intrinsic/world/public/proto/world_entity_go_proto"],
     protos = [":world_entity_proto"],
     deps = [
         ":attachment_component_go_proto",
@@ -124,7 +122,6 @@ py_proto_library(
 go_proto_library(
     name = "attachment_component_go_proto",
     importpath = "intrinsic/world/proto/attachment_component_go_proto",
-    importpath_aliases = ["intrinsic/world/public/proto/attachment_component_go_proto"],
     protos = ["attachment_component_proto"],
     deps = [
         "@intrinsic_apis//intrinsic/math/proto:pose_go_proto",
@@ -149,7 +146,6 @@ py_proto_library(
 go_proto_library(
     name = "collections_component_go_proto",
     importpath = "intrinsic/world/proto/collections_component_go_proto",
-    importpath_aliases = ["intrinsic/world/public/proto/collections_component_go_proto"],
     protos = ["collections_component_proto"],
 )
 
@@ -172,7 +168,6 @@ py_proto_library(
 go_proto_library(
     name = "collections_member_component_go_proto",
     importpath = "intrinsic/world/proto/collections_member_component_go_proto",
-    importpath_aliases = ["intrinsic/world/public/proto/collections_member_component_go_proto"],
     protos = ["collections_member_component_proto"],
     deps = [":collections_component_go_proto"],
 )
@@ -195,7 +190,6 @@ py_proto_library(
 go_proto_library(
     name = "collision_component_go_proto",
     importpath = "intrinsic/world/proto/collision_component_go_proto",
-    importpath_aliases = ["intrinsic/world/public/proto/collision_component_go_proto"],
     protos = ["collision_component_proto"],
 )
 
@@ -217,7 +211,6 @@ cc_proto_library(
 go_proto_library(
     name = "robot_component_go_proto",
     importpath = "intrinsic/world/proto/robot_component_go_proto",
-    importpath_aliases = ["intrinsic/world/public/proto/robot_component_go_proto"],
     protos = ["robot_component_proto"],
     deps = [
         ":generic_action_go_proto",
@@ -240,7 +233,6 @@ cc_proto_library(
 go_proto_library(
     name = "user_data_component_go_proto",
     importpath = "intrinsic/world/proto/user_data_component_go_proto",
-    importpath_aliases = ["intrinsic/world/public/proto/user_data_component_go_proto"],
     protos = ["user_data_component_proto"],
 )
 
@@ -257,7 +249,6 @@ cc_proto_library(
 go_proto_library(
     name = "projector_component_go_proto",
     importpath = "intrinsic/world/proto/projector_component_go_proto",
-    importpath_aliases = ["intrinsic/world/public/proto/projector_component_go_proto"],
     protos = ["projector_component_proto"],
 )
 
@@ -286,7 +277,6 @@ cc_proto_library(
 go_proto_library(
     name = "tf_associations_go_proto",
     importpath = "intrinsic/world/proto/tf_associations_go_proto",
-    importpath_aliases = ["intrinsic/world/public/proto/tf_associations_go_proto"],
     protos = ["tf_associations_proto"],
     deps = [
         "@intrinsic_apis//intrinsic/world/proto:geometry_component_go_proto",
@@ -296,7 +286,6 @@ go_proto_library(
 go_proto_library(
     name = "world_fragment_go_proto",
     importpath = "intrinsic/world/proto/world_fragment_go_proto",
-    importpath_aliases = ["intrinsic/world/public/proto/world_fragment_go_proto"],
     protos = [":world_fragment_proto"],
     deps = [
         ":world_entity_go_proto",
@@ -328,7 +317,6 @@ cc_proto_library(
 go_proto_library(
     name = "generic_action_go_proto",
     importpath = "intrinsic/world/proto/generic_action_go_proto",
-    importpath_aliases = ["intrinsic/world/public/proto/generic_action_go_proto"],
     protos = ["generic_action_proto"],
     deps = [
         "@intrinsic_apis//intrinsic/hardware/gpio/v1:signal_go_proto",

@@ -35,7 +35,6 @@ cc_proto_library(
 go_proto_library(
     name = "pubsub_world_updates_go_proto",
     importpath = "intrinsic/world/proto/v1/pubsub_world_updates_go_proto",
-    importpath_aliases = ["intrinsic/world/public/proto/v1/pubsub_world_updates_go_proto"],
     protos = [":pubsub_world_updates_proto"],
     deps = [
         "//third_party/ros2/ros_interfaces/jazzy/sensor_msgs/msg:joint_state_go_proto",

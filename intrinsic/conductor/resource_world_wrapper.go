@@ -38,7 +38,7 @@ import (
 	"intrinsic/resources/service/resourceworld"
 	resourcesetservicepb "intrinsic/storage/hot_shared_state/proto/v1/resource_set_service_go_proto"
 	"intrinsic/util/cgo/cgoconvert"
-	objectworldservicepb "intrinsic/world/public/proto/object_world_service_go_proto"
+	objectworldservicepb "intrinsic/world/proto/object_world_service_go_proto"
 )
 
 // handlePanic recovers from Go panics and propagates them as error statuses to the C++ caller,

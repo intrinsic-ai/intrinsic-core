@@ -32,7 +32,7 @@ import (
 
 	assetpb "intrinsic/assets/build_defs/asset_go_proto"
 	opmodepb "intrinsic/config/proto/operation_mode_go_proto"
-	owupb "intrinsic/world/public/proto/object_world_updates_go_proto"
+	owupb "intrinsic/world/proto/object_world_updates_go_proto"
 )
 
 var opModeLookup = map[string]opmodepb.OperationMode{

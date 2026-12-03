@@ -40,7 +40,7 @@ import (
 	gsrv1pb "intrinsic/geometry/proto/v1/geometry_storage_refs_go_proto"
 	tgpb "intrinsic/geometry/proto/v1/transformed_geometry_go_proto"
 	sopb "intrinsic/scene/proto/v1/scene_object_go_proto"
-	gcpb "intrinsic/world/public/proto/geometry_component_go_proto"
+	gcpb "intrinsic/world/proto/geometry_component_go_proto"
 )
 
 // GZFProcessor is an interface for a function that processes a GZF file into a SceneObject.

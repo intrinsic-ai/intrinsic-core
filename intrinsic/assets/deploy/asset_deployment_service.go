@@ -68,8 +68,8 @@ import (
 	simpb "intrinsic/simulation/service/proto/first_party/simulation_service_go_proto"
 	asgrpcpb "intrinsic/storage/hot_shared_state/proto/application_service_go_proto"
 	aspb "intrinsic/storage/hot_shared_state/proto/application_service_go_proto"
-	owrpb "intrinsic/world/public/proto/object_world_refs_go_proto"
-	grpcowspb "intrinsic/world/public/proto/object_world_service_go_proto"
+	owrpb "intrinsic/world/proto/object_world_refs_go_proto"
+	grpcowspb "intrinsic/world/proto/object_world_service_go_proto"
 
 	lropb "cloud.google.com/go/longrunning/autogen/longrunningpb"
 	dpb "google.golang.org/protobuf/types/descriptorpb"
