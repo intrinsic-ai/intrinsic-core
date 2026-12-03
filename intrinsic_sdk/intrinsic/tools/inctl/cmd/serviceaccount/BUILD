@@ -19,6 +19,7 @@ go_library(
     srcs = [
         "create_key.go",
         "delete.go",
+        "keys.go",
         "list.go",
         "register.go",
         "rename.go",
