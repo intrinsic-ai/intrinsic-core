@@ -76,7 +76,9 @@ go_proto_library(
 proto_library(
     name = "executive_debug_service_proto",
     srcs = ["executive_debug_service.proto"],
-    visibility = ["//intrinsic_runtime/intrinsic/executive:__subpackages__"],
+    visibility = [
+        "//intrinsic_runtime/intrinsic/executive:__subpackages__",
+    ],
     deps = [
         "@opentelemetry_proto//:trace_proto",
     ],

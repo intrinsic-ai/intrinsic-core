@@ -15,7 +15,9 @@
 load("//bazel:cc_macros.bzl", "cc_library")
 
 # Validation functionalities for behavior trees
-package(default_visibility = ["//intrinsic_runtime/intrinsic/executive:__subpackages__"])
+package(default_visibility = [
+    "//intrinsic_runtime/intrinsic/executive:__subpackages__",
+])
 
 cc_library(
     name = "validate_behavior_tree",
