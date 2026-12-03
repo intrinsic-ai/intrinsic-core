@@ -47,6 +47,7 @@ cc_library(
     deps = [
         ":extended_status_codes",
         "//intrinsic/util/proto:descriptor_proto_visitor",
+        "//intrinsic_runtime/intrinsic/proto_tools/util:json_name",
         "//intrinsic_sdk/intrinsic/util/proto:descriptor_pools",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "//intrinsic_sdk/intrinsic/util/status:status_specs",

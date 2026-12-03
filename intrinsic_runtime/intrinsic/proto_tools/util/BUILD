@@ -31,3 +31,10 @@ cc_library(
         "@or_tools//ortools/base:file",
     ],
 )
+
+cc_library(
+    name = "json_name",
+    srcs = ["json_name.cc"],
+    hdrs = ["json_name.h"],
+    deps = ["@abseil-cpp//absl/strings"],
+)

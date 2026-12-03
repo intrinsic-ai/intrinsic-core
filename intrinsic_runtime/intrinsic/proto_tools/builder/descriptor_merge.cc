@@ -39,7 +39,6 @@
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
-#include "absl/strings/ascii.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_join.h"
 #include "absl/strings/strip.h"
@@ -51,6 +50,7 @@
 #include "google/protobuf/repeated_ptr_field.h"
 #include "google/protobuf/text_format.h"
 #include "intrinsic_runtime/intrinsic/proto_tools/builder/extended_status_codes.h"
+#include "intrinsic_runtime/intrinsic/proto_tools/util/json_name.h"
 #include "intrinsic/util/proto/descriptor_pools.h"
 #include "intrinsic/util/proto/descriptor_proto_visitor.h"
 #include "intrinsic/util/status/extended_status.pb.h"
@@ -562,26 +562,7 @@ std::string GetEffectiveJsonName(const FieldWithSource& field) {
     return field.descriptor->json_name();
   }
 
-  // Derive the default JSON name in the same way as Protobuf, e.g., "foo_bar"
-  // becomes "fooBar". This is copied from the internal Protobuf implementation
-  // because we cannot easily access it. We'd need to go through, e.g.,
-  // FieldDescriptor::json_name() which would require creating a DescriptorPool
-  // just for this purpose. See
-  // https://github.com/protocolbuffers/protobuf/blob/6cccd5ba056872922b389df20f7c30559a8815df/src/google/protobuf/naming_style.cc#L136.
-  std::string json_name;
-  json_name.reserve(field.descriptor->name().size());
-  bool capitalize_next = false;
-  for (char character : field.descriptor->name()) {
-    if (character == '_') {
-      capitalize_next = true;
-    } else if (capitalize_next) {
-      json_name.push_back(absl::ascii_toupper(character));
-      capitalize_next = false;
-    } else {
-      json_name.push_back(character);
-    }
-  }
-  return json_name;
+  return ToJsonName(field.descriptor->name());
 }
 
 // Maps the file's 'syntax' and 'edition' properties to the Edition enum. The

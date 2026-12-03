@@ -23,6 +23,7 @@ cc_library(
     srcs = ["proto_compat.cc"],
     hdrs = ["proto_compat.h"],
     deps = [
+        "//intrinsic_runtime/intrinsic/proto_tools/util:json_name",
         "//intrinsic_sdk/intrinsic/util/proto:descriptor_pools",
         "//intrinsic_sdk/intrinsic/util/proto:descriptors",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
