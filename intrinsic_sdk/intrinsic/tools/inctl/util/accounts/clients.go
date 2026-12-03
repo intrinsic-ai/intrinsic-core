@@ -92,6 +92,17 @@ func DialDiscoveryV1Client(ctx context.Context, env, apiKey string) (DiscoveryV1
 	return accdiscoverv1grpcpb.NewAccountsDiscoveryServiceClient(conn), conn, nil
 }
 
+// AccountsDomain returns the domain of the accounts service that the clients
+// created with vipr connect to (e.g. "accounts.intrinsic.ai").
+var AccountsDomain = func(vipr *viper.Viper) (string, error) {
+	env, _ := resolveEnvAndProject(vipr, auth.DefaultStore)
+	addr := auth.AccountsDomain(env)
+	if addr == "" {
+		return "", fmt.Errorf("unknown environment %q; must be one of %s", env, strings.Join(auth.AllEnvs, ", "))
+	}
+	return addr, nil
+}
+
 // newConn creates a new secure connection to the global accounts service using auth.NewCloudConnection.
 // The target accounts domain and environment are resolved from --env, --project, or --org (defaulting to prod).
 func newConn(ctx context.Context, vipr *viper.Viper) (*grpc.ClientConn, error) {
