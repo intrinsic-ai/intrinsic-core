@@ -132,7 +132,7 @@ type metricsConfig struct {
 	Views       []*view.View
 }
 
-// String returns the string representation of the tracing config.
+// String returns the string representation of the metrics config.
 // The Stringer interface improves debuggability in unit tests.
 func (mc *metricsConfig) String() string {
 	if mc == nil {
@@ -140,7 +140,7 @@ func (mc *metricsConfig) String() string {
 	}
 	str := `{
 		Enabled: %t
-		MetricsPath: %t
+		MetricsPath: %q
 		MetricsPort: %d
 	}`
 	return fmt.Sprintf(str, mc.Enabled, mc.MetricsPath, mc.MetricsPort)
