@@ -195,6 +195,7 @@ py_library(
         ":utils",
         "//intrinsic_sdk/intrinsic/assets:id_utils_py",
         "//intrinsic_sdk/intrinsic/solutions/internal:skill_utils",
+        "//intrinsic_sdk/intrinsic/solutions/internal:text_formatting",
         "//intrinsic_sdk/intrinsic/util/grpc:error_handling",
         "//intrinsic_sdk/intrinsic/util/status:status_exception",
         "@com_github_grpc_grpc//src/python/grpcio/grpc:grpcio",

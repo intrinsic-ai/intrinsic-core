@@ -208,3 +208,8 @@ py_library(
         "@ai_intrinsic_sdks_pip_deps//typing_extensions",
     ],
 )
+
+py_library(
+    name = "text_formatting",
+    srcs = ["text_formatting.py"],
+)

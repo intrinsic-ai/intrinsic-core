@@ -350,9 +350,7 @@ class Signature:
     unconsumed = set(kwargs) - set(consumed)
     if unconsumed:
       # A TypeError on unsupported kwargs is idiomatic Python.
-      raise TypeError(
-          f"Unexpected keyword arguments: {', '.join(sorted(unconsumed))}"
-      )
+      raise TypeError(f"Unexpected keyword arguments: {sorted(unconsumed)}")
 
     return SignatureWithArgs(
         signature=self,
@@ -412,9 +410,7 @@ class Signature:
     unconsumed = set(kwargs) - set(consumed)
     if unconsumed:
       # A TypeError on unsupported kwargs is idiomatic Python.
-      raise TypeError(
-          f"Unexpected keyword arguments: {', '.join(sorted(unconsumed))}"
-      )
+      raise TypeError(f"Unexpected keyword arguments: {sorted(unconsumed)}")
 
     if blackboard_params:
       param_assignment_types = " or ".join(
@@ -423,7 +419,7 @@ class Signature:
       raise ValueError(
           f"Dynamic parameter assignments ({param_assignment_types}) cannot be"
           " used to create a fixed params message. Got parameter assignments"
-          f" for paths: {', '.join(sorted(blackboard_params))}"
+          f" for paths {sorted(blackboard_params)}"
       )
 
     return params_message
@@ -476,12 +472,14 @@ class Signature:
       raise ValueError("Signature has no return value message")
 
     pool = descriptors.create_descriptor_pool(self.file_descriptor_set)
-    descriptor = pool.FindMessageTypeByName(self.return_value_message_full_name)
-    unexpected = set(kwargs) - set(descriptor.fields_by_name)
+    msg_descriptor = pool.FindMessageTypeByName(
+        self.return_value_message_full_name
+    )
+    unexpected = set(kwargs) - set(msg_descriptor.fields_by_name)
     if unexpected:
       raise TypeError(
           "Unexpected keyword arguments (not matching field names in the"
-          f" return value message): {', '.join(sorted(unexpected))}"
+          f" return value message): {sorted(unexpected)}"
       )
 
     # Converts 'value' to a CEL expression, recursing into lists.
@@ -491,19 +489,19 @@ class Signature:
       ):
         return str(value)
       elif isinstance(value, list):
-        return f"[{', '.join(to_expr(item, key) for item in value)}]"
+        expressions = ", ".join(to_expr(item, key) for item in value)
+        return f"[{expressions}]"
       else:
         raise TypeError(
             "Expected BlackboardValue, CelExpression, str, or list thereof,"
             f" got {type(value).__name__} for '{key}'"
         )
 
-    field_exprs = [
+    field_exprs = ", ".join(
         f"{key}: {to_expr(value, key)}" for key, value in kwargs.items()
-    ]
-
+    )
     return cel.CelExpression(
-        f"{self.return_value_message_full_name}{{{', '.join(field_exprs)}}}"
+        f"{self.return_value_message_full_name}{{{field_exprs}}}"
     )
 
 
