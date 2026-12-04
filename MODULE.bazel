@@ -1094,21 +1094,6 @@ single_version_override(
 
 
 
-# Use latest commit on `main` to support Bazel 9.
-# We need the upstream fixes https://github.com/bazelbuild/rules_license/pull/182 and
-# https://github.com/bazelbuild/rules_license/pull/178 but they have not been
-# released yet.
-# TODO(alexanderfaxa): Remove once a release containing PR #182 and PR #178 is in BCR.
-# This was requested on https://github.com/bazelbuild/rules_license/pull/182.
-archive_override(
-    module_name = "rules_license",
-    integrity = "sha256-NNV3jpsOz37HAMQePA0ZUY5IGAEJIgcSNvSNGIUQAa4=",
-    strip_prefix = "rules_license-c596de38b2856bf16334ba6e091d6a6a5042bd48",
-    urls = [
-        "https://github.com/bazelbuild/rules_license/archive/c596de38b2856bf16334ba6e091d6a6a5042bd48.tar.gz",
-    ],
-)
-
 # Needed to build rules_ros2 messages and tf2
 extension_for_rules_ros2 = use_extension("@com_github_mvukov_rules_ros2//ros2:extensions.bzl", "non_module_deps")
 use_repo(
