@@ -22,11 +22,11 @@ import (
 
 	"intrinsic/kubernetes/data_store/bolt_adapter/boltadapter"
 	"intrinsic/kubernetes/data_store/clusterservice"
+	"intrinsic/stats/go/telemetry"
 
 	log "github.com/golang/glog"
 	"github.com/pkg/errors"
 	bolt "go.etcd.io/bbolt"
-	"go.opencensus.io/plugin/ocgrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/reflection"
 
@@ -54,10 +54,10 @@ func NewClusterServiceBoltDB(ctx context.Context, boltPath string) (*DataStoreSe
 
 	cs := clusterservice.New(nil, boltAdapter, "")
 
-	grpcServer := grpc.NewServer(
-		grpc.StatsHandler(&ocgrpc.ServerHandler{}),
+	serverOpts := append(telemetry.NewOtelGRPCServerOptions(),
 		grpc.MaxRecvMsgSize(1024*1024*1024),
 	)
+	grpcServer := grpc.NewServer(serverOpts...)
 	csgrpcpb.RegisterClusterServiceServer(grpcServer, cs)
 	reflection.Register(grpcServer)
 	return &DataStoreServer{srv: grpcServer, ba: boltAdapter}, nil
