@@ -14,7 +14,7 @@
 
 """Build rules for creating Hardware Module container images."""
 
-load("//bazel:container.bzl", "container_image", "container_layer")
+load("//intrinsic_sdk/bazel:container.bzl", "container_image", "container_layer")
 load("//intrinsic_control/intrinsic/icon/hal/bzl:hardware_module_binary.bzl", hardware_module_binary_macro = "hardware_module_binary")
 
 
@@ -69,7 +69,7 @@ def hardware_module_image(
         hardware_module_lib = None,
         hardware_module_binary = None,
         extra_files = [],
-        base_image = Label("//intrinsic/kubernetes:base-image-cc-oci"),
+        base_image = Label("//intrinsic/kubernetes:base-image-oci"),
         **kwargs):
     """Generates a Hardware Module image.
 

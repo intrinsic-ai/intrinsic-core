@@ -21,6 +21,7 @@
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/log/check.h"
+#include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/synchronization/mutex.h"
 #include "intrinsic/geometry/api/exact_geometry.h"
@@ -46,7 +47,7 @@ MapGeometryLibrary::MapGeometryLibrary(RawMaps initial_geometry_maps) {
 }
 
 
-absl::StatusOr<Geometry> MapGeometryLibrary::GetGeometry(
+absl::StatusOr<Geometry> MapGeometryLibrary::DoGetGeometryV0(
     const intrinsic_proto::geometry::GeometryStorageRefs& geo_storage_refs,
     const GeometryOptions& options) const {
   // TODO(b/321989362): Don't use the fingerprint as the identifier.
@@ -96,24 +97,13 @@ absl::StatusOr<Geometry> MapGeometryLibrary::GetGeometry(
                   material_properties);
 }
 
-
-absl::StatusOr<intrinsic_proto::geometry::GeometryStorageRefs>
-MapGeometryLibrary::SaveGeometry(const Geometry& geometry) {
-  INTR_ASSIGN_OR_RETURN(std::string geo_hash_id, GenerateFingerprint(geometry));
-
-  {
-    absl::MutexLock l(geometry_mutex_);
-    geometry_map_.try_emplace(geo_hash_id, geometry);
-  }
-
-  intrinsic_proto::geometry::GeometryStorageRefs storage_refs;
-  storage_refs.set_fingerprint(geo_hash_id);
-  return storage_refs;
-}
-
-
 absl::StatusOr<intrinsic_proto::geometry::v1::GeometryStorageRefs>
-MapGeometryLibrary::SaveGeometryV1(const Geometry& geometry) {
+MapGeometryLibrary::SaveGeometry(const Geometry& geometry,
+                                 const SaveGeometryOptions& options) {
+  if (options.HasCustomKeys()) {
+    return absl::UnimplementedError(
+        "Custom storage keys are not yet implemented in MapGeometryLibrary.");
+  }
   INTR_ASSIGN_OR_RETURN(std::string geo_hash_id, GenerateFingerprint(geometry));
   intrinsic_proto::geometry::v1::GeometryStorageRefs storage_refs;
   {

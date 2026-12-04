@@ -38,25 +38,22 @@ class ProxyStorageLibrary : public GeometryLibrary,
   const GeometryDeserializer& Deserializer() const override;
   GeometrySerializer& Serializer() override;
 
-  // TODO(b/442842561): Remove this method once all users are migrated to v1.
-  absl::StatusOr<Geometry> GetGeometry(
-      const intrinsic_proto::geometry::GeometryStorageRefs& geo_storage_refs,
-      const GeometryOptions& options) const override;
-
   absl::StatusOr<Geometry> GetGeometry(
       const intrinsic_proto::geometry::v1::GeometryStorageRefs&
           geo_storage_refs,
       std::optional<intrinsic_proto::geometry::v1::MaterialProperties>
           material_properties) const override;
 
-  // TODO(442842561): Remove this method once all users are migrated to v1.
-  absl::StatusOr<intrinsic_proto::geometry::GeometryStorageRefs> SaveGeometry(
-      const Geometry& geometry) override;
-
   absl::StatusOr<intrinsic_proto::geometry::v1::GeometryStorageRefs>
-  SaveGeometryV1(const Geometry& geometry) override;
+  SaveGeometry(const Geometry& geometry,
+               const SaveGeometryOptions& options) override;
 
  private:
+  // TODO(b/442842561): Remove this method once all users are migrated to v1.
+  absl::StatusOr<Geometry> DoGetGeometryV0(
+      const intrinsic_proto::geometry::GeometryStorageRefs& geo_storage_refs,
+      const GeometryOptions& options) const override;
+
   GeometryLibrary* storage_;
 };
 

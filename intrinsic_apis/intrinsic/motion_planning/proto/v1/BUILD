@@ -257,3 +257,23 @@ py_proto_library(
     name = "robot_specification_py_pb2",
     deps = [":robot_specification_proto"],
 )
+
+proto_library(
+    name = "motion_events_proto",
+    srcs = ["motion_events.proto"],
+    deps = [
+        "@com_google_protobuf//:any_proto",
+        "@com_google_protobuf//:duration_proto",
+    ],
+)
+
+cc_proto_library(
+    name = "motion_events_cc_proto",
+    deps = [":motion_events_proto"],
+)
+
+go_proto_library(
+    name = "motion_events_go_proto",
+    importpath = "intrinsic/motion_planning/proto/v1/motion_events_go_proto",
+    proto = ":motion_events_proto",
+)

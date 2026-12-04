@@ -139,6 +139,32 @@ class UniformStateSampler : public StateSampler {
   // outer approximation and that there are small pockets of invalid states
   // that are captured with the dof_validator_fn_.
   std::function<bool(const eigenmath::VectorXd& q_dest)> dof_validator_fn_;
+
+ private:
+  // Samples a quasi-random configuration within `seed_configuration +/-
+  // distance` (clamped to `sampling_limits_`) that satisfies
+  // `dof_validator_fn_`.
+  //
+  // Args:
+  //   seed_configuration: Center configuration of the neighborhood box; must
+  //     match `sampling_limits_.size()`.
+  //   distance: Per-DOF half-width around `seed_configuration`; must match
+  //     `sampling_limits_.size()`.
+  //   halton_index: In/out Halton sequence index used for sampling; incremented
+  //     once per candidate draw (including draws rejected by
+  //     `dof_validator_fn_`).
+  //
+  // Returns a valid configuration within the clamped neighborhood, or an error
+  // status propagated from `eigenmath::GetQuasiRandomVectorXd`.
+  absl::StatusOr<eigenmath::VectorXd> GetRandomConfigurationNearbyWithIndex(
+      const eigenmath::VectorXd& seed_configuration,
+      const eigenmath::VectorXd& distance, int& halton_index);
+
+  // Separate Halton indices for goal-bias selection and goal-nearby sampling so
+  // they do not alias with the base-2 first coordinate of uniform sampling or
+  // skip entries in `halton_sequence_index_`.
+  int goal_sampling_probability_halton_index_ = 0;
+  int goal_sampling_config_halton_index_ = 0;
 };
 }  // namespace intrinsic
 

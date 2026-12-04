@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:go_macros.bzl", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 go_library(
     name = "webrtc",
@@ -32,11 +32,11 @@ go_library(
         "stats.go",
         "turn.go",
     ],
-    importpath = "github.com/intrinsic-ai/insrc/intrinsic_runtime/httpjson/webrtc",
+    importpath = "intrinsic_runtime/httpjson/webrtc",
     visibility = ["//visibility:public"],
     deps = [
-        "//intrinsic/httpjson/serialization",
-        "//incode/cloud/devicemanager/shared",
+        "//intrinsic_sdk/intrinsic/cloud/devicemanager/shared",
+        "//intrinsic_sdk/intrinsic/httpjson/serialization",
         "//intrinsic_sdk/intrinsic/platform/pubsub/golang:pubsubinterface",
         "@com_github_gorilla_websocket//:websocket",
         "@com_github_grpc_ecosystem_grpc_gateway_v2//runtime",

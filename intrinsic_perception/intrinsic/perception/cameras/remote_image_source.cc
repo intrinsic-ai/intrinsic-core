@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/cleanup/cleanup.h"
 #include "absl/log/check.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
@@ -29,9 +30,10 @@
 #include "absl/synchronization/mutex.h"
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
+#include "absl/types/span.h"
 #include "grpcpp/client_context.h"
+#include "grpcpp/support/time.h"
 #include "intrinsic/connect/cc/grpc/channel.h"
-#include "intrinsic/icon/release/grpc_time_support.h"
 #include "intrinsic/perception/cameras/camera_identifier.h"
 #include "intrinsic/perception/cameras/camera_setting.h"
 #include "intrinsic/perception/cameras/camera_setting_access.h"
@@ -329,20 +331,65 @@ RemoteImageSource::CreateContextWithDeadlineFromNow(
   return CreateContextWithDeadline(ToDeadline(timeout));
 }
 
+namespace {
+thread_local const RemoteImageSource* current_remote_callback_source = nullptr;
+}  // namespace
+
 absl::StatusOr<ImageSourceInterface::CallbackToken>
-RemoteImageSource::AddCaptureCallback(CaptureCallback callback) {
+RemoteImageSource::AddCaptureCallback(
+    CaptureCallback callback, std::optional<CaptureCallbackOptions> options) {
+  if (options.has_value() && (!options->post_processing_by_sensor_id.empty() ||
+                              !options->sensor_ids.empty())) {
+    return absl::UnimplementedError(
+        "Per-callback post-processing and sensor filtering options are not "
+        "supported on RemoteImageSource.");
+  }
   absl::MutexLock lock(callback_mutex_);
   static int global_id = 0;
   CallbackToken callback_token(absl::StrCat(absl::Now(), global_id++));
   INTR_RET_CHECK(!callbacks_.contains(callback_token))
       << "Callback with id " << callback_token << " already exists.";
-  callbacks_[callback_token] = std::move(callback);
+  callbacks_[callback_token] =
+      std::make_shared<CaptureCallback>(std::move(callback));
   return callback_token;
 }
 
+absl::Status RemoteImageSource::UpdateCaptureCallbackOptions(
+    const CallbackToken& /*token*/, CaptureCallbackOptions /*options*/) {
+  return absl::UnimplementedError(
+      "UpdateCaptureCallbackOptions is not supported on RemoteImageSource.");
+}
+
+absl::Status RemoteImageSource::CheckStreamSettingsCompatibility(
+    absl::Span<const CameraSetting> /*settings*/) const {
+  return absl::UnimplementedError(
+      "CheckStreamSettingsCompatibility is not supported on "
+      "RemoteImageSource.");
+}
+
 absl::Status RemoteImageSource::RemoveCaptureCallback(CallbackToken token) {
-  absl::MutexLock lock(callback_mutex_);
-  callbacks_.erase(token);
+  std::shared_ptr<CaptureCallback> removed_callback;
+  {
+    absl::MutexLock lock(callback_mutex_);
+    if (auto it = callbacks_.find(token); it != callbacks_.end()) {
+      removed_callback = std::move(it->second);
+      callbacks_.erase(it);
+      in_flight_removed_callbacks_[token] = removed_callback;
+    }
+  }
+  removed_callback.reset();
+
+  if (current_remote_callback_source != this) {
+    absl::MutexLock lock(callback_mutex_);
+    const auto callback_not_in_flight =
+        [this, &token]() ABSL_SHARED_LOCKS_REQUIRED(callback_mutex_) {
+          auto it = in_flight_removed_callbacks_.find(token);
+          return it == in_flight_removed_callbacks_.end() ||
+                 it->second.expired();
+        };
+    callback_mutex_.Await(absl::Condition(&callback_not_in_flight));
+    in_flight_removed_callbacks_.erase(token);
+  }
   return absl::OkStatus();
 }
 

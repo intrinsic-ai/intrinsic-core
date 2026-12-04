@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:go_macros.bzl", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 # Artifacts service client for inctl
 package(default_visibility = ["//intrinsic/storage/artifacts:__subpackages__"])
@@ -28,9 +28,9 @@ go_library(
     ],
     importpath = "intrinsic/storage/artifacts/internal/internal",
     deps = [
-        ":utils",
         "//intrinsic/storage/artifacts/internal/registry",
         "//intrinsic/storage/artifacts/writer",
+        "//intrinsic_sdk/intrinsic/storage/artifacts/internal:utils",
         "@com_github_containerd_containerd//:go_default_library",
         "@com_github_containerd_containerd//content:go_default_library",
         "@com_github_containerd_containerd//errdefs:go_default_library",
@@ -53,20 +53,5 @@ go_library(
         "@org_golang_google_grpc//codes:go_default_library",
         "@org_golang_google_grpc//status:go_default_library",
         "@org_uber_go_atomic//:go_default_library",
-    ],
-)
-
-go_library(
-    name = "utils",
-    srcs = ["utils.go"],
-    importpath = "intrinsic/storage/artifacts/internal/utils",
-    deps = [
-        "@com_github_containerd_containerd//content:go_default_library",
-        "@com_github_containerd_containerd//platforms:go_default_library",
-        "@com_github_opencontainers_go_digest//:go_default_library",
-        "@com_github_opencontainers_image_spec//specs-go/v1:go_default_library",
-        "@com_github_pkg_errors//:go_default_library",
-        "@intrinsic_apis//intrinsic/storage/artifacts/proto/v1:artifact_go_proto",
-        "@org_golang_google_protobuf//types/known/timestamppb",
     ],
 )

@@ -22,7 +22,11 @@ import (
 	"intrinsic_runtime/httpjson/openapihandler"
 	"intrinsic_runtime/httpjson/webpubsub"
 
+	daggp "intrinsic/assets/data/proto/v1/data_assets_go_proto"
+	iaggp "intrinsic/assets/proto/installed_assets_go_proto"
 	acsggp "intrinsic/assets/proto/v1/asset_configuration_go_proto"
+	aiggp "intrinsic/assets/proto/v1/asset_instances_go_proto"
+	sssggp "intrinsic/assets/services/proto/v1/system_service_state_go_proto"
 	bbggp "intrinsic/executive/proto/blackboard_service_go_proto"
 	esggp "intrinsic/executive/proto/executive_service_go_proto"
 	pbggp "intrinsic/executive/proto/proto_builder_go_proto"
@@ -38,14 +42,15 @@ import (
 
 	webpubsubpb "intrinsic/httpjson/proto/v1alpha/webpubsub_go_proto"
 
-	"github.com/intrinsic-ai/insrc/intrinsic_runtime/httpjson/webrtc"
+	"intrinsic_runtime/httpjson/webrtc"
 
 	"log/slog"
 	"math"
 
 	prggp "intrinsic/proto_tools/proto/proto_registry_go_proto"
 	soiggp "intrinsic/scene/proto/v1/scene_object_import_go_proto"
-	owsggp "intrinsic/world/public/proto/object_world_service_go_proto"
+	srggp "intrinsic/skills/proto/skill_registry_go_proto"
+	owsggp "intrinsic/world/proto/object_world_service_go_proto"
 
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"google.golang.org/grpc"
@@ -111,6 +116,30 @@ func RegisterHandlers(
 		return err
 	}
 
+	// Register handlers for the AssetInstances service
+	err = aiggp.RegisterAssetInstancesHandlerFromEndpoint(ctx, mux, cliArgs.AssetInstancesAddress, insecureOpts)
+	if err != nil {
+		return err
+	}
+
+	// Register handlers for the AssetInstancesReader service
+	err = aiggp.RegisterAssetInstancesReaderHandlerFromEndpoint(ctx, mux, cliArgs.AssetInstancesReaderAddress, insecureOpts)
+	if err != nil {
+		return err
+	}
+
+	// Register handlers for the InstalledAssets service
+	err = iaggp.RegisterInstalledAssetsHandlerFromEndpoint(ctx, mux, cliArgs.InstalledAssetsAddress, insecureOpts)
+	if err != nil {
+		return err
+	}
+
+	// Register handlers for the InstalledAssetsReader service
+	err = iaggp.RegisterInstalledAssetsReaderHandlerFromEndpoint(ctx, mux, cliArgs.InstalledAssetsReaderAddress, insecureOpts)
+	if err != nil {
+		return err
+	}
+
 	// Register handlers for the Geometry service
 	err = gsggp.RegisterGeometryServiceHandlerFromEndpoint(ctx, mux, cliArgs.GeometryServiceAddress, insecureOpts)
 	if err != nil {
@@ -158,6 +187,24 @@ func RegisterHandlers(
 
 	// Register handlers for the connectivity diagnostics service
 	err = cdsggp.RegisterIpcConnectivityDiagnosticsServiceHandlerFromEndpoint(ctx, mux, cliArgs.ConnectivityDiagnosticsServiceAddress, insecureOpts)
+	if err != nil {
+		return err
+	}
+
+	// Register handlers for the SystemServiceState service
+	err = sssggp.RegisterSystemServiceStateHandlerFromEndpoint(ctx, mux, cliArgs.SystemServiceStateAddress, insecureOpts)
+	if err != nil {
+		return err
+	}
+
+	// Register handlers for the SkillRegistry service
+	err = srggp.RegisterSkillRegistryHandlerFromEndpoint(ctx, mux, cliArgs.SkillRegistryAddress, insecureOpts)
+	if err != nil {
+		return err
+	}
+
+	// Register handlers for the DataAssets service
+	err = daggp.RegisterDataAssetsHandlerFromEndpoint(ctx, mux, cliArgs.DataAssetsAddress, insecureOpts)
 	if err != nil {
 		return err
 	}

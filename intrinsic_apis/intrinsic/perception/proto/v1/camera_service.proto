@@ -196,6 +196,15 @@ message CaptureRequest {
   // If set, images will be logged using the passed context. It contains e.g.
   // the IDs of skills and plans.
   optional intrinsic_proto.data_logger.Context context = 6;
+
+  // If true, stores each sensor's `ImageBuffer` payload as a separate opaque
+  // `KeyValueStore` entry referenced via `ImageBuffer.buffer_storage_location`
+  // instead of inline `ImageBuffer.data`. Requires `capture_result_location`
+  // to be set (otherwise `Capture` returns `INVALID_ARGUMENT`). The
+  // `capture_result_location.key` prefix is reserved for these entries and
+  // existing keys under it may be deleted on capture. If false, image buffers
+  // are stored inline in `ImageBuffer.data`.
+  bool store_image_buffers_separately = 7;
 }
 
 message CaptureResponse {

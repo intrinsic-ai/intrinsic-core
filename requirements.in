@@ -34,18 +34,16 @@
 black==25.12.0
 graphviz==0.21
 google-re2==1.1.20240702
-grpcio==1.74.0
-grpcio-status==1.74.0
+grpcio==1.81.1
+grpcio-status==1.81.1
 hypothesis==6.135.14
 ipywidgets==8.1.7
 matplotlib==3.10.7
-numpy==1.26.4
-# TODO: b/491438285 - Remove 0.5 pixel offset in charuco pattern detection on
-# opencv >= 4.14 update.
-opencv-python-headless==4.11.0.86
+numpy==2.4.6
+opencv-python-headless==5.1.0.95
 pandas==2.3.0
 pillow==11.2.1
-retrying==1.4.0
+retrying==1.4.2
 typing-extensions==4.15.0
 
 
@@ -65,9 +63,12 @@ beautifulsoup4==4.13.4
 blender-headless @ https://us-central1-python.pkg.dev/intrinsic-mirror/intrinsic-public-python/blender-headless/blender_headless-4.2.6-cp311-cp311-manylinux_2_28_x86_64.whl
 cachetools==5.5.2
 cadexchanger==3.20.0.17379
+crc32c==2.7.1
 cryptography==45.0.7
 chex==0.1.89
 clu==0.0.12
+cuda-bindings==13.2.0
+cuda-pathfinder==1.8.1
 deepeval==4.0.5
 db-dtypes==1.4.3
 dm-tree==0.1.9
@@ -77,26 +78,28 @@ firestore-mock==0.1.5
 flask==3.1.1
 flax==0.10.6
 fire==0.7.0
+ftfy==6.3.1
 gevent==25.9.1
 glfw==2.10.2
 google-adk[a2a, eval]==2.3.0
 google-antigravity==0.1.5
 google-auth[requests]==2.49.1
-google-api-core[grpc]==2.30.0
+google-api-core[grpc]==2.30.2
 google-api-python-client==2.193.0
 google-benchmark==1.9.5
 google-cloud-aiplatform==1.156.0
-google-cloud-compute==1.46.0
+google-cloud-compute==1.47.0
 google-cloud-core==2.5.0
-google-cloud-firestore==2.26.0
+google-cloud-firestore==2.27.0
 google-cloud-logging==3.15.0
 google-cloud-secret-manager==2.27.0
 google-cloud-storage==3.10.1
 google-genai==2.8.0
 googleapis-common-protos==1.73.1
 grafana-client==4.3.2
-grpcio-reflection==1.74.0
-grpcio-tools==1.74.0
+grain==0.2.18
+grpcio-reflection==1.81.1
+grpcio-tools==1.81.1
 firebase-admin==6.9.0
 httpx==0.28.1
 humanize==4.12.3
@@ -125,12 +128,13 @@ mcap-protobuf-support==0.5.3
 mcp==1.27.2
 mmh3==5.1.0
 ml-collections==1.1.0
-mlflow==3.13.0
-mujoco==3.2.7
+mlflow==3.17.2
+mujoco==3.17.0
+mujoco-warp==3.17.0
 natsort==7.1.1
 nbconvert==7.16.6
 nbformat==5.10.4
-nlopt==2.7.1
+nlopt==2.11.0
 notebook==7.6.3
 onnx==1.18.0
 OpenEXR==3.3.4
@@ -163,7 +167,7 @@ pyink==25.12.0
 python-dateutil==2.9.0.post0
 python-fcl==0.7.0.8
 prometheus-client==0.22.1
-protobuf==6.32.1
+protobuf==6.33.6
 proto-breaking-change-detector @ https://github.com/googleapis/proto-breaking-change-detector/archive/refs/tags/v2.6.0.tar.gz # TODO(b/296864864) Use from pypi.org once the bug is fixed.
 pytorch3d @ https://us-central1-python.pkg.dev/intrinsic-mirror/intrinsic-public-python/pytorch3d/pytorch3d-0.7.8-cp311-cp311-linux_x86_64.whl
 pyyaml==6.0.2
@@ -176,6 +180,7 @@ rich==14.2.0
 # NOTE later versions require libspatialindex: https://toblerity.org/rtree/install.html#nix
 rtree==1.0.1
 safetensors==0.6.2
+scalpl==0.4.2
 # TODO(b/465356132): Remove or use the public version of SERL once we contributed our changes.
 serl_launcher @ https://github.com/moritzknaust/serl/archive/4705fd6a8c4102ac534bbfa8febce2b1f11ee7b9.zip#subdirectory=serl_launcher
 scikit-learn==1.7.0
@@ -188,6 +193,7 @@ tensorflow-datasets==4.9.9
 tensorflow-io-gcs-filesystem==0.37.1
 tensorflow-probability==0.25.0
 tensorflow-serving-api==2.20.0
+tensorrt-cu13-bindings==10.16.1.11
 tenacity==9.1.4
 tf-models-official==2.20.0
 timeout-decorator==0.5.0
@@ -206,7 +212,7 @@ up-aries==0.5.0
 urllib3==2.5.0
 uvicorn==0.50.2
 waitress==3.0.2
-warp-lang==1.0.0
+warp-lang==1.17.0
 wasmtime==47.0.1
 yamllint==1.37.1
 

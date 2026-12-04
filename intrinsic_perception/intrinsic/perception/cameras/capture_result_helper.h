@@ -27,6 +27,7 @@
 #include "absl/container/flat_hash_map.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/types/span.h"
 #include "intrinsic/math/pose3.h"
 #include "intrinsic/perception/cameras/capture_result.h"
 #include "intrinsic/perception/cameras/sensor_image.h"
@@ -43,8 +44,7 @@ namespace intrinsic::perception {
 
 absl::StatusOr<CaptureResult> PostProcessCaptureResult(
     CaptureResult&& capture_result,
-    const absl::flat_hash_map<int64_t, PostProcessing>&
-        post_processing_by_sensor_id,
+    const PostProcessingBySensorId& post_processing_by_sensor_id,
     UndistortionBySensorId& undistortion_by_sensor_id);
 
 // For each sensor image in the capture result: crops the image, then resizes
@@ -61,8 +61,7 @@ absl::StatusOr<SensorImage> CropAndResize(
 
 absl::StatusOr<CaptureResult> CropAndResize(
     CaptureResult&& capture_result,
-    const absl::flat_hash_map<int64_t, PostProcessing>&
-        post_processing_by_sensor_id);
+    const PostProcessingBySensorId& post_processing_by_sensor_id);
 
 // Un-distorts all of the sensor images contained in the capture result while
 // automatically synchronizing the passed undistortion map to the camera
@@ -70,8 +69,12 @@ absl::StatusOr<CaptureResult> CropAndResize(
 // deleted or created if necessary.
 absl::StatusOr<CaptureResult> Undistort(
     CaptureResult&& capture_result,
-    const absl::flat_hash_map<int64_t, PostProcessing>&
-        post_processing_by_sensor_id,
+    const PostProcessingBySensorId& post_processing_by_sensor_id,
+    UndistortionBySensorId& undistortion_by_sensor_id);
+
+absl::StatusOr<CaptureResult> Undistort(
+    const CaptureResult& capture_result,
+    const PostProcessingBySensorId& post_processing_by_sensor_id,
     UndistortionBySensorId& undistortion_by_sensor_id);
 
 absl::StatusOr<CaptureResult> Undistort(
@@ -82,8 +85,14 @@ absl::StatusOr<SensorImage> Undistort(
     SensorImage&& sensor_image,
     UndistortionBySensorId& undistortion_by_sensor_id);
 
+absl::StatusOr<SensorImage> Undistort(
+    const SensorImage& sensor_image,
+    UndistortionBySensorId& undistortion_by_sensor_id);
+
 // Un-distorts the sensor image, if distortion parameters exist.
 absl::StatusOr<SensorImage> Undistort(SensorImage&& sensor_image,
+                                      const Undistortion& undistortion);
+absl::StatusOr<SensorImage> Undistort(const SensorImage& sensor_image,
                                       const Undistortion& undistortion);
 
 // Returns true if any of the sensor images in the capture result can be
@@ -215,9 +224,11 @@ absl::StatusOr<CaptureResult> AdjustCaptureForROI(
 absl::Status SensorImagesHaveSameTypeAndSize(
     const std::vector<const SensorImage*>& images);
 
-// Merges individual capture results into the frame of the first camera.
-CaptureResult MergeCaptureResults(std::vector<CaptureResult> capture_results,
-                                  const std::vector<Pose3d>& world_ts_camera);
+// Merges individual capture results into the coordinate frame of the first
+// camera (`ref_ts_camera[0]`). `ref_ts_camera` must contain one camera pose per
+// entry in `capture_results`, all expressed in the same reference frame.
+CaptureResult MergeCaptureResults(std::vector<CaptureResult>&& capture_results,
+                                  absl::Span<const Pose3d> ref_ts_camera);
 
 }  // namespace intrinsic::perception
 

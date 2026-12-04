@@ -15,6 +15,7 @@
 #include "intrinsic/skills/apps/attach_object_to_robot.h"
 
 #include <memory>
+#include <optional>
 
 #include "absl/status/statusor.h"
 #include "absl/time/time.h"
@@ -28,12 +29,50 @@
 #include "intrinsic/stats/scoped_span.h"
 #include "intrinsic/util/proto_time.h"
 #include "intrinsic/util/status/status_macros.h"
+#include "intrinsic/world/objects/kinematic_object.h"
 #include "intrinsic/world/objects/object_entity_filter.h"
 #include "intrinsic/world/objects/object_world_client.h"
 #include "intrinsic/world/objects/world_object.h"
 #include "intrinsic/world/proto/object_world_updates.pb.h"
 
 namespace intrinsic::skills {
+namespace {
+
+// LINT.IfChange(attach_entity_filters)
+// Returns the entity filter to use when attaching an object to `gripper`.
+// If `gripper` is a robot arm (indicated by having an ISO flange frame),
+// attach to its final entity (the flange) rather than the stationary base.
+// Otherwise (e.g., for single- or multi-finger grippers whose base is already
+// mounted to the robot flange), attach to its base entity.
+world::ObjectEntityFilter GetAttachmentEntityFilter(
+    const world::WorldObject& gripper) {
+  std::optional<world::KinematicObject> kinematic_object =
+      world::KinematicObject::FromTransformNode(gripper);
+  if (kinematic_object.has_value() &&
+      !kinematic_object->IsoFlangeFrameIds().empty()) {
+    return world::ObjectEntityFilter().IncludeFinalEntity();
+  }
+  return world::ObjectEntityFilter().IncludeBaseEntity();
+}
+
+// Returns the entity filter to use when disabling collisions between an
+// attached object and `gripper`. If `gripper` is a robot arm, disable
+// collisions only with its final entity (the flange) so self-collisions with
+// the rest of the arm remain enabled. Otherwise (e.g., for grippers), disable
+// collisions with all of its entities (including articulated fingers or
+// prismatic links).
+world::ObjectEntityFilter GetCollisionExclusionEntityFilter(
+    const world::WorldObject& gripper) {
+  if (GetAttachmentEntityFilter(gripper).IncludesFinalEntity()) {
+    return world::ObjectEntityFilter().IncludeFinalEntity();
+  }
+  return world::ObjectEntityFilter().IncludeAllEntities();
+}
+// LINT.ThenChange(
+//     //intrinsic/manipulation/skills/plan_grasp_world_changes.py:attachment_entity_filters
+// )
+
+}  // namespace
 
 std::unique_ptr<SkillInterface> AttachObjectToRobotSkill::CreateSkill() {
   return std::make_unique<AttachObjectToRobotSkill>();
@@ -64,6 +103,7 @@ AttachObjectToRobotSkill::GetFootprint(const GetFootprintRequest& request,
   return out;
 }
 
+// LINT.IfChange(attach_world_changes)
 absl::StatusOr<std::unique_ptr<google::protobuf::Message>>
 AttachObjectToRobotSkill::ExecuteImpl(
     const intrinsic_proto::skills::AttachObjectToRobotParams& params,
@@ -74,8 +114,10 @@ AttachObjectToRobotSkill::ExecuteImpl(
                         world.GetObject(params.object_entity()));
 
   INTR_RETURN_IF_ERROR(world.ReparentObject(
-      object, gripper, world::ObjectEntityFilter().IncludeFinalEntity()));
-  INTR_RETURN_IF_ERROR(world.DisableCollisions(object, gripper));
+      object, gripper, GetAttachmentEntityFilter(gripper)));
+  INTR_RETURN_IF_ERROR(world.DisableCollisions(
+      object, world::ObjectEntityFilter().IncludeAllEntities(), gripper,
+      GetCollisionExclusionEntityFilter(gripper)));
 
   if (params.has_gripper_t_object()) {
     INTR_ASSIGN_OR_RETURN(Pose3d gripper_t_object,
@@ -86,6 +128,9 @@ AttachObjectToRobotSkill::ExecuteImpl(
 
   return nullptr;
 }
+// LINT.ThenChange(
+//     //intrinsic/manipulation/skills/plan_grasp_world_changes.py:attach_object_to_robot
+// )
 
 absl::StatusOr<std::unique_ptr<google::protobuf::Message>>
 AttachObjectToRobotSkill::Execute(const ExecuteRequest& request,
@@ -121,7 +166,7 @@ AttachObjectToRobotSkill::Preview(const PreviewRequest& request,
   *reparent_object->mutable_object() = object.ObjectReference();
   *reparent_object->mutable_new_parent() =
       gripper.ObjectReferenceWithEntityFilter(
-          world::ObjectEntityFilter().IncludeFinalEntity());
+          GetAttachmentEntityFilter(gripper));
   INTR_RETURN_IF_ERROR(context.RecordWorldUpdate(
       reparent_update, absl::ZeroDuration(), absl::ZeroDuration()));
 
@@ -135,7 +180,7 @@ AttachObjectToRobotSkill::Preview(const PreviewRequest& request,
           world::ObjectEntityFilter().IncludeAllEntities());
   *toggle_collisions->mutable_object_b() =
       gripper.ObjectReferenceWithEntityFilter(
-          world::ObjectEntityFilter().IncludeAllEntities());
+          GetCollisionExclusionEntityFilter(gripper));
   INTR_RETURN_IF_ERROR(context.RecordWorldUpdate(
       collision_update, absl::ZeroDuration(), absl::ZeroDuration()));
 

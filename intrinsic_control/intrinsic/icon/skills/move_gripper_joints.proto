@@ -25,27 +25,23 @@ import "intrinsic/world/proto/object_world_refs.proto";
 option go_package = "intrinsic/icon/skills/move_gripper_joints_go_proto";
 
 message MoveGripperJointsParams {
-  // The desired goal position of each joint of the gripper.
-  // TODO(b/352808145): Update the following comments once this is addressed.
-  // The goal position must be between -1 and 1 for each joint.
-  // All values are treated as radians but will be converted to degrees by the
-  // skill before sending them to ICON.
-  // The goal position must have 6 values, one for each gripper joint.
-  intrinsic_proto.skills.VectorNdValue goal_position = 1;
+  // TODO(b/591658065): Rename to `real_time_control_service`.
+
+  // The ICON instance controlling the gripper.
+  intrinsic_proto.assets.v1.ResolvedDependency robot_controller = 7
+      [(intrinsic_proto.assets.field_metadata).dependency = {
+        requires: "grpc://intrinsic_proto.icon.v1.IconApi",
+        skill_annotations: {
+          // Must remain "gripper" for backward compatibility with skill calls
+          // that still use the manifest. The field cannot be named "gripper"
+          // because that name is already used by the `ObjectReference` below.
+          fallback_manifest_dependency_key: "gripper"
+        }
+      }];
+
   // The gripper object to control. This is needed for the skill to run in draft
   // sim and to get the correct footprint.
   intrinsic_proto.world.ObjectReference gripper = 2;
-
-  // In case the ICON instance features more than one gripper part, we can
-  // specify the one to use.
-  optional string gripper_part = 3;
-  // Timeout in which the skill has to finish successfully before raising an
-  // error.
-  optional int32 timeout_in_secs = 4;
-  // Additional collision settings when checking for collisions. If not defined,
-  // the application global collision settings will be used. If defined, they
-  // will be merged with the application global collision settings.
-  optional intrinsic_proto.world.CollisionSettings collision_settings = 5;
 
   // The `MotionPlannerService` (MPS) Asset specification.
   intrinsic_proto.assets.v1.ResolvedDependency
@@ -54,4 +50,23 @@ message MoveGripperJointsParams {
     requires: "grpc://intrinsic_proto.motion_planning.v1.MotionPlannerService",
     skill_annotations: { always_provide_connection_info: true }
   }];
+
+  // The desired goal position of each joint of the gripper.
+  // TODO(b/352808145): Update the following comments once this is addressed.
+  // The goal position must be between -1 and 1 for each joint.
+  // All values are treated as radians but will be converted to degrees by the
+  // skill before sending them to ICON.
+  // The goal position must have 6 values, one for each gripper joint.
+  intrinsic_proto.skills.VectorNdValue goal_position = 1;
+
+  // Name of the ICON part to control. Defaults to "gripper" if not set or
+  // empty.
+  optional string gripper_part = 3;
+  // Timeout in which the skill has to finish successfully before raising an
+  // error.
+  optional int32 timeout_in_secs = 4;
+  // Additional collision settings when checking for collisions. If not defined,
+  // the application global collision settings will be used. If defined, they
+  // will be merged with the application global collision settings.
+  optional intrinsic_proto.world.CollisionSettings collision_settings = 5;
 }

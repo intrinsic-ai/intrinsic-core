@@ -14,10 +14,10 @@
 
 load("@com_google_protobuf//bazel:cc_proto_library.bzl", "cc_proto_library")
 load("@com_google_protobuf//bazel:py_proto_library.bzl", "py_proto_library")
-load("//bazel:go_macros.bzl", "go_proto_library")
 load("//bazel:protos.bzl", "proto_library")
 load("//bazel:python.bzl", "py_library")
-load("//intrinsic/skills/build_defs:skill.bzl", "py_skill", "skill_manifest")
+load("//intrinsic_sdk/intrinsic/skills/build_defs:skill.bzl", "py_skill", "skill_manifest")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_proto_library")
 
 # ----------------------------------------------------------------------------
 # Skill definition for 'plan_grasp'.
@@ -82,9 +82,8 @@ py_library(
     deps = [
         ":control_pinch_gripper_error_codes",
         ":control_pinch_gripper_py_pb2",
-        "//intrinsic/assets:interface_utils_py",
-        "//intrinsic/assets/dependencies:utils_py",
-        "//intrinsic/world/proto:object_world_updates_py_pb2",
+        "//intrinsic_sdk/intrinsic/assets:interface_utils_py",
+        "//intrinsic_sdk/intrinsic/assets/dependencies:utils_py",
         "//intrinsic_sdk/intrinsic/skills/python:skill_interface",
         "//intrinsic_sdk/intrinsic/world/python:object_world_resources",
         "@com_github_grpc_grpc//src/python/grpcio/grpc:grpcio",
@@ -93,6 +92,7 @@ py_library(
         "@intrinsic_apis//intrinsic/hardware/gripper/eoat:eoat_service_py_pb2",
         "@intrinsic_apis//intrinsic/hardware/gripper/eoat:eoat_service_py_pb2_grpc",
         "@intrinsic_apis//intrinsic/skills/proto:footprint_py_pb2",
+        "@intrinsic_apis//intrinsic/world/proto:object_world_updates_py_pb2",
     ],
 )
 
@@ -111,3 +111,6 @@ py_skill(
 
 # ----------------------------------------------------------------------------
 # Skill definition for 'get_nodes'.
+
+# ----------------------------------------------------------------------------
+# Golden parity tests of the 'plan_grasp' skill.

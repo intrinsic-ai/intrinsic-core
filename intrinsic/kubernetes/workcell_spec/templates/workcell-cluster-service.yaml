@@ -16,11 +16,9 @@
 {{- if .Values.use_onprem_catalogs_for_testing_only }}
   {{- $resource_catalog_address = "istio-ingressgateway.app-ingress.svc.cluster.local:80" }}
 {{- end }}
-{{- $asset_catalog_address := "assets.intrinsic.ai:443" }}
+{{- $asset_catalog_address := printf "%s:443" (default "assets.intrinsic.ai" (.Values.assets).domain) }}
 {{- if .Values.use_onprem_catalogs_for_testing_only }}
   {{- $asset_catalog_address = "istio-ingressgateway.app-ingress.svc.cluster.local:80" }}
-{{- else if .Values.feature_options.catalog_address }}
-  {{- $asset_catalog_address = .Values.feature_options.catalog_address }}
 {{- end }}
 ---
 apiVersion: v1
@@ -212,7 +210,7 @@ spec:
   endpoints:
     - port: http-metrics
       path: /metrics
-      interval: 10s
+      interval: 30s
       metricRelabelings:   # This solves high cardinality labeling issue in prometheus tsdb, reach out to intrinsic-data-infra before removing
         - action: labeldrop
           regex: pod

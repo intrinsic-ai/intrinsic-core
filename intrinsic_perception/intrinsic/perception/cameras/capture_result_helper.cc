@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <concepts>
+#include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <tuple>
@@ -24,9 +25,11 @@
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "absl/log/check.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/types/span.h"
 #include "intrinsic/math/pose3.h"
 #include "intrinsic/perception/cameras/capture_result.h"
 #include "intrinsic/perception/cameras/sensor_image.h"
@@ -79,8 +82,7 @@ std::optional<typename TypeTrait::PixelType> ConvertPadding(
 
 absl::StatusOr<CaptureResult> PostProcessCaptureResult(
     CaptureResult&& capture_result,
-    const absl::flat_hash_map<int64_t, PostProcessing>&
-        post_processing_by_sensor_id,
+    const PostProcessingBySensorId& post_processing_by_sensor_id,
     UndistortionBySensorId& undistortion_by_sensor_id) {
   INTR_ASSIGN_OR_RETURN(capture_result, Undistort(std::move(capture_result),
                                                   post_processing_by_sensor_id,
@@ -170,8 +172,7 @@ absl::StatusOr<SensorImage> CropAndResize(const SensorImage& sensor_image,
 
 absl::StatusOr<CaptureResult> CropAndResize(
     CaptureResult&& capture_result,
-    const absl::flat_hash_map<int64_t, PostProcessing>&
-        post_processing_by_sensor_id) {
+    const PostProcessingBySensorId& post_processing_by_sensor_id) {
   for (SensorImage& sensor_image : capture_result.sensor_images) {
     const auto it = post_processing_by_sensor_id.find(sensor_image.sensor_id());
     if (it != post_processing_by_sensor_id.end()) {
@@ -182,21 +183,132 @@ absl::StatusOr<CaptureResult> CropAndResize(
   return capture_result;
 }
 
+namespace {
+
+bool ShouldUndistort(
+    int64_t sensor_id,
+    const PostProcessingBySensorId& post_processing_by_sensor_id) {
+  const auto it = post_processing_by_sensor_id.find(sensor_id);
+  return it == post_processing_by_sensor_id.end() ||
+         !it->second.skip_undistortion;
+}
+
+template <typename SensorImageT>
+absl::StatusOr<SensorImage> UndistortImpl(SensorImageT&& sensor_image,
+                                          const Undistortion& undistortion) {
+  if (sensor_image.camera_params().has_value() !=
+          undistortion.camera_params().has_value() ||
+      (sensor_image.camera_params().has_value() &&
+       undistortion.camera_params().has_value() &&
+       !CameraParamsNear(sensor_image.camera_params().value(),
+                         undistortion.camera_params().value(), 0.0)
+            .ok())) {
+    return absl::InvalidArgumentError(
+        "Camera params of sensor image and undistortion don't match");
+  }
+
+  // TODO b/380194970 - Add support for point cloud undistortion.
+  if (sensor_image.point32f().has_value()) {
+    LOG(WARNING) << "Point sensor image undistortion unimplemented";
+    return std::forward<SensorImageT>(sensor_image);
+  } else if (sensor_image.normal32f().has_value()) {
+    LOG(WARNING) << "Normal sensor image undistortion unimplemented";
+    return std::forward<SensorImageT>(sensor_image);
+  }
+
+  const int64_t sensor_id = sensor_image.sensor_id();
+  const absl::Time acquisition_time = sensor_image.acquisition_time();
+  const std::optional<Pose> camera_t_sensor = sensor_image.camera_t_sensor();
+  std::optional<CameraParams> camera_params;
+  if (sensor_image.camera_params().has_value()) {
+    camera_params =
+        CameraParams(sensor_image.camera_params()->intrinsic_params);
+  }
+
+  // We only undistort images for RGB/gray cameras.
+  if (sensor_image.rgb8u().has_value()) {
+    Image<Rgb8u> image =
+        undistortion(std::forward<SensorImageT>(sensor_image).rgb8u().value());
+    return SensorImage(sensor_id, acquisition_time, camera_params,
+                       camera_t_sensor, std::move(image));
+  } else if (sensor_image.gray8u().has_value()) {
+    Image<Gray8u> image =
+        undistortion(std::forward<SensorImageT>(sensor_image).gray8u().value());
+    return SensorImage(sensor_id, acquisition_time, camera_params,
+                       camera_t_sensor, std::move(image));
+  } else if (sensor_image.gray32f().has_value()) {
+    Image<Gray32f> image = undistortion(
+        std::forward<SensorImageT>(sensor_image).gray32f().value());
+    return SensorImage(sensor_id, acquisition_time, camera_params,
+                       camera_t_sensor, std::move(image));
+  } else if (sensor_image.depth32f().has_value()) {
+    Image<Depth32f> image = undistortion(
+        std::forward<SensorImageT>(sensor_image).depth32f().value());
+    return SensorImage(sensor_id, acquisition_time, camera_params,
+                       camera_t_sensor, std::move(image));
+  } else {
+    return absl::InvalidArgumentError("No image to export!");
+  }
+}
+
+template <typename SensorImageT>
+absl::StatusOr<SensorImage> UndistortWithMapImpl(
+    SensorImageT&& sensor_image,
+    UndistortionBySensorId& undistortion_by_sensor_id) {
+  if (!sensor_image.camera_params().has_value() ||
+      !sensor_image.camera_params()->distortion_params.has_value()) {
+    return std::forward<SensorImageT>(sensor_image);
+  }
+  const CameraParams& camera_params = *sensor_image.camera_params();
+  auto it = undistortion_by_sensor_id.find(sensor_image.sensor_id());
+  if (it == undistortion_by_sensor_id.end() ||
+      !it->second.camera_params().has_value() ||
+      !CameraParamsNear(*it->second.camera_params(), camera_params, 0.0).ok()) {
+    it = undistortion_by_sensor_id
+             .insert_or_assign(sensor_image.sensor_id(),
+                               Undistortion(camera_params))
+             .first;
+  }
+  return UndistortImpl(std::forward<SensorImageT>(sensor_image), it->second);
+}
+
+}  // namespace
+
 absl::StatusOr<CaptureResult> Undistort(
     CaptureResult&& capture_result,
-    const absl::flat_hash_map<int64_t, PostProcessing>&
-        post_processing_by_sensor_id,
+    const PostProcessingBySensorId& post_processing_by_sensor_id,
     UndistortionBySensorId& undistortion_by_sensor_id) {
   for (SensorImage& sensor_image : capture_result.sensor_images) {
-    const auto it = post_processing_by_sensor_id.find(sensor_image.sensor_id());
-    // Undistortion is only skipped if explicitly requested.
-    if (it == post_processing_by_sensor_id.end() ||
-        !it->second.skip_undistortion) {
+    if (ShouldUndistort(sensor_image.sensor_id(),
+                        post_processing_by_sensor_id)) {
       INTR_ASSIGN_OR_RETURN(sensor_image, Undistort(std::move(sensor_image),
                                                     undistortion_by_sensor_id));
     }
   }
   return capture_result;
+}
+
+absl::StatusOr<CaptureResult> Undistort(
+    const CaptureResult& capture_result,
+    const PostProcessingBySensorId& post_processing_by_sensor_id,
+    UndistortionBySensorId& undistortion_by_sensor_id) {
+  CaptureResult undistorted_result{
+      .capture_at = capture_result.capture_at,
+      .sensor_images = {},
+      .capture_duration = capture_result.capture_duration,
+  };
+  undistorted_result.sensor_images.reserve(capture_result.sensor_images.size());
+  for (const SensorImage& sensor_image : capture_result.sensor_images) {
+    if (ShouldUndistort(sensor_image.sensor_id(),
+                        post_processing_by_sensor_id)) {
+      INTR_ASSIGN_OR_RETURN(SensorImage undistorted_image,
+                            Undistort(sensor_image, undistortion_by_sensor_id));
+      undistorted_result.sensor_images.push_back(std::move(undistorted_image));
+    } else {
+      undistorted_result.sensor_images.push_back(sensor_image);
+    }
+  }
+  return undistorted_result;
 }
 
 absl::StatusOr<CaptureResult> Undistort(
@@ -212,74 +324,24 @@ absl::StatusOr<CaptureResult> Undistort(
 absl::StatusOr<SensorImage> Undistort(
     SensorImage&& sensor_image,
     UndistortionBySensorId& undistortion_by_sensor_id) {
-  if (!sensor_image.camera_params().has_value() ||
-      !sensor_image.camera_params()->distortion_params.has_value()) {
-    return sensor_image;
-  }
-  const CameraParams& camera_params = *sensor_image.camera_params();
-  auto it = undistortion_by_sensor_id.find(sensor_image.sensor_id());
-  if (it == undistortion_by_sensor_id.end() ||
-      !it->second.camera_params().has_value() ||
-      !CameraParamsNear(*it->second.camera_params(), camera_params, 0.0).ok()) {
-    bool _;
-    std::tie(it, _) = undistortion_by_sensor_id.insert_or_assign(
-        sensor_image.sensor_id(), Undistortion(camera_params));
-  }
-  return Undistort(std::move(sensor_image), it->second);
+  return UndistortWithMapImpl(std::move(sensor_image),
+                              undistortion_by_sensor_id);
+}
+
+absl::StatusOr<SensorImage> Undistort(
+    const SensorImage& sensor_image,
+    UndistortionBySensorId& undistortion_by_sensor_id) {
+  return UndistortWithMapImpl(sensor_image, undistortion_by_sensor_id);
 }
 
 absl::StatusOr<SensorImage> Undistort(SensorImage&& sensor_image,
                                       const Undistortion& undistortion) {
-  if (sensor_image.camera_params().has_value() !=
-          undistortion.camera_params().has_value() ||
-      (sensor_image.camera_params().has_value() &&
-       undistortion.camera_params().has_value() &&
-       !CameraParamsNear(sensor_image.camera_params().value(),
-                         undistortion.camera_params().value(), 0.0)
-            .ok())) {
-    return absl::InvalidArgumentError(
-        "Camera params of sensor image and undistortion don't match");
-  }
+  return UndistortImpl(std::move(sensor_image), undistortion);
+}
 
-  // TODO b/380194970 - Add support for point cloud undistortion.
-  if (sensor_image.point32f().has_value()) {
-    LOG(WARNING) << "Point sensor image undistortion unimplemented";
-    return sensor_image;
-  } else if (sensor_image.normal32f().has_value()) {
-    LOG(WARNING) << "Normal sensor image undistortion unimplemented";
-    return sensor_image;
-  }
-
-  std::optional<CameraParams> camera_params;
-  if (sensor_image.camera_params().has_value()) {
-    camera_params =
-        CameraParams(sensor_image.camera_params()->intrinsic_params);
-  }
-
-  // We only undistort images for RGB/gray cameras.
-  if (sensor_image.rgb8u().has_value()) {
-    Image<Rgb8u> image = undistortion(sensor_image.rgb8u().value());
-    return SensorImage(sensor_image.sensor_id(),
-                       sensor_image.acquisition_time(), camera_params,
-                       sensor_image.camera_t_sensor(), std::move(image));
-  } else if (sensor_image.gray8u().has_value()) {
-    Image<Gray8u> image = undistortion(sensor_image.gray8u().value());
-    return SensorImage(sensor_image.sensor_id(),
-                       sensor_image.acquisition_time(), camera_params,
-                       sensor_image.camera_t_sensor(), std::move(image));
-  } else if (sensor_image.gray32f().has_value()) {
-    Image<Gray32f> image = undistortion(sensor_image.gray32f().value());
-    return SensorImage(sensor_image.sensor_id(),
-                       sensor_image.acquisition_time(), camera_params,
-                       sensor_image.camera_t_sensor(), std::move(image));
-  } else if (sensor_image.depth32f().has_value()) {
-    Image<Depth32f> image = undistortion(sensor_image.depth32f().value());
-    return SensorImage(sensor_image.sensor_id(),
-                       sensor_image.acquisition_time(), camera_params,
-                       sensor_image.camera_t_sensor(), std::move(image));
-  } else {
-    return absl::InvalidArgumentError("No image to export!");
-  }
+absl::StatusOr<SensorImage> Undistort(const SensorImage& sensor_image,
+                                      const Undistortion& undistortion) {
+  return UndistortImpl(sensor_image, undistortion);
 }
 
 bool CanBeUndistorted(const CaptureResult& capture_result) {
@@ -443,8 +505,9 @@ absl::Status SensorImagesHaveSameTypeAndSize(
   return absl::OkStatus();
 }
 
-CaptureResult MergeCaptureResults(std::vector<CaptureResult> capture_results,
-                                  const std::vector<Pose3d>& world_ts_camera) {
+CaptureResult MergeCaptureResults(std::vector<CaptureResult>&& capture_results,
+                                  absl::Span<const Pose3d> ref_ts_camera) {
+  CHECK_EQ(capture_results.size(), ref_ts_camera.size());
   if (capture_results.empty()) {
     return CaptureResult{};
   }
@@ -452,24 +515,31 @@ CaptureResult MergeCaptureResults(std::vector<CaptureResult> capture_results,
     return std::move(capture_results[0]);
   }
 
-  // Merge individual capture results.
-  const Pose3d cam_0_t_world = world_ts_camera[0].inverse();
+  // Merge individual capture results into camera 0's coordinate frame.
+  const Pose3d cam_0_t_ref = ref_ts_camera[0].inverse();
   CaptureResult merged_capture_results;
-  merged_capture_results.sensor_images.reserve(capture_results.size());
-  int sensor_id = 0;
-  for (int i = 0; i < capture_results.size(); ++i) {
+  merged_capture_results.capture_at = capture_results[0].capture_at;
+  size_t total_sensor_images = 0;
+  for (const CaptureResult& capture_result : capture_results) {
+    total_sensor_images += capture_result.sensor_images.size();
+  }
+  merged_capture_results.sensor_images.reserve(total_sensor_images);
+  int64_t sensor_id = 0;
+  for (size_t i = 0; i < capture_results.size(); ++i) {
     CaptureResult& capture_result = capture_results[i];
-    const Pose3d cam_0_t_cam_i = cam_0_t_world * world_ts_camera[i];
+    const Pose3d cam_0_t_cam_i =
+        (i == 0) ? Pose3d() : Pose3d(cam_0_t_ref * ref_ts_camera[i]);
     for (SensorImage& sensor_image : capture_result.sensor_images) {
       const Pose3d cam_i_t_sensor = sensor_image.camera_t_sensor().has_value()
-                                        ? sensor_image.camera_t_sensor().value()
-                                        : Pose3d::Identity();
-      SensorImage updated_sensor_image =
-          SensorImageBuilder()
-              .From(std::move(sensor_image))
-              .SetSensorId(sensor_id++)
-              .SetCameraTSensor(cam_0_t_cam_i * cam_i_t_sensor)
-              .Build();
+                                        ? *sensor_image.camera_t_sensor()
+                                        : Pose3d();
+      const Pose3d cam_0_t_sensor =
+          (i == 0) ? cam_i_t_sensor : Pose3d(cam_0_t_cam_i * cam_i_t_sensor);
+      SensorImage updated_sensor_image = SensorImageBuilder()
+                                             .From(std::move(sensor_image))
+                                             .SetSensorId(sensor_id++)
+                                             .SetCameraTSensor(cam_0_t_sensor)
+                                             .Build();
       merged_capture_results.sensor_images.push_back(
           std::move(updated_sensor_image));
     }

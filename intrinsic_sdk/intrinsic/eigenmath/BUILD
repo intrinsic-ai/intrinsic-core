@@ -110,10 +110,10 @@ cc_library(
     deps = [
         ":eigenmath",
         ":rotation_utils",
-        "//intrinsic/util/status:status_builder",
         "//intrinsic_control/intrinsic/icon/testing:realtime_annotations",
         "//intrinsic_control/intrinsic/icon/utils:realtime_status",
         "//intrinsic_control/intrinsic/icon/utils:realtime_status_or",
+        "//intrinsic_sdk/intrinsic/util/status:status_builder",
         "@abseil-cpp//absl/log:absl_check",
         "@abseil-cpp//absl/status",
         "@com_gitlab_libeigen_eigen//:eigen",
@@ -135,5 +135,39 @@ cc_library(
     hdrs = ["skew_symmetric_matrix.h"],
     deps = [
         "@com_gitlab_libeigen_eigen//:eigen",
+    ],
+)
+
+cc_library(
+    name = "matchers",
+    testonly = True,
+    hdrs = ["matchers.h"],
+    deps = [
+        ":eigenmath",
+        ":type_checks",
+        "//intrinsic_sdk/intrinsic/math:pose3",
+        "//intrinsic_sdk/intrinsic/math:proto_conversion",
+        "@abseil-cpp//absl/log",
+        "@abseil-cpp//absl/strings",
+        "@com_github_inazarenko_protobuf_matchers//protobuf-matchers",
+        "@com_gitlab_libeigen_eigen//:eigen",
+        "@com_google_googletest//:gtest",
+        "@com_google_protobuf//:protobuf",
+        "@gloop//gloop/util/gtl:iterator_adaptors",
+        "@intrinsic_apis//intrinsic/messages:messages_cc_proto",
+    ],
+)
+
+cc_library(
+    name = "type_checks",
+    hdrs = [
+        "type_checks.h",
+    ],
+    deps = [
+        ":eigenmath",
+        ":pose2",
+        ":so2",
+        ":so3",
+        "//intrinsic_sdk/intrinsic/math:pose3",
     ],
 )

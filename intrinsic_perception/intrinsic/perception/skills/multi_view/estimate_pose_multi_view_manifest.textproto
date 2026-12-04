@@ -114,15 +114,7 @@ options {
   python_config {
     skill_module: "intrinsic.perception.skills.multi_view.estimate_pose_multi_view"
     proto_module: "intrinsic.perception.skills.multi_view.estimate_pose_multi_view_pb2"
-    create_skill: "intrinsic.perception.skills.multi_view.estimate_pose_multi_view.EstimatePoseMultiView"
-  }
-}
-dependencies {
-  required_equipment {
-    key: "perception"
-    value {
-      capability_names: "intrinsic_proto.perception.v1.PoseEstimationService"
-    }
+    create_skill: "intrinsic.perception.skills.multi_view.estimate_pose_multi_view.create_skill"
   }
 }
 parameter {

@@ -46,10 +46,10 @@ import (
 	socpb "intrinsic/scene/proto/v1/scene_object_config_go_proto"
 	asgrpcpb "intrinsic/storage/hot_shared_state/proto/application_service_go_proto"
 	aspb "intrinsic/storage/hot_shared_state/proto/application_service_go_proto"
-	owrpb "intrinsic/world/public/proto/object_world_refs_go_proto"
-	grpcowspb "intrinsic/world/public/proto/object_world_service_go_proto"
-	owspb "intrinsic/world/public/proto/object_world_service_go_proto"
-	owupb "intrinsic/world/public/proto/object_world_updates_go_proto"
+	owrpb "intrinsic/world/proto/object_world_refs_go_proto"
+	grpcowspb "intrinsic/world/proto/object_world_service_go_proto"
+	owspb "intrinsic/world/proto/object_world_service_go_proto"
+	owupb "intrinsic/world/proto/object_world_updates_go_proto"
 
 	apb "google.golang.org/protobuf/types/known/anypb"
 )
@@ -262,7 +262,7 @@ func (c *Client) CreateResourceInstance(ctx context.Context, opts *CreateResourc
 	// user request for a specific version with an installed version of the
 	// same id.
 	targetIDV := reqIDV
-	if idvs, err := c.rtrClient.List(ctx); err != nil {
+	if idvs, _, err := c.rtrClient.List(ctx); err != nil {
 		return false, fmt.Errorf("unable to list id versions: %w", err)
 	} else {
 		for _, idv := range idvs {

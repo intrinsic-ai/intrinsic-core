@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:go_macros.bzl", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 go_library(
     name = "imagepublisher",
@@ -25,9 +25,9 @@ go_library(
     importpath = "intrinsic/production/imagepublisher",
     visibility = ["//intrinsic:internal_api_users"],
     deps = [
-        "//intrinsic/kubernetes/workcell_spec:imagetags",
         "//intrinsic/kubernetes/workcell_spec:workcellspec",
-        "//intrinsic/util/go:set",
+        "//intrinsic_sdk/intrinsic/kubernetes/workcell_spec:imagetags",
+        "//intrinsic_sdk/intrinsic/util/go:set",
         "@com_github_cenkalti_backoff_v4//:go_default_library",
         "@com_github_containerd_containerd//:go_default_library",
         "@com_github_containerd_containerd//images:go_default_library",
@@ -45,11 +45,4 @@ go_library(
         "@org_golang_google_api//cloudbuild/v1:go_default_library",
         "@org_golang_x_sync//errgroup:go_default_library",
     ],
-)
-
-go_library(
-    name = "intrinsic",
-    srcs = ["init.go"],
-    importpath = "intrinsic/production/intrinsic",
-    visibility = ["//intrinsic:intrinsic_internal"],
 )

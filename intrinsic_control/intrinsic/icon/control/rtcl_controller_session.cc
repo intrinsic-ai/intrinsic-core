@@ -501,8 +501,8 @@ void RtclControllerSession::PublishOutputStreams() {
               << "Failed to add skill id label to context: " << status;
         }
 
-        log_item.mutable_payload()->mutable_any()->PackFrom(
-            output_with_metadata);
+        static_cast<void>(log_item.mutable_payload()->mutable_any()->PackFrom(
+            output_with_metadata));  // TODO: Handle return value
 
         if (absl::Status status = pub.Publish(log_item); !status.ok()) {
           LOG_EVERY_N_SEC(ERROR, 10) << "Failed to publish output for topic '"
@@ -516,7 +516,7 @@ void RtclControllerSession::PublishOutputStreams() {
         if (logging_mode == LoggingMode::kFullRate || log_throttled_cycle) {
           data_logger::LogAsync(log_item, [](absl::Status status) {
             if (!status.ok()) {
-              LOG_EVERY_N_SEC(ERROR, 5)
+              LOG_EVERY_N_SEC(WARNING, 10)
                   << "Failed to log streaming output: " << status;
             }
           });

@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:go_macros.bzl", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 go_library(
     name = "clienthelpers",
@@ -20,7 +20,6 @@ go_library(
     importpath = "intrinsic/storage/content_addressable_storage/pkg/clienthelpers",
     visibility = [
         "//intrinsic/assets/artifacts:__pkg__",
-        "//intrinsic/assets/catalog:__pkg__",
         "//intrinsic/kubernetes/data_store/firestore_shim:__pkg__",
         "//intrinsic/kubernetes/workcell_spec:__pkg__",
         "//intrinsic/storage/content_addressable_storage/pkg/crossproject:__pkg__",

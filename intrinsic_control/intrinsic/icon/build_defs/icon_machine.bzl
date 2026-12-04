@@ -17,7 +17,7 @@ Starlark macro to generate a container that runs a textproto-configured ICON mac
 """
 
 load("//bazel:cc_macros.bzl", "cc_binary", "cc_test")
-load("//bazel:container.bzl", "container_image", "container_layer")
+load("//intrinsic_sdk/bazel:container.bzl", "container_image", "container_layer")
 
 def icon_server(
         name,
@@ -117,7 +117,7 @@ def icon_machine(
     )
 
     container_image_kwargs = {
-        "base": "//intrinsic/kubernetes:base-image-cc-oci",
+        "base": "//intrinsic/kubernetes:base-image-oci",
         "compatible_with": compatible_with,
         "layers": [
             name + "_tar",
@@ -155,6 +155,8 @@ def icon_config_init_test(
         cfg,
         fake_hwm_configs = [],
         init_test_world_gzf_path = None,
+        init_test_scene_objects = {},
+        init_test_world_updates = [],
         init_test_resource_id = "",
         compatible_with = [],
         visibility = None):
@@ -170,19 +172,33 @@ def icon_config_init_test(
       init_test_world_gzf_path: Optional path to a World GZF file. If provided, mainloop_init_test
                                 will serve that World via gRPC and inject the connection parameters
                                 into the mainloop by modifying the IconMainConfig.
+      init_test_scene_objects: Optional dict mapping object_name -> SceneObject GZF label to add
+                               to an empty World served via gRPC. Mutually exclusive with
+                               `init_test_world_gzf_path`.
+      init_test_world_updates: Optional list of ObjectWorldUpdates textproto labels to apply to
+                               the world constructed from `init_test_scene_objects`.
       init_test_resource_id: Optional resource id to use in the init_test. Only meaningful when
-                             `init_test_world_gzf_path` is defined.
+                             `init_test_world_gzf_path` or `init_test_scene_objects` is defined.
       compatible_with: All generated targets are marked compatible_with these platforms.
       visibility: Visibility attribute to use for all generated targets.
     """
     args = [
-        (("--world_gzf_path=$(location %s)" % init_test_world_gzf_path) if init_test_world_gzf_path else ""),
+        (("--world_gzf_path=$(rootpath %s)" % init_test_world_gzf_path) if init_test_world_gzf_path else ""),
         "--resource_id=\"%s\"" % init_test_resource_id,
-        "--fake_hwm_configs=%s" % ",".join(["$(location %s)" % config_file for config_file in fake_hwm_configs]),
+        "--fake_hwm_configs=%s" % ",".join(["$(rootpath %s)" % config_file for config_file in fake_hwm_configs]),
     ]
-    data = fake_hwm_configs + ([init_test_world_gzf_path] if init_test_world_gzf_path else [])
+    data = list(fake_hwm_configs) + ([init_test_world_gzf_path] if init_test_world_gzf_path else [])
+    if init_test_scene_objects:
+        scene_object_entries = []
+        for obj_name, obj_label in init_test_scene_objects.items():
+            scene_object_entries.append("%s=$(rootpaths %s)" % (obj_name, obj_label))
+            data.append(obj_label)
+        args.append("--scene_object_gzfs=\"%s\"" % ",".join(scene_object_entries))
+    if init_test_world_updates:
+        args.append("--world_updates_pbtxts=%s" % ",".join(["$(rootpath %s)" % u for u in init_test_world_updates]))
+        data.extend(init_test_world_updates)
     args.append(
-        "--config_pbtxt_file=$(location %s)" % cfg,
+        "--config_pbtxt_file=$(rootpath %s)" % cfg,
     )
     data.append(cfg)
     cc_test(
@@ -193,6 +209,12 @@ def icon_config_init_test(
             "@com_google_googletest//:gtest_main",
         ],
         data = data,
+        # The ICON main loop installs MallocGuard, which hooks the GOT of every
+        # loaded object and re-reads /proc/self/maps for each one. Linked
+        # against per-library shared objects (the cc_test default on toolchains
+        # that support dynamic linking), this test loads ~1200 objects and
+        # times out. Link statically, like the production ICON cc_binary.
+        linkstatic = True,
         tags = [
             "requires-net:ipv4",  # Required for gRPC connection to world.
             "requires-net:loopback",

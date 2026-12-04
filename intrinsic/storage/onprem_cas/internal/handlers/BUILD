@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:go_macros.bzl", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 go_library(
     name = "handlers",
@@ -21,16 +21,17 @@ go_library(
         "localcas.go",
         "lrop.go",
         "preload.go",
+        "resumable.go",
     ],
     importpath = "intrinsic/storage/onprem_cas/internal/handlers",
     visibility = ["//intrinsic/storage/onprem_cas:__subpackages__"],
     deps = [
         "//intrinsic/storage/content_addressable_storage/pkg/idhandling",
         "//intrinsic/storage/onprem_cas/internal",
+        "//intrinsic/storage/onprem_cas/internal/sessions",
         "//intrinsic/storage/onprem_cas/internal/syncset",
         "//intrinsic/storage/onprem_cas_preload/proto/v1:ocp_service_go_proto",
         "//intrinsic/storage/onprem_cas_preload/proto/v1:preload_set_go_proto",
-        "@com_github_google_uuid//:go_default_library",
         "@com_google_cloud_go_longrunning//autogen/longrunningpb",
         "@intrinsic_apis//intrinsic/storage/content_addressable_storage/proto:cas_service_go_proto",
         "@org_golang_google_genproto_googleapis_rpc//status:go_default_library",

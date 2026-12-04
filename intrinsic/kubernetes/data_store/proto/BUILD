@@ -14,8 +14,8 @@
 
 # This package contains the protos which describe the API of the data store service.
 
-load("//bazel:go_macros.bzl", "go_proto_library")
 load("//bazel:protos.bzl", "proto_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_proto_library")
 
 package(default_visibility = [
     "//visibility:public",
@@ -53,8 +53,6 @@ cluster_visibility = [
     "//intrinsic/skills:__subpackages__",
     "//intrinsic/testing/fleet_manager:__pkg__",
     "//intrinsic/tools:__subpackages__",
-    "//intrinsic/world/public/objects:__subpackages__",
-    "//intrinsic/world/service:__subpackages__",
     "//intrinsic/storage/hot_shared_state:__subpackages__",
 ]
 

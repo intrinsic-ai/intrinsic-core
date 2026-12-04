@@ -40,7 +40,8 @@ bool IsSelectedAndValid(const Inputs::DOF& dof) {
 
 std::pair<Inputs::ErrorCodeForInvalidInputValues, int>
 PositionInputs::CheckForValidity() const {
-  if (GetMinimumSynchronizationTime() > kMaxMinExecutionTime) {
+  const double min_sync_time = GetMinimumSynchronizationTime();
+  if (!std::isfinite(min_sync_time) || min_sync_time > kMaxMinExecutionTime) {
     return {ErrorCodeForInvalidInputValues::kMinimumSyncTime, -1};
   }
 
@@ -49,42 +50,43 @@ PositionInputs::CheckForValidity() const {
       continue;
     }
 
-    if ((dof.max_position > kMaxPositionalLimit) ||
+    if (!std::isfinite(dof.max_position) || !std::isfinite(dof.min_position) ||
+        (dof.max_position > kMaxPositionalLimit) ||
         (dof.min_position < -kMaxPositionalLimit)) {
       return {ErrorCodeForInvalidInputValues::kPositionLimitTooLarge,
               dof.index};
     }
 
-    if (dof.max_velocity <= 0.0) {
+    if (!(dof.max_velocity > 0.0)) {
       return {ErrorCodeForInvalidInputValues::kMaxVelocity, dof.index};
     }
 
-    if (dof.min_velocity >= 0.0) {
+    if (!(dof.min_velocity < 0.0)) {
       return {ErrorCodeForInvalidInputValues::kMinVelocity, dof.index};
     }
 
-    if (dof.max_acceleration <= 0.0) {
+    if (!(dof.max_acceleration > 0.0)) {
       return {ErrorCodeForInvalidInputValues::kMaxAcceleration, dof.index};
     }
 
-    if (dof.min_acceleration >= 0.0) {
+    if (!(dof.min_acceleration < 0.0)) {
       return {ErrorCodeForInvalidInputValues::kMinAcceleration, dof.index};
     }
 
-    if (dof.max_jerk <= 0.0) {
+    if (!(dof.max_jerk > 0.0)) {
       return {ErrorCodeForInvalidInputValues::kMaxJerk, dof.index};
     }
 
-    if (dof.min_jerk >= 0.0) {
+    if (!(dof.min_jerk < 0.0)) {
       return {ErrorCodeForInvalidInputValues::kMinJerk, dof.index};
     }
 
-    if ((dof.max_jerk > kMaxJerkLimit) || (dof.min_jerk < -kMaxJerkLimit)) {
+    if (!(dof.max_jerk <= kMaxJerkLimit) || !(dof.min_jerk >= -kMaxJerkLimit)) {
       return {ErrorCodeForInvalidInputValues::kJerkLimitTooLarge, dof.index};
     }
 
-    if ((dof.target_velocity > dof.max_velocity) ||
-        (dof.target_velocity < dof.min_velocity)) {
+    if (!(dof.target_velocity <= dof.max_velocity) ||
+        !(dof.target_velocity >= dof.min_velocity)) {
       return {ErrorCodeForInvalidInputValues::kTargetVelocity, dof.index};
     }
 
@@ -105,6 +107,11 @@ PositionInputs::CheckForValidity() const {
         max_order_velocity,        max_order_acceleration, max_order_jerk,
         fabs(dof.target_velocity), fabs(dof.position),     fabs(dof.velocity),
         fabs(dof.acceleration)};
+    if (!std::isfinite(dof.target_position) ||
+        std::any_of(test_max.begin(), test_max.end(),
+                    [](double v) { return !std::isfinite(v); })) {
+      return {ErrorCodeForInvalidInputValues::kOrderOfMagnitude, dof.index};
+    }
     double maximum_order_of_magnitude =
         *std::max_element(test_max.begin(), test_max.end());
 
@@ -120,8 +127,8 @@ PositionInputs::CheckForValidity() const {
 
     // The value of minimum_order_of_magnitude is greater than
     // zero:
-    if ((maximum_order_of_magnitude / minimum_order_of_magnitude) >
-        kPositionValidityMagnitude) {
+    if (!((maximum_order_of_magnitude / minimum_order_of_magnitude) <=
+          kPositionValidityMagnitude)) {
       return {ErrorCodeForInvalidInputValues::kOrderOfMagnitude, dof.index};
     }
   }

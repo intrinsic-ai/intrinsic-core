@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:go_macros.bzl", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 go_library(
     name = "revision",
@@ -22,7 +22,6 @@ go_library(
         "//intrinsic/kubernetes/data_store:__subpackages__",
         "//intrinsic/resources:__pkg__",
         "//intrinsic/resources/catalog:__subpackages__",
-        "//intrinsic/solution_versions:__subpackages__",
         "//intrinsic/storage:__subpackages__",
     ],
     deps = ["@org_golang_google_grpc//codes:go_default_library"],

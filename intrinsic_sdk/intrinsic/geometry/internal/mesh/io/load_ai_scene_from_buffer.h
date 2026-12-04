@@ -16,10 +16,10 @@
 #define INTRINSIC_GEOMETRY_INTERNAL_LEGACY_MESH_IO_LOAD_AI_SCENE_FROM_BUFFER_H_
 
 #include <memory>
-#include <string>
 
 #include "absl/log/log.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/string_view.h"
 #include "assimp/scene.h"
 #include "intrinsic/eigenmath/types.h"
 
@@ -29,7 +29,7 @@ namespace intrinsic::geo {
 //
 // File type must be readable by assimp.
 absl::StatusOr<std::unique_ptr<aiScene>> LoadAiSceneFromBuffer(
-    const std::string& file_content, const std::string& extension,
+    absl::string_view file_content, absl::string_view extension,
     const eigenmath::Vector3d& scale = eigenmath::Vector3d::Ones());
 
 }  // namespace intrinsic::geo

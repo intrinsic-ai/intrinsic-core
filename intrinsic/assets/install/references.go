@@ -284,13 +284,13 @@ func referencedInAssetDefinition(referencedBy *rtrpb.ResourceTypeRuntime, refere
 		allRefs[idutils.IDFromProtoUnchecked(asset.GetMetadata().GetIdVersion().GetId())] = asset
 	}
 
-	if err := traversal.ForEachResolvedDependency(defaultConfig, fds, func(annotations *dependencypb.Dependency, msg *rdpb.ResolvedDependency) (*rdpb.ResolvedDependency, error) {
+	if err := traversal.ForEachResolvedDependency(defaultConfig, fds, func(annotations *dependencypb.Dependency, msg *rdpb.ResolvedDependency, _ traversal.FieldContext) (*rdpb.ResolvedDependency, error) {
 		if msg == nil {
 			return nil, nil
 		}
 		name := msg.GetName()
 		if name == "" {
-			return msg, nil
+			return nil, nil
 		}
 		requires := annotations.GetRequires()
 
@@ -322,7 +322,7 @@ func referencedInAssetDefinition(referencedBy *rtrpb.ResourceTypeRuntime, refere
 				found = append(found, rtr)
 			}
 		}
-		return msg, nil
+		return nil, nil
 	}); err != nil {
 		return nil, err
 	}

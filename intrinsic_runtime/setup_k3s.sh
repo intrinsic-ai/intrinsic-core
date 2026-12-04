@@ -131,6 +131,7 @@ function configure_kubeconfig() {
     local k3s_yaml="/etc/rancher/k3s/k3s.yaml"
     local kube_dir="${HOME}/.kube"
     local kube_config="${kube_dir}/config"
+    local tmp_k3s_yaml="${WORK_DIR}/k3s.yaml"
 
     sudo sed -i \
         -e 's/name: default/name: k3s/g' \
@@ -139,28 +140,31 @@ function configure_kubeconfig() {
         -e 's/current-context: default/current-context: k3s/g' \
         "${k3s_yaml}"
 
-    if getent group adm >/dev/null; then
-        sudo chgrp adm "${k3s_yaml}"
-        sudo chmod 640 "${k3s_yaml}"
-    else
-        sudo chown "${USER}" "${k3s_yaml}"
-        chmod 600 "${k3s_yaml}"
-    fi
+    sudo chgrp containerd "${k3s_yaml}"
+    sudo chmod 640 "${k3s_yaml}"
+
+    # Copy via sudo so the current shell (which does not have the containerd
+    # group active yet if it was just added) can read k3s.yaml.
+    sudo install -m 600 -o "$(id -u)" -g "$(id -g)" "${k3s_yaml}" "${tmp_k3s_yaml}"
 
     mkdir -p "${kube_dir}"
 
     if [ ! -f "${kube_config}" ]; then
-        cp "${k3s_yaml}" "${kube_config}"
+        cp "${tmp_k3s_yaml}" "${kube_config}"
         chmod 600 "${kube_config}"
     else
         local backup_config="${kube_config}.bak.$(date +%s)"
         cp "${kube_config}" "${backup_config}"
 
-        KUBECONFIG="${k3s_yaml}:${kube_config}" kubectl config view --flatten > "${kube_dir}/config.tmp"
+        KUBECONFIG="${tmp_k3s_yaml}:${kube_config}" kubectl config view --flatten > "${kube_dir}/config.tmp"
         mv "${kube_dir}/config.tmp" "${kube_config}"
         chmod 600 "${kube_config}"
-        kubectl config use-context k3s >/dev/null 2>&1 || true
+        KUBECONFIG="${kube_config}" kubectl config use-context k3s >/dev/null 2>&1 || true
     fi
+
+    # k3s's kubectl ignores ~/.kube/config when /etc/rancher/k3s/k3s.yaml exists
+    # and KUBECONFIG is unset, so export it for the rest of this run.
+    export KUBECONFIG="${kube_config}"
 }
 
 function configure_containerd() {
@@ -203,6 +207,33 @@ fs.inotify.max_user_instances = 1024
 EOF
 
     run_silent sudo sysctl -p "${sysctl_config}"
+}
+
+# Prints a node name to use instead of the hostname, if the hostname can't be
+# used as is.
+function get_node_name_override() {
+    # k3s uses the hostname as the node name, and the kubelet copies it into
+    # the kubernetes.io/hostname label, which is limited to 63 characters. If
+    # the hostname is longer (eg <instance>.<zone>.c.<project>.internal on
+    # GCE), the node can't register and k3s crash-loops.
+    local host_name
+    host_name=$(hostname)
+    if (( ${#host_name} <= 63 )); then
+        # Avoid overriding the node name unless necessary, as renaming the node
+        # of an existing cluster would orphan the old node and its local
+        # volumes.
+        return
+    fi
+
+    # Linux limits hostnames to 64 characters, so the first label is short
+    # enough unless the hostname has no dots.
+    local short_name="${host_name%%.*}"
+    if (( ${#short_name} > 63 )); then
+        echo "Error: Hostname '${host_name}' is longer than the 63 characters supported by Kubernetes." >&2
+        echo "       Set a shorter hostname with 'sudo hostnamectl set-hostname <name>' and rerun this script." >&2
+        return 1
+    fi
+    echo "${short_name}"
 }
 
 function run_silent() {
@@ -262,9 +293,11 @@ function main() {
     configure_sysctl
     configure_containerd
 
-    local k3s_args=("--disable=traefik" "--write-kubeconfig-mode=0640")
-    if getent group adm >/dev/null; then
-        k3s_args+=("--write-kubeconfig-group=adm")
+    local k3s_args=("--disable=traefik" "--write-kubeconfig-mode=0640" "--write-kubeconfig-group=containerd")
+    local node_name
+    node_name=$(get_node_name_override)
+    if [[ -n "${node_name}" ]]; then
+        k3s_args+=("--node-name=${node_name}")
     fi
 
     echo "Installing K3s version ${K3S_VERSION}..."
@@ -312,6 +345,11 @@ function main() {
       --version "${CHART_ASSIGNMENT_CONTROLLER_VERSION}" --set webhook.enabled=false
 
     echo "Setup complete!"
+
+    if [[ "${EUID}" -ne 0 ]] && ! id -nG | tr ' ' '\n' | grep -qx containerd; then
+        echo ""
+        echo "NOTE: Log out and back in (or run 'newgrp containerd') to use kubectl and containerd without sudo."
+    fi
 
     check_nvidia_support
 }

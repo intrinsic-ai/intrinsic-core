@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:go_macros.bzl", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 go_library(
     name = "filetocas",
@@ -20,9 +20,13 @@ go_library(
     importpath = "intrinsic/storage/content_addressable_storage/pkg/filetocas",
     visibility = [
         "//intrinsic/assets:__subpackages__",
-        "//intrinsic/config:__pkg__",
-        "//intrinsic/tools/inctl/cmd:__pkg__",
         "//intrinsic/tools/inctl/util:__pkg__",
+        "//intrinsic_sdk/intrinsic/assets/build_defs:__pkg__",
+        "//intrinsic_sdk/intrinsic/assets/catalog:__pkg__",
+        "//intrinsic_sdk/intrinsic/assets/inctl:__pkg__",
+        "//intrinsic_sdk/intrinsic/assets/scene_objects:__pkg__",
+        "//intrinsic_sdk/intrinsic/tools/inctl/cmd:__pkg__",
+        "//intrinsic_sdk/intrinsic/tools/inctl/util:__pkg__",
     ],
     deps = [
         "//intrinsic/kubernetes/workcell_spec:author",

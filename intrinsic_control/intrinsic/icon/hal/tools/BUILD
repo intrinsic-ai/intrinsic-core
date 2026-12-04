@@ -15,8 +15,8 @@
 load("@com_github_grpc_grpc//bazel:cc_grpc_library.bzl", "cc_grpc_library")
 load("@com_google_protobuf//bazel:cc_proto_library.bzl", "cc_proto_library")
 load("//bazel:cc_macros.bzl", "cc_binary")
-load("//bazel:go_macros.bzl", "go_proto_library")
 load("//bazel:protos.bzl", "proto_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_proto_library")
 
 proto_library(
     name = "hardware_module_introspection_proto",
@@ -42,11 +42,11 @@ cc_binary(
     deps = [
         ":hardware_module_introspection_cc_grpc_proto",
         ":hardware_module_introspection_cc_proto",
-        "//intrinsic/util/status:status_macros",
-        "//intrinsic/util/status:status_macros_grpc",
         "//intrinsic_control/intrinsic/icon/hal:hardware_interface_utils",
         "//intrinsic_control/intrinsic/icon/hal:hardware_module_proxy",
         "//intrinsic_control/intrinsic/icon/release/portable:init_intrinsic",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros_grpc",
         "@abseil-cpp//absl/container:flat_hash_set",
         "@abseil-cpp//absl/flags:flag",
         "@abseil-cpp//absl/log",

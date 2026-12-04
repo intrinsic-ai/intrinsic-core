@@ -1,0 +1,415 @@
+// Copyright 2026 Intrinsic Innovation LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+#include "intrinsic/scene/sdf/scene_object_to_sdf.h"
+
+#include <algorithm>
+#include <cmath>
+#include <optional>
+#include <string>
+
+#include "absl/log/log.h"
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
+#include "absl/strings/string_view.h"
+#include "absl/strings/substitute.h"
+#include "intrinsic/geometry/storage/geometry_deserializer.h"
+#include "intrinsic/math/pose3.h"
+#include "intrinsic/math/proto_conversion.h"
+#include "intrinsic/scene/conversion/user_data.h"
+#include "intrinsic/scene/proto/v1/entity.pb.h"
+#include "intrinsic/scene/proto/v1/scene_object.pb.h"
+#include "intrinsic/scene/scene_object/scene_object_view.h"
+#include "intrinsic/scene/sdf/convert_to_sdf.h"
+#include "intrinsic/scene/sdf/custom_tags.h"
+#include "intrinsic/scene/sdf/sdf_sensor_pose.h"
+#include "intrinsic/scene/sdf/sdf_util.h"
+#include "intrinsic/scene/sdf/sim_spec_to_sdf.h"
+#include "intrinsic/scene/sdf/xml_utils.h"
+#include "intrinsic/util/full_precision.h"
+#include "intrinsic/util/status/status_macros.h"
+#include "tinyxml2.h"
+
+namespace intrinsic {
+namespace sdf {
+
+namespace {
+
+using ::intrinsic::FullPrecision;
+using ::intrinsic::scene_object::SceneObjectView;
+using ::intrinsic_proto::scene_object::v1::Entity;
+
+// Returns translation and normalized quaternion. An unset orientation maps to
+// identity. Returns InvalidArgumentError if the orientation quaternion is set
+// but cannot be normalized (e.g., all zeros or non-finite components).
+absl::StatusOr<Pose3d> FromPoseProto(const intrinsic_proto::Pose& pose_proto) {
+  Pose3d pose;
+  if (pose_proto.has_position()) {
+    pose.setTranslation(intrinsic_proto::FromProto(pose_proto.position()));
+  }
+  if (pose_proto.has_orientation()) {
+    const auto q = intrinsic_proto::FromProto(pose_proto.orientation());
+    const double squared_norm = q.squaredNorm();
+    if (!std::isfinite(squared_norm) || squared_norm <= 1e-12) {
+      return absl::InvalidArgumentError(absl::StrCat(
+          "Invalid orientation quaternion that cannot be normalized: {x: ",
+          FullPrecision(q.x()), ", y: ", FullPrecision(q.y()),
+          ", z: ", FullPrecision(q.z()), ", w: ", FullPrecision(q.w()), "}"));
+    }
+    pose.setQuaternion(q.normalized());
+  }
+  return pose;
+}
+
+absl::StatusOr<std::string> FrameToSdf(const Entity& entity) {
+  std::string result =
+      absl::Substitute("<frame name=\"$0\" ", EscapeXml(entity.name()));
+  if (entity.frame().is_attachment_frame()) {
+    absl::SubstituteAndAppend(&result, "$0=\"true\" ",
+                              kCreateAttachmentEntityCustomAttribute);
+  } else {
+    absl::SubstituteAndAppend(&result, "$0=\"true\" ",
+                              kCreateEntityCustomAttribute);
+  }
+  if (!entity.parent_name().empty()) {
+    absl::StrAppend(&result, "attached_to=\"", EscapeXml(entity.parent_name()),
+                    "\" ");
+  }
+
+  INTR_ASSIGN_OR_RETURN(auto pose, FromPoseProto(entity.parent_t_this()));
+
+  absl::SubstituteAndAppend(&result, ">$0</frame>", Pose3ToPoseString(pose));
+  return result;
+}
+
+absl::StatusOr<std::string> SensorToSdf(const Entity& entity) {
+  const auto& sensor = entity.sensor().sensor_component();
+  ::sdf::SensorType type;
+  std::string inner_sdf;
+  switch (sensor.type_oneof_case()) {
+    case intrinsic_proto::world::SensorComponent::kCamera:
+      [[fallthrough]];
+    case intrinsic_proto::world::SensorComponent::kDepthCamera: {
+      const bool is_camera = sensor.has_camera();
+      const auto& props = is_camera ? sensor.camera().properties()
+                                    : sensor.depth_camera().properties();
+      type = is_camera ? ::sdf::SensorType::CAMERA
+                       : ::sdf::SensorType::DEPTH_CAMERA;
+      INTR_ASSIGN_OR_RETURN(inner_sdf, CommonCameraPropertiesToString(
+                                           props, entity.name(), std::nullopt));
+      break;
+    }
+    case intrinsic_proto::world::SensorComponent::kForceTorque: {
+      type = ::sdf::SensorType::FORCE_TORQUE;
+      INTR_ASSIGN_OR_RETURN(
+          inner_sdf,
+          ForceTorqueSpecToString(sensor.force_torque(), entity.name()));
+      break;
+    }
+    case intrinsic_proto::world::SensorComponent::kLidar: {
+      type = ::sdf::SensorType::LIDAR;
+      INTR_ASSIGN_OR_RETURN(inner_sdf, LidarSpecToString(sensor.lidar()));
+      break;
+    }
+    default:
+      return absl::InvalidArgumentError("Unsupported sensor type");
+  }
+
+  std::string result =
+      absl::Substitute("<sensor name=\"$0\" type=\"$1\">",
+                       EscapeXml(entity.name()), GetSensorTypeString(type));
+
+  INTR_ASSIGN_OR_RETURN(auto pose, FromPoseProto(entity.parent_t_this()));
+  absl::StrAppend(&result, Pose3ToPoseString(SensorPoseToSdf(pose, type)));
+
+  if (sensor.update_rate() > 0) {
+    absl::SubstituteAndAppend(&result, "<update_rate>$0</update_rate>",
+                              FullPrecision(sensor.update_rate()));
+  }
+  if (!sensor.topic().empty()) {
+    absl::SubstituteAndAppend(&result, "<topic>$0</topic>",
+                              EscapeXml(sensor.topic()));
+  }
+
+  absl::StrAppend(&result, inner_sdf, "</sensor>");
+  return result;
+}
+
+// Returns the SDF of all sensors that are children of the entity named `name`,
+// in order of entity name.
+absl::StatusOr<std::string> ChildSensorsToSdf(const SceneObjectView& view,
+                                              absl::string_view name) {
+  std::string result;
+  for (const Entity* child : view.GetChildren(name)) {
+    if (child->has_sensor()) {
+      INTR_ASSIGN_OR_RETURN(std::string sensor_sdf, SensorToSdf(*child));
+      absl::StrAppend(&result, sensor_sdf);
+    }
+  }
+  return result;
+}
+
+absl::StatusOr<std::string> LinkToSdf(const Entity& entity,
+                                      const SceneObjectView& view,
+                                      const SceneObjectToSdfOptions& options) {
+  LinkProperties properties;
+  properties.name = entity.name();
+  properties.parent_name = entity.parent_name();
+  INTR_ASSIGN_OR_RETURN(properties.parent_t_link,
+                        FromPoseProto(entity.parent_t_this()));
+
+  std::string extra_joint_sdf;
+  if (const Entity* parent = view.GetParent(entity.name()); parent != nullptr) {
+    // Inserts a fixed joint if the parent is a link.
+    if (parent->has_link()) {
+      intrinsic_proto::world::KinematicsComponent kinematics;
+      kinematics.set_motion_type(
+          intrinsic_proto::world::KinematicsComponent::MOTION_TYPE_FIXED);
+      INTR_ASSIGN_OR_RETURN(
+          extra_joint_sdf,
+          JointSpecToString(
+              kinematics,
+              JointProperties{.joint_name = absl::StrCat(entity.parent_name(),
+                                                         "_to_", entity.name()),
+                              .parent_name = entity.parent_name(),
+                              .child_name = entity.name()}));
+
+      // We don't modify `properties.parent_name` as the link's pose is still
+      // relative to the parent link. We can change the parent to be this fixed
+      // joint but then we have to make sure that the joint's pose is not
+      // relative to the child link (default in SDF) to avoid pose cycle.
+    }
+
+    // Uses outboard_t_child if the parent is a joint.
+    if (parent->has_joint()) {
+      const auto& kinematics = parent->joint().kinematics_component();
+      if (kinematics.has_outboard_t_child() &&
+          properties.parent_t_link.isApprox(Pose3d())) {
+        INTR_ASSIGN_OR_RETURN(properties.parent_t_link,
+                              FromPoseProto(kinematics.outboard_t_child()));
+      }
+    }
+  }
+
+  INTR_ASSIGN_OR_RETURN(properties.sensors_sdf,
+                        ChildSensorsToSdf(view, entity.name()));
+
+  LinkOptions link_options;
+  link_options.inertial_options.enable_auto_inertial = false;
+  link_options.save_geopath = options.save_geopath;
+  if (!options.save_geopath.empty()) {
+    link_options.geometry_deserializer = options.geometry_deserializer;
+  }
+
+  INTR_ASSIGN_OR_RETURN(std::string link_sdf,
+                        LinkSpecToString(entity.link().geometry_component(),
+                                         entity.link().physics_component(),
+                                         properties, link_options));
+  return extra_joint_sdf + link_sdf;
+}
+
+absl::StatusOr<std::string> JointToSdf(const Entity& entity,
+                                       const SceneObjectView& view) {
+  const auto& kinematics = entity.joint().kinematics_component();
+
+  JointProperties properties;
+  properties.joint_name = entity.name();
+  properties.parent_name = entity.parent_name();
+  // A joint is expected to have a single child link. If there are multiple,
+  // the first one in order of entity name is used.
+  const auto children = view.GetChildren(entity.name());
+  if (const auto child_link = std::ranges::find_if(
+          children, [](const Entity* child) { return child->has_link(); });
+      child_link != children.end()) {
+    properties.child_name = (*child_link)->name();
+  }
+
+  INTR_ASSIGN_OR_RETURN(properties.child_t_joint,
+                        FromPoseProto(kinematics.parent_t_inboard()));
+  properties.pose_relative_to = entity.parent_name();
+  INTR_ASSIGN_OR_RETURN(properties.sensors_sdf,
+                        ChildSensorsToSdf(view, entity.name()));
+
+  return JointSpecToString(kinematics, properties);
+}
+
+void SceneObjectKinematicsToSdf(
+    const intrinsic_proto::scene_object::v1::Kinematics& kinematics,
+    std::string& sdf) {
+  if (kinematics.has_limits()) {
+    const auto& limits = kinematics.limits();
+    bool has_any_limit = false;
+    auto check_vec3 = [](const google::protobuf::RepeatedField<double>& v) {
+      return v.size() == 3 && (std::isfinite(v[0]) || std::isfinite(v[1]) ||
+                               std::isfinite(v[2]));
+    };
+    auto check_double = [](double v) { return v > 0 && std::isfinite(v); };
+
+    if (check_vec3(limits.min_translational_position()) ||
+        check_vec3(limits.max_translational_position()) ||
+        check_vec3(limits.min_translational_velocity()) ||
+        check_vec3(limits.max_translational_velocity()) ||
+        check_vec3(limits.min_translational_acceleration()) ||
+        check_vec3(limits.max_translational_acceleration()) ||
+        check_vec3(limits.min_translational_jerk()) ||
+        check_vec3(limits.max_translational_jerk()) ||
+        check_double(limits.max_rotational_velocity()) ||
+        check_double(limits.max_rotational_acceleration()) ||
+        check_double(limits.max_rotational_jerk())) {
+      has_any_limit = true;
+    }
+
+    if (has_any_limit) {
+      absl::SubstituteAndAppend(&sdf, "<$0>", kCartesianLimitsCustomElement);
+      auto append_vec3 = [&](const google::protobuf::RepeatedField<double>& v,
+                             absl::string_view tag) {
+        if (check_vec3(v)) {
+          absl::SubstituteAndAppend(&sdf, "<$0>$1 $2 $3</$0>", tag,
+                                    FullPrecision(v[0]), FullPrecision(v[1]),
+                                    FullPrecision(v[2]));
+        }
+      };
+      auto append_double = [&](double v, absl::string_view tag) {
+        if (check_double(v)) {
+          absl::SubstituteAndAppend(&sdf, "<$0>$1</$0>", tag, FullPrecision(v));
+        }
+      };
+
+      append_vec3(limits.min_translational_position(),
+                  kMinTranslationalPositionCustomElement);
+      append_vec3(limits.max_translational_position(),
+                  kMaxTranslationalPositionCustomElement);
+      append_vec3(limits.min_translational_velocity(),
+                  kMinTranslationalVelocityCustomElement);
+      append_vec3(limits.max_translational_velocity(),
+                  kMaxTranslationalVelocityCustomElement);
+      append_vec3(limits.min_translational_acceleration(),
+                  kMinTranslationalAccelerationCustomElement);
+      append_vec3(limits.max_translational_acceleration(),
+                  kMaxTranslationalAccelerationCustomElement);
+      append_vec3(limits.min_translational_jerk(),
+                  kMinTranslationalJerkCustomElement);
+      append_vec3(limits.max_translational_jerk(),
+                  kMaxTranslationalJerkCustomElement);
+      append_double(limits.max_rotational_velocity(),
+                    kMaxRotationalVelocityCustomElement);
+      append_double(limits.max_rotational_acceleration(),
+                    kMaxRotationalAccelerationCustomElement);
+      append_double(limits.max_rotational_jerk(),
+                    kMaxRotationalJerkCustomElement);
+
+      absl::SubstituteAndAppend(&sdf, "</$0>", kCartesianLimitsCustomElement);
+    }
+  }
+  for (const auto& ik_solver : kinematics.ik_solvers()) {
+    absl::SubstituteAndAppend(&sdf, "<$0", kIkSolverCustomElement);
+    if (!ik_solver.tip_link_name().empty()) {
+      absl::SubstituteAndAppend(&sdf, " $0=\"$1\"", kIkSolverLinkNameAttribute,
+                                EscapeXml(ik_solver.tip_link_name()));
+    }
+    absl::SubstituteAndAppend(&sdf, ">$0</$1>",
+                              EscapeXml(ik_solver.ik_solver()),
+                              kIkSolverCustomElement);
+  }
+}
+
+}  // namespace
+
+absl::StatusOr<std::string> SceneObjectToSdf(
+    const intrinsic_proto::scene_object::v1::SceneObject& scene_object,
+    const SceneObjectToSdfOptions& options) {
+  if (!options.save_geopath.empty() &&
+      !options.geometry_deserializer.has_value()) {
+    return absl::InvalidArgumentError(
+        "geometry_deserializer is required when save_geopath is set.");
+  }
+  INTR_ASSIGN_OR_RETURN(const SceneObjectView view,
+                        SceneObjectView::Create(scene_object));
+
+  std::string sdf = "<?xml version='1.0'?>";
+  absl::StrAppend(&sdf, "<sdf version='1.7' xmlns:intrinsic='intrinsic'>");
+  absl::SubstituteAndAppend(&sdf, "<model name=\"$0\">",
+                            EscapeXml(scene_object.name()));
+
+  // Handles kinematic properties.
+  if (scene_object.has_properties() &&
+      scene_object.properties().has_kinematics()) {
+    SceneObjectKinematicsToSdf(scene_object.properties().kinematics(), sdf);
+  }
+
+  if (scene_object.has_simulation_spec()) {
+    if (scene_object.simulation_spec().is_static()) {
+      absl::StrAppend(&sdf, "<static>true</static>");
+    }
+    INTR_ASSIGN_OR_RETURN(std::string sim_spec_sdf,
+                          SimSpecToSdf(scene_object.simulation_spec()));
+    absl::StrAppend(&sdf, sim_spec_sdf);
+  }
+
+  if (options.serialize_user_data && !scene_object.user_data().empty()) {
+    INTR_ASSIGN_OR_RETURN(std::string user_data_str,
+                          scene_object::UserDataToString(
+                              scene_object.user_data(), options.user_data_fds));
+    // Escapes raw text data in XML.
+    // https://en.wikipedia.org/wiki/CDATA
+    absl::SubstituteAndAppend(&sdf, "<$0><![CDATA[$1]]></$0>",
+                              kUserDataCustomElement, user_data_str);
+  }
+
+  // Walks the entity tree in a canonical order so that the generated SDF is
+  // independent of the entity order in `scene_object`.
+  for (const Entity* entity_ptr : view.GetEntitiesInTreeOrder()) {
+    const Entity& entity = *entity_ptr;
+    switch (entity.entity_type_case()) {
+      case Entity::kLink: {
+        INTR_ASSIGN_OR_RETURN(std::string link_sdf,
+                              LinkToSdf(entity, view, options));
+        absl::StrAppend(&sdf, link_sdf);
+        break;
+      }
+      case Entity::kJoint: {
+        INTR_ASSIGN_OR_RETURN(std::string joint_sdf, JointToSdf(entity, view));
+        absl::StrAppend(&sdf, joint_sdf);
+        break;
+      }
+      case Entity::kFrame: {
+        INTR_ASSIGN_OR_RETURN(std::string frame_sdf, FrameToSdf(entity));
+        absl::StrAppend(&sdf, frame_sdf);
+        break;
+      }
+      case Entity::kSensor:
+        // Sensors are handled as part of its parent entity (link or joint).
+        break;
+      default:
+        return absl::InvalidArgumentError(
+            absl::StrCat("SceneObject contains invalid entity: ",
+                         entity.entity_type_case()));
+    }
+  }
+
+  absl::StrAppend(&sdf, "</model></sdf>");
+
+  tinyxml2::XMLDocument doc;
+  if (doc.Parse(sdf.c_str()) != tinyxml2::XML_SUCCESS) {
+    return absl::InternalError(
+        absl::StrCat("Failed to parse generated SDF: ", doc.ErrorStr()));
+  }
+  tinyxml2::XMLPrinter printer(nullptr, /*compact=*/false);
+  doc.Print(&printer);
+  return std::string(printer.CStr());
+}
+
+}  // namespace sdf
+}  // namespace intrinsic

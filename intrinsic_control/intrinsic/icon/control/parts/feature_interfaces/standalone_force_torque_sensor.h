@@ -68,6 +68,9 @@ class StandaloneForceTorqueSensorFeature : public HalFeatureInterfaceBase,
   RealtimeStatus ApplyCommand(
       RealtimePartInterface::ApplyCommandParameters params) override;
 
+  // Resets the constant-readings counter while preserving taring configuration.
+  RealtimeStatus Reset() override;
+
   Wrench WrenchAtSensorUncompensated() const override { return wrench_at_ft_; }
 
   RealtimeStatus Tare(int num_taring_cycles) override;

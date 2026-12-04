@@ -13,40 +13,9 @@
 # limitations under the License.
 
 load("//bazel:cc_macros.bzl", "cc_library")
-load("//bazel:go_macros.bzl", "go_library")
-load("//bazel:python.bzl", "py_library")
 
 package(
     default_visibility = ["//visibility:public"],
-)
-
-cc_library(
-    name = "demangle",
-    srcs = ["demangle.cc"],
-    hdrs = ["demangle.h"],
-    deps = [
-        "@abseil-cpp//absl/cleanup",
-    ],
-)
-
-cc_library(
-    name = "hash",
-    hdrs = ["hash.h"],
-    deps = [
-        "//third_party/thorough_hash",
-        "@abseil-cpp//absl/strings",
-    ],
-)
-
-cc_library(
-    name = "aggregate_type",
-    hdrs = ["aggregate_type.h"],
-)
-
-cc_library(
-    name = "atomic_sequence_num",
-    hdrs = ["atomic_sequence_num.h"],
-    deps = ["@or_tools//ortools/base:strong_int"],
 )
 
 cc_library(
@@ -54,8 +23,8 @@ cc_library(
     srcs = ["cyclic_runner.cc"],
     hdrs = ["cyclic_runner.h"],
     deps = [
-        "//intrinsic/util/time",
-        "//intrinsic/util/time:timer",
+        "//intrinsic_sdk/intrinsic/util/time",
+        "//intrinsic_sdk/intrinsic/util/time:timer",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/strings",
@@ -69,80 +38,12 @@ cc_library(
     srcs = ["file_helpers.cc"],
     hdrs = ["file_helpers.h"],
     deps = [
-        "//intrinsic/util/status:status_macros",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
         "@com_google_protobuf//:protobuf",
         "@or_tools//ortools/base:file",
-    ],
-)
-
-cc_library(
-    name = "fixed_vector",
-    hdrs = ["fixed_vector.h"],
-    deps = [
-        "@abseil-cpp//absl/container:inlined_vector",
-        "@abseil-cpp//absl/log",
-    ],
-)
-
-cc_library(
-    name = "invalid_until_set",
-    hdrs = ["invalid_until_set.h"],
-)
-
-cc_library(
-    name = "macros",
-    hdrs = ["macros.h"],
-    deps = [
-        "//intrinsic/util/status:status_builder",
-        "@abseil-cpp//absl/base:core_headers",
-        "@abseil-cpp//absl/log",
-    ],
-)
-
-cc_library(
-    name = "page_fault_info",
-    srcs = ["page_fault_info.cc"],
-    hdrs = ["page_fault_info.h"],
-)
-
-cc_library(
-    name = "unique_id",
-    srcs = ["unique_id.cc"],
-    hdrs = ["unique_id.h"],
-    deps = [
-        "@abseil-cpp//absl/random",
-        "@abseil-cpp//absl/strings:str_format",
-        "@abseil-cpp//absl/strings:string_view",
-    ],
-)
-
-py_library(
-    name = "decorators",
-    srcs = ["decorators.py"],
-)
-
-cc_library(
-    name = "eigen",
-    srcs = ["eigen.cc"],
-    hdrs = ["eigen.h"],
-    deps = [
-        "//intrinsic/util/status:status_macros",
-        "//intrinsic_sdk/intrinsic/eigenmath",
-        "//intrinsic_sdk/intrinsic/eigenmath:pose2",
-        "//intrinsic_sdk/intrinsic/eigenmath:rotation_utils",
-        "//intrinsic_sdk/intrinsic/eigenmath:so3",
-        "//intrinsic_sdk/intrinsic/math:pose3",
-        "@abseil-cpp//absl/log",
-        "@abseil-cpp//absl/log:check",
-        "@abseil-cpp//absl/status",
-        "@abseil-cpp//absl/status:statusor",
-        "@abseil-cpp//absl/strings",
-        "@abseil-cpp//absl/strings:str_format",
-        "@abseil-cpp//absl/types:span",
-        "@boost.regex",
     ],
 )
 
@@ -157,65 +58,18 @@ cc_library(
 )
 
 cc_library(
-    name = "full_precision",
-    hdrs = ["full_precision.h"],
-    deps = ["@abseil-cpp//absl/strings:str_format"],
-)
-
-cc_library(
-    name = "lru_cache",
-    hdrs = ["lru_cache.h"],
+    name = "subprocess",
+    srcs = ["subprocess.cc"],
+    hdrs = ["subprocess.h"],
     deps = [
-        "//third_party/simple_lru_cache",
+        "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/container:flat_hash_map",
         "@abseil-cpp//absl/log",
-    ],
-)
-
-cc_library(
-    name = "memory_lock",
-    hdrs = ["memory_lock.h"],
-    deps = [
+        "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/status",
-    ],
-)
-
-cc_library(
-    name = "string_type",
-    hdrs = ["string_type.h"],
-    deps = [
-        "@abseil-cpp//absl/flags:marshalling",
-        "@abseil-cpp//absl/hash",
-        "@abseil-cpp//absl/meta:type_traits",
         "@abseil-cpp//absl/strings",
-        "@abseil-cpp//absl/strings:cord",
-    ],
-)
-
-cc_library(
-    name = "proto_time",
-    srcs = ["proto_time.cc"],
-    hdrs = ["proto_time.h"],
-    deps = [
-        "//third_party/ros2/ros_interfaces/jazzy/builtin_interfaces/msg:time_cc_proto",
-        "@abseil-cpp//absl/log",
-        "@abseil-cpp//absl/status",
-        "@abseil-cpp//absl/status:statusor",
-        "@abseil-cpp//absl/strings",
-        "@abseil-cpp//absl/time",
-        "@com_google_protobuf//:protobuf",
-    ],
-)
-
-cc_library(
-    name = "cloud",
-    srcs = ["cloud.cc"],
-    hdrs = ["cloud.h"],
-    deps = [
-        "@abseil-cpp//absl/status",
-        "@abseil-cpp//absl/status:statusor",
-        "@abseil-cpp//absl/strings",
-        "@google_cloud_cpp//:common",
+        "@abseil-cpp//absl/synchronization",
+        "@abseil-cpp//absl/types:span",
     ],
 )
 
@@ -224,7 +78,7 @@ cc_library(
     srcs = ["testcallback.cc"],
     hdrs = ["testcallback.h"],
     deps = [
-        "//intrinsic/util/status:status_macros",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/base:no_destructor",
         "@abseil-cpp//absl/container:flat_hash_map",
@@ -234,36 +88,5 @@ cc_library(
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:string_view",
         "@abseil-cpp//absl/synchronization",
-    ],
-)
-
-cc_library(
-    name = "log_lines",
-    srcs = ["log_lines.cc"],
-    hdrs = ["log_lines.h"],
-    deps = [
-        "@abseil-cpp//absl/base:log_severity",
-        "@abseil-cpp//absl/log",
-        "@abseil-cpp//absl/strings",
-    ],
-)
-
-go_library(
-    name = "flag",
-    srcs = ["flag.go"],
-    importpath = "intrinsic/util/flag",
-)
-
-cc_library(
-    name = "version",
-    srcs = ["version.cc"],
-    hdrs = ["version.h"],
-    deps = [
-        "//intrinsic/util/status:status_builder",
-        "//third_party/strings_numbers:sort",
-        "@abseil-cpp//absl/algorithm:container",
-        "@abseil-cpp//absl/status:statusor",
-        "@abseil-cpp//absl/strings",
-        "@com_googlesource_code_re2//:re2",
     ],
 )

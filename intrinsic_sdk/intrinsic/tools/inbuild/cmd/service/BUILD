@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:go_macros.bzl", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 package(
     default_visibility = ["//intrinsic_sdk/intrinsic/tools/inbuild:__subpackages__"],
@@ -23,10 +23,8 @@ go_library(
     srcs = ["bundle.go"],
     importpath = "intrinsic/tools/inbuild/cmd/service/bundle",
     deps = [
-        "//intrinsic/assets/services/build_defs:servicegen",
-        "//intrinsic/util/proto:protoio",
+        "//intrinsic_sdk/intrinsic/assets/services/build_defs:servicegen",
         "@com_github_spf13_cobra//:go_default_library",
-        "@intrinsic_apis//intrinsic/assets/services/proto:service_manifest_go_proto",
     ],
 )
 

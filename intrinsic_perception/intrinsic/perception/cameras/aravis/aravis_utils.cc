@@ -15,6 +15,7 @@
 #include "intrinsic/perception/cameras/aravis/aravis_utils.h"
 
 #include <arv.h>
+#include <glib.h>
 
 #include <algorithm>
 #include <cstddef>
@@ -43,6 +44,7 @@
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_join.h"
+#include "absl/synchronization/mutex.h"
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
 #include "intrinsic/icon/release/source_location.h"
@@ -77,9 +79,7 @@
 
 extern "C" void arv_fake_camera_register_resource(void);
 
-namespace intrinsic {
-namespace perception {
-
+namespace intrinsic::perception {
 namespace {
 // Pixel formats not yet in Aravis.
 // Used by Photoneo.
@@ -106,6 +106,8 @@ constexpr char kPhotoneoWorldToCameraTranslationVector[] =
     "CurrentCamera_WorldToCameraTranslationVector";
 constexpr char kPhotoneoOperationMode[] = "OperationMode";
 constexpr char kPhotoneoOperationModeScanner[] = "Scanner";
+
+constinit absl::Mutex device_list_mutex(absl::kConstInit);
 
 const Version& PhotoneoMinimumFirmwareVersion() {
   static const absl::NoDestructor<Version> kPhotoneoMinimumFirmwareVersion(
@@ -329,6 +331,22 @@ absl::StatusOr<SensorImage> ToSensorImageImpl(
                        camera_t_sensor, std::move(image));
   };
 
+  auto cvt_to_rgb_sensor_image = [&](int code) {
+    Image<Rgb8u> image(dimensions);
+    cv::Mat dst_image = intrinsic::perception::ToCvMat(image);
+    cv::cvtColor(src_image, dst_image, code);
+    return to_sensor_image(std::move(image));
+  };
+
+  auto cvt_12bit_to_rgb_sensor_image = [&](int code) {
+    Image<Rgb8u> image(dimensions);
+    cv::Mat dst_image = intrinsic::perception::ToCvMat(image);
+    cv::Mat src_8u;
+    src_image.convertTo(src_8u, CV_8UC1, 255.0 / 4095.0);
+    cv::cvtColor(src_8u, dst_image, code);
+    return to_sensor_image(std::move(image));
+  };
+
   switch (pixel_format) {
     case ARV_PIXEL_FORMAT_MONO_8:
     case kPixelFormatConfidence8: {
@@ -373,149 +391,92 @@ absl::StatusOr<SensorImage> ToSensorImageImpl(
       return to_sensor_image(std::move(image));
     }
     case ARV_PIXEL_FORMAT_BAYER_RG_8: {
-      // BAYER_RG 8u -> BGR 8u (we need to convert to BGR as it is OpenCV's
-      // default color convention).
+      // BAYER_RG 8u -> RGB 8u.
       VLOG(1) << "BayerRG8, " << dimensions.cols << " x " << dimensions.rows;
-      Image<Rgb8u> image(dimensions);
-      cv::Mat dst_image = intrinsic::perception::ToCvMat(image);
-      cv::cvtColor(src_image, dst_image, cv::COLOR_BayerRG2BGR);
-      return to_sensor_image(std::move(image));
+      return cvt_to_rgb_sensor_image(cv::COLOR_BayerRGGB2RGB);
     }
     case ARV_PIXEL_FORMAT_BAYER_RG_12: {
-      // BAYER_RG 12u -> BGR 8u.
+      // BAYER_RG 12u -> RGB 8u.
       VLOG(1) << "BayerRG12, " << dimensions.cols << " x " << dimensions.rows;
-      Image<Rgb8u> image(dimensions);
-      cv::Mat dst_image = intrinsic::perception::ToCvMat(image);
-      cv::Mat src_8u;
-      src_image.convertTo(src_8u, CV_8UC1, 255.0 / 4095.0);
-      cv::cvtColor(src_8u, dst_image, cv::COLOR_BayerRG2BGR);
-      return to_sensor_image(std::move(image));
+      return cvt_12bit_to_rgb_sensor_image(cv::COLOR_BayerRGGB2RGB);
     }
     case ARV_PIXEL_FORMAT_BAYER_RG_12_PACKED:
     case ARV_PIXEL_FORMAT_BAYER_RG_12P: {
-      // BayerRG12Packed/BayerRG12P -> BGR 8u.
+      // BayerRG12Packed/BayerRG12P -> RGB 8u.
       // The src_image has already been unpacked to CV_8UC1.
       VLOG(1) << "BayerRG12Packed|BayerRG12P, " << dimensions.cols << " x "
               << dimensions.rows;
-      Image<Rgb8u> image(dimensions);
-      cv::Mat dst_image = intrinsic::perception::ToCvMat(image);
-      cv::cvtColor(src_image, dst_image, cv::COLOR_BayerRG2BGR);
-      return to_sensor_image(std::move(image));
+      return cvt_to_rgb_sensor_image(cv::COLOR_BayerRGGB2RGB);
     }
     case ARV_PIXEL_FORMAT_BAYER_GR_8: {
-      // BAYER_GR 8u -> BGR 8u (we need to convert to BGR as it is OpenCV's
-      // default color convention).
+      // BAYER_GR 8u -> RGB 8u.
       VLOG(1) << "BayerGR8, " << dimensions.cols << " x " << dimensions.rows;
-      Image<Rgb8u> image(dimensions);
-      cv::Mat dst_image = intrinsic::perception::ToCvMat(image);
-      cv::cvtColor(src_image, dst_image, cv::COLOR_BayerGR2BGR);
-      return to_sensor_image(std::move(image));
+      return cvt_to_rgb_sensor_image(cv::COLOR_BayerGRBG2RGB);
     }
     case ARV_PIXEL_FORMAT_BAYER_GR_12: {
-      // BAYER_GR 12u -> BGR 8u.
+      // BAYER_GR 12u -> RGB 8u.
       VLOG(1) << "BayerGR12, " << dimensions.cols << " x " << dimensions.rows;
-      Image<Rgb8u> image(dimensions);
-      cv::Mat dst_image = intrinsic::perception::ToCvMat(image);
-      cv::Mat src_8u;
-      src_image.convertTo(src_8u, CV_8UC1, 255.0 / 4095.0);
-      cv::cvtColor(src_8u, dst_image, cv::COLOR_BayerGR2BGR);
-      return to_sensor_image(std::move(image));
+      return cvt_12bit_to_rgb_sensor_image(cv::COLOR_BayerGRBG2RGB);
     }
     case ARV_PIXEL_FORMAT_BAYER_GR_12_PACKED:
     case ARV_PIXEL_FORMAT_BAYER_GR_12P: {
-      // BayerGR12Packed/BayerGR12P -> BGR 8u.
+      // BayerGR12Packed/BayerGR12P -> RGB 8u.
       // The src_image has already been unpacked to CV_8UC1.
       VLOG(1) << "BayerGR12Packed|BayerGR12P, " << dimensions.cols << " x "
               << dimensions.rows;
-      Image<Rgb8u> image(dimensions);
-      cv::Mat dst_image = intrinsic::perception::ToCvMat(image);
-      cv::cvtColor(src_image, dst_image, cv::COLOR_BayerGR2BGR);
-      return to_sensor_image(std::move(image));
+      return cvt_to_rgb_sensor_image(cv::COLOR_BayerGRBG2RGB);
     }
     case ARV_PIXEL_FORMAT_BAYER_GB_8: {
-      // BAYER_GB 8u -> BGR 8u (we need to convert to BGR as it is OpenCV's
-      // default color convention).
+      // BAYER_GB 8u -> RGB 8u.
       VLOG(1) << "BayerGB8, " << dimensions.cols << " x " << dimensions.rows;
-      Image<Rgb8u> image(dimensions);
-      cv::Mat dst_image = intrinsic::perception::ToCvMat(image);
-      cv::cvtColor(src_image, dst_image, cv::COLOR_BayerGB2BGR);
-      return to_sensor_image(std::move(image));
+      return cvt_to_rgb_sensor_image(cv::COLOR_BayerGBRG2RGB);
     }
     case ARV_PIXEL_FORMAT_BAYER_GB_12: {
-      // BAYER_GB 12u -> BGR 8u.
+      // BAYER_GB 12u -> RGB 8u.
       VLOG(1) << "BayerGB12, " << dimensions.cols << " x " << dimensions.rows;
-      Image<Rgb8u> image(dimensions);
-      cv::Mat dst_image = intrinsic::perception::ToCvMat(image);
-      cv::Mat src_8u;
-      src_image.convertTo(src_8u, CV_8UC1, 255.0 / 4095.0);
-      cv::cvtColor(src_8u, dst_image, cv::COLOR_BayerGB2BGR);
-      return to_sensor_image(std::move(image));
+      return cvt_12bit_to_rgb_sensor_image(cv::COLOR_BayerGBRG2RGB);
     }
     case ARV_PIXEL_FORMAT_BAYER_GB_12_PACKED:
     case ARV_PIXEL_FORMAT_BAYER_GB_12P: {
-      // BayerGB12Packed/BayerGB12P -> BGR 8u.
+      // BayerGB12Packed/BayerGB12P -> RGB 8u.
       // The src_image has already been unpacked to CV_8UC1.
       VLOG(1) << "BayerGB12Packed|BayerGB12P, " << dimensions.cols << " x "
               << dimensions.rows;
-      Image<Rgb8u> image(dimensions);
-      cv::Mat dst_image = intrinsic::perception::ToCvMat(image);
-      cv::cvtColor(src_image, dst_image, cv::COLOR_BayerGB2BGR);
-      return to_sensor_image(std::move(image));
+      return cvt_to_rgb_sensor_image(cv::COLOR_BayerGBRG2RGB);
     }
     case ARV_PIXEL_FORMAT_BAYER_BG_8: {
-      // BAYER_BG 8u -> BGR 8u (we need to convert to BGR as it is OpenCV's
-      // default color convention).
+      // BAYER_BG 8u -> RGB 8u.
       VLOG(1) << "BayerBG8, " << dimensions.cols << " x " << dimensions.rows;
-      Image<Rgb8u> image(dimensions);
-      cv::Mat dst_image = intrinsic::perception::ToCvMat(image);
-      cv::cvtColor(src_image, dst_image, cv::COLOR_BayerBG2BGR);
-      return to_sensor_image(std::move(image));
+      return cvt_to_rgb_sensor_image(cv::COLOR_BayerBGGR2RGB);
     }
     case ARV_PIXEL_FORMAT_BAYER_BG_12: {
-      // BAYER_BG 12u -> BGR 8u.
+      // BAYER_BG 12u -> RGB 8u.
       VLOG(1) << "BayerBG12, " << dimensions.cols << " x " << dimensions.rows;
-      Image<Rgb8u> image(dimensions);
-      cv::Mat dst_image = intrinsic::perception::ToCvMat(image);
-      cv::Mat src_8u;
-      src_image.convertTo(src_8u, CV_8UC1, 255.0 / 4095.0);
-      cv::cvtColor(src_8u, dst_image, cv::COLOR_BayerBG2BGR);
-      return to_sensor_image(std::move(image));
+      return cvt_12bit_to_rgb_sensor_image(cv::COLOR_BayerBGGR2RGB);
     }
     case ARV_PIXEL_FORMAT_BAYER_BG_12_PACKED:
     case ARV_PIXEL_FORMAT_BAYER_BG_12P: {
-      // BayerBG12Packed/BayerBG12P -> BGR 8u.
+      // BayerBG12Packed/BayerBG12P -> RGB 8u.
       // The src_image has already been unpacked to CV_8UC1.
       VLOG(1) << "BayerBG12Packed|BayerBG12P, " << dimensions.cols << " x "
               << dimensions.rows;
-      Image<Rgb8u> image(dimensions);
-      cv::Mat dst_image = intrinsic::perception::ToCvMat(image);
-      cv::cvtColor(src_image, dst_image, cv::COLOR_BayerBG2BGR);
-      return to_sensor_image(std::move(image));
+      return cvt_to_rgb_sensor_image(cv::COLOR_BayerBGGR2RGB);
     }
     case ARV_PIXEL_FORMAT_YUV_422_PACKED: {
       VLOG(1) << "YUV422Packed, " << dimensions.cols << " x "
               << dimensions.rows;
-      Image<Rgb8u> image(dimensions);
-      cv::Mat dst_image = intrinsic::perception::ToCvMat(image);
-      cv::cvtColor(src_image, dst_image, cv::COLOR_YUV2RGB_Y422);
-      return to_sensor_image(std::move(image));
+      return cvt_to_rgb_sensor_image(cv::COLOR_YUV2RGB_Y422);
     }
     case ARV_PIXEL_FORMAT_YUV_422_YUYV_PACKED: {
       VLOG(1) << "YUV422_YUYV_Packed, " << dimensions.cols << " x "
               << dimensions.rows;
-      Image<Rgb8u> image(dimensions);
-      cv::Mat dst_image = intrinsic::perception::ToCvMat(image);
-      cv::cvtColor(src_image, dst_image, cv::COLOR_YUV2RGB_YUYV);
-      return to_sensor_image(std::move(image));
+      return cvt_to_rgb_sensor_image(cv::COLOR_YUV2RGB_YUYV);
     }
     case kPixelFormatYCbCr422_8: {
       // "Typically the terms YCbCr and YUV are used interchangeably."
       // (see https://en.wikipedia.org/wiki/YCbCr#YCbCr)
       VLOG(1) << "YCbCr422_8, " << dimensions.cols << " x " << dimensions.rows;
-      Image<Rgb8u> image(dimensions);
-      cv::Mat dst_image = intrinsic::perception::ToCvMat(image);
-      cv::cvtColor(src_image, dst_image, cv::COLOR_YUV2BGR_YVYU);
-      return to_sensor_image(std::move(image));
+      return cvt_to_rgb_sensor_image(cv::COLOR_YUV2RGB_YUYV);
     }
     case kPixelFormatCoord3D_A32f:
     case kPixelFormatCoord3D_B32f: {
@@ -638,6 +599,47 @@ absl::StatusOr<DistortionParams> GetFactoryDistortionParams(
                           .s4 = s4,
                           .tx = tx,
                           .ty = ty};
+}
+
+void RecordSelectorNodeIfApplicable(
+    ArvDomNode* absl_nonnull node, SelectorMap& selectors_by_selected_feature) {
+  if (ARV_IS_GC_FEATURE_NODE(node) == 0 || ARV_IS_GC_SELECTOR(node) == 0 ||
+      arv_gc_selector_is_selector(ARV_GC_SELECTOR(node)) == 0) {
+    return;
+  }
+  const char* selector_name =
+      arv_gc_feature_node_get_name(ARV_GC_FEATURE_NODE(node));
+  if (selector_name == nullptr) {
+    return;
+  }
+  for (const GSList* iter =
+           arv_gc_selector_get_selected_features(ARV_GC_SELECTOR(node));
+       iter != nullptr; iter = iter->next) {
+    if (iter->data == nullptr || ARV_IS_GC_FEATURE_NODE(iter->data) == 0) {
+      continue;
+    }
+    if (const char* selected_name =
+            arv_gc_feature_node_get_name(ARV_GC_FEATURE_NODE(iter->data));
+        selected_name != nullptr) {
+      selectors_by_selected_feature[selected_name].emplace(selector_name);
+    }
+  }
+}
+
+SelectorMap CollectSelectorsFromDomNode(ArvDomNode* absl_nonnull root) {
+  SelectorMap selectors_by_selected_feature;
+  std::vector<ArvDomNode*> stack;
+  stack.push_back(root);
+  while (!stack.empty()) {
+    ArvDomNode* node = stack.back();
+    stack.pop_back();
+    RecordSelectorNodeIfApplicable(node, selectors_by_selected_feature);
+    for (ArvDomNode* child = arv_dom_node_get_first_child(node);
+         child != nullptr; child = arv_dom_node_get_next_sibling(child)) {
+      stack.push_back(child);
+    }
+  }
+  return selectors_by_selected_feature;
 }
 
 }  // namespace
@@ -819,21 +821,48 @@ absl::StatusOr<ArvGcAccessMode> GetAccessMode(std::string_view name,
   return arv_device_get_feature_access_mode(device, name.data());
 }
 
+std::vector<std::string> ListAvailableDeviceIds() {
+  absl::MutexLock lock(device_list_mutex);
+  arv_update_device_list();
+  const unsigned int num_devices = arv_get_n_devices();
+  std::vector<std::string> device_ids;
+  device_ids.reserve(num_devices);
+  for (unsigned int device_idx = 0; device_idx < num_devices; ++device_idx) {
+    if (const char* device_id = arv_get_device_id(device_idx);
+        device_id != nullptr) {
+      device_ids.emplace_back(device_id);
+    }
+  }
+  return device_ids;
+}
+
 absl::StatusOr<GObjectPtr<ArvCamera>> DiscoverCamera(std::string_view device_id,
                                                      absl::Duration timeout) {
-  // Only enable/disable the interfaces required for the camera.
-  UpdateInterfaces(device_id);
-
   GError* error = nullptr;
   absl::Status status;
   const absl::Time deadline = ToDeadline(timeout);
   while (true) {
-    arv_update_device_list();
-    GObjectPtr<ArvCamera> camera(arv_camera_new(device_id.data(), &error));
-    status = ValidateAndNullArvError(error, "Error during camera creation.");
-    if (status.ok()) {
-      LOG(INFO) << "Camera discovered.";
-      return camera;
+    {
+      absl::MutexLock lock(device_list_mutex);
+      // Update global Aravis interface availability under `device_list_mutex`
+      // on each attempt in case another thread toggled interfaces while we
+      // slept.
+      UpdateInterfaces(device_id);
+      // `arv_camera_new` connects directly if `device_id` is already cached in
+      // the interface's device map, or performs a targeted discovery for
+      // `device_id` without waiting for a full broadcast scan timeout.
+      GObjectPtr<ArvCamera> camera(arv_camera_new(device_id.data(), &error));
+      status = ValidateAndNullArvError(error, "Error during camera creation.");
+      if (status.ok()) {
+        LOG(INFO) << "Camera discovered.";
+        return camera;
+      }
+      // If `device_id` was cached with stale connection info, `arv_camera_new`
+      // fails without re-discovering; refresh the device list for the next
+      // retry.
+      if (!absl::IsNotFound(status) && !absl::IsPermissionDenied(status)) {
+        arv_update_device_list();
+      }
     }
 
     const absl::Duration wait_duration =
@@ -1101,6 +1130,21 @@ std::optional<CameraSettingProperties::Float> GetGainProperties(
       .range = range, .increment = increment.value_or(0.0), .unit = "dB"};
 }
 
+SelectorMap GetSelectorsBySelectedFeature(ArvCamera* absl_nonnull camera) {
+  if (ARV_IS_CAMERA(camera) == 0) {
+    return {};
+  }
+  ArvDevice* device = arv_camera_get_device(camera);
+  if (device == nullptr || ARV_IS_DEVICE(device) == 0) {
+    return {};
+  }
+  ArvGc* genicam = arv_device_get_genicam(device);
+  if (genicam == nullptr || ARV_IS_GC(genicam) == 0) {
+    return {};
+  }
+  return CollectSelectorsFromDomNode(ARV_DOM_NODE(genicam));
+}
+
 BufferHelper::BufferHelper(ArvCamera* absl_nonnull camera,
                            const std::vector<std::string>& desired_features) {
   GError* error = nullptr;
@@ -1233,6 +1277,48 @@ std::optional<absl::Duration> BufferHelper::GetExposureTime(
   return absl::Microseconds(*chunk_exposure_time);
 }
 
+absl::Time BufferHelper::GetTimestamp(ArvBuffer* absl_nonnull buffer) const {
+  // Maximum allowed offset between the camera hardware timestamp and the host
+  // system arrival timestamp for the hardware timestamp to be considered
+  // epoch-aligned (accounts for exposure, readout, and transfer latency as well
+  // as a 37s TAI-UTC offset when the PTP grandmaster uses the TAI timescale).
+  // Note that the hardware timestamp is returned directly in the PTP
+  // grandmaster's timescale without heuristic TAI-to-UTC subtraction, so
+  // deployments requiring UTC-aligned image timestamps should configure the PTP
+  // grandmaster (e.g. ptp4l / phc2sys) to serve the UTC timescale. When PTP is
+  // disabled, unlocked, or synced to an isolated clock, the hardware timestamp
+  // returns ticks/nanoseconds since camera boot (near 0) and we fall back to
+  // the host arrival timestamp.
+  static constexpr absl::Duration kMaxHardwareTimestampOffset =
+      absl::Seconds(60);
+
+  const absl::Time system_acquisition_time =
+      absl::FromUnixNanos(arv_buffer_get_system_timestamp(buffer));
+
+  absl::Time device_acquisition_time =
+      absl::FromUnixNanos(arv_buffer_get_timestamp(buffer));
+  if (arv_buffer_has_chunks(buffer)) {
+    // Prefer the SFNC ChunkTimestamp (latched at FrameStart) over the GVSP
+    // packet header timestamp (which some cameras latch at ExposureEnd). When
+    // PTP (IEEE 1588) is active, the timestamp counter operates at 1 GHz
+    // (1 tick = 1 ns); when PTP is inactive, the counter starts at 0 at boot
+    // and is rejected by the kMaxHardwareTimestampOffset check below.
+    const absl::StatusOr<gint64> chunk_timestamp =
+        GetChunkValue<gint64>(genicam::kTimestamp, buffer);
+    if (chunk_timestamp.ok() && *chunk_timestamp > 0) {
+      device_acquisition_time = absl::FromUnixNanos(*chunk_timestamp);
+    }
+  }
+
+  const bool use_device_timestamp =
+      device_acquisition_time > absl::UnixEpoch() &&
+      system_acquisition_time > absl::UnixEpoch() &&
+      absl::AbsDuration(device_acquisition_time - system_acquisition_time) <=
+          kMaxHardwareTimestampOffset;
+  return use_device_timestamp ? device_acquisition_time
+                              : system_acquisition_time;
+}
+
 absl::StatusOr<CaptureResult> BufferHelper::ToCaptureResult(
     ArvBuffer* absl_nonnull buffer,
     const CameraParamsBySensorId& camera_params_by_sensor_id,
@@ -1241,7 +1327,7 @@ absl::StatusOr<CaptureResult> BufferHelper::ToCaptureResult(
         fallback_dimensions_by_sensor_id,
     const absl::flat_hash_map<int64_t, ArvPixelFormat>&
         fallback_pixel_format_by_sensor_id,
-    double distance_scale) {
+    double distance_scale, const absl::flat_hash_set<int64_t>& sensor_ids) {
   INTR_RET_CHECK_NE(buffer, nullptr);
 
   const auto buffer_status = arv_buffer_get_status(buffer);
@@ -1250,11 +1336,8 @@ absl::StatusOr<CaptureResult> BufferHelper::ToCaptureResult(
            << "Unhealthy buffer status. Status code: 0x" << std::hex
            << buffer_status;
   }
-  // The function arv_buffer_get_timestamp does not deliver reliable data and
-  // thus we have to use the system time as provided by Aravis.
-  const int64_t system_time_ns = arv_buffer_get_system_timestamp(buffer);
-  const absl::Time system_acquisition_time =
-      absl::UnixEpoch() + absl::Nanoseconds(system_time_ns);
+
+  const absl::Time acquisition_time = GetTimestamp(buffer);
 
   const guint num_parts = arv_buffer_get_n_parts(buffer);
   const bool is_multipart = num_parts != 0;
@@ -1270,6 +1353,9 @@ absl::StatusOr<CaptureResult> BufferHelper::ToCaptureResult(
     const guint component_id = is_multipart
                                    ? arv_buffer_get_part_component_id(buffer, i)
                                    : ImageSourceInterface::kFallbackSensorId;
+    if (!sensor_ids.empty() && !sensor_ids.contains(component_id)) {
+      continue;
+    }
     std::optional<CameraParams> optional_camera_params =
         OptionalCopyAt(camera_params_by_sensor_id, component_id);
 
@@ -1306,18 +1392,15 @@ absl::StatusOr<CaptureResult> BufferHelper::ToCaptureResult(
         SensorImage sensor_image,
         ToSensorImageImpl(src_buffer, component_id, optional_camera_params,
                           optional_camera_t_sensor, dimensions, pixel_format,
-                          system_acquisition_time, distance_scale));
+                          acquisition_time, distance_scale));
     sensor_images.push_back(std::move(sensor_image));
   }
 
   return CaptureResult{
-      .capture_at = sensor_images.empty()
-                        ? absl::UnixEpoch()
-                        : sensor_images.front().acquisition_time(),
+      .capture_at = acquisition_time,
       .sensor_images = std::move(sensor_images),
       .capture_duration = std::nullopt,
   };
 }
 
-}  // namespace perception
-}  // namespace intrinsic
+}  // namespace intrinsic::perception

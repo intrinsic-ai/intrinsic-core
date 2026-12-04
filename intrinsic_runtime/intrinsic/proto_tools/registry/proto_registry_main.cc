@@ -162,7 +162,7 @@ absl::Status Run() {
 
 int main(int argc, char* argv[]) {
   InitIntrinsic(argv[0], argc, argv);
-  intrinsic::OpenCensusPlugin open_census;
+  intrinsic::OpenCensusPlugin open_census(/*service_name=*/"proto_registry");
 
   INTR_RETURN_IF_ERROR(intrinsic::InitExtendedStatusSpecs(
                            intrinsic::proto_registry::kExtendedStatusComponent,

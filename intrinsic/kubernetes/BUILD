@@ -15,11 +15,11 @@
 # This package contains infrastructure for Kubernetes in Intrinsic's labs.
 
 load("@rules_python//python/entry_points:py_console_script_binary.bzl", "py_console_script_binary")
-load("//bazel:container.bzl", "container_image")
-load("//bazel:go_macros.bzl", "go_binary", "go_library")
 load("//bazel:python.bzl", "py_binary")
-load("//bazel:sh_macros.bzl", "sh_binary")
 load("//intrinsic/util/wrapped_executable:wrapped_executable.bzl", "wrapped_binary")
+load("//intrinsic_sdk/bazel:container.bzl", "container_image")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_binary", "go_library")
+load("//intrinsic_sdk/bazel:sh_macros.bzl", "sh_binary")
 
 package(default_visibility = [":intrinsic_kubernetes_users"])
 
@@ -59,22 +59,6 @@ container_image(
         ":intrinsic_kubernetes_users",
         "//third_party/abb_hardware_module/abb_hwm:__pkg__",
         "//third_party/chromium:__pkg__",
-    ],
-)
-
-container_image(
-    name = "base-image-cc-oci",
-    base = "@distroless_cc",
-    entrypoint = [
-        "/dumb-init",
-        "--",
-    ],
-    files = ["@dumb-init"],
-    visibility = [
-        ":intrinsic_kubernetes_users",
-        "//third_party/abb_hardware_module/abb_hwm:__pkg__",
-        "//third_party/chromium:__pkg__",
-        "//third_party/toybox:__pkg__",
     ],
 )
 
@@ -138,10 +122,9 @@ go_library(
         "//intrinsic/production:imagepublisher",
         "//intrinsic/tools/inctl/util:gcpauth",
         "//intrinsic/tools/internal:k8sclientutil",
-        "@cat_dario_mergo//:go_default_library",
         "@com_github_golang_glog//:go_default_library",
-        "@com_github_googlecloudrobotics_core_src//go/pkg/apis/apps/v1alpha1:go_default_library",
-        "@com_github_googlecloudrobotics_core_src//go/pkg/client/versioned:go_default_library",
+        "@com_github_googlecloudrobotics_core//src/go/pkg/apis/apps/v1alpha1:go_default_library",
+        "@com_github_googlecloudrobotics_core//src/go/pkg/client/versioned:go_default_library",
         "@com_google_cloud_go_storage//:storage",
         "@io_k8s_api//core/v1:go_default_library",
         "@io_k8s_apimachinery//pkg/api/errors:go_default_library",
@@ -174,9 +157,8 @@ go_library(
     importpath = "intrinsic/kubernetes/chartrelease",
     deps = [
         "//intrinsic/kubernetes/workcell_spec:chartassignment",
-        "//intrinsic/kubernetes/workcell_spec:imagetags",
         "//intrinsic/kubernetes/workcell_spec:workcellspec",
-        "//intrinsic/tools/inctl/util:gcpauth",
+        "//intrinsic_sdk/intrinsic/kubernetes/workcell_spec:imagetags",
         "@com_github_golang_glog//:go_default_library",
         "@com_github_masterminds_semver//:go_default_library",
         "@com_github_pkg_errors//:go_default_library",
@@ -196,7 +178,7 @@ go_library(
         "//intrinsic/kubernetes/workcell_spec:workcellspec",
         "//intrinsic/production:imagepublisher",
         "@com_github_golang_glog//:go_default_library",
-        "@com_github_googlecloudrobotics_core_src//go/pkg/apis/apps/v1alpha1:go_default_library",
+        "@com_github_googlecloudrobotics_core//src/go/pkg/apis/apps/v1alpha1:go_default_library",
         "@com_github_pkg_errors//:go_default_library",
         "@io_k8s_sigs_yaml//:go_default_library",
     ],
@@ -217,17 +199,17 @@ go_binary(
         "//intrinsic/kubernetes/workcell_spec:chartassignment",
         "//intrinsic/kubernetes/workcell_spec:workcellspec",
         "//intrinsic/production:imagepublisher",
-        "//intrinsic/production:intrinsic",
         "//intrinsic/tools/inctl/cmd:chartstop",
         "//intrinsic/tools/inctl/cmd:lint",
-        "//intrinsic/tools/inctl/util:traceutil",
         "//intrinsic/tools/internal:k8sclientutil",
-        "//intrinsic/util/path_resolver:pathresolver",
+        "//intrinsic_sdk/intrinsic/production:intrinsic",
+        "//intrinsic_sdk/intrinsic/tools/inctl/util:traceutil",
         "@com_github_golang_glog//:go_default_library",
-        "@com_github_googlecloudrobotics_core_src//go/pkg/client/versioned:go_default_library",
+        "@com_github_googlecloudrobotics_core//src/go/pkg/client/versioned:go_default_library",
         "@com_github_pkg_errors//:go_default_library",
         "@com_github_spf13_cobra//:go_default_library",
         "@intrinsic_apis//intrinsic/kubernetes/workcell_spec/proto:transfer_go_proto",
+        "@io_bazel_rules_go//go/runfiles:go_default_library",
         "@io_k8s_client_go//dynamic:go_default_library",
         "@io_k8s_client_go//kubernetes:go_default_library",
     ] + [],
@@ -239,7 +221,7 @@ go_library(
     importpath = "intrinsic/kubernetes/intrinsic",
     visibility = [":intrinsic_kubernetes_users"],
     deps = [
-        "//intrinsic/production:intrinsic",
+        "//intrinsic_sdk/intrinsic/production:intrinsic",
         "@com_github_golang_glog//:go_default_library",
     ],
 )
@@ -249,12 +231,10 @@ go_library(
     srcs = ["values.go"],
     importpath = "intrinsic/kubernetes/values",
     deps = [
-        "//intrinsic/config:environments",
         "//intrinsic/kubernetes/workcell_spec:repositorybasename",
         "//intrinsic/production:imagepublisher",
-        "@cat_dario_mergo//:go_default_library",
         "@com_github_golang_glog//:go_default_library",
-        "@com_github_googlecloudrobotics_core_src//go/pkg/apis/apps/v1alpha1:go_default_library",
+        "@com_github_googlecloudrobotics_core//src/go/pkg/apis/apps/v1alpha1:go_default_library",
         "@com_github_pkg_errors//:go_default_library",
         "@io_k8s_sigs_yaml//:go_default_library",
         "@sh_helm_helm_v3//pkg/chart:go_default_library",

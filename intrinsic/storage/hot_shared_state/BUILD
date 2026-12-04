@@ -12,8 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:container.bzl", "container_image")
-load("//bazel:go_macros.bzl", "go_binary", "go_library")
+load("//intrinsic_sdk/bazel:container.bzl", "container_image")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_binary", "go_library")
 
 go_library(
     name = "hotsharedstateservice",
@@ -73,10 +73,10 @@ go_binary(
         "//intrinsic/kubernetes:intrinsic",
         "//intrinsic/kubernetes/data_store:datastoreserver",
         "//intrinsic/kubernetes/data_store/proto:cluster_service_go_proto",
-        "//intrinsic/stats/go:telemetry",
         "//intrinsic/storage/hot_shared_state/proto:application_service_go_proto",
         "//intrinsic/storage/hot_shared_state/proto/v1:cluster_service_go_proto",
         "//intrinsic/storage/hot_shared_state/proto/v1:resource_set_service_go_proto",
+        "//intrinsic_sdk/intrinsic/stats/go:telemetry",
         "@com_github_golang_glog//:go_default_library",
         "@intrinsic_apis//intrinsic/storage/content_addressable_storage/proto:cas_service_go_proto",
         "@io_opencensus_go//plugin/ocgrpc:go_default_library",

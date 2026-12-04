@@ -22,6 +22,7 @@ proto_library(
     name = "branch_proto",
     srcs = ["branch.proto"],
     deps = [
+        "@com_google_googleapis//google/api:field_behavior_proto",
         "@com_google_protobuf//:timestamp_proto",
         "@intrinsic_apis//intrinsic/config/proto:operation_mode_proto",
     ],
@@ -31,7 +32,10 @@ go_proto_library(
     name = "branch_go_proto",
     importpath = "intrinsic/solution_versions/proto/v1/branch_go_proto",
     protos = [":branch_proto"],
-    deps = ["@intrinsic_apis//intrinsic/config/proto:operation_mode_go_proto"],
+    deps = [
+        "@intrinsic_apis//intrinsic/config/proto:operation_mode_go_proto",
+        "@org_golang_google_genproto_googleapis_api//annotations",
+    ],
 )
 
 py_proto_library(
@@ -118,6 +122,54 @@ go_proto_library(
 py_proto_library(
     name = "snapshot_source_py_pb2",
     deps = [":snapshot_source_proto"],
+)
+
+proto_library(
+    name = "solution_source_proto",
+    srcs = ["solution_source.proto"],
+    deps = [
+        ":snapshot_source_proto",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:solution_proto",
+    ],
+)
+
+go_proto_library(
+    name = "solution_source_go_proto",
+    importpath = "intrinsic/solution_versions/proto/v1/solution_source_go_proto",
+    protos = [":solution_source_proto"],
+    deps = [
+        ":snapshot_source_go_proto",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:solution_go_proto",
+    ],
+)
+
+py_proto_library(
+    name = "solution_source_py_pb2",
+    deps = [":solution_source_proto"],
+)
+
+proto_library(
+    name = "solution_diff_proto",
+    srcs = ["solution_diff.proto"],
+    deps = [
+        ":diff_mask_proto",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:solution_proto",
+    ],
+)
+
+go_proto_library(
+    name = "solution_diff_go_proto",
+    importpath = "intrinsic/solution_versions/proto/v1/solution_diff_go_proto",
+    protos = [":solution_diff_proto"],
+    deps = [
+        ":diff_mask_go_proto",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:solution_go_proto",
+    ],
+)
+
+py_proto_library(
+    name = "solution_diff_py_pb2",
+    deps = [":solution_diff_proto"],
 )
 
 proto_library(

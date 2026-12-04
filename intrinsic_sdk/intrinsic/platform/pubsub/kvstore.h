@@ -15,7 +15,9 @@
 #ifndef INTRINSIC_PLATFORM_PUBSUB_KVSTORE_H_
 #define INTRINSIC_PLATFORM_PUBSUB_KVSTORE_H_
 
+#include <cstddef>
 #include <functional>
+#include <initializer_list>
 #include <memory>
 #include <optional>
 #include <string>
@@ -23,6 +25,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/base/attributes.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/flags/declare.h"
 #include "absl/log/log.h"
@@ -33,6 +36,11 @@
 #include "absl/time/time.h"
 #include "google/protobuf/any.pb.h"
 #include "google/protobuf/message.h"
+#include "intrinsic_sdk/intrinsic/middleware/buffers/allocators/buffer_allocator.h"
+#include "intrinsic_sdk/intrinsic/middleware/buffers/allocators/heap_buffer_allocator.h"
+#include "intrinsic_sdk/intrinsic/middleware/buffers/immutable_buffer.h"
+#include "intrinsic_sdk/intrinsic/middleware/buffers/mutable_buffer.h"
+#include "intrinsic_sdk/intrinsic/middleware/imw.h"
 #include "intrinsic/platform/pubsub/pubsub_callbacks.h"
 #include "intrinsic/platform/pubsub/subscription.h"
 #include "intrinsic/platform/pubsub/topic_config.h"
@@ -54,26 +62,37 @@ constexpr absl::string_view kGlobalReplicationNamespace = "global";
 using KeyValueCallback = std::function<void(
     absl::string_view key, std::unique_ptr<google::protobuf::Any> value)>;
 
+using RawKeyValueCallback =
+    std::function<void(absl::string_view key, ImmutableBuffer value)>;
+
+// Callback invoked when allocating or decoding a message fails during a raw
+// query (for example, `ImmutableBuffer` allocation failure).
+using RawQueryErrorCallback =
+    std::function<void(absl::string_view key, absl::Status error)>;
+
 // Callback invoked when the KeyValueCallback is called for all keys that match.
 // Make sure to keep this callback lightweight.
 using OnDoneCallback = std::function<void(absl::string_view key)>;
 
+// Move-only handle returned for asynchronous KeyValueStore queries.
+// Active query callback state is owned centrally by IMWZenoh and cleaned up
+// automatically on completion, error, GC timeout, or session shutdown.
 class KVQuery {
  public:
-  explicit KVQuery(std::unique_ptr<imw_callback_functor_t> callback,
-                   std::unique_ptr<imw_on_done_functor_t> on_done)
-      : callback_(std::move(callback)),
-        on_done_(std::move(on_done)),
-        context_(
-            std::make_unique<QueryContext>(callback_.get(), on_done_.get())) {}
-
-  QueryContext* GetContext() { return context_.get(); }
-
- private:
-  std::unique_ptr<imw_callback_functor_t> callback_;
-  std::unique_ptr<imw_on_done_functor_t> on_done_;
-  std::unique_ptr<QueryContext> context_;
+  KVQuery() = default;
+  KVQuery(const KVQuery&) = delete;
+  KVQuery& operator=(const KVQuery&) = delete;
+  KVQuery(KVQuery&&) noexcept = default;
+  KVQuery& operator=(KVQuery&&) noexcept = default;
+  ~KVQuery();
 };
+
+namespace kvstore_internal {
+template <typename T>
+concept NonAnyProtoMessage =
+    std::is_base_of_v<google::protobuf::Message, std::remove_cvref_t<T>> &&
+    !std::is_same_v<google::protobuf::Any, std::remove_cvref_t<T>>;
+}  // namespace kvstore_internal
 
 class KeyValueStore {
  public:
@@ -147,15 +166,10 @@ class KeyValueStore {
   //   instead.
   template <typename T>
   absl::Status Set(absl::string_view key, T&& value)
-    requires(
-        std::is_base_of_v<google::protobuf::Message, std::remove_cvref_t<T>> &&
-        !std::is_same_v<google::protobuf::Any, std::remove_cvref_t<T>>)
+    requires kvstore_internal::NonAnyProtoMessage<T>
   {
-    google::protobuf::Any any;
-    if (!any.PackFrom(std::forward<T>(value))) {
-      return absl::InternalError(
-          absl::StrCat("Failed to pack value for the key: ", key));
-    }
+    INTR_ASSIGN_OR_RETURN(google::protobuf::Any any,
+                          PackToAny(key, std::forward<T>(value)));
     return Set(key, any);
   }
 
@@ -177,15 +191,10 @@ class KeyValueStore {
   [[deprecated("Use SetWithVerification() instead.")]]
   absl::Status Set(absl::string_view key, T&& value,
                    std::optional<bool> high_consistency)
-    requires(
-        std::is_base_of_v<google::protobuf::Message, std::remove_cvref_t<T>> &&
-        !std::is_same_v<google::protobuf::Any, std::remove_cvref_t<T>>)
+    requires kvstore_internal::NonAnyProtoMessage<T>
   {
-    google::protobuf::Any any;
-    if (!any.PackFrom(std::forward<T>(value))) {
-      return absl::InternalError(
-          absl::StrCat("Failed to pack value for the key: ", key));
-    }
+    INTR_ASSIGN_OR_RETURN(google::protobuf::Any any,
+                          PackToAny(key, std::forward<T>(value)));
     return Set(key, any, high_consistency);
   }
 
@@ -207,18 +216,72 @@ class KeyValueStore {
   template <typename T>
   absl::Status SetWithVerification(absl::string_view key, T&& value,
                                    const SetWithVerificationOptions& options)
-    requires(
-        std::is_base_of_v<google::protobuf::Message, std::remove_cvref_t<T>> &&
-        !std::is_same_v<google::protobuf::Any, std::remove_cvref_t<T>>)
+    requires kvstore_internal::NonAnyProtoMessage<T>
   {
-    google::protobuf::Any any;
-    if (!any.PackFrom(std::forward<T>(value))) {
-      return absl::InternalError(
-          absl::StrCat("Failed to pack value for the key: ", key));
-    }
+    INTR_ASSIGN_OR_RETURN(google::protobuf::Any any,
+                          PackToAny(key, std::forward<T>(value)));
     return SetWithVerification(key, any, options);
   }
 
+  // Sets a raw byte payload without Protobuf framing or serialization.
+  //
+  // Zero-copy write guide:
+  // - Single-use write: allocate a 256-byte aligned `MutableBuffer` with
+  //   `AllocateMutableBuffer`, populate it in place, and pass `std::move(buf)`.
+  //   It freezes in O(1) without copying and transfers ownership to Zenoh.
+  // - Reuse, slicing, or forwarding: pass an `ImmutableBuffer` directly when
+  //   writing the same payload to multiple keys, sending a written prefix via
+  //   `Slice(offset, length)`, or forwarding buffers from `GetRaw` or
+  //   `CreateRawSubscription`. Passing an `ImmutableBuffer` shares ownership
+  //   via an atomic reference count without copying payload bytes (move it if
+  //   the caller no longer needs a handle).
+  // - External data: avoid `CopyToImmutableBuffer` on hot paths when you can
+  //   write directly into a `MutableBuffer`.
+  //
+  // Returns `absl::StatusCode::kInvalidArgument` if `value.valid()` is false or
+  // `key` fails pre-transport key validation (empty or invalid `/` segments),
+  // or `absl::StatusCode::kInternal` on transport dispatch failure (including
+  // Zenoh-rejected key characters such as `?`).
+  virtual absl::Status SetRaw(absl::string_view key, ImmutableBuffer value);
+  // Validates `value.valid()` and pre-transport `key` (`ValidZenohKey` and
+  // prefixing) before freezing `value` and delegating to
+  // `SetRaw(key, ImmutableBuffer)`. Leaves `value` valid and untouched if
+  // validation fails; once frozen, `value` remains invalid even if transport
+  // dispatch fails.
+  absl::Status SetRaw(absl::string_view key, MutableBuffer&& value);
+  absl::Status SetRaw(absl::string_view key, const MutableBuffer&) = delete;
+
+  // Sets a raw byte payload and blocks until verification completes according
+  // to `options`. `kHighConsistency` reads back payloads to verify byte
+  // equality; prefer `kFirstReply` or `SetRaw` for multi-MB blobs when
+  // conflict detection is unnecessary. Returns
+  // `absl::StatusCode::kInvalidArgument` for non-positive timeout, invalid
+  // `value`, or pre-transport key validation failure,
+  // `absl::StatusCode::kAborted` on concurrent modification in
+  // `kHighConsistency` mode, `absl::StatusCode::kDeadlineExceeded` if
+  // verification times out, or `absl::StatusCode::kInternal` on transport
+  // failure.
+  virtual absl::Status SetRawWithVerification(
+      absl::string_view key, ImmutableBuffer value,
+      const SetWithVerificationOptions& options);
+  // Validates `options.timeout`, `value.valid()`, and pre-transport `key`
+  // before freezing `value` and delegating to
+  // `SetRawWithVerification(key, ImmutableBuffer, options)`. Leaves `value`
+  // valid and untouched if pre-validation fails; once frozen, `value` remains
+  // invalid even if transport dispatch or verification fails.
+  absl::Status SetRawWithVerification(
+      absl::string_view key, MutableBuffer&& value,
+      const SetWithVerificationOptions& options);
+  absl::Status SetRawWithVerification(
+      absl::string_view key, const MutableBuffer&,
+      const SetWithVerificationOptions&) = delete;
+
+  // Retrieves and unpacks the Protobuf value stored at `key`. Returns
+  // `absl::StatusCode::kNotFound` if `key` has no value,
+  // `absl::StatusCode::kInvalidArgument` if `key` stores raw bytes or another
+  // non-Protobuf encoding (Go returns `kvstore.ErrWrongEncoding`),
+  // `absl::StatusCode::kDeadlineExceeded` if the query times out, or
+  // `absl::StatusCode::kInternal` on unpack or transport failure.
   template <typename T>
   absl::StatusOr<T> Get(absl::string_view key,
                         absl::Duration timeout = kDefaultGetTimeout)
@@ -233,12 +296,84 @@ class KeyValueStore {
     }
   }
 
+  // Retrieves raw unparsed payload bytes stored at `key` as a 256-byte aligned
+  // ImmutableBuffer.
+  //
+  // Allocation and lifetime:
+  // - On host-copy transports (TCP/loopback), allocates the destination buffer
+  //   directly from `allocator` so Zenoh streams the reply straight into the
+  //   returned buffer without an intermediate slice copy. Future shared-memory
+  //   reads may return writer-owned shared memory directly without calling
+  //   `allocator`.
+  // - `allocator` is borrowed only for the duration of this blocking call (a
+  //   stack or member allocator is safe, and the returned `ImmutableBuffer`
+  //   safely outlives `allocator`). On timeout, the call waits for any
+  //   in-flight reply read to finish before returning so `allocator` is never
+  //   touched afterward. Rvalue temporaries are rejected at compile time so
+  //   callers do not accidentally construct a fresh pool per read.
+  //
+  // Returns `absl::StatusCode::kNotFound` if `key` has no value,
+  // `absl::StatusCode::kDeadlineExceeded` if the query times out,
+  // `absl::StatusCode::kInvalidArgument` if `timeout` is negative, `key` is
+  // invalid, or `key` stores Protobuf or another unsupported encoding,
+  // `absl::StatusCode::kResourceExhausted` if buffer allocation fails, or
+  // `absl::StatusCode::kInternal` on transport or payload read errors.
+  absl::StatusOr<ImmutableBuffer> GetRaw(absl::string_view key) {
+    return GetRaw(key, kDefaultGetTimeout, HeapBufferAllocator::Instance());
+  }
+  absl::StatusOr<ImmutableBuffer> GetRaw(absl::string_view key,
+                                         absl::Duration timeout) {
+    return GetRaw(key, timeout, HeapBufferAllocator::Instance());
+  }
+  absl::StatusOr<ImmutableBuffer> GetRaw(absl::string_view key,
+                                         const BufferAllocator& allocator) {
+    return GetRaw(key, kDefaultGetTimeout, allocator);
+  }
+  absl::StatusOr<ImmutableBuffer> GetRaw(absl::string_view key,
+                                         const BufferAllocator&&) = delete;
+  virtual absl::StatusOr<ImmutableBuffer> GetRaw(
+      absl::string_view key, absl::Duration timeout,
+      const BufferAllocator& allocator);
+  absl::StatusOr<ImmutableBuffer> GetRaw(absl::string_view key,
+                                         absl::Duration timeout,
+                                         const BufferAllocator&&) = delete;
+
   // For a given key and WildcardQueryConfig, the KeyValueCallback will be
-  // invoked for each key that matches the expression. The caller is expected to
-  // keep the Query object alive until the OnDoneCallback is called.
-  absl::StatusOr<KVQuery> GetAll(
-      absl::string_view key, KeyValueCallback callback,
-      OnDoneCallback on_done = [](absl::string_view key) {});
+  // invoked for each key that matches the expression. The returned `KVQuery` is
+  // a move-only handle; callback state is owned centrally by `IMWZenoh` and
+  // cleaned up automatically after `on_done`, on error, on timeout, or at
+  // session shutdown, so callers do not need to keep the handle alive.
+  absl::StatusOr<KVQuery> GetAll(absl::string_view key,
+                                 KeyValueCallback callback) {
+    return GetAll(key, std::move(callback), {});
+  }
+  virtual absl::StatusOr<KVQuery> GetAll(absl::string_view key,
+                                         KeyValueCallback callback,
+                                         OnDoneCallback on_done);
+
+  // Asynchronously queries all keys storing raw bytes
+  // (`APPLICATION_OCTET_STREAM`) matching the unprefixed `keyexpr`. Invokes
+  // `callback` with prefixed keys
+  // (`kv_store/...` or `kv_store_repl/...`) and `on_error`
+  // (`kResourceExhausted` or allocation errors) until the transport signals
+  // completion via `on_done`. Callback state is owned centrally by `IMWZenoh`
+  // and cleaned up automatically after `on_done`, on error, on timeout, or at
+  // session shutdown, so callers do not need to keep the returned `KVQuery`
+  // alive. Returns `absl::StatusCode::kInvalidArgument` if `keyexpr` is
+  // invalid.
+  absl::StatusOr<KVQuery> GetAllRaw(absl::string_view keyexpr,
+                                    RawKeyValueCallback callback) {
+    return GetAllRaw(keyexpr, std::move(callback), {}, {});
+  }
+  absl::StatusOr<KVQuery> GetAllRaw(absl::string_view keyexpr,
+                                    RawKeyValueCallback callback,
+                                    OnDoneCallback on_done) {
+    return GetAllRaw(keyexpr, std::move(callback), std::move(on_done), {});
+  }
+  virtual absl::StatusOr<KVQuery> GetAllRaw(absl::string_view keyexpr,
+                                            RawKeyValueCallback callback,
+                                            OnDoneCallback on_done,
+                                            RawQueryErrorCallback on_error);
 
   // Deletes the key from the KVStore.
   virtual absl::Status Delete(absl::string_view key);
@@ -264,7 +399,8 @@ class KeyValueStore {
   // to kv_store_repl/<destination_ipc>/key. To use this method, the you must be
   // running on a cluster with credentials that allow cloud ingress access. The
   // timeout is not enforced for the entire duration of the copy, but rather for
-  // the call to the cloud server.
+  // the call to the cloud server. Copies Protobuf entries only; fails with
+  // `absl::StatusCode::kInvalidArgument` on raw-byte or non-Protobuf keys.
   absl::Status AdminCloudCopy(absl::string_view source_key,
                               absl::string_view target_key,
                               absl::Duration timeout);
@@ -272,6 +408,16 @@ class KeyValueStore {
   // Same as GetAll, but does not need a callback. The tradeoff is less control.
   absl::StatusOr<absl::flat_hash_map<std::string, google::protobuf::Any>>
   GetAllSynchronous(absl::string_view keyexpr, absl::Duration timeout);
+
+  // Synchronously queries all keys storing raw bytes
+  // (`APPLICATION_OCTET_STREAM`) matching the unprefixed `keyexpr`, returning
+  // prefixed keys in the map. Fails with `kInvalidArgument` on invalid
+  // `keyexpr` or negative `timeout`, `kDeadlineExceeded` on timeout,
+  // `kInternal` on transport errors, or the first buffer allocation error
+  // (`kResourceExhausted`).
+  absl::StatusOr<absl::flat_hash_map<std::string, ImmutableBuffer>>
+  GetAllRawSynchronous(absl::string_view keyexpr,
+                       absl::Duration timeout = kDefaultGetTimeout);
 
   // Creates a key from an arbitrary number of strings, removing leading and
   // trailing slashes, and joining them with a slash delimiter.
@@ -301,10 +447,29 @@ class KeyValueStore {
   //   `google::protobuf::Any`. The callback code is responsible for extracting
   //   that value and checking its type.
   // - deletion_callback - callback that will be
-  //   invoked when a key matching `key_expression` is deleted.
-  absl::StatusOr<Subscription> CreateSubscription(
+  //   invoked when a key matching `key_expression` is deleted. Zenoh `DELETE`
+  //   tombstones carry no prior encoding, so `deletion_callback` fires across
+  //   encodings. Callbacks must not synchronously destroy or `Unsubscribe`
+  //   their own `Subscription`.
+  virtual absl::StatusOr<Subscription> CreateSubscription(
       absl::string_view key_expression, const TopicConfig& config,
       SubscriptionOkExpandedCallback<google::protobuf::Any> value_callback,
+      DeletionCallback deletion_callback) const;
+
+  // Creates a subscription to changes in raw byte payloads matching
+  // `key_expression`. `key_expression` must not include the KV store's key
+  // prefix. Zenoh `DELETE` tombstones carry no prior encoding, so
+  // `deletion_callback` fires across encodings. Callbacks must not
+  // synchronously destroy or `Unsubscribe` their own `Subscription`.
+  absl::StatusOr<Subscription> CreateRawSubscription(
+      absl::string_view key_expression, const TopicConfig& config,
+      SubscriptionOkExpandedCallback<ImmutableBuffer> value_callback) const {
+    return CreateRawSubscription(key_expression, config,
+                                 std::move(value_callback), {});
+  }
+  virtual absl::StatusOr<Subscription> CreateRawSubscription(
+      absl::string_view key_expression, const TopicConfig& config,
+      SubscriptionOkExpandedCallback<ImmutableBuffer> value_callback,
       DeletionCallback deletion_callback) const;
 
   // Creates a subscription to changes in value of the specified key expression.
@@ -351,10 +516,13 @@ class KeyValueStore {
       // modify in different threads.
       std::unique_ptr<T> payload(shared_payload->New());
       if (!wrapped_payload.UnpackTo(payload.get())) {
-        error_callback(keyexpr, absl::StrCat(wrapped_payload),
-                       absl::InvalidArgumentError(absl::StrCat(
-                           "Expected payload of type ", payload->GetTypeName(),
-                           ", but got ", wrapped_payload.type_url())));
+        if (error_callback != nullptr) {
+          error_callback(
+              keyexpr, absl::StrCat(wrapped_payload),
+              absl::InvalidArgumentError(absl::StrCat(
+                  "Expected payload of type ", payload->GetTypeName(),
+                  ", but got ", wrapped_payload.type_url())));
+        }
         return;
       }
       callback(keyexpr, *payload);
@@ -381,12 +549,10 @@ class KeyValueStore {
     return std::string(kGlobalReplicationNamespace);
   }
 
- private:
-  static std::string MakeKeyImpl(
-      std::initializer_list<absl::string_view> parts);
-
-  absl::StatusOr<std::vector<std::string>> ExecuteList(
-      absl::string_view keyexpr, absl::Duration timeout);
+  // Returns the storage key prefix configured for this KVStore instance.
+  absl::string_view key_prefix() const ABSL_ATTRIBUTE_LIFETIME_BOUND {
+    return key_prefix_;
+  }
 
  protected:
   explicit KeyValueStore(std::optional<std::string> prefix_override);
@@ -396,41 +562,114 @@ class KeyValueStore {
   virtual absl::StatusOr<google::protobuf::Any> GetAny(absl::string_view key,
                                                        absl::Duration timeout);
 
+  // Lists live keys matching the already-prefixed `keyexpr`.
+  virtual absl::StatusOr<std::vector<std::string>> ExecuteList(
+      absl::string_view keyexpr, absl::Duration timeout);
+
+  // Executes a Protobuf wildcard query with an optional synchronous timeout
+  // forwarded to Zenoh (padded so client-side wait deadlines decide timeouts).
+  virtual absl::StatusOr<KVQuery> ExecuteGetAll(
+      absl::string_view keyexpr, KeyValueCallback callback,
+      OnDoneCallback on_done, std::optional<absl::Duration> timeout);
+
+  // Executes a raw-byte wildcard query with an optional synchronous timeout
+  // forwarded to Zenoh (padded so client-side wait deadlines decide timeouts).
+  virtual absl::StatusOr<KVQuery> ExecuteGetAllRaw(
+      absl::string_view keyexpr, RawKeyValueCallback callback,
+      OnDoneCallback on_done, RawQueryErrorCallback on_error,
+      std::optional<absl::Duration> timeout);
+
  private:
-  // Returns the raw serialized bytes for the given key.
-  // The key is processed as is, i.e. no prefixes are added to it.
-  //
-  // This method is private because the raw keys contain prefixes not known
-  // to the client code, such as `kv_store` or `kv_store_repl`.
-  absl::StatusOr<std::string> GetRawWithRawKey(const std::string& raw_key,
-                                               absl::Duration timeout);
+  struct EncodedValue {
+    imw_encoding_t encoding = IMW_ENCODING_VARINT_PREFIXED_BYTES;
+    std::string bytes;
+    bool operator==(const EncodedValue&) const = default;
+  };
+
+  template <typename T>
+  static absl::StatusOr<google::protobuf::Any> PackToAny(absl::string_view key,
+                                                         T&& value) {
+    google::protobuf::Any any;
+    if (!any.PackFrom(std::forward<T>(value))) {
+      return absl::InternalError(
+          absl::StrCat("Failed to pack value for the key: ", key));
+    }
+    return any;
+  }
+
+  template <typename ResultT, typename OnMessageFn,
+            typename OnReaderFn = std::nullptr_t>
+  static absl::StatusOr<ResultT> QuerySingleMessage(
+      const std::string& raw_key, absl::Duration timeout,
+      OnMessageFn&& on_message, bool skip_payload = false,
+      OnReaderFn&& on_reader = nullptr);
+
+  static std::string MakeKeyImpl(
+      std::initializer_list<absl::string_view> parts);
+
+  absl::StatusOr<KVQuery> StartMessageQuery(
+      absl::string_view keyexpr,
+      std::unique_ptr<imw_message_callback_functor_t> message_callback,
+      OnDoneCallback on_done,
+      std::optional<absl::Duration> timeout = std::nullopt);
+
+  absl::StatusOr<Subscription> CreateMessageSubscription(
+      absl::string_view key_expression, const TopicConfig& config,
+      DeletionCallback deletion_callback,
+      imw_message_callback_functor_t put_message_callback) const;
+
+  // Validates `key`, resolves the prefixed Zenoh key, logs the operation
+  // (rate-limited for raw writes), and warns on large Protobuf payloads.
+  absl::StatusOr<std::string> PrepareSetKey(absl::string_view key, size_t size,
+                                            imw_encoding_t encoding,
+                                            absl::string_view op_name) const;
+
+  // Reads the existing value (if any) before a `kHighConsistency` write so
+  // concurrent modifications can be detected during verification.
+  std::optional<EncodedValue> ReadInitialHighConsistencyState(
+      const std::string& prefixed_name, absl::string_view key,
+      absl::Duration timeout);
+
+  // Dispatches post-write verification according to `options.mode`.
+  absl::Status VerifyAfterSet(const std::string& prefixed_name,
+                              absl::string_view key,
+                              imw_encoding_t expected_encoding,
+                              absl::string_view expected_bytes,
+                              const std::optional<EncodedValue>& initial_state,
+                              const SetWithVerificationOptions& options);
+
+  // Queries raw serialized bytes and encoding for the given raw key.
+  absl::StatusOr<EncodedValue> GetEncodedWithRawKey(const std::string& raw_key,
+                                                    absl::Duration timeout);
 
   // Returns the value for the given key, wrapped into a google::protobuf::Any.
   // The key is processed as is, i.e. no prefixes are added to it.
-  //
-  // This method is private because the raw keys contain prefixes not known
-  // to the client code, such as `kv_store` or `kv_store_repl`.
   absl::StatusOr<google::protobuf::Any> GetAnyWithRawKey(
       const std::string& raw_key, absl::Duration timeout);
 
-  // Polls the KVStore until the first non-empty query reply is received for
-  // `key`, skipping content verification. Wait loops use exponential backoff,
-  // failing if the operation takes longer than `timeout`.
+  // Dispatches a payload write with tracing spans, key validation, and optional
+  // post-write verification. Transfers ownership via zero-copy deleter when
+  // `owned_buffer` is valid, or copies `[data, data + size)` otherwise.
+  absl::Status ExecuteSet(
+      absl::string_view key, const void* data, size_t size,
+      imw_encoding_t encoding, absl::string_view op_name,
+      ImmutableBuffer owned_buffer,
+      const SetWithVerificationOptions* verification = nullptr);
+
+  // Polls the KVStore until the first reply matching `expected_encoding` is
+  // received for `key`, skipping content verification.
   absl::Status VerifyFirstReply(const std::string& prefixed_name,
-                                absl::string_view key, absl::Duration timeout);
+                                absl::string_view key,
+                                imw_encoding_t expected_encoding,
+                                absl::Duration timeout);
 
   // Polls the KVStore until the specified `key` converges to the given
-  // `serialized_value` using size and raw-byte comparison.
-  // Wait loops use exponential backoff, failing if the operation takes longer
-  // than `timeout`.
-  //
-  // Aborts if the value changes to a value other than the newly-written
-  // `serialized_value`, detecting race conditions with other writers (using
-  // `initial_state` to know what value the key started with).
+  // `expected_encoding` and `expected_bytes` using size and raw-byte
+  // comparison.
   absl::Status VerifyHighConsistency(
       const std::string& prefixed_name, absl::string_view key,
-      absl::string_view serialized_value,
-      std::optional<absl::string_view> initial_state, absl::Duration timeout);
+      imw_encoding_t expected_encoding, absl::string_view expected_bytes,
+      const std::optional<EncodedValue>& initial_state, absl::Duration timeout);
 
   template <typename T>
   absl::StatusOr<T> ExtractFromAny(absl::string_view key,

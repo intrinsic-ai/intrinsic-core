@@ -18,8 +18,8 @@ load("@com_github_grpc_grpc//bazel:cc_grpc_library.bzl", "cc_grpc_library")
 load("@com_github_grpc_grpc//bazel:python_rules.bzl", "py_grpc_library")
 load("@com_google_protobuf//bazel:cc_proto_library.bzl", "cc_proto_library")
 load("@com_google_protobuf//bazel:py_proto_library.bzl", "py_proto_library")
-load("//bazel:go_macros.bzl", "go_proto_library")
 load("//bazel:protos.bzl", "proto_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_proto_library")
 
 proto_library(
     name = "cluster_service_proto",
@@ -117,8 +117,7 @@ go_proto_library(
 cc_proto_library(
     name = "resource_set_service_cc_proto",
     visibility = [
-        "//intrinsic/executive/engine:__subpackages__",
-        "//intrinsic/world/service:__subpackages__",
+        "//intrinsic_runtime/intrinsic/executive/engine:__subpackages__",
     ],
     deps = [":resource_set_service_proto"],
 )
@@ -130,8 +129,8 @@ cc_grpc_library(
     grpc_only = True,
     visibility = [
         "//intrinsic/conductor:__subpackages__",
-        "//intrinsic/executive/engine:__subpackages__",
         "//intrinsic/storage/hot_shared_state:__subpackages__",
+        "//intrinsic_runtime/intrinsic/executive/engine:__subpackages__",
     ],
     deps = [":resource_set_service_cc_proto"],
 )

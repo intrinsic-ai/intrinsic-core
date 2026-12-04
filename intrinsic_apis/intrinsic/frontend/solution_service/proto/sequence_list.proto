@@ -1,0 +1,68 @@
+// Copyright 2026 Intrinsic Innovation LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto3";
+
+package intrinsic_proto.solution.v1;
+
+import "google/protobuf/timestamp.proto";
+import "intrinsic/executive/proto/behavior_tree.proto";
+
+option go_package = "intrinsic/frontend/solution_service/proto/sequence_list_go_proto";
+
+message SkillDetails {
+  string skill_id = 1;
+}
+
+message CodeExecutionDetails {
+  repeated string stdout = 1;
+}
+
+// A single action of a Process execution, i.e., one execution of a task node.
+//
+// Sequence list items form a tree. Items that run inside a Process call
+// reference the item of that call through `parent_id`.
+message SequenceListItem {
+  // Unique identifier for the sequence list item. An item with the same ID can
+  // appear again on a later page with an updated state. Clients should update
+  // the earlier item in place and keep its `start_time`.
+  uint64 id = 1;
+
+  // The ID of the item of the Process call that this item runs in. 0 for items
+  // that do not run inside a Process call.
+  uint64 parent_id = 9;
+
+  // The name of the node.
+  string name = 2;
+
+  // The latest state of the action.
+  intrinsic_proto.executive.BehaviorTree.TaskNode.State state = 3;
+
+  oneof details {
+    // Details about skill associated with the item.
+    SkillDetails skill_details = 4;
+
+    // Details about the code execution associated with the item.
+    CodeExecutionDetails code_execution_details = 5;
+  }
+
+  // The acquisition time of the first log item for the action on this page.
+  // For an item that appeared on an earlier page, the `start_time` of its first
+  // appearance is when the action started.
+  google.protobuf.Timestamp start_time = 6;
+
+  // The acquisition time of the last log item for the action. Only set once
+  // the action reached a final state.
+  google.protobuf.Timestamp end_time = 7;
+}

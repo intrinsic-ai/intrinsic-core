@@ -19,12 +19,18 @@
 #include <time.h>
 #include <unistd.h>
 
+#include <algorithm>
+#include <cstdint>
+#include <cstring>
 #include <memory>
 #include <utility>
 #include <vector>
 
+#include "absl/base/no_destructor.h"
+#include "absl/cleanup/cleanup.h"
 #include "absl/log/log.h"
 #include "absl/strings/escaping.h"
+#include "absl/strings/numbers.h"
 #include "absl/strings/str_format.h"
 #include "absl/time/time.h"
 #include "intrinsic_sdk/intrinsic/middleware/zenoh/imw_zenoh_data_callback_context.h"
@@ -44,7 +50,366 @@ static constexpr char kImwZenohVersion[] = "2.1.3";
 static constexpr absl::Duration kDefaultLivelinessGetTimeout =
     absl::Minutes(10);
 
-IMWZenoh::IMWZenoh() {
+namespace {
+
+constexpr char kRawOctetStreamEncoding[] =
+    "application/octet-stream;intrinsic.raw";
+
+// Schema-qualifies raw unframed payloads
+// (`application/octet-stream;intrinsic.raw`) because Zenoh's HTTP REST plugin
+// stamps untyped `PUT` payloads from `CloudPubsubConfigManager` (LEB128
+// VarInt-prefixed `Any` protos) with bare `application/octet-stream`.
+const z_loaned_encoding_t* RawOctetStreamEncoding() {
+  static const absl::NoDestructor<z_owned_encoding_t> kOwned([]() {
+    z_owned_encoding_t enc;
+    const z_result_t res = z_encoding_from_str(&enc, kRawOctetStreamEncoding);
+    if (res != Z_OK) {
+      LOG(FATAL) << "Failed to initialize Zenoh raw encoding: "
+                 << static_cast<int>(res);
+    }
+    return enc;
+  }());
+  return z_loan(*kOwned);
+}
+
+bool IsValidEncoding(imw_encoding_t encoding) {
+  switch (encoding) {
+    case IMW_ENCODING_VARINT_PREFIXED_BYTES:
+    case IMW_ENCODING_APPLICATION_OCTET_STREAM:
+    case IMW_ENCODING_APPLICATION_PROTOBUF:
+      return true;
+    case IMW_ENCODING_UNKNOWN:
+      return false;
+  }
+  return false;
+}
+
+imw_ret_t AttachZenohEncoding(imw_encoding_t encoding,
+                              z_owned_encoding_t* out_encoding,
+                              bool* out_has_encoding) {
+  switch (encoding) {
+    case IMW_ENCODING_VARINT_PREFIXED_BYTES:
+      *out_has_encoding = false;
+      return IMW_OK;
+    case IMW_ENCODING_APPLICATION_OCTET_STREAM:
+      z_encoding_clone(out_encoding, RawOctetStreamEncoding());
+      *out_has_encoding = true;
+      return IMW_OK;
+    case IMW_ENCODING_APPLICATION_PROTOBUF:
+      z_encoding_clone(out_encoding, z_encoding_application_protobuf());
+      *out_has_encoding = true;
+      return IMW_OK;
+    case IMW_ENCODING_UNKNOWN:
+      LOG(ERROR) << "Cannot attach read-only IMW_ENCODING_UNKNOWN";
+      return IMW_ERROR;
+  }
+  LOG(ERROR) << "Unknown imw_encoding_t constant: "
+             << static_cast<int>(encoding);
+  return IMW_ERROR;
+}
+
+imw_encoding_t FromZenohEncoding(const z_loaned_encoding_t* encoding) {
+  if (encoding == nullptr) {
+    return IMW_ENCODING_VARINT_PREFIXED_BYTES;
+  }
+  if (z_encoding_equals(encoding, RawOctetStreamEncoding())) {
+    return IMW_ENCODING_APPLICATION_OCTET_STREAM;
+  }
+  if (z_encoding_equals(encoding, z_encoding_application_protobuf())) {
+    return IMW_ENCODING_APPLICATION_PROTOBUF;
+  }
+  if (z_encoding_equals(encoding, z_encoding_zenoh_bytes()) ||
+      z_encoding_equals(encoding, z_encoding_application_octet_stream())) {
+    return IMW_ENCODING_VARINT_PREFIXED_BYTES;
+  }
+  return IMW_ENCODING_UNKNOWN;
+}
+
+imw_message_metadata_t ExtractMessageMetadata(const z_loaned_sample_t* sample) {
+  imw_message_metadata_t metadata;
+  metadata.kind = (z_sample_kind(sample) == Z_SAMPLE_KIND_DELETE)
+                      ? IMW_MESSAGE_KIND_DELETE
+                      : IMW_MESSAGE_KIND_PUT;
+  metadata.encoding = FromZenohEncoding(z_sample_encoding(sample));
+  return metadata;
+}
+
+bool SerializePayloadForEncoding(const void* bytes, const size_t bytes_len,
+                                 const imw_encoding_t encoding,
+                                 const bool raw_override,
+                                 z_owned_bytes_t* out_payload) {
+  if (bytes_len > 0 && bytes == nullptr) {
+    LOG(ERROR) << "Payload pointer is null with non-zero length: " << bytes_len;
+    return false;
+  }
+  if (raw_override || encoding != IMW_ENCODING_VARINT_PREFIXED_BYTES) {
+    if (bytes_len == 0) {
+      z_bytes_empty(out_payload);
+      return true;
+    }
+    const z_result_t result = z_bytes_copy_from_buf(
+        out_payload, static_cast<const uint8_t*>(bytes), bytes_len);
+    if (result != Z_OK) {
+      LOG(ERROR) << "z_bytes_copy_from_buf failed: "
+                 << static_cast<int>(result);
+      return false;
+    }
+    return true;
+  }
+  static constexpr uint8_t kEmptyByte = 0;
+  const uint8_t* ptr =
+      (bytes != nullptr) ? static_cast<const uint8_t*>(bytes) : &kEmptyByte;
+  const z_result_t result = ze_serialize_buf(out_payload, ptr, bytes_len);
+  if (result != Z_OK) {
+    LOG(ERROR) << "ze_serialize_buf failed: " << static_cast<int>(result);
+    return false;
+  }
+  return true;
+}
+
+struct SliceReadCursor {
+  const uint8_t* data = nullptr;
+  size_t remaining = 0;
+};
+
+size_t ReadZenohBytes(void* reader_ctx, void* dst, size_t dst_len) {
+  if (reader_ctx == nullptr || dst == nullptr || dst_len == 0) {
+    return 0;
+  }
+  return z_bytes_reader_read(static_cast<z_bytes_reader_t*>(reader_ctx),
+                             static_cast<uint8_t*>(dst), dst_len);
+}
+
+size_t ReadSliceBytes(void* reader_ctx, void* dst, size_t dst_len) {
+  if (reader_ctx == nullptr || dst == nullptr || dst_len == 0) {
+    return 0;
+  }
+  auto* cursor = static_cast<SliceReadCursor*>(reader_ctx);
+  const size_t n = std::min(dst_len, cursor->remaining);
+  if (n > 0) {
+    std::memcpy(dst, cursor->data, n);
+    cursor->data += n;
+    cursor->remaining -= n;
+  }
+  return n;
+}
+
+bool DecodeMessagePayload(const z_loaned_sample_t* sample,
+                          const imw_encoding_t encoding,
+                          const bool raw_override, z_owned_slice_t* out_slice) {
+  const z_loaned_bytes_t* payload = z_sample_payload(sample);
+  const z_result_t result =
+      (raw_override || encoding != IMW_ENCODING_VARINT_PREFIXED_BYTES)
+          ? z_bytes_to_slice(payload, out_slice)
+          : ze_deserialize_slice(payload, out_slice);
+  if (result != Z_OK) {
+    LOG(ERROR) << "Unable to deserialize message payload ("
+               << static_cast<int>(result) << ")";
+    return false;
+  }
+  return true;
+}
+
+struct QueryReplyDispatch {
+  imw_query_callback_fn* user_callback = nullptr;
+  imw_query_message_callback_fn* message_callback = nullptr;
+  imw_query_message_reader_callback_fn* message_reader_callback = nullptr;
+  void* user_context = nullptr;
+  bool raw_override = false;
+  bool skip_payload = false;
+};
+
+void DeliverEmptyQueryReply(const char* reply_keyexpr,
+                            const imw_message_metadata_t& metadata,
+                            const QueryReplyDispatch& dispatch) {
+  if (dispatch.message_reader_callback != nullptr) {
+    dispatch.message_reader_callback(reply_keyexpr, 0, nullptr, nullptr,
+                                     &metadata, dispatch.user_context);
+  } else if (dispatch.message_callback != nullptr) {
+    dispatch.message_callback(reply_keyexpr, nullptr, 0, &metadata,
+                              dispatch.user_context);
+  } else if (metadata.kind != IMW_MESSAGE_KIND_DELETE &&
+             dispatch.user_callback != nullptr) {
+    dispatch.user_callback(reply_keyexpr, nullptr, 0, dispatch.user_context);
+  }
+}
+
+void DeliverReaderQueryReply(const char* reply_keyexpr,
+                             const z_loaned_sample_t* sample,
+                             const imw_message_metadata_t& metadata,
+                             const QueryReplyDispatch& dispatch) {
+  // Stream unframed payloads straight from Zenoh's `z_bytes_reader_t` into
+  // caller-owned storage so large reads skip `z_bytes_to_slice` allocation.
+  if (dispatch.raw_override ||
+      metadata.encoding != IMW_ENCODING_VARINT_PREFIXED_BYTES) {
+    const z_loaned_bytes_t* payload = z_sample_payload(sample);
+    z_bytes_reader_t reader = z_bytes_get_reader(payload);
+    dispatch.message_reader_callback(reply_keyexpr, z_bytes_len(payload),
+                                     &ReadZenohBytes, &reader, &metadata,
+                                     dispatch.user_context);
+    return;
+  }
+  z_owned_slice_t slice;
+  if (!DecodeMessagePayload(sample, metadata.encoding, dispatch.raw_override,
+                            &slice)) {
+    LOG(ERROR) << "Unable to deserialize reply slice for reply keyexpr "
+               << reply_keyexpr;
+    return;
+  }
+  SliceReadCursor cursor{
+      .data = z_slice_data(z_loan(slice)),
+      .remaining = z_slice_len(z_loan(slice)),
+  };
+  dispatch.message_reader_callback(reply_keyexpr, cursor.remaining,
+                                   &ReadSliceBytes, &cursor, &metadata,
+                                   dispatch.user_context);
+  z_drop(z_move(slice));
+}
+
+bool ValidateSetArgs(const z_owned_session_t& session, const char* keyexpr,
+                     imw_encoding_t encoding, z_view_keyexpr_t* out_keyexpr) {
+  if (!z_internal_check(session)) {
+    LOG(ERROR) << "Invalid session in IMWZenoh::set";
+    return false;
+  }
+  if (keyexpr == nullptr || !IsValidEncoding(encoding)) {
+    LOG(ERROR) << "Invalid arguments for set";
+    return false;
+  }
+  if (Z_OK != z_view_keyexpr_from_str(out_keyexpr, keyexpr)) {
+    LOG(ERROR) << "Invalid keyexpr for set: " << keyexpr;
+    return false;
+  }
+  return true;
+}
+
+imw_ret_t PutPayloadWithEncoding(const z_loaned_session_t* session,
+                                 const z_loaned_keyexpr_t* view_keyexpr,
+                                 z_owned_bytes_t* payload,
+                                 imw_encoding_t encoding) {
+  z_put_options_t opts;
+  z_put_options_default(&opts);
+  opts.reliability = Z_RELIABILITY_RELIABLE;
+  opts.congestion_control = Z_CONGESTION_CONTROL_BLOCK;
+  z_owned_encoding_t owned_encoding;
+  bool has_encoding = false;
+  if (AttachZenohEncoding(encoding, &owned_encoding, &has_encoding) != IMW_OK) {
+    z_drop(z_move(*payload));
+    return IMW_ERROR;
+  }
+  if (has_encoding) {
+    opts.encoding = z_move(owned_encoding);
+  }
+  const int8_t result = z_put(session, view_keyexpr, z_move(*payload), &opts);
+  return result == 0 ? IMW_OK : IMW_ERROR;
+}
+
+// Caps finite query timeouts at ~34.8 years (1ULL << 40 ms) before converting
+// to signed int64_t / absl::Milliseconds so huge uint64_t values never wrap.
+constexpr uint64_t kMaxFiniteQueryTimeoutMs = 1ULL << 40;
+
+bool ValidateQueryArgs(const z_owned_session_t& session,
+                       const IMWZenohQueryParams& params,
+                       z_view_keyexpr_t* out_keyexpr) {
+  if (!z_internal_check(session)) {
+    LOG(ERROR) << "Invalid session in IMWZenoh::query";
+    return false;
+  }
+  // `message_reader_callback` delivers DELETE tombstones alongside PUT replies,
+  // so it is restricted to `imw_query_messages` and rejected on PUT-only
+  // `imw_query`.
+  const bool has_callback =
+      params.is_message_query
+          ? (params.message_callback != nullptr ||
+             params.options.message_reader_callback != nullptr)
+          : (params.callback != nullptr &&
+             params.options.message_reader_callback == nullptr);
+  if (params.keyexpr == nullptr || !has_callback) {
+    LOG(ERROR) << "Invalid arguments for query";
+    return false;
+  }
+  if (Z_OK != z_view_keyexpr_from_str(out_keyexpr, params.keyexpr)) {
+    LOG(ERROR) << "Invalid keyexpr for query: " << params.keyexpr;
+    return false;
+  }
+  return true;
+}
+
+absl::Duration ReadDefaultQueryTimeout(const z_loaned_config_t* zenoh_config) {
+  z_owned_string_t timeout_str;
+  if (zc_config_get_from_str(zenoh_config, "queries_default_timeout",
+                             &timeout_str) != Z_OK) {
+    return IMWZenoh::kDefaultQueryTimeout;
+  }
+  absl::Cleanup drop_timeout_str = [&]() { z_drop(z_move(timeout_str)); };
+  const absl::string_view raw(z_string_data(z_loan(timeout_str)),
+                              z_string_len(z_loan(timeout_str)));
+  uint64_t timeout_ms = 0;
+  if (!absl::SimpleAtoi(raw, &timeout_ms) || timeout_ms == 0) {
+    return IMWZenoh::kDefaultQueryTimeout;
+  }
+  if (timeout_ms > kMaxFiniteQueryTimeoutMs) {
+    return absl::InfiniteDuration();
+  }
+  return absl::Milliseconds(static_cast<int64_t>(timeout_ms));
+}
+
+// Computes the GC deadline on Abseil's wall clock to match
+// `absl::CondVar::WaitWithDeadline`. A large forward NTP jump (> kQueryGcGrace)
+// could reap a slow query early, which is bounded and safe under the contract.
+absl::Time ComputeQueryGcDeadline(absl::Time now,
+                                  const imw_query_options_t& options,
+                                  absl::Duration default_timeout,
+                                  absl::Duration gc_grace) {
+  if (options.timeout_ms > kMaxFiniteQueryTimeoutMs) {
+    return absl::InfiniteFuture();
+  }
+  const absl::Duration effective_timeout =
+      options.timeout_ms == 0
+          ? default_timeout
+          : absl::Milliseconds(static_cast<int64_t>(options.timeout_ms));
+  if (effective_timeout >= absl::InfiniteDuration()) {
+    return absl::InfiniteFuture();
+  }
+  return now + effective_timeout + gc_grace;
+}
+
+bool BuildQueryPayload(const void* query_payload, size_t query_payload_len,
+                       bool call_ros_service, z_owned_bytes_t* out_payload) {
+  const z_result_t result =
+      call_ros_service
+          ? z_bytes_copy_from_buf(out_payload,
+                                  static_cast<const uint8_t*>(query_payload),
+                                  query_payload_len)
+          : ze_serialize_buf(out_payload,
+                             static_cast<const uint8_t*>(query_payload),
+                             query_payload_len);
+  if (result != Z_OK) {
+    LOG(ERROR) << "Failed to build query payload: " << static_cast<int>(result);
+    return false;
+  }
+  return true;
+}
+
+void BuildRosServiceAttachment(const z_id_t& zenoh_id,
+                               z_owned_bytes_t* out_attachment) {
+  // Matches rmw_zenoh_cpp/detail/attachment_helpers.cpp
+  // AttachmentData::serialize_to_zbytes() layout for ROS 2 service calls.
+  ze_owned_serializer_t serializer;
+  ze_serializer_empty(&serializer);
+  ze_serializer_serialize_str(z_loan_mut(serializer), "sequence_number");
+  ze_serializer_serialize_int64(z_loan_mut(serializer), 0);  // placeholder
+  ze_serializer_serialize_str(z_loan_mut(serializer), "source_timestamp");
+  ze_serializer_serialize_int64(z_loan_mut(serializer), 0);  // placeholder
+  ze_serializer_serialize_str(z_loan_mut(serializer), "source_gid");
+  ze_serializer_serialize_buf(z_loan_mut(serializer), &zenoh_id.id[0],
+                              sizeof(zenoh_id));
+  ze_serializer_finish(z_move(serializer), out_attachment);
+}
+
+}  // namespace
+
+IMWZenoh::IMWZenoh() : active_queries_(IMWZenohQueryTable::Create()) {
   z_internal_session_null(&session_);
   memset(&zenoh_id_, 0, sizeof(zenoh_id_));
 }
@@ -100,11 +465,15 @@ imw_ret_t IMWZenoh::create_session(const char* config) {
     return IMW_ERROR;
   }
 
+  default_query_timeout_ = ReadDefaultQueryTimeout(z_loan(zenoh_config));
+
   result = z_open(&session_, z_move(zenoh_config), nullptr);
   if (result < 0) {
     LOG(ERROR) << "Unable to open Zenoh session";
     return IMW_ERROR;
   }
+
+  active_queries_ = IMWZenohQueryTable::Create();
 
   if (introspection_enable_) {
     if (!introspection_init()) return IMW_ERROR;
@@ -147,6 +516,7 @@ bool IMWZenoh::introspection_init() {
       if (!introspection_transmit_process_args_)
         break;  // always transmit the process name, but args only on request
     }
+    fclose(cmdline_fd);
   }
 #endif
 
@@ -254,13 +624,17 @@ imw_ret_t IMWZenoh::destroy_session() {
   destroy_empty_subscriptions();
 
   {
-    absl::MutexLock lock(&liveliness_subscriptions_mutex_);
-    for (auto it = liveliness_subscriptions_.begin();
-         it != liveliness_subscriptions_.end(); ++it) {
-      (*it)->clear_callbacks();
+    std::list<std::shared_ptr<IMWZenohLivelinessSubscription>>
+        subs_to_undeclare;
+    {
+      absl::MutexLock lock(&liveliness_subscriptions_mutex_);
+      subs_to_undeclare.swap(liveliness_subscriptions_);
+    }
+    for (auto& sub : subs_to_undeclare) {
+      sub->disable();
+      z_undeclare_subscriber(z_move(sub->get_zenoh_sub()));
     }
   }
-  destroy_empty_liveliness_subscriptions();
 
   {
     std::vector<std::unique_ptr<IMWZenohQueryable>> queryables_to_undeclare;
@@ -284,7 +658,9 @@ imw_ret_t IMWZenoh::destroy_session() {
     liveliness_tokens_.clear();
   }
 
+  active_queries_->BeginShutdownAndJoinReaper();
   z_drop(z_move(session_));
+  active_queries_->DrainRemaining();
   return IMW_OK;
 }
 
@@ -452,11 +828,17 @@ imw_ret_t IMWZenoh::publisher_has_matching_subscribers(const char* keyexpr,
   return IMW_OK;
 }
 
-imw_ret_t IMWZenoh::create_subscription(const char* keyexpr,
-                                        imw_subscription_callback_fn* callback,
-                                        const char* qos, void* user_context) {
+imw_ret_t IMWZenoh::create_subscription_internal(
+    const char* keyexpr, imw_subscription_callback_fn* legacy_callback,
+    imw_subscription_message_callback_fn* message_callback, const char* qos,
+    void* user_context) {
   if (!z_internal_check(session_)) {
     LOG(ERROR) << "Invalid session in IMWZenoh::create_subscription";
+    return IMW_ERROR;
+  }
+  if (keyexpr == nullptr ||
+      (legacy_callback == nullptr && message_callback == nullptr)) {
+    LOG(ERROR) << "Invalid arguments in IMWZenoh::create_subscription";
     return IMW_ERROR;
   }
 
@@ -468,7 +850,11 @@ imw_ret_t IMWZenoh::create_subscription(const char* keyexpr,
   // repeat subscription that we should add to an existing subscription
   for (auto it = subscriptions_.begin(); it != subscriptions_.end(); ++it) {
     if ((*it)->get_keyexpr() == keyexpr_s) {
-      (*it)->add_callback(callback, user_context);
+      if (message_callback != nullptr) {
+        (*it)->add_message_callback(message_callback, user_context);
+      } else {
+        (*it)->add_callback(legacy_callback, user_context);
+      }
       return IMW_OK;
     }
   }
@@ -479,12 +865,16 @@ imw_ret_t IMWZenoh::create_subscription(const char* keyexpr,
     return IMW_ERROR;
   }
 
-  // If we get here, we didn't find an existing subscription for this keyexpr,
-  // so we need to create one.
+  auto sub = (message_callback != nullptr)
+                 ? std::make_shared<IMWZenohSubscription>(
+                       keyexpr_s, message_callback, user_context)
+                 : std::make_shared<IMWZenohSubscription>(
+                       keyexpr_s, legacy_callback, user_context);
+
   z_owned_closure_sample_t closure;
   z_closure_sample(&closure, IMWZenoh::static_data_callback,
                    IMWZenoh::static_closure_drop,
-                   new IMWZenohDataCallbackContext(this, keyexpr_s));
+                   new IMWZenohDataCallbackContext(sub));
   z_subscriber_options_t sub_opts;
   z_subscriber_options_default(&sub_opts);
 
@@ -498,16 +888,25 @@ imw_ret_t IMWZenoh::create_subscription(const char* keyexpr,
     return IMW_ERROR;
   }
 
-  // We'll copy the zenoh_sub struct into the IMWZenohSubscription object.
-  // From here on out, we know it won't be further copied once it's in C++
-  // because the copy constructor for IMWZenohSubscription has been deleted.
-  // Elements within the subscriptions member are only erased in
-  // destroy_subscription, and when we do that, we call z_undeclare_subscriber
-  // to ensure the (Rust-owned) memory of the zenoh_sub object is free'd.
-  subscriptions_.emplace_back(std::make_unique<IMWZenohSubscription>(
-      keyexpr_s, callback, zenoh_sub, user_context));
+  sub->set_zenoh_sub(zenoh_sub);
+  subscriptions_.push_back(std::move(sub));
 
   return IMW_OK;
+}
+
+imw_ret_t IMWZenoh::create_subscription(const char* keyexpr,
+                                        imw_subscription_callback_fn* callback,
+                                        const char* qos, void* user_context) {
+  return create_subscription_internal(keyexpr, callback,
+                                      /*message_callback=*/nullptr, qos,
+                                      user_context);
+}
+
+imw_ret_t IMWZenoh::create_message_subscription(
+    const char* keyexpr, imw_subscription_message_callback_fn* callback,
+    const char* qos, void* user_context) {
+  return create_subscription_internal(keyexpr, /*legacy_callback=*/nullptr,
+                                      callback, qos, user_context);
 }
 
 imw_ret_t IMWZenoh::create_liveliness_subscription(
@@ -520,30 +919,24 @@ imw_ret_t IMWZenoh::create_liveliness_subscription(
 
   const string keyexpr_s(keyexpr);
 
-  absl::MutexLock lock(&liveliness_subscriptions_mutex_);
-
-  // First iterate through our existing subscribers to see if this is a
-  // repeat subscription that we should add to an existing subscription
-  for (auto it = liveliness_subscriptions_.begin();
-       it != liveliness_subscriptions_.end(); ++it) {
-    if ((*it)->get_keyexpr() == keyexpr_s) {
-      (*it)->add_callback(callback, user_context);
-      return IMW_OK;
-    }
-  }
-
   z_view_keyexpr_t view_keyexpr;
   if (Z_OK != z_view_keyexpr_from_str(&view_keyexpr, keyexpr)) {
     LOG(ERROR) << "unable to create key expression from: " << keyexpr_s;
     return IMW_ERROR;
   }
 
-  // If we get here, we didn't find an existing subscription for this keyexpr,
-  // so we need to create one.
+  // Construct the subscription object before calling
+  // z_liveliness_declare_subscriber() and without holding
+  // liveliness_subscriptions_mutex_, because in Zenoh 1.10+ declaring a
+  // liveliness subscriber with history=true synchronously invokes the callback
+  // for existing local tokens before z_liveliness_declare_subscriber() returns.
+  auto sub = std::make_shared<IMWZenohLivelinessSubscription>(
+      keyexpr_s, callback, user_context);
+
   z_owned_closure_sample_t closure;
   z_closure_sample(&closure, IMWZenoh::static_liveliness_callback,
-                   IMWZenoh::static_closure_drop,
-                   new IMWZenohDataCallbackContext(this, keyexpr_s));
+                   IMWZenoh::static_liveliness_closure_drop,
+                   new LivelinessCallbackContext{sub});
   z_liveliness_subscriber_options_t sub_opts;
   z_liveliness_subscriber_options_default(&sub_opts);
   sub_opts.history = notify_about_existing_tokens;
@@ -558,96 +951,113 @@ imw_ret_t IMWZenoh::create_liveliness_subscription(
     return IMW_ERROR;
   }
 
-  liveliness_subscriptions_.emplace_back(
-      std::make_unique<IMWZenohLivelinessSubscription>(
-          keyexpr_s, callback, zenoh_sub, user_context));
+  sub->set_zenoh_sub(zenoh_sub);
+  {
+    absl::MutexLock lock(&liveliness_subscriptions_mutex_);
+    liveliness_subscriptions_.push_back(std::move(sub));
+  }
 
+  return IMW_OK;
+}
+
+imw_ret_t IMWZenoh::destroy_subscription_internal(
+    const char* keyexpr, imw_subscription_callback_fn* legacy_callback,
+    imw_subscription_message_callback_fn* message_callback,
+    const void* user_context) {
+  if (!z_internal_check(session_)) {
+    LOG(ERROR) << "Invalid session in IMWZenoh::destroy_subscription";
+    return IMW_ERROR;
+  }
+  if (keyexpr == nullptr ||
+      (legacy_callback == nullptr && message_callback == nullptr)) {
+    LOG(ERROR) << "Invalid arguments in IMWZenoh::destroy_subscription";
+    return IMW_ERROR;
+  }
+
+  const string keyexpr_s(keyexpr);
+  std::shared_ptr<IMWZenohSubscription> sub;
+  uint64_t detached_id = 0;
+  bool needs_drain = false;
+  bool undeclare = false;
+  {
+    absl::MutexLock lock(&subscriptions_mutex_);
+    auto it = std::find_if(subscriptions_.begin(), subscriptions_.end(),
+                           [&keyexpr_s](const auto& entry) {
+                             return entry->get_keyexpr() == keyexpr_s;
+                           });
+    if (it == subscriptions_.end()) {
+      LOG(ERROR) << "Could not find a subscription for " << keyexpr_s;
+      return IMW_ERROR;
+    }
+    const bool removed =
+        (message_callback != nullptr)
+            ? (*it)->detach_message_callback(message_callback, user_context,
+                                             &detached_id, &needs_drain)
+            : (*it)->detach_callback(legacy_callback, user_context,
+                                     &detached_id, &needs_drain);
+    if (!removed) {
+      LOG(ERROR) << "Could not remove callback for " << keyexpr_s;
+      return IMW_ERROR;
+    }
+    sub = *it;
+    if (sub->is_empty()) {
+      undeclare = true;
+      subscriptions_.erase(it);
+    }
+  }
+
+  if (undeclare) {
+    sub->wait_for_all_callbacks();
+    z_undeclare_subscriber(z_move(sub->get_zenoh_sub()));
+  } else if (needs_drain) {
+    sub->wait_for_entry_drain(detached_id);
+  }
   return IMW_OK;
 }
 
 imw_ret_t IMWZenoh::destroy_subscription(const char* keyexpr,
                                          imw_subscription_callback_fn* callback,
                                          const void* user_context) {
-  if (!z_internal_check(session_)) {
-    LOG(ERROR) << "Invalid session in IMWZenoh::destroy_subscription";
-    return IMW_ERROR;
-  }
+  return destroy_subscription_internal(keyexpr, callback,
+                                       /*message_callback=*/nullptr,
+                                       user_context);
+}
 
-  const string keyexpr_s(keyexpr);
-  std::shared_ptr<IMWZenohSubscription> sub_to_undeclare;
-  bool found = false;
-  {
-    absl::MutexLock lock(&subscriptions_mutex_);
-    for (auto it = subscriptions_.begin(); it != subscriptions_.end(); ++it) {
-      if ((*it)->get_keyexpr() != keyexpr_s) continue;
-
-      found = true;
-      // We've found the subscription for the requested keyexpr, so we need to
-      // remove this callback, and potentially also undeclare the Zenoh
-      // subscriber if there are no additional callbacks left
-      if (!(*it)->remove_callback(callback, user_context)) {
-        LOG(ERROR) << "Could not remove callback for " << keyexpr_s;
-        return IMW_ERROR;
-      }
-      if ((*it)->is_empty()) {
-        sub_to_undeclare = *it;
-        subscriptions_.erase(it);
-      }
-      break;
-    }
-  }
-
-  if (sub_to_undeclare != nullptr) {
-    z_undeclare_subscriber(z_move(sub_to_undeclare->get_zenoh_sub()));
-    return IMW_OK;
-  }
-  if (found) {
-    return IMW_OK;
-  }
-
-  // If we get here, that means we didn't find a matching subscriber. Bad.
-  LOG(ERROR) << "Could not find a subscription for " << keyexpr_s;
-  return IMW_ERROR;
+imw_ret_t IMWZenoh::destroy_message_subscription(
+    const char* keyexpr, imw_subscription_message_callback_fn* callback,
+    const void* user_context) {
+  return destroy_subscription_internal(keyexpr, /*legacy_callback=*/nullptr,
+                                       callback, user_context);
 }
 
 imw_ret_t IMWZenoh::destroy_liveliness_subscription(
     const char* keyexpr, imw_liveliness_callback_fn* callback,
     const void* user_context) {
   if (!z_internal_check(session_)) {
-    LOG(ERROR) << "Invalid session in IMWZenoh::destroy_subscription";
+    LOG(ERROR)
+        << "Invalid session in IMWZenoh::destroy_liveliness_subscription";
     return IMW_ERROR;
   }
 
   const string keyexpr_s(keyexpr);
   std::shared_ptr<IMWZenohLivelinessSubscription> sub_to_undeclare;
-  bool found = false;
   {
     absl::MutexLock lock(&liveliness_subscriptions_mutex_);
     for (auto it = liveliness_subscriptions_.begin();
          it != liveliness_subscriptions_.end(); ++it) {
-      if ((*it)->get_keyexpr() != keyexpr_s) continue;
-
-      found = true;
-      // We've found the subscription for the requested keyexpr, so we need to
-      // remove this callback, and potentially also undeclare the Zenoh
-      // subscriber if there are no additional callbacks left
-      if (!(*it)->remove_callback(callback, user_context)) {
-        LOG(ERROR) << "Could not remove callback for " << keyexpr_s;
-        return IMW_ERROR;
-      }
-      if ((*it)->is_empty()) {
-        sub_to_undeclare = *it;
+      if ((*it)->get_keyexpr() == keyexpr_s &&
+          (*it)->get_callback() == callback &&
+          (*it)->get_user_context() == user_context) {
+        sub_to_undeclare = std::move(*it);
         liveliness_subscriptions_.erase(it);
+        break;
       }
-      break;
     }
   }
 
   if (sub_to_undeclare != nullptr) {
+    sub_to_undeclare->disable();
     z_undeclare_subscriber(z_move(sub_to_undeclare->get_zenoh_sub()));
-    return IMW_OK;
-  }
-  if (found) {
     return IMW_OK;
   }
 
@@ -656,93 +1066,33 @@ imw_ret_t IMWZenoh::destroy_liveliness_subscription(
   return IMW_ERROR;
 }
 
-void IMWZenoh::data_callback(const std::string& subscription_keyexpr,
+void IMWZenoh::data_callback(IMWZenohSubscription& sub,
                              const z_loaned_sample_t* sample) {
-  // This is a bit confusing, but since Zenoh allows wildcards in subscription
-  // key expressions (keyexpr), it is possible that the keyexpr used to
-  // subscribe to this callback is different from the keyexpr of the sample.
-  // As an extreme example, a subscription to in/** may result in messages
-  // arriving from topic in/FOO_42/BAR/BAZ
-  // To route the messages appropriately, we create a user context at the
-  // time of subscription that contains the "subscription keyexpr" and use that
-  // when routing the message. The user callback is likely going to depend on
-  // the "sample keyexpr" to handle the message appropriately, so we extract
-  // that from the sample in the next few lines and will pass it to the user
-  // callback selected from our active callbacks via "subscription_keyexpr".
+  // Zenoh allows wildcards in subscription key expressions (`in/**`), so the
+  // incoming sample's key expression (`in/FOO_42/BAR/BAZ`) can differ from the
+  // registered subscription key expression. Pass the incoming sample's key
+  // expression to the user callbacks on `sub`.
   z_view_string_t sample_keyexpr;
   z_keyexpr_as_view_string(z_sample_keyexpr(sample), &sample_keyexpr);
   const string sample_keyexpr_str(
       std::string_view(z_string_data(z_loan(sample_keyexpr)),
                        z_string_len(z_loan(sample_keyexpr))));
 
-  std::list<std::shared_ptr<IMWZenohSubscription>> matches;
-  {
-    // This mutex is used to ensure that calls to create/destroy
-    // publisher/subscription coming from different threads will block until
-    // we're done iterating through those containers in this callback
-    absl::MutexLock lock(&subscriptions_mutex_);
-
-    for (auto it = subscriptions_.begin(); it != subscriptions_.end(); ++it) {
-      if ((*it)->get_keyexpr() == subscription_keyexpr) {
-        // create a shared_ptr to the subscription to make sure nobody else
-        // deletes this one after we release the subscriptions_mutex_ and
-        // start invoking its callbacks
-        matches.push_back(*it);
-      }
-    }
+  const imw_message_metadata_t metadata = ExtractMessageMetadata(sample);
+  if (metadata.kind == IMW_MESSAGE_KIND_DELETE) {
+    sub.invoke_callbacks(sample_keyexpr_str.c_str(), nullptr, 0, metadata);
+    return;
   }
-
-  if (!matches.empty()) {
-    z_owned_slice_t slice;
-    const z_result_t result =
-        ze_deserialize_slice(z_sample_payload(sample), &slice);
-    if (result < 0) {
-      LOG(ERROR) << "Unable to deserialize slice for sample_keyexpr "
-                 << sample_keyexpr_str;
-    }
-    for (auto match : matches) {
-      match->invoke_callbacks(sample_keyexpr_str.c_str(),
-                              z_slice_data(z_loan(slice)),
-                              z_slice_len(z_loan(slice)));
-    }
-    z_drop(z_move(slice));
-  } else {
-    LOG(ERROR) << "No subscriber for sample_keyexpr " << sample_keyexpr_str
-               << " with subscription_keyexpr " << subscription_keyexpr;
+  z_owned_slice_t slice;
+  if (!DecodeMessagePayload(sample, metadata.encoding, /*raw_override=*/false,
+                            &slice)) {
+    LOG(ERROR) << "Unable to deserialize slice for sample_keyexpr "
+               << sample_keyexpr_str;
+    return;
   }
-}
-
-void IMWZenoh::liveliness_callback(const std::string& subscription_keyexpr,
-                                   const z_loaned_sample_t* sample) {
-  z_view_string_t sample_keyexpr;
-  z_keyexpr_as_view_string(z_sample_keyexpr(sample), &sample_keyexpr);
-  const string sample_keyexpr_str(
-      std::string_view(z_string_data(z_loan(sample_keyexpr)),
-                       z_string_len(z_loan(sample_keyexpr))));
-
-  std::list<std::shared_ptr<IMWZenohLivelinessSubscription>> matches;
-  {
-    absl::MutexLock lock(&liveliness_subscriptions_mutex_);
-
-    for (auto it = liveliness_subscriptions_.begin();
-         it != liveliness_subscriptions_.end(); ++it) {
-      if ((*it)->get_keyexpr() == subscription_keyexpr) {
-        matches.push_back(*it);
-      }
-    }
-  }
-
-  if (!matches.empty()) {
-    // This is the only part that's different from data_callback.
-    bool alive = (z_sample_kind(sample) == Z_SAMPLE_KIND_PUT);
-    for (auto match : matches) {
-      match->invoke_callbacks(sample_keyexpr_str.c_str(), alive);
-    }
-  } else {
-    LOG(ERROR) << "No liveliness subscriber for sample_keyexpr "
-               << sample_keyexpr_str << " with subscription_keyexpr "
-               << subscription_keyexpr;
-  }
+  sub.invoke_callbacks(sample_keyexpr_str.c_str(), z_slice_data(z_loan(slice)),
+                       z_slice_len(z_loan(slice)), metadata);
+  z_drop(z_move(slice));
 }
 
 void IMWZenoh::liveliness_get_callback(z_loaned_reply_t* reply,
@@ -877,7 +1227,10 @@ int IMWZenoh::keyexpr_includes(const char* left, const char* right) {
 
   z_owned_keyexpr_t right_keyexpr;
   result = z_keyexpr_from_str(&right_keyexpr, right);
-  if (result < 0) return result;
+  if (result < 0) {
+    z_keyexpr_drop(z_move(left_keyexpr));
+    return result;
+  }
 
   const bool includes =
       z_keyexpr_includes(z_loan(left_keyexpr), z_loan(right_keyexpr));
@@ -898,7 +1251,10 @@ int IMWZenoh::keyexpr_intersects(const char* left, const char* right) {
   if (result < 0) return result;
 
   result = z_keyexpr_from_str(&right_keyexpr, right);
-  if (result < 0) return result;
+  if (result < 0) {
+    z_keyexpr_drop(z_move(left_keyexpr));
+    return result;
+  }
 
   const bool intersects =
       z_keyexpr_intersects(z_loan(left_keyexpr), z_loan(right_keyexpr));
@@ -919,6 +1275,7 @@ int IMWZenoh::keyexpr_is_canon(const char* keyexpr) {
 
 void IMWZenoh::query_callback(const char* keyexpr,
                               imw_query_callback_fn* user_callback,
+                              imw_query_message_callback_fn* message_callback,
                               z_loaned_reply_t* reply, void* user_context,
                               const imw_query_options_t* options) {
   if (!z_reply_is_ok(reply)) {
@@ -932,21 +1289,114 @@ void IMWZenoh::query_callback(const char* keyexpr,
   const std::string reply_keyexpr_str(
       std::string_view(z_string_data(z_loan(reply_keyexpr)),
                        z_string_len(z_loan(reply_keyexpr))));
-  z_owned_slice_t slice;
-  z_result_t result = Z_OK;
-  if (options->call_ros_service) {
-    result = z_bytes_to_slice(z_sample_payload(sample), &slice);
-  } else {
-    result = ze_deserialize_slice(z_sample_payload(sample), &slice);
+  const imw_message_metadata_t metadata = ExtractMessageMetadata(sample);
+  const QueryReplyDispatch dispatch{
+      .user_callback = user_callback,
+      .message_callback = message_callback,
+      .message_reader_callback =
+          options != nullptr ? options->message_reader_callback : nullptr,
+      .user_context = user_context,
+      .raw_override = (options != nullptr) && options->call_ros_service,
+      .skip_payload = (options != nullptr) && options->skip_payload,
+  };
+  if (metadata.kind == IMW_MESSAGE_KIND_DELETE || dispatch.skip_payload) {
+    DeliverEmptyQueryReply(reply_keyexpr_str.c_str(), metadata, dispatch);
+    return;
   }
-  if (Z_OK != result) {
+  if (dispatch.message_reader_callback != nullptr) {
+    DeliverReaderQueryReply(reply_keyexpr_str.c_str(), sample, metadata,
+                            dispatch);
+    return;
+  }
+  z_owned_slice_t slice;
+  if (!DecodeMessagePayload(sample, metadata.encoding, dispatch.raw_override,
+                            &slice)) {
     LOG(ERROR) << "Unable to deserialize reply slice for reply keyexpr "
                << reply_keyexpr_str;
-  } else {
-    user_callback(reply_keyexpr_str.c_str(), z_slice_data(z_loan(slice)),
-                  z_slice_len(z_loan(slice)), user_context);
+    return;
+  }
+  if (dispatch.message_callback != nullptr) {
+    dispatch.message_callback(
+        reply_keyexpr_str.c_str(), z_slice_data(z_loan(slice)),
+        z_slice_len(z_loan(slice)), &metadata, dispatch.user_context);
+  } else if (dispatch.user_callback != nullptr) {
+    dispatch.user_callback(reply_keyexpr_str.c_str(),
+                           z_slice_data(z_loan(slice)),
+                           z_slice_len(z_loan(slice)), dispatch.user_context);
   }
   z_drop(z_move(slice));
+}
+
+imw_ret_t IMWZenoh::query_internal(const IMWZenohQueryParams& params,
+                                   const void* query_payload,
+                                   const size_t query_payload_len) {
+  absl::Cleanup delete_user_context = [&params]() {
+    if (params.options.user_context_deleter != nullptr) {
+      params.options.user_context_deleter(params.user_context);
+    }
+  };
+  z_view_keyexpr_t view_keyexpr;
+  if (!ValidateQueryArgs(session_, params, &view_keyexpr)) {
+    return IMW_ERROR;
+  }
+
+  // NOTE: `payload` and `attachment` must remain at the same scope as `opts`
+  // until `z_get()` consumes them, because `z_move()` passes ownership pointers
+  // rather than relocating storage.
+  z_owned_bytes_t payload;
+  bool has_payload = false;
+  if (query_payload != nullptr && query_payload_len > 0) {
+    if (!BuildQueryPayload(query_payload, query_payload_len,
+                           params.options.call_ros_service, &payload)) {
+      return IMW_ERROR;
+    }
+    has_payload = true;
+  }
+
+  const absl::Time gc_deadline = ComputeQueryGcDeadline(
+      absl::Now(), params.options, default_query_timeout_, query_gc_grace_);
+  std::shared_ptr<IMWZenohQueryTable> query_table = active_queries_;
+  std::shared_ptr<IMWZenohActiveQuery> active_query =
+      query_table->Insert(params, gc_deadline);
+  if (active_query == nullptr) {
+    if (has_payload) {
+      z_drop(z_move(payload));
+    }
+    LOG(ERROR) << "IMWZenoh query table is shutting down";
+    return IMW_ERROR;
+  }
+  std::move(delete_user_context).Cancel();
+
+  z_get_options_t opts;
+  z_get_options_default(&opts);
+  if (has_payload) {
+    opts.payload = z_move(payload);
+  }
+  opts.timeout_ms = params.options.timeout_ms;
+  opts.target = Z_QUERY_TARGET_ALL;
+  opts.consolidation = z_query_consolidation_none();
+
+  z_owned_bytes_t attachment;
+  if (params.options.call_ros_service) {
+    BuildRosServiceAttachment(zenoh_id_, &attachment);
+    opts.attachment = z_move(attachment);
+  }
+
+  z_owned_closure_reply_t reply_closure;
+  z_closure_reply(&reply_closure, static_query_callback, static_query_drop,
+                  new IMWZenohQueryClosureContext{active_query, query_table,
+                                                  active_query->id()});
+
+  const z_result_t result = z_get(z_loan(session_), z_loan(view_keyexpr), "",
+                                  z_move(reply_closure), &opts);
+  if (result < 0) {
+    LOG(ERROR) << "z_get() returned an error";
+    query_table->Take(active_query->id());
+    active_query->FinishZGet(/*z_get_ok=*/false);
+    return IMW_ERROR;
+  }
+  active_query->FinishZGet(/*z_get_ok=*/true);
+  return IMW_OK;
 }
 
 imw_ret_t IMWZenoh::query(const char* keyexpr, imw_query_callback_fn* callback,
@@ -954,123 +1404,102 @@ imw_ret_t IMWZenoh::query(const char* keyexpr, imw_query_callback_fn* callback,
                           const void* query_payload,
                           const size_t query_payload_len, void* user_context,
                           imw_query_options_t* options) {
-  z_view_keyexpr_t view_keyexpr;
-  if (Z_OK != z_view_keyexpr_from_str(&view_keyexpr, keyexpr)) {
-    LOG(ERROR) << "Invalid keyexpr for query: " << keyexpr;
-    return IMW_ERROR;
-  }
+  return query_internal(
+      IMWZenohQueryParams{
+          .keyexpr = keyexpr,
+          .callback = callback,
+          .message_callback = nullptr,
+          .on_done = on_done,
+          .user_context = user_context,
+          .options = options != nullptr ? *options : imw_query_options_t{},
+          .is_message_query = false,
+      },
+      query_payload, query_payload_len);
+}
 
-  z_owned_closure_reply_t reply_closure;
-  z_closure_reply(&reply_closure, static_query_callback, static_query_drop,
-                  new IMWZenohQueryContext(this, keyexpr, callback, on_done,
-                                           user_context, options));
-  z_get_options_t opts;
-  z_get_options_default(&opts);
-
-  // NOTE: This payload structure _must_ be at the same scoping level as the
-  // z_get_options_t that it is "moved" into, because z_move() doesn't really
-  // move in the same way that std::move() does. It is more of an indication
-  // that ownership will be taken by a function consuming it. So, an
-  // expression like opts.payload = z_move(payload) doesn't actually move the
-  // payload into the opts structure. The payload must stay in-scope until
-  // z_get() is called.
-  z_owned_bytes_t payload;
-
-  if (query_payload && query_payload_len) {
-    if ((options != nullptr) && options->call_ros_service) {
-      z_bytes_copy_from_buf(&payload,
-                            static_cast<const uint8_t*>(query_payload),
-                            query_payload_len);
-    } else {
-      ze_serialize_buf(&payload, static_cast<const uint8_t*>(query_payload),
-                       query_payload_len);
-    }
-    opts.payload = z_move(payload);
-  }
-
-  opts.timeout_ms = 0;
-  opts.target = Z_QUERY_TARGET_ALL;
-  opts.consolidation = z_query_consolidation_none();
-
-  // NOTE: The attachment structure _must_ be at the same scoping level as the
-  // z_get_options_t instance `opts` that it is "moved" into, because z_move()
-  // doesn't really move in the same way that std::move() does. It is more of
-  // an indication that ownership will be taken by a function consuming it. So,
-  // an expression like "opts.attachment = z_move(attachment)" doesn't actually
-  // move the attachment into the opts structure. The payload must stay
-  // in-scope until z_get() is called. This attachment is only used when
-  // calling ROS services, but we must always leave it at this scoping level
-  // for when the options->call_ros_service branch is taken.
-  z_owned_bytes_t attachment;
-
-  if (options != nullptr) {
-    opts.timeout_ms = options->timeout_ms;
-    if (options->call_ros_service) {
-      // When calling a ROS service that is running rmw_zenoh, the incoming
-      // requests are expected to have an attachment that provides various
-      // metadata. These are used by ROS rmw_zenoh services to disambiguate
-      // between multiple pending clients when the service is very busy, and
-      // to collect statistics.
-      //
-      // At time of writing, the authoritative source for the structure of
-      // the attachment is the source code of rmw_zenoh. Specifically,
-      // rmw_zenoh_cpp/detail/attachment_helpers.cpp which can be viewed at
-      // https://github.com/ros2/rmw_zenoh/blob/rolling/rmw_zenoh_cpp/src/detail/attachment_helpers.cpp
-      // The serialization in this function must match the layout provided by
-      // that class, as shown in AttachmentData::serialize_to_zbytes()
-
-      ze_owned_serializer_t serializer;
-      ze_serializer_empty(&serializer);
-
-      // Although not strictly necessary for current usage, we should
-      // eventually create a sequence_number counter which increments every
-      // time a call is made to a specific key.
-      ze_serializer_serialize_str(z_loan_mut(serializer), "sequence_number");
-      ze_serializer_serialize_int64(z_loan_mut(serializer), 0);  // placeholder
-
-      // Althought not strictly necessary for current usage, we should
-      // eventually poll the system time here, and provide it in the correct
-      // format.
-      ze_serializer_serialize_str(z_loan_mut(serializer), "source_timestamp");
-      ze_serializer_serialize_int64(z_loan_mut(serializer), 0);  // placeholder
-
-      ze_serializer_serialize_str(z_loan_mut(serializer), "source_gid");
-      ze_serializer_serialize_buf(z_loan_mut(serializer), &zenoh_id_.id[0],
-                                  sizeof(zenoh_id_));
-
-      ze_serializer_finish(z_move(serializer), &attachment);
-      opts.attachment = z_move(attachment);
-    }
-  }
-
-  const z_result_t result = z_get(z_loan(session_), z_loan(view_keyexpr), "",
-                                  z_move(reply_closure), &opts);
-  if (result < 0) {
-    LOG(ERROR) << "z_get() returned an error";
-    return IMW_ERROR;
-  }
-  return IMW_OK;
+imw_ret_t IMWZenoh::query_messages(const char* keyexpr,
+                                   imw_query_message_callback_fn* callback,
+                                   imw_query_on_done_callback_fn* on_done,
+                                   const void* query_payload,
+                                   const size_t query_payload_len,
+                                   void* user_context,
+                                   imw_query_options_t* options) {
+  return query_internal(
+      IMWZenohQueryParams{
+          .keyexpr = keyexpr,
+          .callback = nullptr,
+          .message_callback = callback,
+          .on_done = on_done,
+          .user_context = user_context,
+          .options = options != nullptr ? *options : imw_query_options_t{},
+          .is_message_query = true,
+      },
+      query_payload, query_payload_len);
 }
 
 imw_ret_t IMWZenoh::set(const char* keyexpr, const void* bytes,
-                        const size_t bytes_len) {
+                        const size_t bytes_len, imw_encoding_t encoding) {
   z_view_keyexpr_t view_keyexpr;
-  if (Z_OK != z_view_keyexpr_from_str(&view_keyexpr, keyexpr)) {
-    LOG(ERROR) << "Invalid keyexpr for set: " << keyexpr;
+  if (!ValidateSetArgs(session_, keyexpr, encoding, &view_keyexpr)) {
     return IMW_ERROR;
   }
 
   z_owned_bytes_t payload;
-  ze_serialize_buf(&payload, static_cast<const uint8_t*>(bytes), bytes_len);
+  if (!SerializePayloadForEncoding(bytes, bytes_len, encoding,
+                                   /*raw_override=*/false, &payload)) {
+    return IMW_ERROR;
+  }
 
-  z_put_options_t opts;
-  z_put_options_default(&opts);
-  opts.reliability = Z_RELIABILITY_RELIABLE;
-  opts.congestion_control = Z_CONGESTION_CONTROL_BLOCK;
-  const int8_t result =
-      z_put(z_loan(session_), z_loan(view_keyexpr), z_move(payload), &opts);
+  return PutPayloadWithEncoding(z_loan(session_), z_loan(view_keyexpr),
+                                &payload, encoding);
+}
 
-  return result == 0 ? IMW_OK : IMW_ERROR;
+imw_ret_t IMWZenoh::set_with_encoding_and_deleter(
+    const char* keyexpr, const void* bytes, const size_t bytes_len,
+    imw_encoding_t encoding, imw_payload_deleter_fn* deleter,
+    void* deleter_context) {
+  absl::Cleanup invoke_deleter = [&] {
+    if (deleter != nullptr) {
+      deleter(const_cast<void*>(bytes), deleter_context);
+    }
+  };
+
+  z_view_keyexpr_t view_keyexpr;
+  if (!ValidateSetArgs(session_, keyexpr, encoding, &view_keyexpr)) {
+    return IMW_ERROR;
+  }
+  if (bytes_len > 0 && bytes == nullptr) {
+    LOG(ERROR) << "Payload pointer is null with non-zero length: " << bytes_len;
+    return IMW_ERROR;
+  }
+
+  z_owned_bytes_t payload;
+  if (encoding == IMW_ENCODING_VARINT_PREFIXED_BYTES) {
+    if (!SerializePayloadForEncoding(bytes, bytes_len, encoding,
+                                     /*raw_override=*/false, &payload)) {
+      return IMW_ERROR;
+    }
+    return PutPayloadWithEncoding(z_loan(session_), z_loan(view_keyexpr),
+                                  &payload, encoding);
+  }
+  if (bytes_len == 0) {
+    z_bytes_empty(&payload);
+    return PutPayloadWithEncoding(z_loan(session_), z_loan(view_keyexpr),
+                                  &payload, encoding);
+  }
+
+  const z_result_t result = z_bytes_from_buf(
+      &payload, const_cast<uint8_t*>(static_cast<const uint8_t*>(bytes)),
+      bytes_len, deleter, deleter_context);
+  if (result != Z_OK) {
+    LOG(ERROR) << "z_bytes_from_buf failed: " << static_cast<int>(result);
+    return IMW_ERROR;
+  }
+  // Ownership of `bytes` and `deleter` now belongs to `payload`, which `z_put`
+  // always consumes and drops on both success and failure.
+  std::move(invoke_deleter).Cancel();
+  return PutPayloadWithEncoding(z_loan(session_), z_loan(view_keyexpr),
+                                &payload, encoding);
 }
 
 imw_ret_t IMWZenoh::delete_keyexpr(const char* keyexpr) {
@@ -1210,11 +1639,23 @@ imw_ret_t IMWZenoh::destroy_queryable(const char* keyexpr,
 imw_ret_t IMWZenoh::queryable_reply(const void* untyped_reply_context,
                                     const char* reply_keyexpr,
                                     const void* reply_bytes,
-                                    const size_t reply_bytes_len) {
+                                    const size_t reply_bytes_len,
+                                    imw_encoding_t encoding) {
+  if (!z_internal_check(session_)) {
+    LOG(ERROR) << "Invalid session in IMWZenoh::queryable_reply";
+    return IMW_ERROR;
+  }
+  if (untyped_reply_context == nullptr || reply_keyexpr == nullptr ||
+      !IsValidEncoding(encoding)) {
+    LOG(ERROR) << "Invalid arguments in IMWZenoh::queryable_reply";
+    return IMW_ERROR;
+  }
   const IMWZenohReplyContext* reply_context =
       static_cast<const IMWZenohReplyContext*>(untyped_reply_context);
-  z_query_reply_options_t options;
-  z_query_reply_options_default(&options);
+  if (reply_context->query_ == nullptr) {
+    LOG(ERROR) << "Null query in IMWZenoh::queryable_reply";
+    return IMW_ERROR;
+  }
 
   z_view_keyexpr_t reply_view_keyexpr;
   if (Z_OK != z_view_keyexpr_from_str(&reply_view_keyexpr, reply_keyexpr)) {
@@ -1222,38 +1663,31 @@ imw_ret_t IMWZenoh::queryable_reply(const void* untyped_reply_context,
     return IMW_ERROR;
   }
 
-  // Due to unfortunate historical reasons, payloads were originally copied
-  // into and out of Zenoh using ze_serialize_buf() and ze_deserialize_slice().
-  // This works fine, but adds a VarInt field (1-8 bytes, depending on the
-  // value) before the byte block begins.  The only penalty is the extra few
-  // bytes of that VarInt, so it was left as-is to avoid potential
-  // incompatibility and regressions with already-deployed services. However,
-  // when interoperating with rmw_zenoh ROS services and clients, the rmw_zenoh
-  // side does not insert (or remove) the VarInt at the beginning of the
-  // payload. As a result, for deserialization to start on the correct byte, we
-  // must not write the VarInt. This is, of course, what we meant to do
-  // originally for intra-Flowstate transport, and will ideally switch to at
-  // some point.  But for the time being, we stick with the VarInt-prefixed
-  // serialization for intra-Flowstate, and use no prefix for ROS rmw_zenoh
-  // interop, via the functions z_bytes_copy_from_buf() and z_bytes_to_slice().
+  const bool raw_override = (reply_context->options_ != nullptr) &&
+                            reply_context->options_->is_ros_service;
   z_owned_bytes_t reply_payload;
-  if ((reply_context->options_ != nullptr) &&
-      reply_context->options_->is_ros_service) {
-    z_bytes_copy_from_buf(&reply_payload,
-                          static_cast<const uint8_t*>(reply_bytes),
-                          reply_bytes_len);
-  } else {
-    ze_serialize_buf(&reply_payload, static_cast<const uint8_t*>(reply_bytes),
-                     reply_bytes_len);
+  if (!SerializePayloadForEncoding(reply_bytes, reply_bytes_len, encoding,
+                                   raw_override, &reply_payload)) {
+    return IMW_ERROR;
   }
+
+  z_query_reply_options_t options;
+  z_query_reply_options_default(&options);
+  z_owned_encoding_t owned_encoding;
+  bool has_encoding = false;
+  if (AttachZenohEncoding(encoding, &owned_encoding, &has_encoding) != IMW_OK) {
+    z_drop(z_move(reply_payload));
+    return IMW_ERROR;
+  }
+  if (has_encoding) {
+    options.encoding = z_move(owned_encoding);
+  }
+
   const int8_t result =
       z_query_reply(reply_context->query_, z_loan(reply_view_keyexpr),
                     z_move(reply_payload), &options);
 
-  if (result)
-    return IMW_ERROR;
-  else
-    return IMW_OK;
+  return result == 0 ? IMW_OK : IMW_ERROR;
 }
 
 imw_ret_t IMWZenoh::declare_liveliness_token(const char* keyexpr) {

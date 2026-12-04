@@ -13,12 +13,14 @@
 # limitations under the License.
 
 load("@com_google_protobuf//bazel:cc_proto_library.bzl", "cc_proto_library")
-load("//bazel:cc_macros.bzl", "cc_library")
-load("//bazel:go_macros.bzl", "go_proto_library")
+load("//bazel:cc_macros.bzl", "cc_library", "cc_test")
+load("//bazel:protos.bzl", "proto_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_proto_library")
 
 package(default_visibility = [
     "//intrinsic/simulation/gazebo/plugins:__pkg__",
     "//intrinsic/util/thread:__subpackages__",
+    "//intrinsic_sdk/intrinsic/util/thread:__subpackages__",
     "//visibility:public",
 ])
 
@@ -34,6 +36,7 @@ go_proto_library(
     deps = [
         "@intrinsic_apis//intrinsic/assets/proto:field_metadata_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto/v1:resolved_dependency_go_proto",
+        "@intrinsic_apis//intrinsic/icon/hardware_modules/common:payload_schedule_config_go_proto",
         "@intrinsic_apis//intrinsic/icon/hardware_modules/sim_bus:sim_bus_hardware_module_go_proto",
     ],
 )
@@ -86,7 +89,6 @@ cc_library(
         ":hardware_module_config_cc_proto",
         ":icon_state_register",
         ":module_config",
-        "//intrinsic/util/status:status_macros",
         "//intrinsic_control/intrinsic/icon/hal/interfaces:icon_state_fbs_cc",
         "//intrinsic_control/intrinsic/icon/interprocess/shared_memory_manager",
         "//intrinsic_control/intrinsic/icon/interprocess/shared_memory_manager:domain_socket_utils",
@@ -95,6 +97,7 @@ cc_library(
         "//intrinsic_control/intrinsic/icon/interprocess/shared_memory_manager:segment_info_fbs_cc",
         "//intrinsic_control/intrinsic/icon/interprocess/shared_memory_manager:segment_info_utils",
         "//intrinsic_control/intrinsic/icon/testing:realtime_annotations",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/status",
@@ -114,9 +117,11 @@ cc_library(
         ":module_config",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/time",
         "@com_github_grpc_grpc//:grpc++",
+        "@intrinsic_apis//intrinsic/icon/hardware_modules/common:payload_schedule_config_cc_proto",
     ],
 )
 
@@ -167,9 +172,9 @@ cc_library(
         ":hardware_interface_handle",
         ":hardware_interface_registry",
         ":icon_state_register",
-        "//intrinsic/util/status:status_macros",
         "//intrinsic_control/intrinsic/icon/hal/interfaces:icon_state_fbs_cc",
         "//intrinsic_control/intrinsic/icon/utils:realtime_status",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings:string_view",
     ],
@@ -260,7 +265,6 @@ cc_library(
         ":hardware_module_registry",
         ":hardware_module_util",
         ":icon_state_register",
-        "//intrinsic/util/status:status_macros",
         "//intrinsic_control/intrinsic/icon/hal/interfaces:hardware_module_state_fbs_cc",
         "//intrinsic_control/intrinsic/icon/hal/interfaces:hardware_module_state_fbs_utils",
         "//intrinsic_control/intrinsic/icon/hal/interfaces:icon_state_fbs_cc",
@@ -283,10 +287,12 @@ cc_library(
         "//intrinsic_sdk/intrinsic/platform/common/buffers:rt_promise",
         "//intrinsic_sdk/intrinsic/platform/common/buffers:rt_queue",
         "//intrinsic_sdk/intrinsic/platform/common/buffers:rt_queue_multi_writer",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "//intrinsic_sdk/intrinsic/util/thread",
         "//intrinsic_sdk/intrinsic/util/thread:stop_token",
         "//intrinsic_sdk/intrinsic/util/thread:thread_options",
         "//intrinsic_sdk/intrinsic/util/thread:thread_utils",
+        "//intrinsic_sdk/intrinsic/util/time",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/base:nullability",
         "@abseil-cpp//absl/log",
@@ -308,15 +314,17 @@ cc_library(
     hdrs = ["module_config.h"],
     deps = [
         ":hardware_module_config_cc_proto",
-        "//intrinsic/util/proto:any",
         "//intrinsic_control/intrinsic/icon/control:realtime_clock_interface",
         "//intrinsic_control/intrinsic/icon/utils:realtime_guard",
+        "//intrinsic_sdk/intrinsic/util/proto:any",
         "//intrinsic_sdk/intrinsic/util/thread:thread_options",
         "@abseil-cpp//absl/container:flat_hash_set",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/time",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:resolved_dependency_cc_proto",
+        "@intrinsic_apis//intrinsic/icon/hardware_modules/common:payload_schedule_config_cc_proto",
         "@intrinsic_apis//intrinsic/icon/hardware_modules/sim_bus:sim_bus_hardware_module_cc_proto",
     ],
     alwayslink = 1,
@@ -327,7 +335,6 @@ cc_library(
     srcs = ["realtime_clock.cc"],
     hdrs = ["realtime_clock.h"],
     deps = [
-        "//intrinsic/util/status:status_macros",
         "//intrinsic_control/intrinsic/icon/control:realtime_clock_interface",
         "//intrinsic_control/intrinsic/icon/interprocess/shared_memory_lockstep",
         "//intrinsic_control/intrinsic/icon/interprocess/shared_memory_manager",
@@ -337,6 +344,7 @@ cc_library(
         "//intrinsic_control/intrinsic/icon/utils:realtime_status",
         "//intrinsic_control/intrinsic/icon/utils:realtime_status_macro",
         "//intrinsic_control/intrinsic/icon/utils:time",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "//intrinsic_sdk/intrinsic/util/thread:lockstep",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/log:check",
@@ -359,9 +367,9 @@ cc_library(
     deps = [
         ":hardware_module_runtime",
         ":hardware_module_util",
-        "//intrinsic/util/status:status_macros_grpc",
         "//intrinsic_control/intrinsic/icon/hal/interfaces:hardware_module_state_fbs_cc",
         "//intrinsic_control/intrinsic/icon/hal/interfaces:hardware_module_state_fbs_utils",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros_grpc",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/status",
@@ -385,18 +393,18 @@ cc_library(
         ":hardware_module_util",
         ":module_config",
         ":realtime_clock",
-        "//intrinsic/assets/dependencies:utils_cc",
-        "//intrinsic/logging/proto:logger_service_cc_grpc",
-        "//intrinsic/util/proto:any",
-        "//intrinsic/util/proto:get_text_proto",
-        "//intrinsic/util/status:status_macros",
         "//intrinsic_control/intrinsic/icon/interprocess/shared_memory_manager",
         "//intrinsic_control/intrinsic/icon/release:file_helpers",
         "//intrinsic_control/intrinsic/icon/utils:core_time",
         "//intrinsic_control/intrinsic/icon/utils:shutdown_signals",
         "//intrinsic_control/intrinsic/icon/utils:time",
+        "//intrinsic_sdk/intrinsic/assets/dependencies:utils_cc",
         "//intrinsic_sdk/intrinsic/connect/cc/grpc:channel",
         "//intrinsic_sdk/intrinsic/logging:data_logger_client",
+        "//intrinsic_sdk/intrinsic/logging/proto:logger_service_cc_grpc",
+        "//intrinsic_sdk/intrinsic/util/proto:any",
+        "//intrinsic_sdk/intrinsic/util/proto:get_text_proto",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "//intrinsic_sdk/intrinsic/util/thread:thread_options",
         "//intrinsic_sdk/intrinsic/util/thread:util",
         "@abseil-cpp//absl/base:nullability",
@@ -414,6 +422,81 @@ cc_library(
     ],
 )
 
+proto_library(
+    name = "test_hardware_module_proto",
+    srcs = ["test/test_hardware_module.proto"],
+)
+
+go_proto_library(
+    name = "test_hardware_module_go_proto",
+    importpath = "intrinsic/icon/hal/test_hardware_module_go_proto",
+    protos = [":test_hardware_module_proto"],
+)
+
+cc_proto_library(
+    name = "test_hardware_module_cc_proto",
+    deps = [":test_hardware_module_proto"],
+)
+
+cc_library(
+    name = "test_hardware_module",
+    srcs = ["test/test_hardware_module.cc"],
+    hdrs = [
+        "test/test_hardware_module.h",
+        "test/test_hardware_module_config.h",
+    ],
+    deps = [
+        ":default_hardware_interfaces",
+        ":hardware_interface_handle",
+        ":hardware_interface_registry",
+        ":hardware_module_init_context",
+        ":hardware_module_interface",
+        ":hardware_module_registry",
+        ":module_config",
+        ":test_hardware_module_cc_proto",
+        "//intrinsic_control/intrinsic/icon/control/safety:safety_messages_fbs_cc",
+        "//intrinsic_control/intrinsic/icon/control/safety/extern:safety_status_fbs_cc",
+        "//intrinsic_control/intrinsic/icon/hal/interfaces:electrical_motor_fbs_cc",
+        "//intrinsic_control/intrinsic/icon/hal/interfaces:encoder_fbs_cc",
+        "//intrinsic_control/intrinsic/icon/hal/interfaces:hardware_module_state_fbs_cc",
+        "//intrinsic_control/intrinsic/icon/hal/interfaces:io_controller_fbs_cc",
+        "//intrinsic_control/intrinsic/icon/hal/interfaces:joint_command_fbs_cc",
+        "//intrinsic_control/intrinsic/icon/hal/interfaces:joint_limits_fbs_cc",
+        "//intrinsic_control/intrinsic/icon/hal/interfaces:joint_state_fbs_cc",
+        "//intrinsic_control/intrinsic/icon/utils:async_buffer",
+        "//intrinsic_control/intrinsic/icon/utils:core_time",
+        "//intrinsic_control/intrinsic/icon/utils:realtime_guard",
+        "//intrinsic_control/intrinsic/icon/utils:realtime_status",
+        "//intrinsic_control/intrinsic/icon/utils:realtime_status_macro",
+        "//intrinsic_sdk/intrinsic/util:invalid_until_set",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/log",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/strings:str_format",
+        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/synchronization",
+    ],
+    alwayslink = 1,
+)
+
+cc_library(
+    name = "mock_hardware_module",
+    testonly = True,
+    hdrs = ["test/mock_hardware_module.h"],
+    deps = [
+        ":default_hardware_interfaces",
+        ":hardware_module_init_context",
+        ":hardware_module_interface",
+        ":hardware_module_registry",
+        ":module_config",
+        "//intrinsic_control/intrinsic/icon/utils:realtime_status",
+        "@abseil-cpp//absl/status",
+        "@com_google_googletest//:gtest",
+    ],
+)
+
 cc_library(
     name = "hardware_module_proxy",
     srcs = ["hardware_module_proxy.cc"],
@@ -427,7 +510,6 @@ cc_library(
         ":hardware_interface_traits",
         ":icon_state_register",
         ":module_config",
-        "//intrinsic/util/status:status_macros",
         "//intrinsic/util/thread:rt_trace",
         "//intrinsic_control/intrinsic/icon/hal/interfaces:hardware_module_state_fbs_cc",
         "//intrinsic_control/intrinsic/icon/hal/interfaces:hardware_module_state_fbs_utils",
@@ -444,6 +526,7 @@ cc_library(
         "//intrinsic_control/intrinsic/icon/utils:realtime_status",
         "//intrinsic_control/intrinsic/icon/utils:realtime_status_macro",
         "//intrinsic_control/intrinsic/icon/utils:realtime_status_or",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/container:flat_hash_set",
         "@abseil-cpp//absl/log",
@@ -466,7 +549,6 @@ cc_library(
     deps = [
         ":hardware_module_proxy",
         ":hardware_module_util",
-        "//intrinsic/util/status:status_macros",
         "//intrinsic/util/thread:rt_trace",
         "//intrinsic_control/intrinsic/icon/control:realtime_bridge_types",
         "//intrinsic_control/intrinsic/icon/control:realtime_operational_status",
@@ -483,6 +565,7 @@ cc_library(
         "//intrinsic_control/intrinsic/icon/utils:realtime_status_macro",
         "//intrinsic_control/intrinsic/icon/utils:realtime_status_or",
         "//intrinsic_control/intrinsic/icon/utils:time",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/algorithm:container",
         "@abseil-cpp//absl/container:flat_hash_map",
         "@abseil-cpp//absl/log",
@@ -495,14 +578,58 @@ cc_library(
     ],
 )
 
+cc_test(
+    name = "hardware_module_manager_test",
+    srcs = [
+        "hardware_module_manager_test.cc",
+        "test/test_hardware_module_config.h",
+    ],
+    tags = [
+        "notsan",  # b/326581379
+    ],
+    deps = [
+        ":default_hardware_interfaces",
+        ":hardware_module_interface",
+        ":hardware_module_manager",
+        ":hardware_module_proxy",
+        ":hardware_module_registry",
+        ":hardware_module_runtime",
+        ":mock_hardware_module",
+        ":module_config",
+        ":test_hardware_module",
+        "//intrinsic_control/intrinsic/icon/control:realtime_operational_status",
+        "//intrinsic_control/intrinsic/icon/control:realtime_state_manager_interface",
+        "//intrinsic_control/intrinsic/icon/hal/interfaces:hardware_module_state_fbs_cc",
+        "//intrinsic_control/intrinsic/icon/hal/interfaces:io_controller_fbs_cc",
+        "//intrinsic_control/intrinsic/icon/hal/interfaces:joint_state_fbs_cc",
+        "//intrinsic_control/intrinsic/icon/interprocess/shared_memory_manager",
+        "//intrinsic_control/intrinsic/icon/interprocess/shared_memory_manager/testing:unique_segment_name",
+        "//intrinsic_control/intrinsic/icon/utils:realtime_status",
+        "//intrinsic_control/intrinsic/icon/utils:realtime_status_matchers",
+        "//intrinsic_sdk/intrinsic/util/proto:parse_text_proto",
+        "//intrinsic_sdk/intrinsic/util/thread",
+        "//intrinsic_sdk/intrinsic/util/thread:stop_token",
+        "@abseil-cpp//absl/base:nullability",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:status_matchers",
+        "@abseil-cpp//absl/strings:str_format",
+        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/time",
+        "@com_github_grpc_grpc//:grpc++",
+        "@com_google_cel_cpp//internal:testing_no_main",
+        "@com_google_googletest//:gtest_main",
+        "@intrinsic_apis//intrinsic/icon/server/config:icon_main_config_cc_proto",
+    ],
+)
+
 cc_library(
     name = "hardware_interface_utils",
     srcs = ["hardware_interface_utils.cc"],
     hdrs = ["hardware_interface_utils.h"],
     deps = [
-        "//intrinsic/util/status:status_macros",
         "//intrinsic_control/intrinsic/icon/interprocess/shared_memory_manager:domain_socket_utils",
         "//intrinsic_control/intrinsic/icon/interprocess/shared_memory_manager:segment_header",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/container:flat_hash_map",
         "@abseil-cpp//absl/container:flat_hash_set",
         "@abseil-cpp//absl/log",

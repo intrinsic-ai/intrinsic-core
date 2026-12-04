@@ -22,14 +22,18 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 
+#include "absl/base/thread_annotations.h"
+#include "absl/container/btree_set.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
+#include "absl/synchronization/mutex.h"
+#include "google/protobuf/any.pb.h"
 #include "google/protobuf/empty.pb.h"
 #include "grpcpp/server.h"
-#include "intrinsic/geometry/proto/geometry_service.grpc.pb.h"
-#include "intrinsic/geometry/service/in_memory_geometry_service.h"
+#include "intrinsic/geometry/storage/geo_cache.h"
 #include "intrinsic/geometry/storage/geometry_library.h"
 #include "intrinsic/kinematics/types/cartesian_limits.h"
 #include "intrinsic/logging/structured_logging_client.h"
@@ -43,6 +47,8 @@
 #include "intrinsic/motion_planning/service/motion_planner_service.h"
 #include "intrinsic/motion_planning/service/motion_planner_service_proxy.h"
 #include "intrinsic/motion_planning/service/motion_planner_service_test_fixture.h"
+#include "intrinsic/platform/pubsub/fake_kvstore.h"
+#include "intrinsic/storage/content_addressable_storage/proto/cas_service.grpc.pb.h"
 #include "intrinsic/storage/content_addressable_storage/testing/in_memory_cas_service.h"
 #include "intrinsic/util/proto/parse_text_proto.h"
 #include "intrinsic/world/proto/object_world_service.grpc.pb.h"
@@ -64,6 +70,7 @@ inline const std::initializer_list<std::string> kSaveLoadMotionFieldIgnoreList =
      "lock_motion_id"};
 inline const std::initializer_list<std::string>
     kSaveLoadMotionRepeatedFieldOrderingIgnoreList = {
+        "swept_volumes.geometry",
         "lock_motion_id"};
 
 // If the flag `set_infinite_jerk_limits` is true, this function sets the jerk
@@ -82,6 +89,30 @@ absl::Status SetCartesianLimitsInWorld(World& world,
 absl::StatusOr<WorldHashMap<std::string, World>> CreateDefault4RobotsCubeWorld(
     bool set_infinite_jerk_limits = true);
 
+// `FakeKeyValueStore` subclass that tracks currently stored keys so tests can
+// inspect active ring-buffer slots without coupling to internal map storage.
+class InspectableFakeKeyValueStore final : public FakeKeyValueStore {
+ public:
+  using FakeKeyValueStore::FakeKeyValueStore;
+  using KeyValueStore::Set;
+  using KeyValueStore::SetWithVerification;
+
+  absl::Status Set(absl::string_view key,
+                   const google::protobuf::Any& value) override;
+
+  absl::Status SetWithVerification(
+      absl::string_view key, const google::protobuf::Any& value,
+      const SetWithVerificationOptions& options) override;
+
+  absl::Status Delete(absl::string_view key) override;
+
+  std::vector<std::string> ListKeys() const;
+
+ private:
+  mutable absl::Mutex mutex_;
+  absl::btree_set<std::string> keys_ ABSL_GUARDED_BY(mutex_);
+};
+
 class MotionPlannerServiceBaseTest : public MotionPlannerServiceBaseTestHelper {
  public:
   // Initializes a motion planner service and (test versions of) its
@@ -98,7 +129,8 @@ class MotionPlannerServiceBaseTest : public MotionPlannerServiceBaseTestHelper {
   // the various protected members.
   void Init(bool use_nonvolatile_cache, MotionPlannerFlags extra_flags,
             WorldHashMap<std::string, World> worlds_by_name,
-            const StructuredLoggingClient* logger_client = nullptr);
+            const StructuredLoggingClient* logger_client = nullptr,
+            bool enable_motion_planner_service_swept_volumes = true);
 
   // The number N for the first N characters that must match in the error
   // message.
@@ -115,6 +147,7 @@ class MotionPlannerServiceBaseTest : public MotionPlannerServiceBaseTestHelper {
           },
       const std::initializer_list<std::string>&
           repeated_field_ordering_ignore_list = {
+              "swept_volumes.geometry"
           });
 
   absl::StatusOr<intrinsic_proto::motion_planning::v1::PathPlanningResponse>
@@ -126,23 +159,24 @@ class MotionPlannerServiceBaseTest : public MotionPlannerServiceBaseTestHelper {
                },
            const std::initializer_list<std::string>&
                repeated_field_ordering_ignore_list = {
+                   "swept_volumes.geometry"
                });
   absl::StatusOr<intrinsic_proto::motion_planning::v1::IkResponse> ComputeIk(
-      const intrinsic_proto::motion_planning::v1::IkRequest& request,
-      bool compare_against_mps_proxy = true);
+      const intrinsic_proto::motion_planning::v1::IkRequest& request);
 
   absl::StatusOr<intrinsic_proto::motion_planning::v1::FkResponse> ComputeFk(
-      const intrinsic_proto::motion_planning::v1::FkRequest& request,
-      bool compare_against_mps_proxy = true);
+      const intrinsic_proto::motion_planning::v1::FkRequest& request);
 
   absl::StatusOr<intrinsic_proto::motion_planning::v1::CheckCollisionsResponse>
   CheckCollisions(
       const intrinsic_proto::motion_planning::v1::CheckCollisionsRequest&
-          request,
-      bool compare_against_mps_proxy = true);
+          request);
+
+  absl::StatusOr<intrinsic_proto::motion_planning::v1::BatchCheckResponse>
+  BatchCheck(
+      const intrinsic_proto::motion_planning::v1::BatchCheckRequest& request);
   absl::StatusOr<google::protobuf::Empty> ClearCache(
-      const google::protobuf::Empty& request,
-      bool compare_against_mps_proxy = true);
+      const google::protobuf::Empty& request);
 
   absl::StatusOr<
       intrinsic_proto::motion_planning::v1::TrajectoryPlanningResponse>
@@ -166,14 +200,15 @@ class MotionPlannerServiceBaseTest : public MotionPlannerServiceBaseTestHelper {
           request);
 
  protected:
-  std::unique_ptr<InMemoryGeometryService> geometry_service_;
   std::unique_ptr<InMemoryCasService> cas_service_;
   std::unique_ptr<grpc::Server> geometry_and_cas_server_;
-  std::unique_ptr<intrinsic_proto::geometry::GeometryService::Stub>
-      geometry_service_stub_;
-  std::unique_ptr<intrinsic_proto::content_addressable_storage::v1::
+  std::shared_ptr<intrinsic_proto::content_addressable_storage::v1::
                       ContentAddressableStorageService::Stub>
       cas_service_stub_;
+  // Declared before `fake_world_service_`, `fake_world_service_geo_library_`,
+  // and `motion_planner_service_` so they outlive all consumers.
+  std::shared_ptr<InspectableFakeKeyValueStore> fake_kv_store_;
+  std::unique_ptr<geo::GeometryFingerprintCache> geo_cache_;
   std::unique_ptr<FakeWorldService> fake_world_service_;
   std::shared_ptr<GeometryLibrary> fake_world_service_geo_library_;
   std::shared_ptr<intrinsic_proto::world::ObjectWorldService::StubInterface>
@@ -220,10 +255,7 @@ using MotionPlannerBaseTest = MotionPlannerServiceBaseTest;
 
 // The flag `set_infinite_jerk_limits` allows to set a finite/infinite value for
 // joint jerk limits so that it triggers the use of an acceleration-limited or
-// a jerk-limited TOPP solver. If `set_infinite_jerk_limits` is true, the
-// acceleration-limited TOPP solver should be used and planning should work
-// without a jerk-limited parameterization client. Otherwise, a parameterization
-// service is started.
+// a jerk-limited TOPP solver.
 class MotionPlannerServiceWithoutLoggerTest
     : public MotionPlannerServiceBaseTest,
       public ::testing::TestWithParam<MotionPlannerServiceTestParams> {
@@ -235,7 +267,6 @@ class MotionPlannerServiceWithoutLoggerTest
   // - Loads the default `4_robots_cube_world` world with configured Cartesian
   //   limits and merges any additional worlds in `extra_worlds`.
   // - Configures motion planner flags according to `test_params`.
-  // - Sets up the parameterization service if jerk limits are finite.
   // - Initializes the in-memory test services and motion planner service.
   void SetUpWithTestParams(const MotionPlannerServiceTestParams& test_params,
                            WorldHashMap<std::string, World> extra_worlds = {});

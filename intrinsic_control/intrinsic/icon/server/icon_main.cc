@@ -120,6 +120,8 @@ Runs an ICON Server with the specified configuration.
 namespace intrinsic::icon {
 namespace {
 constexpr absl::Duration kPollShutdownSignalEvery = absl::Milliseconds(250);
+constexpr absl::string_view kServiceNameForOpenCensus =
+    "realtime_control_service";
 
 void PluginDirectoryFromConfigProto(
     const intrinsic_proto::icon::IconMainConfig& config,
@@ -277,19 +279,21 @@ void InitializeDataLogger(const MainLoopConfiguration& configuration) {
         connect::UnlimitedMessageSizeGrpcChannelArgs());
   }
   if (data_logger_channel.ok()) {
-    if (auto status = intrinsic::connect::WaitForChannelReady(
+    if (absl::Status status = intrinsic::connect::WaitForChannelReady(
             *data_logger_channel,
             absl::GetFlag(FLAGS_grpc_client_connection_timeout));
         !status.ok()) {
-      LOG(ERROR) << "Failed to connect to data logger: " << status;
-    } else {
-      auto data_logger_stub = intrinsic_proto::data_logger::DataLogger::NewStub(
-          *data_logger_channel);
-      if (auto s = intrinsic::data_logger::StartUpIntrinsicLoggerViaStub(
-              std::move(data_logger_stub));
-          !s.ok()) {
-        LOG(ERROR) << "Failed to connect to data logger: " << s;
-      }
+      LOG(WARNING) << "Data logger channel not ready within timeout (" << status
+                   << "); initializing client anyway so gRPC reconnects in the "
+                      "background.";
+    }
+    auto data_logger_stub =
+        intrinsic_proto::data_logger::DataLogger::NewStub(*data_logger_channel);
+    if (absl::Status status =
+            intrinsic::data_logger::StartUpIntrinsicLoggerViaStub(
+                std::move(data_logger_stub));
+        !status.ok()) {
+      LOG(ERROR) << "Failed to initialize data logger client: " << status;
     }
   }
 }
@@ -368,7 +372,8 @@ int main(int argc, char** argv) {
   // Connect to the DataLogger if the endpoint is configured. Do not
   // fail if the logger is unavailable.
   // Start the OpenCensus plugin needed by the DataLogger.
-  intrinsic::OpenCensusPlugin plugin;
+  intrinsic::OpenCensusPlugin plugin(
+      /*service_name=*/intrinsic::icon::kServiceNameForOpenCensus);
 
   intrinsic_proto::assets::StatusSpecs specs =
       intrinsic::ParseTextProtoOrDie(intrinsic::icon::kStatusSpecs);

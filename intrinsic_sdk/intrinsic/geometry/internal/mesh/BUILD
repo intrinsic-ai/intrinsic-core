@@ -18,6 +18,7 @@ load("//bazel:cc_macros.bzl", "cc_library")
 
 package(default_visibility = [
     "//intrinsic/geometry:__subpackages__",
+    "//intrinsic_runtime/intrinsic/geometry:__subpackages__",
     "//intrinsic_sdk/intrinsic/geometry:__subpackages__",
 ])
 
@@ -38,10 +39,10 @@ cc_library(
     hdrs = ["load_mesh_file_with_scale.h"],
     deps = [
         ":mesh",
-        "//intrinsic/util/status:status_macros",
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/geometry/internal/mesh/io:load_mesh_from_file",
         "//intrinsic_sdk/intrinsic/scene/sdf:sdf_path_resolver",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings:string_view",
@@ -82,7 +83,8 @@ cc_library(
     hdrs = ["mesh.h"],
     visibility = [
         "//intrinsic/geometry:__subpackages__",
-        "//intrinsic/scene/service:__pkg__",
+        "//intrinsic_runtime/intrinsic/geometry:__subpackages__",
+        "//intrinsic_runtime/intrinsic/scene/service:__pkg__",
         "//intrinsic_sdk/intrinsic/geometry:__subpackages__",
         "//intrinsic_sdk/intrinsic/scene/usd:__subpackages__",
     ],
@@ -119,9 +121,11 @@ cc_library(
     hdrs = ["mesh_primitives.h"],
     visibility = [
         "//intrinsic/geometry:__subpackages__",
-        "//intrinsic/scene:__subpackages__",
         "//intrinsic/world/conversion:__subpackages__",
+        "//intrinsic_runtime/intrinsic/geometry:__subpackages__",
+        "//intrinsic_runtime/intrinsic/scene:__subpackages__",
         "//intrinsic_sdk/intrinsic/geometry:__subpackages__",
+        "//intrinsic_sdk/intrinsic/scene:__subpackages__",
     ],
     deps = [
         ":mesh",
@@ -155,11 +159,11 @@ cc_library(
         ":concatenate_meshes",
         ":mesh",
         ":mesh_primitives",
-        "//intrinsic/util/status:status_macros",
         "//intrinsic_sdk/intrinsic/geometry/api:affine_transform_of",
         "//intrinsic_sdk/intrinsic/geometry/shapes",
         "//intrinsic_sdk/intrinsic/geometry/shapes:geometry_shape",
         "//intrinsic_sdk/intrinsic/math:pose3",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/status",

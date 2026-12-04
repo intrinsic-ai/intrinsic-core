@@ -13,8 +13,8 @@
 # limitations under the License.
 
 load("//bazel:cc_macros.bzl", "cc_binary", "cc_library")
-load("//bazel:cc_oci_image.bzl", "cc_oci_image")
-load("//intrinsic/assets/services/build_defs:services.bzl", "intrinsic_service")
+load("//intrinsic_sdk/intrinsic/assets/services/build_defs:services.bzl", "intrinsic_service")
+load("//intrinsic_sdk/bazel:cc_oci_image.bzl", "cc_oci_image")
 
 package(default_visibility = [
     "//visibility:public",
@@ -25,13 +25,6 @@ cc_library(
     srcs = ["calibration_service_impl.cc"],
     hdrs = ["calibration_service_impl.h"],
     deps = [
-        "//intrinsic/assets/dependencies:utils_cc",
-        "//intrinsic/util:proto_time",
-        "//intrinsic/util/grpc",
-        "//intrinsic/util/grpc:connection_params",
-        "//intrinsic/util/status:status_macros",
-        "//intrinsic/util/status:status_macros_grpc",
-        "//intrinsic/world/proto:object_world_service_cc_grpc_proto",
         "//intrinsic_perception/intrinsic/perception/calibration:camera_to_robot_calibration",
         "//intrinsic_perception/intrinsic/perception/calibration:charuco_pattern_detector_register",  # fixdeps: keep go/registerer
         "//intrinsic_perception/intrinsic/perception/calibration:charuco_pattern_utils",
@@ -68,10 +61,16 @@ cc_library(
         "//intrinsic_sdk/intrinsic/math:proto_conversion",
         "//intrinsic_sdk/intrinsic/platform/pubsub:kvstore",
         "//intrinsic_sdk/intrinsic/skills/cc:skill_utils",
+        "//intrinsic_sdk/intrinsic/util:proto_time",
+        "//intrinsic_sdk/intrinsic/util/grpc",
+        "//intrinsic_sdk/intrinsic/util/grpc:connection_params",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros_grpc",
         "//intrinsic_sdk/intrinsic/world/objects:kinematic_object",
         "//intrinsic_sdk/intrinsic/world/objects:object_world_client",
         "//intrinsic_sdk/intrinsic/world/objects:object_world_ids",
         "//intrinsic_sdk/intrinsic/world/objects:transform_node",
+        "//intrinsic_sdk/intrinsic/world/proto:object_world_service_cc_grpc_proto",
         "@abseil-cpp//absl/algorithm:container",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/cleanup",
@@ -90,7 +89,6 @@ cc_library(
         "@intrinsic_apis//intrinsic/assets/proto:asset_deployment_cc_grpc_proto",
         "@intrinsic_apis//intrinsic/assets/proto:asset_deployment_cc_proto",
         "@intrinsic_apis//intrinsic/assets/proto/v1:asset_instances_cc_grpc",
-        "@intrinsic_apis//intrinsic/assets/proto/v1:resolved_dependency_cc_proto",
         "@intrinsic_apis//intrinsic/logging/proto:context_cc_proto",
         "@intrinsic_apis//intrinsic/math/proto:pose_cc_proto",
         "@intrinsic_apis//intrinsic/perception/proto/v1:calibration_service_cc_grpc_proto",
@@ -112,15 +110,15 @@ cc_binary(
     srcs = ["calibration_service_main.cc"],
     deps = [
         ":calibration_service_impl",
-        "//intrinsic/assets/dependencies:utils_cc",
-        "//intrinsic/logging/proto:logger_service_cc_grpc",
-        "//intrinsic/util/proto:any",
-        "//intrinsic/util/status:status_macros",
-        "//intrinsic/world/proto:object_world_service_cc_grpc_proto",
         "//intrinsic_control/intrinsic/icon/release:file_helpers",
         "//intrinsic_control/intrinsic/icon/release/portable:init_intrinsic",
+        "//intrinsic_sdk/intrinsic/assets/dependencies:utils_cc",
         "//intrinsic_sdk/intrinsic/connect/cc/grpc:channel",
         "//intrinsic_sdk/intrinsic/logging:data_logger_client",
+        "//intrinsic_sdk/intrinsic/logging/proto:logger_service_cc_grpc",
+        "//intrinsic_sdk/intrinsic/util/proto:any",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "//intrinsic_sdk/intrinsic/world/proto:object_world_service_cc_grpc_proto",
         "@abseil-cpp//absl/flags:flag",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/log:check",

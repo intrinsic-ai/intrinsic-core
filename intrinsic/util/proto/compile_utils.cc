@@ -38,17 +38,6 @@
 
 namespace intrinsic {
 
-DescriptorPoolErrorCollector::DescriptorPoolErrorCollector()
-    : google::protobuf::DescriptorPool::ErrorCollector(),
-      return_status_(absl::OkStatus()) {}
-
-void DescriptorPoolErrorCollector::RecordError(
-    absl::string_view filename, absl::string_view element_name,
-    const google::protobuf::Message* descriptor, ErrorLocation location,
-    absl::string_view message) {
-  return_status_ = absl::Status(absl::StatusCode::kInvalidArgument, message);
-}
-
 class InMemorySourceTree : public google::protobuf::compiler::SourceTree {
  public:
   absl::Status AddFile(std::string_view name, std::string_view content) {
@@ -146,6 +135,10 @@ CreateFileDescriptorSetFromFileDescriptors(
   for (const auto& [name, fd] : fd_map) {
     google::protobuf::FileDescriptorProto* file_proto = fds.add_file();
     fd->CopyTo(file_proto);
+    // CopyTo() only sets json_name for fields that specify it explicitly. Set
+    // it for all fields like protoc does, so that clients get the JSON names
+    // without having to compute them.
+    fd->CopyJsonNameTo(file_proto);
     CopySourceCodeInfoWithComments(*fd, file_proto);
   }
   return fds;

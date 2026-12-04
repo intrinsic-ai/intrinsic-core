@@ -45,8 +45,6 @@ var osStat = os.Stat // Stubbed out for testing.
 
 const (
 	crcRobotNameLabel = "cloudrobotics.com/robot-name"
-	// IntrinsicBaseCALocationAnnotation is the annotation name for the location of the Intrinsic base chart assignment.
-	IntrinsicBaseCALocationAnnotation = "intrinsic.ai/intrinsic-base-ca-location"
 )
 
 var gkeRE = regexp.MustCompile("gke_(.*)_(.*)_(.*)")
@@ -167,57 +165,6 @@ func robot(ctx context.Context, appsClient versioned.Interface) (*registryv1alph
 	return &robots.Items[0], nil
 }
 
-// BaseManager indicates who manages the intrinsic-base chartassignment (CA)
-type BaseManager string
-
-const (
-	unspecifiedBaseManager = ""
-	unknownBaseManager     = "unknown"
-	cloudBaseManager       = "cloud"
-	inversionBaseManager   = "inversion"
-	onpremBaseManager      = "onprem"
-)
-
-// BaseInfo holds the information about the intrinsic-base chartassignment (CA) for a cluster
-type BaseInfo struct {
-	Name    string
-	Manager BaseManager
-}
-
-// IsManagedInTheCloud returns whether the intrinsic-base chartassignment (CA) is cloud managed
-func (b *BaseInfo) IsManagedInTheCloud() bool {
-	switch b.Manager {
-	case cloudBaseManager, inversionBaseManager:
-		return true
-	default:
-		return false
-	}
-}
-
-// IntrinsicBaseLocation returns the BaseInfo for |clusters|'s intrinsic-base ChartAssignment (CA)
-func IntrinsicBaseLocation(ctx context.Context, appsClient versioned.Interface, cluster string) (BaseInfo, error) {
-	const intrinsicBaseChartAssignmentName = "intrinsic-base"
-	robot, err := robot(ctx, appsClient)
-	if err != nil {
-		return BaseInfo{}, err
-	}
-	v := robot.GetAnnotations()[IntrinsicBaseCALocationAnnotation]
-	switch v {
-	case "cloud":
-		return BaseInfo{Name: fmt.Sprintf("%s-robot-%s", intrinsicBaseChartAssignmentName, cluster), Manager: cloudBaseManager}, nil
-	case "inversion":
-		return BaseInfo{Name: fmt.Sprintf("%s-robot-%s", intrinsicBaseChartAssignmentName, cluster), Manager: inversionBaseManager}, nil
-	case "onprem":
-		return BaseInfo{Name: intrinsicBaseChartAssignmentName, Manager: onpremBaseManager}, nil
-	case "":
-		// If the annotation is missing, the default is onprem
-		return BaseInfo{Name: intrinsicBaseChartAssignmentName, Manager: unspecifiedBaseManager}, nil
-	default:
-		log.WarningContextf(ctx, "Unknown %q annotation on robot %q: %q", IntrinsicBaseCALocationAnnotation, robot.Name, v)
-		return BaseInfo{Name: intrinsicBaseChartAssignmentName, Manager: unknownBaseManager}, nil
-	}
-}
-
 // GCPProject returns the GCP project name associated with the current context.
 func GCPProject(ctx context.Context, appsClient versioned.Interface, cluster string) (string, error) {
 	// The cloud cluster is a special case.
@@ -283,6 +230,20 @@ func ClusterLocation(ctx context.Context, cluster string) (string, error) {
 		return location, nil
 	}
 	return "", nil
+}
+
+// ClusterName returns the Kubernetes cluster name for the given k8s context: the GKE cluster name
+// (e.g. "cloud-robotics") for cloud contexts, otherwise the context name itself. Unlike
+// UniqueClusterName, this is not the Cloud Robotics identity of the cluster (e.g. "cloud").
+func ClusterName(cluster string) (string, error) {
+	if !isCloudCluster(cluster) {
+		return cluster, nil
+	}
+	_, _, name, err := parseGKEContext(cluster)
+	if err != nil {
+		return "", err
+	}
+	return name, nil
 }
 
 // ErrMinikubeContext is returned when trying to resolve a minikube context to a project.
@@ -443,7 +404,7 @@ func FindClusterInCloud(ctx context.Context, projectName string, clusterName str
 	}
 
 	csrv := container.NewProjectsLocationsClustersService(srv)
-	clusters, err := csrv.List("projects/" + projectName + "/locations/-").Do()
+	clusters, err := csrv.List("projects/" + projectName + "/locations/-").Context(ctx).Do()
 	if err != nil {
 		return nil, fmt.Errorf("list clusters: %w", err)
 	}

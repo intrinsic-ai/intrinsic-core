@@ -18,8 +18,8 @@ load("@com_github_grpc_grpc//bazel:cc_grpc_library.bzl", "cc_grpc_library")
 load("@com_github_grpc_grpc//bazel:python_rules.bzl", "py_grpc_library")
 load("@com_google_protobuf//bazel:cc_proto_library.bzl", "cc_proto_library")
 load("@com_google_protobuf//bazel:py_proto_library.bzl", "py_proto_library")
-load("//bazel:go_macros.bzl", "go_proto_library")
 load("//bazel:protos.bzl", "proto_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_proto_library")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -29,13 +29,13 @@ proto_library(
         "simulation_service.proto",
     ],
     deps = [
-        "//intrinsic/world/proto:object_world_updates_proto",
         "@com_google_googleapis//google/rpc:status_proto",
         "@com_google_protobuf//:duration_proto",
         "@com_google_protobuf//:empty_proto",
         "@com_google_protobuf//:wrappers_proto",
         "@intrinsic_apis//intrinsic/config/proto:operation_mode_proto",
         "@intrinsic_apis//intrinsic/kubernetes/generator/proto:auth_options_proto",
+        "@intrinsic_apis//intrinsic/world/proto:object_world_updates_proto",
     ],
 )
 
@@ -72,9 +72,9 @@ go_proto_library(
     importpath = "intrinsic/simulation/service/proto/first_party/simulation_service_go_proto",
     protos = [":simulation_service_proto"],
     deps = [
-        "//intrinsic/world/proto:object_world_updates_go_proto",
         "@intrinsic_apis//intrinsic/config/proto:operation_mode_go_proto",
         "@intrinsic_apis//intrinsic/kubernetes/generator/proto:auth_options_go_proto",
+        "@intrinsic_apis//intrinsic/world/proto:object_world_updates_go_proto",
         "@org_golang_google_genproto_googleapis_rpc//status",
         "@org_golang_google_protobuf//types/known/durationpb",
         "@org_golang_google_protobuf//types/known/emptypb",

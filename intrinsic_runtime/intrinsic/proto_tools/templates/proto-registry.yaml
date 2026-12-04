@@ -90,7 +90,10 @@ spec:
             host: proto-registry
             port:
               number: 8080
+{{- if .Values.app_deployment_id }}
 ---
+# When app_deployment_id is unset, the container runs in --sleep mode to pre-pull
+# the image and does not open its metrics port, which would cause scrape errors.
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
@@ -101,10 +104,11 @@ spec:
   endpoints:
     - port: http-metrics
       path: /metrics
-      interval: 10s
+      interval: 30s
       metricRelabelings:   # This solves high cardinality labeling issue in prometheus tsdb, reach out to intrinsic-data-infra before removing
         - action: labeldrop
           regex: pod
   selector:
     matchLabels:
       app: proto-registry
+{{- end }}

@@ -13,28 +13,43 @@
 # limitations under the License.
 
 load("//bazel:cc_macros.bzl", "cc_binary", "cc_library")
-load("//bazel:container.bzl", "container_image")
+load("//intrinsic_sdk/bazel:container.bzl", "container_image")
 
 package(default_visibility = ["//visibility:public"])
 
 # Async server code (callback-based)
 
 cc_library(
+    name = "pinch_gripper_extended_status",
+    srcs = ["pinch_gripper_extended_status.cc"],
+    hdrs = ["pinch_gripper_extended_status.h"],
+    deps = [
+        "//intrinsic_sdk/intrinsic/util/status:get_extended_status",
+        "//intrinsic_sdk/intrinsic/util/status:status_builder",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/time",
+        "@intrinsic_apis//intrinsic/util/status:extended_status_cc_proto",
+    ],
+)
+
+cc_library(
     name = "pinch_gripper_server_async_callback_impl",
     srcs = ["pinch_gripper_server_async_callback_impl.cc"],
     hdrs = ["pinch_gripper_server_async_callback_impl.h"],
     deps = [
+        ":pinch_gripper_extended_status",
         "//intrinsic/resources/health:health_state_machine",
         "//intrinsic/resources/health:operational_status",
-        "//intrinsic/util:proto_time",
-        "//intrinsic/util/status:status_macros",
-        "//intrinsic/util/status:status_macros_grpc",
         "//intrinsic_hardware/intrinsic/hardware/gripper:gripper_interface",
         "//intrinsic_hardware/intrinsic/hardware/gripper/robotiq:robotiq_gripper",
         "//intrinsic_hardware/intrinsic/hardware/gripper/service/proto:generic_pinch_gripper_configs_cc_proto",
         "//intrinsic_hardware/intrinsic/hardware/gripper/service/proto:pinch_gripper_server_cc_grpc_proto",
         "//intrinsic_hardware/intrinsic/hardware/gripper/service/proto:pinch_gripper_server_cc_proto",
         "//intrinsic_hardware/intrinsic/hardware/gripper/wsg32:wsg32_gripper",
+        "//intrinsic_sdk/intrinsic/util:proto_time",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros_grpc",
         "//intrinsic_sdk/intrinsic/util/thread:thread_pool",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/status",
@@ -68,11 +83,11 @@ cc_library(
     hdrs = ["generic_gripper_service.h"],
     deps = [
         ":pinch_gripper_client",
-        "//intrinsic/util/grpc:channel",
-        "//intrinsic/util/grpc:connection_params",
-        "//intrinsic/util/status:status_macros",
-        "//intrinsic/util/status:status_macros_grpc",
         "//intrinsic_hardware/intrinsic/hardware/gripper/service/proto:pinch_gripper_server_cc_proto",
+        "//intrinsic_sdk/intrinsic/util/grpc:channel",
+        "//intrinsic_sdk/intrinsic/util/grpc:connection_params",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros_grpc",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings:string_view",
@@ -92,9 +107,6 @@ cc_binary(
         ":health_service",
         ":pinch_gripper_server_async_callback_impl",
         "//intrinsic/stats:opencensus",
-        "//intrinsic/util:proto_time",
-        "//intrinsic/util/grpc",
-        "//intrinsic/util/proto:any",
         "//intrinsic_control/intrinsic/icon/release:file_helpers",
         "//intrinsic_control/intrinsic/icon/release/portable:init_intrinsic",
         "//intrinsic_hardware/intrinsic/hardware/gripper:gripper_equipment_cc_proto",
@@ -102,6 +114,9 @@ cc_binary(
         "//intrinsic_hardware/intrinsic/hardware/gripper/service/sim:pinch_gripper_service",
         "//intrinsic_hardware/intrinsic/hardware/gripper/service/sim:sim_pinch_gripper_impl",
         "//intrinsic_sdk/intrinsic/connect/cc/grpc:channel",
+        "//intrinsic_sdk/intrinsic/util:proto_time",
+        "//intrinsic_sdk/intrinsic/util/grpc",
+        "//intrinsic_sdk/intrinsic/util/proto:any",
         "@abseil-cpp//absl/flags:flag",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/log:check",
@@ -121,6 +136,7 @@ cc_library(
     srcs = ["generic_pinch_gripper_utils.cc"],
     hdrs = ["generic_pinch_gripper_utils.h"],
     deps = [
+        ":pinch_gripper_extended_status",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings:str_format",
@@ -136,11 +152,11 @@ cc_library(
     srcs = ["pinch_gripper_client.cc"],
     hdrs = ["pinch_gripper_client.h"],
     deps = [
-        "//intrinsic/util/grpc:channel",
-        "//intrinsic/util/status:status_conversion_grpc",
-        "//intrinsic/util/status:status_macros",
         "//intrinsic_hardware/intrinsic/hardware/gripper/service/proto:pinch_gripper_server_cc_grpc_proto",
         "//intrinsic_hardware/intrinsic/hardware/gripper/service/proto:pinch_gripper_server_cc_proto",
+        "//intrinsic_sdk/intrinsic/util/grpc:channel",
+        "//intrinsic_sdk/intrinsic/util/status:status_conversion_grpc",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/strings",

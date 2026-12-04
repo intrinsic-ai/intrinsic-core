@@ -14,8 +14,8 @@
 
 load("@com_google_protobuf//bazel:cc_proto_library.bzl", "cc_proto_library")
 load("//bazel:cc_macros.bzl", "cc_library")
-load("//bazel:go_macros.bzl", "go_library", "go_proto_library")
 load("//bazel:protos.bzl", "proto_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library", "go_proto_library")
 
 cc_library(
     name = "page_size",
@@ -38,7 +38,7 @@ cc_library(
     ],
     deps = [
         ":page_token_cc_proto",
-        "//intrinsic/util:proto_time",
+        "//intrinsic_sdk/intrinsic/util:proto_time",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
@@ -52,7 +52,7 @@ go_library(
     name = "pagesize",
     srcs = ["pagesize.go"],
     importpath = "intrinsic/util/pagination/pagesize",
-    visibility = ["//intrinsic/frontend/solution_service:__pkg__"],
+    visibility = ["//intrinsic_runtime/solution_service:__pkg__"],
 )
 
 go_library(
@@ -62,12 +62,12 @@ go_library(
     visibility = [
         "//intrinsic/assets/install:__pkg__",
         "//intrinsic/assets/instances:__pkg__",
-        "//intrinsic/frontend/solution_service:__subpackages__",
         "//intrinsic/kubernetes/data_store:__subpackages__",
-        "//intrinsic/longrunning/go:__pkg__",
         "//intrinsic/resources/service:__pkg__",
         "//intrinsic/skills/internal:__pkg__",
-        "//intrinsic/solution_versions:__subpackages__",
+        "//intrinsic_runtime/intrinsic/longrunning/go:__pkg__",
+        "//intrinsic_runtime/solution_service:__subpackages__",
+        "//intrinsic_sdk/intrinsic/skills/internal:__pkg__",
     ],
     deps = [
         ":page_token_go_proto",
@@ -86,6 +86,9 @@ proto_library(
 
 cc_proto_library(
     name = "page_token_cc_proto",
+    visibility = [
+        "//intrinsic:intrinsic_internal",
+    ],
     deps = [":page_token_proto"],
 )
 
@@ -93,5 +96,4 @@ go_proto_library(
     name = "page_token_go_proto",
     importpath = "intrinsic/util/pagination/page_token_go_proto",
     protos = [":page_token_proto"],
-    visibility = ["//intrinsic/solution_versions:__subpackages__"],
 )

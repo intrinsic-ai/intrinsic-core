@@ -43,12 +43,10 @@
 #include "grpcpp/client_context.h"
 #include "grpcpp/server_context.h"
 #include "grpcpp/support/status.h"
-#include "intrinsic/assets/dependencies/utils.h"
 #include "intrinsic/assets/proto/asset_deployment.grpc.pb.h"
 #include "intrinsic/assets/proto/asset_deployment.pb.h"
 #include "intrinsic/assets/proto/v1/asset_instances.grpc.pb.h"
 #include "intrinsic/assets/proto/v1/asset_instances.pb.h"
-#include "intrinsic/assets/proto/v1/resolved_dependency.pb.h"
 #include "intrinsic/connect/cc/grpc/channel.h"
 #include "intrinsic/logging/proto/context.pb.h"
 #include "intrinsic/math/pose3.h"
@@ -253,7 +251,6 @@ absl::StatusOr<StereoCalibrationResult> ComputeStereoCalibrationResult(
 
 struct WorldUpdateParameters {
   world::WorldObject camera;
-  world::Frame camera_frame;
   world::KinematicObject robot;
   world::Frame flange;
   std::optional<world::WorldObject> calibration_object;
@@ -271,7 +268,7 @@ absl::Status UpdateCameraPoseInWorld(
     const Pose3d flange_t_camera = *FromProto(
         calibration_result.moving_camera_result_poses().flange_t_camera());
     INTR_RETURN_IF_ERROR(world.UpdateTransform(
-        world_update_params.flange, world_update_params.camera_frame,
+        world_update_params.flange, world_update_params.camera,
         /*node_to_update=*/world_update_params.camera, flange_t_camera));
   } else if (calibration_result.has_stationary_camera_result_poses()) {
     // For stationary camera, the result gives base_t_camera. We need to update
@@ -279,7 +276,7 @@ absl::Status UpdateCameraPoseInWorld(
     Pose3d base_t_camera = *FromProto(
         calibration_result.stationary_camera_result_poses().base_t_camera());
     INTR_RETURN_IF_ERROR(world.UpdateTransform(
-        world_update_params.robot, world_update_params.camera_frame,
+        world_update_params.robot, world_update_params.camera,
         /*node_to_update=*/world_update_params.camera, base_t_camera));
   } else {
     return absl::InvalidArgumentError(
@@ -299,13 +296,9 @@ absl::Status UpdateCameraPoseInWorld(
         "Camera-to-camera calibration result pose missing.");
   }
   Pose3d cam_t_cam0 = *FromProto(calibration_result.cam_t_cam0());
-  INTR_ASSIGN_OR_RETURN(const auto camera_frame,
-                        camera.GetFrame(SensorFrameName()));
-  INTR_ASSIGN_OR_RETURN(const auto reference_camera_frame,
-                        reference_camera.GetFrame(SensorFrameName()));
-  INTR_RETURN_IF_ERROR(
-      world.UpdateTransform(camera_frame, reference_camera_frame,
-                            /*node_to_update=*/camera, cam_t_cam0));
+  INTR_RETURN_IF_ERROR(world.UpdateTransform(camera, reference_camera,
+                                             /*node_to_update=*/camera,
+                                             cam_t_cam0));
   return absl::OkStatus();
 }
 
@@ -464,19 +457,8 @@ grpc::Status CalibrationServiceImpl::Initialize(
 
   INTR_ASSIGN_OR_RETURN_GRPC(std::shared_ptr<KeyValueStore> kvstore,
                              kvstore_factory_(kDefaultKeyPrefix));
-  absl::Notification notification;
-  INTR_ASSIGN_OR_RETURN_GRPC(
-      absl::StatusOr<intrinsic::KVQuery> query,
-      kvstore->GetAll(
-          absl::StrCat(kCalibrationKVStoragePrefix, "**"),
-          [kvstore](std::string_view key,
-                    std::unique_ptr<google::protobuf::Any>) {
-            kvstore->Delete(key).IgnoreError();
-          },
-          [&notification](std::string_view) { notification.Notify(); }));
-  const absl::Cleanup on_return = [&notification] {
-    notification.WaitForNotification();
-  };
+  kvstore->Delete(absl::StrCat(kCalibrationKVStoragePrefix, "**"))
+      .IgnoreError();
 
   session_id_ =
       absl::FormatTime("%Y%m%d_%H%M%S", absl::Now(), absl::UTCTimeZone());
@@ -550,7 +532,7 @@ grpc::Status CalibrationServiceImpl::Initialize(
     calibration_object_ = std::nullopt;
 
     if (request->has_arm_part() || request->has_calibration_object()) {
-      auto object_world_service_stub = GetOrCreateObjectWorldServiceStub();
+      auto object_world_service_stub = GetObjectWorldServiceStub();
       world::ObjectWorldClient object_world_client(execute_world_id_,
                                                    object_world_service_stub);
       if (request->has_arm_part()) {
@@ -648,7 +630,7 @@ grpc::Status CalibrationServiceImpl::CaptureData(
   std::optional<intrinsic_proto::Pose> base_t_flange;
   std::optional<Pose3d> base_t_flange_cached;
   if (robot_object_.has_value() && robot_flange_.has_value()) {
-    auto object_world_service_stub = GetOrCreateObjectWorldServiceStub();
+    auto object_world_service_stub = GetObjectWorldServiceStub();
     world::ObjectWorldClient object_world_client(execute_world_id_,
                                                  object_world_service_stub);
 
@@ -714,12 +696,13 @@ grpc::Status CalibrationServiceImpl::CaptureData(
     *capture_request.mutable_post_processing_by_sensor_id() =
         ToProto(post_processing_by_sensor_id, {});
     INTR_ASSIGN_OR_RETURN_GRPC(
-        const intrinsic_proto::perception::v1::CaptureResponse capture_response,
+        intrinsic_proto::perception::v1::CaptureResponse capture_response,
         grpc_camera_.Call(&GrpcCamera::Stub::Capture, capture_request,
                           camera_info_[i].connection_params));
 
-    INTR_ASSIGN_OR_RETURN_GRPC(const CaptureResult capture_result,
-                               FromProto(capture_response.capture_result()));
+    INTR_ASSIGN_OR_RETURN_GRPC(
+        const CaptureResult capture_result,
+        FromProto(std::move(*capture_response.mutable_capture_result())));
     if (capture_result.sensor_images.empty()) {
       return grpc::Status(grpc::StatusCode::INTERNAL,
                           "No sensor images returned from Capture.");
@@ -729,6 +712,8 @@ grpc::Status CalibrationServiceImpl::CaptureData(
         (GetFirstSensorImageOfType<Rgb8u, Gray8u, Gray32f>(capture_result)));
     calibration_data_point.camera_params_from_capture.push_back(
         sensor_image->camera_params());
+    calibration_data_point.camera_ts_sensor_from_capture.push_back(
+        sensor_image->camera_t_sensor());
 
     // Log the raw (unannotated) image. The corresponding annotated image is
     // logged by the pattern detector. Logging failures are not fatal for the
@@ -848,6 +833,8 @@ grpc::Status CalibrationServiceImpl::CaptureData(
 
   INTR_ASSIGN_OR_RETURN_GRPC(std::shared_ptr<KeyValueStore> kvstore,
                              kvstore_factory_(kDefaultKeyPrefix));
+  calibration_data_point.annotated_image_locations.resize(
+      annotated_image_buffers.size());
   for (int i = 0; i < annotated_image_buffers.size(); ++i) {
     const intrinsic_proto::perception::v1::ImageBuffer& annotated_image_buffer =
         annotated_image_buffers[i];
@@ -862,6 +849,8 @@ grpc::Status CalibrationServiceImpl::CaptureData(
         response->add_annotated_image_locations();
     annotated_image_location->set_store(kDefaultKeyPrefix);
     annotated_image_location->set_key(key);
+    calibration_data_point.annotated_image_locations[i] =
+        *annotated_image_location;
 
     if (sharpness_scores[i].has_value()) {
       google::protobuf::DoubleValue sharpness_val;
@@ -988,11 +977,17 @@ absl::Status CalibrationServiceImpl::CalibrateIntrinsics(
     }
     auto* reprojection_errors_map =
         result.mutable_reprojection_error_by_capture_id();
+    auto* annotated_image_locations_map =
+        result.mutable_annotated_image_location_by_capture_id();
     auto error_it = intrinsic_calibration_result.errors_per_image.begin();
 
     for (const auto& calib_item : calibration_data) {
       if (!calib_item.pattern_detections[i].image_points().empty()) {
         (*reprojection_errors_map)[calib_item.capture_id] = *error_it++;
+        if (i < calib_item.annotated_image_locations.size()) {
+          (*annotated_image_locations_map)[calib_item.capture_id] =
+              calib_item.annotated_image_locations[i];
+        }
       }
     }
 
@@ -1038,14 +1033,26 @@ CalibrationServiceImpl::GetCameraParamsFromCachedResultsOrData(
   return camera_params;
 }
 
+std::vector<Pose3d> CalibrationServiceImpl::GetCameraTsSensor(
+    const CalibrationDataPoint& data_point) const {
+  std::vector<Pose3d> camera_ts_sensor;
+  camera_ts_sensor.reserve(camera_info_.size());
+  for (int i = 0; i < camera_info_.size(); ++i) {
+    if (i < data_point.camera_ts_sensor_from_capture.size() &&
+        data_point.camera_ts_sensor_from_capture[i].has_value()) {
+      camera_ts_sensor.push_back(*data_point.camera_ts_sensor_from_capture[i]);
+    } else {
+      camera_ts_sensor.push_back(Pose3d());
+    }
+  }
+  return camera_ts_sensor;
+}
+
 absl::StatusOr<std::vector<
     intrinsic_proto::perception::v1::CameraToRobotCalibrationRequest>>
 CalibrationServiceImpl::CreateCameraToRobotCalibrationRequests(
     intrinsic_proto::perception::v1::CameraSetup type,
     absl::Span<const CalibrationDataPoint> calibration_data) {
-  std::vector<Pose3d> camera_t_sensors;
-  camera_t_sensors.reserve(camera_info_.size());
-
   if (!robot_object_.has_value() || !robot_flange_.has_value()) {
     return absl::FailedPreconditionError(
         "No arm part was specified on calibration service initialization. "
@@ -1060,37 +1067,14 @@ CalibrationServiceImpl::CreateCameraToRobotCalibrationRequests(
   INTR_ASSIGN_OR_RETURN(
       const auto camera_params,
       GetCameraParamsFromCachedResultsOrData(calibration_data.back()));
+  const std::vector<Pose3d> camera_ts_sensor =
+      GetCameraTsSensor(calibration_data.back());
 
   for (int i = 0; i < camera_info_.size(); ++i) {
     intrinsic_proto::perception::v1::CameraToRobotCalibrationRequest
         camera_to_robot_calibration_request;
     camera_to_robot_calibration_request.set_type(type);
     requests.push_back(camera_to_robot_calibration_request);
-
-    // Extract possible sensor pose offset from default sensor config.
-    const int64_t default_sensor_id = camera_info_[i].default_sensor_id;
-    intrinsic_proto::perception::v1::SensorConfig default_sensor_config;
-    default_sensor_config.set_id(default_sensor_id);
-
-    if (i < camera_params.size()) {
-      *default_sensor_config.mutable_camera_params() =
-          intrinsic_proto::perception::v1::ToProto(camera_params[i]);
-    }
-
-    if (!default_sensor_config.has_camera_params()) {
-      return absl::FailedPreconditionError(
-          absl::StrCat("Default sensor config for ",
-                       camera_info_[i].camera_resource_handle.name(),
-                       " does not have camera params."));
-    }
-
-    if (default_sensor_config.has_camera_t_sensor()) {
-      INTR_ASSIGN_OR_RETURN(const Pose3d camera_t_sensor,
-                            FromProto(default_sensor_config.camera_t_sensor()));
-      camera_t_sensors.push_back(camera_t_sensor);
-    } else {
-      camera_t_sensors.push_back(Pose3d());
-    }
   }
 
   for (const auto& data : calibration_data) {
@@ -1128,7 +1112,7 @@ CalibrationServiceImpl::CreateCameraToRobotCalibrationRequests(
                                              eigenmath::Vector3d(1, 0, 0));
         const Pose3d corner_t_center(eigenmath::Quaterniond(rotate_x), move);
         const Pose3d sensor_t_object = pose * corner_t_center;
-        const Pose3d camera_t_object = camera_t_sensors[i] * sensor_t_object;
+        const Pose3d camera_t_object = camera_ts_sensor[i] * sensor_t_object;
         auto* pose_pair = requests[i].add_input_pose_pairs();
         *pose_pair->mutable_camera_t_object() = ToProto(camera_t_object);
         *pose_pair->mutable_base_t_flange() = *data.base_t_flange;
@@ -1149,7 +1133,7 @@ absl::Status CalibrationServiceImpl::CalibrateCameraToRobot(
           request->camera_to_robot_calibration_type(), calibration_data));
 
   // Run calibration and update camera poses in the Execute world.
-  auto object_world_service_stub = GetOrCreateObjectWorldServiceStub();
+  auto object_world_service_stub = GetObjectWorldServiceStub();
   world::ObjectWorldClient object_world_client(execute_world_id_,
                                                object_world_service_stub);
   for (int i = 0; i < requests.size(); ++i) {
@@ -1164,12 +1148,9 @@ absl::Status CalibrationServiceImpl::CalibrateCameraToRobot(
     INTR_ASSIGN_OR_RETURN(
         const world::WorldObject camera,
         object_world_client.GetObject(camera_info_[i].camera_resource_handle));
-    INTR_ASSIGN_OR_RETURN(const world::Frame camera_frame,
-                          camera.GetFrame(SensorFrameName()));
 
     struct WorldUpdateParameters world_update_params{
         .camera = camera,
-        .camera_frame = camera_frame,
         .robot = robot_object_.value(),
         .flange = robot_flange_.value(),
         .calibration_object = calibration_object_,
@@ -1201,6 +1182,8 @@ absl::Status CalibrationServiceImpl::CalibrateCameraToCamera(
   INTR_ASSIGN_OR_RETURN(
       const auto camera_params,
       GetCameraParamsFromCachedResultsOrData(calibration_data[0]));
+  const std::vector<Pose3d> camera_ts_sensor =
+      GetCameraTsSensor(calibration_data[0]);
 
   // Pre-flight check: ensure every capture has pattern_detections.size() ==
   // camera_info_.size().
@@ -1227,7 +1210,7 @@ absl::Status CalibrationServiceImpl::CalibrateCameraToCamera(
         calibration_data[k].pattern_detections[kDefaultReferenceCameraId]);
   }
 
-  auto object_world_service_stub = GetOrCreateObjectWorldServiceStub();
+  auto object_world_service_stub = GetObjectWorldServiceStub();
   world::ObjectWorldClient object_world_client(execute_world_id_,
                                                object_world_service_stub);
 
@@ -1258,11 +1241,14 @@ absl::Status CalibrationServiceImpl::CalibrateCameraToCamera(
             camera_i_pattern_detections, camera_params[i], i,
             kMinimumCameraDetectionsForCameraToCameraCalibration));
 
+    const Pose3d cam_i_t_cam0 =
+        camera_ts_sensor[i] * camera_to_camera_calibration_result.cam1_t_cam0 *
+        camera_ts_sensor[kDefaultReferenceCameraId].inverse();
+
     intrinsic_proto::perception::v1::StereoCalibrationResult*
         stereo_calibration_result =
             multi_camera_calibration_result->add_stereo_calibration_results();
-    *stereo_calibration_result->mutable_cam_t_cam0() =
-        ToProto(camera_to_camera_calibration_result.cam1_t_cam0);
+    *stereo_calibration_result->mutable_cam_t_cam0() = ToProto(cam_i_t_cam0);
     stereo_calibration_result->set_error2d(
         camera_to_camera_calibration_result.reprojection_error);
 
@@ -1295,6 +1281,11 @@ absl::Status CalibrationServiceImpl::CalibrateCaptureToCapture(
                             calibration_data[kDefaultReferenceCaptureId]));
   const CameraParams& reference_camera_params =
       ref_camera_params[kDefaultReferenceCameraId];
+
+  const std::vector<Pose3d> ref_camera_ts_sensor =
+      GetCameraTsSensor(calibration_data[kDefaultReferenceCaptureId]);
+  const Pose3d& reference_camera_t_sensor =
+      ref_camera_ts_sensor[kDefaultReferenceCameraId];
 
   std::vector<intrinsic_proto::perception::v1::PatternDetection>
       reference_pattern_detection{
@@ -1341,20 +1332,27 @@ absl::Status CalibrationServiceImpl::CalibrateCaptureToCapture(
                             GetCameraParamsFromCachedResultsOrData(
                                 calibration_data[capture_index]));
       const CameraParams& camera_params = capture_camera_params[camera_index];
+      const std::vector<Pose3d> capture_camera_ts_sensor =
+          GetCameraTsSensor(calibration_data[capture_index]);
+      const Pose3d& camera_t_sensor = capture_camera_ts_sensor[camera_index];
 
       INTR_ASSIGN_OR_RETURN(
           const StereoCalibrationResult&
-              capture_i_to_capture_0_calibration_result,
+              capture_i_to_capture0_calibration_result,
           ComputeStereoCalibrationResult(
               reference_pattern_detection, reference_camera_params,
               camera_i_pattern_detection, camera_params,
               camera_index * calibration_data.size() + capture_index,
               kMinimumCameraDetectionsForCaptureToCaptureCalibration));
 
+      const Pose3d capture_i_t_capture0 =
+          camera_t_sensor *
+          capture_i_to_capture0_calibration_result.cam1_t_cam0 *
+          reference_camera_t_sensor.inverse();
       *single_capture_calibration_result->mutable_capture_t_capture0() =
-          ToProto(capture_i_to_capture_0_calibration_result.cam1_t_cam0);
+          ToProto(capture_i_t_capture0);
       single_capture_calibration_result->set_error2d(
-          capture_i_to_capture_0_calibration_result.reprojection_error);
+          capture_i_to_capture0_calibration_result.reprojection_error);
     }
   }
 
@@ -1364,10 +1362,10 @@ absl::Status CalibrationServiceImpl::CalibrateCaptureToCapture(
 absl::StatusOr<CalibrationServiceImpl::ProvidedCaptureDetection>
 CalibrationServiceImpl::PatternDetectionFromProvidedCapture(
     const intrinsic_proto::perception::v1::CaptureData& capture_data,
-    absl::string_view capture_set, absl::string_view camera_name,
+    absl::string_view capture_name, absl::string_view camera_name,
     grpc::ServerContext* context) {
   LOG(INFO) << "Reading the capture result of camera " << camera_name << " in "
-            << capture_set << " from key-value store "
+            << capture_name << " from key-value store "
             << capture_data.capture_result_location().store() << " with key "
             << capture_data.capture_result_location().key();
   INTR_ASSIGN_OR_RETURN(
@@ -1375,17 +1373,17 @@ CalibrationServiceImpl::PatternDetectionFromProvidedCapture(
       GetCaptureResult(capture_data.capture_result_location(), kvstore_factory_,
                        kDefaultImageGrabbingTimeout),
       _ << "Failed to read the capture result of camera " << camera_name
-        << " in " << capture_set);
+        << " in " << capture_name);
   if (capture_result.sensor_images.empty()) {
     return absl::InvalidArgumentError(
         absl::StrCat("The capture result of camera ", camera_name, " in ",
-                     capture_set, " does not contain any sensor images."));
+                     capture_name, " does not contain any sensor images."));
   }
   INTR_ASSIGN_OR_RETURN(
       const SensorImage* absl_nonnull sensor_image,
       (GetFirstSensorImageOfType<Rgb8u, Gray8u, Gray32f>(capture_result)),
       _ << "The capture result of camera " << camera_name << " in "
-        << capture_set << " contains no supported image");
+        << capture_name << " contains no supported image");
 
   ProvidedCaptureDetection detection{.camera_params =
                                          sensor_image->camera_params()};
@@ -1399,7 +1397,7 @@ CalibrationServiceImpl::PatternDetectionFromProvidedCapture(
       detection_status != intrinsic_proto::perception::v1::CaptureDataResponse::
                               CAPTURE_DATA_STATUS_NO_ERRORS) {
     LOG(WARNING) << "Unusable pattern detection in the image of camera "
-                 << camera_name << " in " << capture_set << ": "
+                 << camera_name << " in " << capture_name << ": "
                  << intrinsic_proto::perception::v1::CaptureDataResponse::
                         CaptureDataStatus_Name(detection_status);
     return detection;
@@ -1427,7 +1425,7 @@ CalibrationServiceImpl::CalibrationDataFromProvidedCaptures(
         "validating externally provided captures.");
   }
 
-  // Camera captures are matched to cameras by position, so every capture set
+  // Camera captures are matched to cameras by position, so every capture
   // needs one capture result per camera, in `Initialize` order.
   std::vector<absl::string_view> camera_names;
   camera_names.reserve(camera_info_.size());
@@ -1440,11 +1438,10 @@ CalibrationServiceImpl::CalibrationDataFromProvidedCaptures(
         captures[capture_index];
     if (capture.capture_data_size() != camera_info_.size()) {
       return absl::InvalidArgumentError(absl::StrCat(
-          "Capture set ", capture_index, " contains ",
-          capture.capture_data_size(), " camera captures, but ",
-          camera_info_.size(),
+          "Capture ", capture_index, " contains ", capture.capture_data_size(),
+          " `capture_data` entries, but ", camera_info_.size(),
           camera_info_.size() == 1 ? " camera was" : " cameras were",
-          " initialized. Every capture set needs exactly one camera capture "
+          " initialized. Every capture needs exactly one `capture_data` entry "
           "per camera, in this order: ",
           absl::StrJoin(camera_names, ", "), "."));
     }
@@ -1458,10 +1455,10 @@ CalibrationServiceImpl::CalibrationDataFromProvidedCaptures(
               .key()
               .empty()) {
         return absl::InvalidArgumentError(absl::StrCat(
-            "Capture set ", capture_index, " has no capture result for camera ",
+            "Capture ", capture_index, " has no capture result for camera ",
             camera_names[camera_index], " (position ", camera_index,
-            "). Every camera needs an image in every capture set; use a "
-            "separate run for the pattern poses which a camera cannot see."));
+            "). Every camera needs an image in every capture; use a separate "
+            "run for the pattern poses which a camera cannot see."));
       }
     }
   }
@@ -1478,10 +1475,10 @@ CalibrationServiceImpl::CalibrationDataFromProvidedCaptures(
     const intrinsic_proto::perception::v1::CaptureDataList& capture =
         captures[capture_index];
 
-    const std::string capture_set = absl::StrCat("capture set ", capture_index);
+    const std::string capture_name = absl::StrCat("capture ", capture_index);
 
     CalibrationDataPoint calibration_data_point;
-    calibration_data_point.capture_id = capture_set;
+    calibration_data_point.capture_id = capture_name;
     // Cameras without a usable detection keep an empty one, so that there is
     // one detection per camera.
     calibration_data_point.pattern_detections.assign(
@@ -1497,7 +1494,7 @@ CalibrationServiceImpl::CalibrationDataFromProvidedCaptures(
 
       INTR_ASSIGN_OR_RETURN(
           ProvidedCaptureDetection capture_detection,
-          PatternDetectionFromProvidedCapture(camera_capture, capture_set,
+          PatternDetectionFromProvidedCapture(camera_capture, capture_name,
                                               camera_name, context));
 
       if (!camera_params_by_index[camera_index].has_value()) {
@@ -1637,7 +1634,7 @@ absl::Status CalibrationServiceImpl::ValidateCameraToRobot(
       CreateCameraToRobotCalibrationRequests(
           request->camera_to_robot_calibration_type(), calibration_data));
 
-  auto object_world_service_stub = GetOrCreateObjectWorldServiceStub();
+  auto object_world_service_stub = GetObjectWorldServiceStub();
   world::ObjectWorldClient object_world_client(execute_world_id_,
                                                object_world_service_stub);
 
@@ -1648,27 +1645,30 @@ absl::Status CalibrationServiceImpl::ValidateCameraToRobot(
     INTR_ASSIGN_OR_RETURN(
         const world::WorldObject camera,
         object_world_client.GetObject(camera_info_[i].camera_resource_handle));
-    INTR_ASSIGN_OR_RETURN(const world::Frame camera_frame,
-                          camera.GetFrame(SensorFrameName()));
 
     intrinsic_proto::Pose result_pose;
     if (requests[i].type() ==
         intrinsic_proto::perception::v1::CAMERA_SETUP_MOVING) {
-      INTR_ASSIGN_OR_RETURN(const Pose3d flange_t_camera,
-                            object_world_client.GetTransform(
-                                robot_flange_.value(), camera_frame));
+      INTR_ASSIGN_OR_RETURN(
+          const Pose3d flange_t_camera,
+          object_world_client.GetTransform(robot_flange_.value(), camera));
       result_pose = ToProto(flange_t_camera);
     } else {
-      INTR_ASSIGN_OR_RETURN(const Pose3d base_t_camera,
-                            object_world_client.GetTransform(
-                                robot_object_.value(), camera_frame));
+      INTR_ASSIGN_OR_RETURN(
+          const Pose3d base_t_camera,
+          object_world_client.GetTransform(robot_object_.value(), camera));
       result_pose = ToProto(base_t_camera);
     }
 
     INTR_ASSIGN_OR_RETURN(
-        *response->mutable_camera_to_robot_validation_results()->Add(),
+        intrinsic_proto::perception::v1::CameraToRobotValidationResult
+            validation_result,
         ::intrinsic::perception::ComputeCameraToRobotValidationMetrics(
             requests[i], result_pose));
+    validation_result.set_camera_name(
+        camera_info_[i].camera_resource_handle.name());
+    *response->add_camera_to_robot_validation_results() =
+        std::move(validation_result);
   }
   return absl::OkStatus();
 }
@@ -1696,8 +1696,10 @@ absl::Status CalibrationServiceImpl::ValidateCameraToCamera(
   INTR_ASSIGN_OR_RETURN(
       const std::vector<CameraParams> active_camera_params,
       GetCameraParamsFromCachedResultsOrData(validation_data[0]));
+  const std::vector<Pose3d> camera_ts_sensor =
+      GetCameraTsSensor(validation_data[0]);
 
-  auto object_world_service_stub = GetOrCreateObjectWorldServiceStub();
+  auto object_world_service_stub = GetObjectWorldServiceStub();
   world::ObjectWorldClient object_world_client(execute_world_id_,
                                                object_world_service_stub);
 
@@ -1705,8 +1707,6 @@ absl::Status CalibrationServiceImpl::ValidateCameraToCamera(
       const world::WorldObject reference_camera,
       object_world_client.GetObject(
           camera_info_[kDefaultReferenceCameraId].camera_resource_handle));
-  INTR_ASSIGN_OR_RETURN(const world::Frame reference_camera_frame,
-                        reference_camera.GetFrame(SensorFrameName()));
 
   intrinsic_proto::perception::v1::MultiCameraValidationResult*
       multi_camera_validation_result =
@@ -1720,12 +1720,13 @@ absl::Status CalibrationServiceImpl::ValidateCameraToCamera(
     INTR_ASSIGN_OR_RETURN(
         const world::WorldObject camera,
         object_world_client.GetObject(camera_info_[i].camera_resource_handle));
-    INTR_ASSIGN_OR_RETURN(const world::Frame camera_frame,
-                          camera.GetFrame(SensorFrameName()));
 
     INTR_ASSIGN_OR_RETURN(
         const Pose3d cam_i_t_cam0,
-        object_world_client.GetTransform(camera_frame, reference_camera_frame));
+        object_world_client.GetTransform(camera, reference_camera));
+    const Pose3d sensor_i_t_sensor0 =
+        camera_ts_sensor[i].inverse() * cam_i_t_cam0 *
+        camera_ts_sensor[kDefaultReferenceCameraId];
 
     double total_reprojection_error = 0.0;
     int total_points = 0;
@@ -1741,21 +1742,21 @@ absl::Status CalibrationServiceImpl::ValidateCameraToCamera(
         continue;
       }
 
-      absl::StatusOr<Pose3d> cam0_t_board = ComputePoseFromPatternDetection(
+      absl::StatusOr<Pose3d> sensor0_t_board = ComputePoseFromPatternDetection(
           detection0, active_camera_params[kDefaultReferenceCameraId]);
-      if (!cam0_t_board.ok()) {
+      if (!sensor0_t_board.ok()) {
         LOG(WARNING) << "Failed to compute pose for reference camera "
                      << camera_info_[kDefaultReferenceCameraId]
                             .camera_resource_handle.name()
-                     << ": " << cam0_t_board.status();
+                     << ": " << sensor0_t_board.status();
         continue;
       }
 
-      Pose3d cam_i_t_board = cam_i_t_cam0 * (*cam0_t_board);
+      Pose3d sensor_i_t_board = sensor_i_t_sensor0 * (*sensor0_t_board);
 
       absl::StatusOr<ReprojectionErrorResult> result =
           ComputeReprojectionErrorForDetection(
-              detection_i, active_camera_params[i], cam_i_t_board);
+              detection_i, active_camera_params[i], sensor_i_t_board);
       if (!result.ok()) {
         LOG(WARNING) << "Failed to compute reprojection error for camera "
                      << camera_info_[i].camera_resource_handle.name() << ": "
@@ -1783,6 +1784,9 @@ absl::Status CalibrationServiceImpl::ValidateCameraToCamera(
         multi_camera_validation_result->add_stereo_validation_results();
     result->set_rms_error_2d(rmse);
     result->set_max_error_2d(max_error2d);
+    result->set_reference_camera_name(
+        camera_info_[kDefaultReferenceCameraId].camera_resource_handle.name());
+    result->set_camera_name(camera_info_[i].camera_resource_handle.name());
   }
 
   return absl::OkStatus();
@@ -1914,7 +1918,7 @@ grpc::Status CalibrationServiceImpl::Save(
 
 grpc::Status CalibrationServiceImpl::SaveCameraPosesToInitialWorld(
     const intrinsic_proto::perception::v1::CalibrationResult* request) {
-  auto object_world_service_stub = GetOrCreateObjectWorldServiceStub();
+  auto object_world_service_stub = GetObjectWorldServiceStub();
   world::ObjectWorldClient init_world_client(initial_world_id_,
                                              object_world_service_stub);
 
@@ -1940,11 +1944,8 @@ grpc::Status CalibrationServiceImpl::SaveCameraPosesToInitialWorld(
             absl::StrCat("Failed to get camera ", camera_name,
                          " from init world: ", camera_init.status().message()));
       }
-      INTR_ASSIGN_OR_RETURN_GRPC(const auto camera_frame,
-                                 camera_init->GetFrame(SensorFrameName()));
       struct WorldUpdateParameters world_update_params{
           .camera = *camera_init,
-          .camera_frame = camera_frame,
           .robot = robot_object_.value(),
           .flange = robot_flange_.value(),
       };
@@ -2088,7 +2089,7 @@ grpc::Status CalibrationServiceImpl::SaveIntrinsicCalibrationResults(
         *wait_request.mutable_timeout(),
         FromAbslDuration(kGrpcClientServiceCallDefaultTimeout));
     google::longrunning::Operations::StubInterface* operations_stub =
-        GetOrCreateOperationsStub();
+        GetOperationsStub();
     INTR_RETURN_IF_ERROR_GRPC(operations_stub->WaitOperation(
         &wait_context, wait_request, &operation));
     if (operation.has_error()) {
@@ -2147,39 +2148,20 @@ absl::Status CalibrationServiceImpl::ScheduleCoverageMapsUpdate(
 }
 
 google::longrunning::Operations::StubInterface*
-CalibrationServiceImpl::GetOrCreateOperationsStub() {
-  absl::MutexLock stub_lock(&stub_mutex_);
-  if (operations_stub_ == nullptr) {
-    auto status_or_operations_channel =
-        intrinsic::assets::dependencies::Connect(
-            intrinsic_proto::assets::v1::ResolvedDependency(),
-            "grpc://google.longrunning.Operations",
-            connect::UnlimitedMessageSizeGrpcChannelArgs());
-    CHECK_OK(status_or_operations_channel.status());
-    auto operations_channel = status_or_operations_channel.value();
-    CHECK_OK(intrinsic::connect::WaitForChannelReady(operations_channel));
-    operations_stub_ =
-        google::longrunning::Operations::NewStub(operations_channel);
-  }
+CalibrationServiceImpl::GetOperationsStub() const {
+  // The stub is created from the `intrinsic_runtime` dependency in
+  // calibration_service_main.cc and must be injected via the constructor.
+  CHECK(operations_stub_ != nullptr)
+      << "The Operations stub must be provided to CalibrationServiceImpl.";
   return operations_stub_.get();
 }
 
 intrinsic_proto::assets::v1::AssetInstances::StubInterface*
-CalibrationServiceImpl::GetOrCreateAssetInstancesStub() {
-  absl::MutexLock stub_lock(&stub_mutex_);
-  if (asset_instances_stub_ == nullptr) {
-    auto status_or_asset_instances_channel =
-        intrinsic::assets::dependencies::Connect(
-            intrinsic_proto::assets::v1::ResolvedDependency(),
-            "grpc://intrinsic_proto.assets.v1.AssetInstances",
-            connect::UnlimitedMessageSizeGrpcChannelArgs());
-    CHECK_OK(status_or_asset_instances_channel.status());
-    auto asset_instances_channel = status_or_asset_instances_channel.value();
-    CHECK_OK(intrinsic::connect::WaitForChannelReady(asset_instances_channel));
-    asset_instances_stub_ =
-        intrinsic_proto::assets::v1::AssetInstances::NewStub(
-            asset_instances_channel);
-  }
+CalibrationServiceImpl::GetAssetInstancesStub() const {
+  // The stub is created from the `intrinsic_runtime` dependency in
+  // calibration_service_main.cc and must be injected via the constructor.
+  CHECK(asset_instances_stub_ != nullptr)
+      << "The AssetInstances stub must be provided to CalibrationServiceImpl.";
   return asset_instances_stub_.get();
 }
 
@@ -2207,23 +2189,12 @@ CalibrationServiceImpl::GetOrCreateAssetDeploymentServiceStub() {
 }
 
 std::shared_ptr<intrinsic_proto::world::ObjectWorldService::StubInterface>
-CalibrationServiceImpl::GetOrCreateObjectWorldServiceStub() {
-  absl::MutexLock stub_lock(&stub_mutex_);
-  if (object_world_service_stub_ == nullptr) {
-    auto status_or_object_world_service_channel =
-        intrinsic::assets::dependencies::Connect(
-            intrinsic_proto::assets::v1::ResolvedDependency(),
-            "grpc://intrinsic_proto.world.ObjectWorldService",
-            connect::UnlimitedMessageSizeGrpcChannelArgs());
-    CHECK_OK(status_or_object_world_service_channel.status());
-    auto object_world_service_channel =
-        status_or_object_world_service_channel.value();
-    CHECK_OK(
-        intrinsic::connect::WaitForChannelReady(object_world_service_channel));
-    object_world_service_stub_ =
-        intrinsic_proto::world::ObjectWorldService::NewStub(
-            object_world_service_channel);
-  }
+CalibrationServiceImpl::GetObjectWorldServiceStub() const {
+  // The stub is created from the `intrinsic_runtime` dependency in
+  // calibration_service_main.cc and must be injected via the constructor.
+  CHECK(object_world_service_stub_ != nullptr)
+      << "The ObjectWorldService stub must be provided to "
+         "CalibrationServiceImpl.";
   return object_world_service_stub_;
 }
 
@@ -2238,7 +2209,7 @@ CalibrationServiceImpl::GetCameraConfigFromAssetInstances(
   grpc::ClientContext get_context;
   intrinsic_proto::assets::v1::AssetInstance asset_instance;
   intrinsic_proto::assets::v1::AssetInstances::StubInterface*
-      asset_instances_stub = GetOrCreateAssetInstancesStub();
+      asset_instances_stub = GetAssetInstancesStub();
   grpc::Status status = asset_instances_stub->GetAssetInstance(
       &get_context, get_request, &asset_instance);
   if (!status.ok()) {

@@ -15,14 +15,16 @@
 #ifndef INTRINSIC_MOTION_PLANNING_SERVICE_MOTION_PLANNER_SERVICE_H_
 #define INTRINSIC_MOTION_PLANNING_SERVICE_MOTION_PLANNER_SERVICE_H_
 
+#include <cstddef>
+#include <functional>
 #include <memory>
 #include <optional>
-#include <queue>
 #include <string>
 #include <string_view>
+#include <vector>
 
+#include "absl/base/thread_annotations.h"
 #include "absl/container/flat_hash_map.h"
-#include "absl/random/random.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
@@ -41,12 +43,11 @@
 #include "intrinsic/motion_planning/proto/v1/motion_planner_service.pb.h"
 #include "intrinsic/motion_planning/proto/v1/motion_specification.pb.h"
 #include "intrinsic/motion_planning/proto/v1/robot_specification.pb.h"
-#include "intrinsic/motion_planning/service/motion_planner_cache.h"
+#include "intrinsic/motion_planning/service/cache/motion_planner_cache.h"
 #include "intrinsic/motion_planning/service/motion_planner_service_asset_utils.h"
 #include "intrinsic/motion_planning/service/nonvolatile_cache/motion_planner_nonvolatile_cache.h"
 #include "intrinsic/platform/pubsub/publisher.h"
 #include "intrinsic/platform/pubsub/pubsub.h"
-#include "intrinsic/util/thread/thread.h"
 #include "intrinsic/world/collision/collision_context.pb.h"
 #include "intrinsic/world/objects/kinematic_object_internal.h"
 #include "intrinsic/world/objects/object_world.h"
@@ -83,6 +84,10 @@ struct MotionPlannerServiceConfig {
   // Enable fuzzy cache checking for `PlanTrajectory` results.
   bool enable_motion_planner_service_caching_fuzzy_check = false;
 
+  // Whether MotionPlannerService accepts requests with `compute_swept_volume`
+  // set. If false, such `PlanTrajectory`/`PlanPath` requests fail with
+  // FAILED_PRECONDITION.
+  bool enable_motion_planner_service_swept_volumes = false;
   // Threshold of max_diff_in_rad_for_starting_robot_configuration used to check
   // if a cached PlanTrajectory entry is valid.
   double max_diff_in_rad_for_starting_robot_configuration_threshold = 0.002;
@@ -97,9 +102,10 @@ struct MotionPlannerServiceConfig {
   // of the flags therein contained.
   MotionPlannerFlags flags = {};
 
-  // If true, creates a recording for all motion planning calls.
-  // If false (default), restricts automated recordings to only failed plans.
-  bool log_all_recordings = false;
+  // If true, on hybrid CPUs, pin gRPC compute handler threads (and their child
+  // worker threads) to allowed non-RT performance cores.
+  bool pin_to_performance_cores = true;
+
 };
 
 // Assigns the configuration fields of C++ `MotionPlannerServiceConfig` from
@@ -135,7 +141,8 @@ class MotionPlannerService : public intrinsic_proto::motion_planning::v1::
           plan_trajectory_nonvolatile_cache = nullptr,
       const MotionPlannerServiceConfig& mps_config = {},
       std::optional<std::string> mps_asset_version = std::nullopt,
-      const StructuredLoggingClient* logger_client = nullptr);
+      const StructuredLoggingClient* logger_client = nullptr
+  );
 
   ~MotionPlannerService() override {
     if (plan_trajectory_cache_ != nullptr) plan_trajectory_cache_->ClearCache();
@@ -171,6 +178,16 @@ class MotionPlannerService : public intrinsic_proto::motion_planning::v1::
           request,
       intrinsic_proto::motion_planning::v1::CheckCollisionsResponse* response)
       override;
+
+  // Computes a batch of IK queries and/or collision check queries against a
+  // single world and robot. The world, object world view and kinematics proxy
+  // are built once and reused for all queries. Per-query failures are reported
+  // in the individual query results and do not fail the whole RPC.
+  ::grpc::Status BatchCheck(
+      ::grpc::ServerContext* context,
+      const intrinsic_proto::motion_planning::v1::BatchCheckRequest* request,
+      intrinsic_proto::motion_planning::v1::BatchCheckResponse* response)
+      override;
   ::grpc::Status ClearCache(::grpc::ServerContext* context,
                             const google::protobuf::Empty* request,
                             google::protobuf::Empty* response) override;
@@ -188,13 +205,30 @@ class MotionPlannerService : public intrinsic_proto::motion_planning::v1::
           plan_trajectory_nonvolatile_cache = nullptr,
       const MotionPlannerServiceConfig& mps_config = {},
       std::optional<std::string> mps_asset_version = std::nullopt,
-      const StructuredLoggingClient* logger_client = nullptr,
-      bool context_resolved = false);
+      const StructuredLoggingClient* logger_client = nullptr
+  );
+
+  // If `mps_config_.pin_to_performance_cores` is true, pins the calling gRPC
+  // handler thread (and any child worker threads it subsequently spawns) to
+  // allowed non-RT performance cores once per thread.
+  void ConditionallyPinCurrentThreadToPerformanceCores() const;
 
   // Returns both the initial World and its proto from the World Service with
   // ID `world_id`.
   absl::StatusOr<WorldAndProto> GetInitialWorldFromWorldService(
       absl::string_view world_id);
+
+  // Serializes `world` into its proto and, if a geometry library is
+  // configured, deserializes the world collision geometries in-place. Shared
+  // tail of all paths that construct the initial world of a request.
+  absl::StatusOr<WorldAndProto> MakeWorldAndProto(World world);
+
+  // Returns both the initial World and its proto for a BatchCheck request,
+  // built from the request's `world_snapshot` or fetched from the World
+  // Service using `world_id`, depending on which of the two is set. Returns
+  // INVALID_ARGUMENT if neither is set or `world_id` is empty.
+  absl::StatusOr<WorldAndProto> GetWorldAndProtoForBatchCheck(
+      const intrinsic_proto::motion_planning::v1::BatchCheckRequest& request);
 
   // If the `robot_specification` specifies a start joint configuration, then
   // set this joint configuration on the `robot`.
@@ -211,6 +245,12 @@ class MotionPlannerService : public intrinsic_proto::motion_planning::v1::
           response,
       std::optional<RunTimeMotionPlannerFlags> run_time_flags);
 
+  // Validates `request`, downloads the world, and computes collision-free IK
+  // solutions into `response`.
+  absl::Status ComputeIkInternal(
+      const intrinsic_proto::motion_planning::v1::IkRequest& request,
+      intrinsic_proto::motion_planning::v1::IkResponse& response);
+
   // Given `request`, `initial_world`, `cache_hit`, `enable_collision_stats`,
   // and `robot`, this function converts `plan_trajectory_result` into
   // `response`.
@@ -222,6 +262,16 @@ class MotionPlannerService : public intrinsic_proto::motion_planning::v1::
       bool enable_collision_stats, const object_world::KinematicObject& robot,
       intrinsic_proto::motion_planning::v1::TrajectoryPlanningResponse& response
   );
+  // Computes the swept volume of `robot_id` moving along `path` in `world`,
+  // stores the resulting meshes in the geometry library, and appends them to
+  // `swept_volumes_out`.
+  // Returns `kUnimplemented` in builds without swept volume support.
+  absl::Status ComputeSweptVolumeAndAssignToResponse(
+      const World& world, const RobotCollectionsEntityId& robot_id,
+      const std::vector<eigenmath::VectorXd>& path,
+      google::protobuf::RepeatedPtrField<
+          intrinsic_proto::geometry::v1::TransformedGeometry>*
+          swept_volumes_out);
   intrinsic_proto::world::ObjectWorldService::StubInterface*
       object_world_service_;           // Not owned.
   GeometryLibrary* geometry_library_;  // Not owned.
@@ -242,11 +292,6 @@ class MotionPlannerService : public intrinsic_proto::motion_planning::v1::
   std::optional<std::string> mps_asset_version_;
   std::string mps_asset_id_name_;
 
-  absl::BitGen rng_;
-  mutable absl::Mutex context_mutex_;
-  std::string organization_id_ ABSL_GUARDED_BY(context_mutex_);
-  std::string workcell_name_ ABSL_GUARDED_BY(context_mutex_);
-  std::unique_ptr<Thread> context_fetcher_thread_;
 };
 
 }  // namespace intrinsic

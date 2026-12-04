@@ -19,6 +19,7 @@
 #include <string>
 
 #include "absl/log/log.h"
+#include "absl/status/statusor.h"
 #include "google/protobuf/repeated_ptr_field.h"
 #include "intrinsic/world/collision/collision_context.pb.h"
 #include "intrinsic/world/entity_id.h"
@@ -62,11 +63,12 @@ intrinsic_proto::world::ObjectOrEntityReference GetReferenceForEntity(
 
   const auto& entity_world = world.GetEntityWorld();
 
-  // TODO(stoyang): Use the entity id to find the object, avoiding this loop.
-  for (const auto& object : world.GetObjects()) {
-    if (!object->GetEntityIds().contains(entity_id)) {
-      continue;
-    }
+  // The object is looked up through the entity-to-object index of the object
+  // world, which covers all entities of an object including its frames.
+  const absl::StatusOr<const object_world::WorldObject*> member_object =
+      world.GetObjectByMemberEntityId(entity_id);
+  if (member_object.ok()) {
+    const object_world::WorldObject* object = *member_object;
 
     if (object->NameIsGlobalAlias().value_or(false)) {
       result.mutable_object_with_filter()
@@ -119,7 +121,34 @@ int GetReferencePrecedence(
   return 3;
 }
 
-// Returns true if a should come before b.
+bool CompareReferenceLists(
+    const google::protobuf::RepeatedPtrField<
+        intrinsic_proto::world::ObjectOrEntityReference>& a,
+    const google::protobuf::RepeatedPtrField<
+        intrinsic_proto::world::ObjectOrEntityReference>& b) {
+  return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end(),
+                                      &CompareReferences);
+}
+
+bool CompareCollisionActions(const intrinsic_proto::world::CollisionAction& a,
+                             const intrinsic_proto::world::CollisionAction& b) {
+  if (a.action_case() != b.action_case()) {
+    return a.action_case() < b.action_case();
+  }
+  switch (a.action_case()) {
+    case intrinsic_proto::world::CollisionAction::kIsExcluded:
+      // Orders `false` (not excluded) before `true` (excluded).
+      return a.is_excluded() < b.is_excluded();
+    case intrinsic_proto::world::CollisionAction::kMargin:
+      return a.margin().hard_margin() < b.margin().hard_margin();
+    case intrinsic_proto::world::CollisionAction::ACTION_NOT_SET:
+      return false;
+  }
+  return false;
+}
+
+}  // namespace
+
 bool CompareReferences(
     const intrinsic_proto::world::ObjectOrEntityReference& a,
     const intrinsic_proto::world::ObjectOrEntityReference& b) {
@@ -202,34 +231,6 @@ bool CompareReferences(
   // References are equal, return false for strict weak ordering.
   return false;
 }
-
-bool CompareReferenceLists(
-    const google::protobuf::RepeatedPtrField<
-        intrinsic_proto::world::ObjectOrEntityReference>& a,
-    const google::protobuf::RepeatedPtrField<
-        intrinsic_proto::world::ObjectOrEntityReference>& b) {
-  return std::lexicographical_compare(a.begin(), a.end(), b.begin(), b.end(),
-                                      &CompareReferences);
-}
-
-bool CompareCollisionActions(const intrinsic_proto::world::CollisionAction& a,
-                             const intrinsic_proto::world::CollisionAction& b) {
-  if (a.action_case() != b.action_case()) {
-    return a.action_case() < b.action_case();
-  }
-  switch (a.action_case()) {
-    case intrinsic_proto::world::CollisionAction::kIsExcluded:
-      // Orders `false` (not excluded) before `true` (excluded).
-      return a.is_excluded() < b.is_excluded();
-    case intrinsic_proto::world::CollisionAction::kMargin:
-      return a.margin().hard_margin() < b.margin().hard_margin();
-    case intrinsic_proto::world::CollisionAction::ACTION_NOT_SET:
-      return false;
-  }
-  return false;
-}
-
-}  // namespace
 
 bool CompareCollisionRules(
     const intrinsic_proto::world::CollisionSettings::CollisionRule& lhs,

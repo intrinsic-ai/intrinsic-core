@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:cc_macros.bzl", "cc_library")
+load("//bazel:cc_macros.bzl", "cc_library", "cc_test")
 
 package(
     default_visibility = [
@@ -38,10 +38,10 @@ cc_library(
         ":service",
         ":service_registration",
         ":world_service",
-        "//intrinsic/util/status:status_macros",
         "//intrinsic_control/intrinsic/icon/utils:realtime_guard",
         "//intrinsic_control/intrinsic/icon/utils:world_utils",
         "//intrinsic_kinematics/intrinsic/kinematics:skeleton",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/status",
     ],
@@ -57,7 +57,6 @@ cc_library(
         ":service",
         ":service_registration",
         ":world_service",
-        "//intrinsic/util/status:status_macros",
         "//intrinsic_control/intrinsic/icon/testing:realtime_annotations",
         "//intrinsic_control/intrinsic/icon/utils:log",
         "//intrinsic_control/intrinsic/icon/utils:realtime_guard",
@@ -67,6 +66,7 @@ cc_library(
         "//intrinsic_kinematics/intrinsic/kinematics:skeleton",
         "//intrinsic_kinematics/intrinsic/kinematics/ik:inverse_kinematics_factory",
         "//intrinsic_kinematics/intrinsic/kinematics/ik:inverse_kinematics_interface",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "//intrinsic_sdk/intrinsic/world/objects:kinematic_object",
         "//intrinsic_sdk/intrinsic/world/objects:object_world_client",
         "//intrinsic_sdk/intrinsic/world/objects:object_world_ids",
@@ -91,7 +91,6 @@ cc_library(
         ":kinematics_service",
         ":service",
         ":service_registration",
-        "//intrinsic/util/status:status_macros",
         "//intrinsic_control/intrinsic/icon/dynamics:dynamics_factory",
         "//intrinsic_control/intrinsic/icon/dynamics:rigid_body_interface",
         "//intrinsic_control/intrinsic/icon/testing:realtime_annotations",
@@ -99,6 +98,7 @@ cc_library(
         "//intrinsic_control/intrinsic/icon/utils:realtime_guard",
         "//intrinsic_kinematics/intrinsic/kinematics:skeleton",
         "//intrinsic_sdk/intrinsic/eigenmath",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/container:flat_hash_map",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/status",
@@ -117,9 +117,9 @@ cc_library(
         ":service",
         ":service_registration",
         ":world_service",
-        "//intrinsic/util/status:status_macros",
-        "//intrinsic/world/proto:object_world_service_cc_grpc_proto",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "//intrinsic_sdk/intrinsic/world/objects:object_world_client",
+        "//intrinsic_sdk/intrinsic/world/proto:object_world_service_cc_grpc_proto",
         "@abseil-cpp//absl/base:nullability",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
@@ -144,12 +144,30 @@ cc_library(
     deps = [
         ":geometry_library_service",
         ":service",
-        "//intrinsic/geometry/proto:geometry_service_cc_grpc_proto",
         "//intrinsic/geometry/storage:geometry_service_storage",
+        "//intrinsic_sdk/intrinsic/geometry/proto:geometry_service_cc_grpc_proto",
         "//intrinsic_sdk/intrinsic/geometry/storage:geometry_library",
         "@abseil-cpp//absl/base:nullability",
         "@abseil-cpp//absl/memory",
         "@abseil-cpp//absl/status:statusor",
+    ],
+)
+
+cc_test(
+    name = "geometry_from_geometry_library_test",
+    srcs = ["geometry_from_geometry_library_test.cc"],
+    deps = [
+        ":geometry_from_geometry_library",
+        "//intrinsic/geometry/storage:geometry_service_storage",
+        "//intrinsic_runtime/intrinsic/geometry/service:in_memory_geometry_service",
+        "//intrinsic_sdk/intrinsic/geometry/api:geometry",
+        "//intrinsic_sdk/intrinsic/geometry/api:shape_factory",
+        "//intrinsic_sdk/intrinsic/geometry/proto:geometry_service_cc_grpc_proto",
+        "//intrinsic_sdk/intrinsic/geometry/storage:geometry_library",
+        "@com_github_grpc_grpc//:grpc++",
+        "@com_google_cel_cpp//internal:testing_no_main",
+        "@com_google_googletest//:gtest_main",
+        "@intrinsic_apis//intrinsic/geometry/proto/v1:geometry_storage_refs_cc_proto",
     ],
 )
 
@@ -184,7 +202,7 @@ cc_library(
     name = "service",
     hdrs = ["service.h"],
     deps = [
-        "//intrinsic/util:demangle",
+        "//intrinsic_sdk/intrinsic/util:demangle",
         "@abseil-cpp//absl/meta:type_traits",
         "@abseil-cpp//absl/utility",
     ],
@@ -196,7 +214,7 @@ cc_library(
     hdrs = ["service_collection.h"],
     deps = [
         ":service",
-        "//intrinsic/util/status:status_macros",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/container:flat_hash_map",
         "@abseil-cpp//absl/status",
@@ -215,5 +233,107 @@ cc_library(
         "//intrinsic_control/intrinsic/icon/release:source_location",
         "@abseil-cpp//absl/hash",
         "@cppregpattern//:registry",
+    ],
+)
+
+cc_test(
+    name = "service_test",
+    srcs = ["service_test.cc"],
+    deps = [
+        ":service",
+        ":service_collection",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:status_matchers",
+        "@com_google_cel_cpp//internal:testing_no_main",
+        "@com_google_googletest//:gtest_main",
+    ],
+)
+
+cc_library(
+    name = "world_from_scene_object_gzf_service",
+    testonly = True,
+    srcs = ["world_from_scene_object_gzf_service.cc"],
+    hdrs = ["world_from_scene_object_gzf_service.h"],
+    deps = [
+        ":service",
+        ":service_registration",
+        ":world_service",
+        "//intrinsic/world",
+        "//intrinsic/world/objects:object_world",
+        "//intrinsic_runtime/intrinsic/world/service/test:world_service_fake",
+        "//intrinsic_sdk/intrinsic/geometry/storage:gzf_storage",
+        "//intrinsic_sdk/intrinsic/math:pose3",
+        "//intrinsic_sdk/intrinsic/scene/util:scene_object_gzf",
+        "//intrinsic_sdk/intrinsic/util/path_resolver",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "//intrinsic_sdk/intrinsic/world/gzfile",
+        "//intrinsic_sdk/intrinsic/world/hashing",
+        "//intrinsic_sdk/intrinsic/world/objects:object_world_client",
+        "//intrinsic_sdk/intrinsic/world/objects:object_world_ids",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings",
+        "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_cc_proto",
+    ],
+    alwayslink = True,
+)
+
+cc_test(
+    name = "dynamics_from_kinematics_service_test",
+    srcs = ["dynamics_from_kinematics_service_test.cc"],
+    data = [
+        "//intrinsic_control/intrinsic/models/robot_definitions/ur:ur3e_scene_object",
+    ],
+    deps = [
+        ":dynamics_from_kinematics_service",
+        ":dynamics_service",
+        ":kinematics_from_world_service",
+        ":service",
+        ":world_from_scene_object_gzf_service",
+        "//intrinsic_control/intrinsic/icon/dynamics:register_robotics_library_dynamics_creator",
+        "//intrinsic_control/intrinsic/icon/utils:realtime_status_matchers",
+        "//intrinsic_sdk/intrinsic/eigenmath",
+        "//intrinsic_sdk/intrinsic/util/proto:parse_text_proto",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:status_matchers",
+        "@abseil-cpp//absl/strings:string_view",
+        "@com_google_cel_cpp//internal:testing_no_main",
+        "@com_google_googletest//:gtest_main",
+        "@intrinsic_apis//intrinsic/icon/server/config:services_config_cc_proto",
+    ],
+)
+
+cc_test(
+    name = "assembly_from_world_service_test",
+    size = "small",
+    srcs = ["assembly_from_world_service_test.cc"],
+    data = [
+        "//intrinsic_control/intrinsic/models/robot_definitions/ur:ur3e_scene_object",
+    ],
+    deps = [
+        ":assembly_from_world_service",
+        ":world_from_scene_object_gzf_service",
+        "@com_google_cel_cpp//internal:testing_no_main",
+        "@com_google_googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "world_from_scene_object_gzf_service_test",
+    srcs = ["world_from_scene_object_gzf_service_test.cc"],
+    data = [
+        "//intrinsic_control/intrinsic/models/robot_definitions/ur:ur3e_scene_object",
+    ],
+    deps = [
+        ":world_from_scene_object_gzf_service",
+        ":world_service",
+        "//intrinsic_control/intrinsic/icon/utils:world_utils",
+        "//intrinsic_sdk/intrinsic/world/objects:object_world_client",
+        "//intrinsic_sdk/intrinsic/world/objects:object_world_ids",
+        "//intrinsic_sdk/intrinsic/world/objects:world_object",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:status_matchers",
+        "@com_google_cel_cpp//internal:testing_no_main",
+        "@com_google_googletest//:gtest_main",
     ],
 )
