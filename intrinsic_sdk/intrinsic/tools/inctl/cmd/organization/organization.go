@@ -64,6 +64,7 @@ func connectInit() {
 	// which we do not require here.
 	organizationCmd.PersistentFlags().String(orgutil.KeyOrganization, "", "The Intrinsic organization to use (can also be set via INTRINSIC_ORG env var).")
 	organizationCmd.PersistentFlags().String(orgutil.KeyEnvironment, "", "Auth environment to use (can also be set via INTRINSIC_ENV env var).")
+	_ = organizationCmd.PersistentFlags().MarkHidden(orgutil.KeyEnvironment)
 	// Bind --org and --env flags to INTRINSIC_ORG and INTRINSIC_ENV environment variables.
 	viperutil.BindFlags(vipr, organizationCmd.PersistentFlags(), viperutil.BindToListEnv(orgutil.KeyOrganization, orgutil.KeyEnvironment))
 }

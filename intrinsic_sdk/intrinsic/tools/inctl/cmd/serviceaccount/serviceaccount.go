@@ -75,6 +75,7 @@ Then grant it a role with 'inctl organization role-bindings grant'.`
 	_ = serviceAccountCmd.PersistentFlags().MarkHidden("debug-requests")
 	serviceAccountCmd.PersistentFlags().String(orgutil.KeyOrganization, "", "The Intrinsic organization to use (can also be set via INTRINSIC_ORG env var).")
 	serviceAccountCmd.PersistentFlags().String(orgutil.KeyEnvironment, "", "Auth environment to use (can also be set via INTRINSIC_ENV env var).")
+	_ = serviceAccountCmd.PersistentFlags().MarkHidden(orgutil.KeyEnvironment)
 	viperutil.BindFlags(vipr, serviceAccountCmd.PersistentFlags(), viperutil.BindToListEnv(orgutil.KeyOrganization, orgutil.KeyEnvironment))
 
 	root.RootCmd.AddCommand(serviceAccountCmd)
