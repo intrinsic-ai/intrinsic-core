@@ -64,6 +64,9 @@ message Organization {
   // Format: /organizations/{organization}
   string parent_organization = 5 [(google.api.field_behavior) = IMMUTABLE];
 
+  // The subscription associated with the organization.
+  Subscription subscription = 6 [(google.api.field_behavior) = OUTPUT_ONLY];
+
   // The time at which the organization was created.
   google.protobuf.Timestamp create_time = 1000
       [(google.api.field_behavior) = OUTPUT_ONLY];
@@ -74,6 +77,19 @@ message Organization {
   google.protobuf.Timestamp delete_time = 1002
       [(google.api.field_behavior) = OUTPUT_ONLY];
 }
+
+// A subscription associated with an organization.
+message Subscription {
+  // The subscription kind for this organization.
+  oneof kind {
+    // Cloud IVM trial subscription.
+    CloudIVMTrial cloud_ivm_trial = 1
+        [(google.api.field_behavior) = OUTPUT_ONLY];
+  }
+}
+
+// A trial subscription for Cloud IVM.
+message CloudIVMTrial {}
 
 // Request for retrieving an organization.
 message GetOrganizationRequest {
