@@ -1758,15 +1758,32 @@ func (s *installedAssetsService) uninstallAssets(ctx context.Context, policy iap
 	}
 
 	// Run dependency validation against the expected state of the Solution after the delete.
-	expectedRTRs := slices.DeleteFunc(slices.Clone(state.rtrs), func(rtr *rtrpb.ResourceTypeRuntime) bool {
-		return idVersionsToDelete[idutils.IDVersionFromProtoUnchecked(rtr.GetMetadata().GetIdVersion())]
-	})
+	var redeploySkills bool
+	expectedRTRs := make([]*rtrpb.ResourceTypeRuntime, 0, len(state.rtrs))
+	expectedRTRsMap := make(map[string]*rtrpb.ResourceTypeRuntime, len(state.rtrs))
+	for _, rtr := range state.rtrs {
+		idv := idutils.IDVersionFromProtoUnchecked(rtr.GetMetadata().GetIdVersion())
+		if idVersionsToDelete[idv] {
+			if isSkill(rtr) {
+				redeploySkills = true
+			}
+			continue
+		}
+		expectedRTRs = append(expectedRTRs, rtr)
+		expectedRTRsMap[idv] = rtr
+	}
 	es, err := validateDependencies(ctx, expectedApp, expectedRTRs, slices.Collect(maps.Keys(idsToDelete)), rule, "uninstallation")
 	if err != nil {
 		return err
 	}
 	if es != nil {
 		setMetadata(es)
+	}
+
+	if redeploySkills {
+		if err := s.redeployCharts(ctx, expectedApp, false, true, expectedRTRsMap); err != nil {
+			return err
+		}
 	}
 
 	if newApp != nil {
