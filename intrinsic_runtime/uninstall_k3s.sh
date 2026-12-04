@@ -139,6 +139,20 @@ function uninstall_k3s() {
     sudo rm -rf /var/lib/rancher/k3s /etc/rancher/k3s
 }
 
+function remove_apparmor() {
+    local profile_path="/etc/apparmor.d/cri-containerd.apparmor.d"
+    if [[ ! -f "${profile_path}" ]]; then
+        return
+    fi
+
+    echo "Removing containerd AppArmor profile..."
+    if command -v apparmor_parser >/dev/null 2>&1 \
+        && sudo test -f /sys/kernel/security/apparmor/profiles; then
+        sudo apparmor_parser -R "${profile_path}" 2>/dev/null || true
+    fi
+    sudo rm -f "${profile_path}"
+}
+
 function remove_sysctl() {
     if [[ -f /etc/sysctl.d/90-inotify.conf ]]; then
         echo "Removing inotify sysctl configuration..."
@@ -211,6 +225,7 @@ function main() {
 
     remove_kubeconfig_entries
     uninstall_k3s
+    remove_apparmor
     remove_sysctl
     remove_tools
     remove_containerd_group
