@@ -16,453 +16,145 @@
 # limitations under the License.
 
 
-entity_updates {
-  move_group {
-    old_group_id: "iris692::tool"
-    new_group_id: "iris692"
-  }
-}
-entity_updates {
-  move_group {
-    old_group_id: "iris622::tool"
-    new_group_id: "iris622"
-  }
-}
-entity_updates {
-  move_group {
-    old_group_id: "agilus-03::tool"
-    new_group_id: "agilus-03"
-  }
-}
-entity_updates {
-  move_group {
-    old_group_id: "agilus-04::tool"
-    new_group_id: "agilus-04"
+updates {
+  update_object_joints {
+    object { by_name { object_name: "iris622" } }
+    joint_positions: 0
+    joint_positions: -2
+    joint_positions: 2
+    joint_positions: 0
+    joint_positions: 0
+    joint_positions: 0
   }
 }
 
-entity_updates {
-  add_label {
-    entities {
-      by_labels {
-        label_ids: "iris692::tool"
-        entity_name: "tool_contact_point"
-      }
-    }
-    labels_to_add: "gripper"
-  }
-}
-entity_updates {
-  add_label {
-    entities {
-      by_labels {
-        label_ids: "iris622::tool"
-        entity_name: "tool_contact_point"
-      }
-    }
-    labels_to_add: "gripper"
-  }
-}
-entity_updates {
-  add_label {
-    entities {
-      by_labels {
-        label_ids: "agilus-03::tool"
-        entity_name: "tool_contact_point"
-      }
-    }
-    labels_to_add: "gripper"
-  }
-}
-entity_updates {
-  add_label {
-    entities {
-      by_labels {
-        label_ids: "agilus-04::tool"
-        entity_name: "tool_contact_point"
-      }
-    }
-    labels_to_add: "gripper"
-  }
-}
-entity_updates {
-  add_label {
-    entities {
-      by_labels {
-        label_ids: "iris692"
-        entity_name: "base_link"
-      }
-    }
-    labels_to_add: "urdf_root"
-  }
-}
-entity_updates {
-  add_label {
-    entities {
-      by_labels {
-        label_ids: "iris622"
-        entity_name: "base_link"
-      }
-    }
-    labels_to_add: "urdf_root"
-  }
-}
-entity_updates {
-  add_label {
-    entities {
-      by_labels {
-        label_ids: "agilus-03"
-        entity_name: "base_link"
-      }
-    }
-    labels_to_add: "urdf_root"
-  }
-}
-entity_updates {
-  add_label {
-    entities {
-      by_labels {
-        label_ids: "agilus-04"
-        entity_name: "base_link"
-      }
-    }
-    labels_to_add: "urdf_root"
+updates {
+  update_object_joints {
+    object { by_name { object_name: "iris692" } }
+    joint_positions: 0
+    joint_positions: -2
+    joint_positions: 2
+    joint_positions: 0
+    joint_positions: 0
+    joint_positions: 0
   }
 }
 
-entity_updates {
-  set_robot_ik_solver_key {
-    entities {
-      by_labels {
-        label_ids: "iris692"
-        entity_name: "tool0"
-      }
+updates {
+  update_object_joints {
+    object { by_name { object_name: "agilus-03" } }
+    joint_positions: 0
+    joint_positions: -2
+    joint_positions: 2
+    joint_positions: 0
+    joint_positions: 0
+    joint_positions: 0
+  }
+}
+
+updates {
+  update_object_joints {
+    object { by_name { object_name: "agilus-04" } }
+    joint_positions: 0
+    joint_positions: -2
+    joint_positions: 2
+    joint_positions: 0
+    joint_positions: 0
+    joint_positions: 0
+  }
+}
+
+updates {
+  toggle_collisions {
+    toggle_mode: TOGGLE_MODE_DISABLE
+    object_a {
+      reference { by_name { object_name: "table" } }
+      entity_filter { entity_names: "table_base" }
     }
-    solver_key: "spherical_wrist"
-    override_tip_entity {
-      by_labels {
-        label_ids: "iris692"
-        entity_name: "tool0"
-      }
+    object_b {
+      reference { by_name { object_name: "workpiece" } }
+      entity_filter { entity_names: "table_cube_link" }
     }
   }
 }
-entity_updates {
-  set_robot_ik_solver_key {
-    entities {
-      by_labels {
-        label_ids: "iris622"
-        entity_name: "tool0"
-      }
+
+updates {
+  toggle_collisions {
+    toggle_mode: TOGGLE_MODE_DISABLE
+    object_a {
+      reference { by_name { object_name: "iris622::tool" } }
+      entity_filter { entity_names: "tool_base" }
     }
-    solver_key: "spherical_wrist"
-    override_tip_entity {
-      by_labels {
-        label_ids: "iris622"
-        entity_name: "tool0"
-      }
-    }
-  }
-}
-entity_updates {
-  set_robot_ik_solver_key {
-    entities {
-      by_labels {
-        label_ids: "agilus-03"
-        entity_name: "tool0"
-      }
-    }
-    solver_key: "spherical_wrist"
-    override_tip_entity {
-      by_labels {
-        label_ids: "agilus-03"
-        entity_name: "tool0"
-      }
-    }
-  }
-}
-entity_updates {
-  set_robot_ik_solver_key {
-    entities {
-      by_labels {
-        label_ids: "agilus-04"
-        entity_name: "tool0"
-      }
-    }
-    solver_key: "spherical_wrist"
-    override_tip_entity {
-      by_labels {
-        label_ids: "agilus-04"
-        entity_name: "tool0"
+    object_b {
+      reference { by_name { object_name: "iris622" } }
+      entity_filter {
+        entity_names: "link_5"
+        entity_names: "link_6"
       }
     }
   }
 }
 
-entity_updates {
-  set_dof_values {
-    robot_id: "iris622"
-    dof_values: 0
-    dof_values: -2
-    dof_values: 2
-    dof_values: 0
-    dof_values: 0
-    dof_values: 0
-  }
-}
-entity_updates {
-  set_dof_values {
-    robot_id: "iris692"
-    dof_values: 0
-    dof_values: -2
-    dof_values: 2
-    dof_values: 0
-    dof_values: 0
-    dof_values: 0
-  }
-}
-entity_updates {
-  set_dof_values {
-    robot_id: "agilus-03"
-    dof_values: 0
-    dof_values: -2
-    dof_values: 2
-    dof_values: 0
-    dof_values: 0
-    dof_values: 0
-  }
-}
-entity_updates {
-  set_dof_values {
-    robot_id: "agilus-04"
-    dof_values: 0
-    dof_values: -2
-    dof_values: 2
-    dof_values: 0
-    dof_values: 0
-    dof_values: 0
-  }
-}
-
-entity_updates { self_exclusions { robot_id: "iris692" } }
-entity_updates { self_exclusions { robot_id: "iris622" } }
-entity_updates { self_exclusions { robot_id: "agilus-03" } }
-entity_updates { self_exclusions { robot_id: "agilus-04" } }
-
-entity_updates { collision_exclusions { entity_a { by_labels { label_ids: "table" entity_name: "table_base" } } entity_b { by_labels { label_ids: "workpiece" entity_name: "table_cube_link" } } } }
-entity_updates { collision_exclusions { entity_a { by_labels { label_ids: "iris622::tool" entity_name: "tool_base" } } entity_b { by_labels { label_ids: "iris622" entity_name: "link_5" } } } }
-entity_updates { collision_exclusions { entity_a { by_labels { label_ids: "iris622::tool" entity_name: "tool_base" } } entity_b { by_labels { label_ids: "iris622" entity_name: "link_6" } } } }
-entity_updates { collision_exclusions { entity_a { by_labels { label_ids: "iris692::tool" entity_name: "tool_base" } } entity_b { by_labels { label_ids: "iris692" entity_name: "link_5" } } } }
-entity_updates { collision_exclusions { entity_a { by_labels { label_ids: "iris692::tool" entity_name: "tool_base" } } entity_b { by_labels { label_ids: "iris692" entity_name: "link_6" } } } }
-entity_updates { collision_exclusions { entity_a { by_labels { label_ids: "agilus-03::tool" entity_name: "tool_base" } } entity_b { by_labels { label_ids: "agilus-03" entity_name: "link_5" } } } }
-entity_updates { collision_exclusions { entity_a { by_labels { label_ids: "agilus-03::tool" entity_name: "tool_base" } } entity_b { by_labels { label_ids: "agilus-03" entity_name: "link_6" } } } }
-entity_updates { collision_exclusions { entity_a { by_labels { label_ids: "agilus-04::tool" entity_name: "tool_base" } } entity_b { by_labels { label_ids: "agilus-04" entity_name: "link_5" } } } }
-entity_updates { collision_exclusions { entity_a { by_labels { label_ids: "agilus-04::tool" entity_name: "tool_base" } } entity_b { by_labels { label_ids: "agilus-04" entity_name: "link_6" } } } }
-
-entity_updates {
-  set_alias {
-    entities {
-      by_labels {
-        label_ids: "table"
-        entity_name: "table_base"
+updates {
+  toggle_collisions {
+    toggle_mode: TOGGLE_MODE_DISABLE
+    object_a {
+      reference { by_name { object_name: "iris692::tool" } }
+      entity_filter { entity_names: "tool_base" }
+    }
+    object_b {
+      reference { by_name { object_name: "iris692" } }
+      entity_filter {
+        entity_names: "link_5"
+        entity_names: "link_6"
       }
     }
-    alias: "quad_table"
   }
 }
 
-entity_updates: {
-  set_alias: {
-    entities: {
-      by_labels: {
-        label_ids: "table::northeast_plate"
-        entity_name: "body"
+updates {
+  toggle_collisions {
+    toggle_mode: TOGGLE_MODE_DISABLE
+    object_a {
+      reference { by_name { object_name: "agilus-03::tool" } }
+      entity_filter { entity_names: "tool_base" }
+    }
+    object_b {
+      reference { by_name { object_name: "agilus-03" } }
+      entity_filter {
+        entity_names: "link_5"
+        entity_names: "link_6"
       }
     }
-    alias: "northeast_plate"
   }
 }
 
-entity_updates: {
-  set_alias: {
-    entities: {
-      by_labels: {
-        label_ids: "table::northwest_plate"
-        entity_name: "northwest_plate"
+updates {
+  toggle_collisions {
+    toggle_mode: TOGGLE_MODE_DISABLE
+    object_a {
+      reference { by_name { object_name: "agilus-04::tool" } }
+      entity_filter { entity_names: "tool_base" }
+    }
+    object_b {
+      reference { by_name { object_name: "agilus-04" } }
+      entity_filter {
+        entity_names: "link_5"
+        entity_names: "link_6"
       }
     }
-    alias: "northwest_plate"
   }
 }
 
-entity_updates: {
-  set_alias: {
-    entities: {
-      by_labels: {
-        label_ids: "table::southeast_plate"
-        entity_name: "southeast_plate"
-      }
+updates {
+  create_frame {
+    parent_object_with_filter {
+      reference { by_name { object_name: "agilus-04::tool" } }
     }
-    alias: "southeast_plate"
-  }
-}
-
-entity_updates: {
-  set_alias: {
-    entities: {
-      by_labels: {
-        label_ids: "table::southwest_plate"
-        entity_name: "southwest_plate"
-      }
-    }
-    alias: "southwest_plate"
-  }
-}
-
-entity_updates: {
-  set_alias: {
-    entities: {
-      by_labels: {
-        label_ids: "agilus-03"
-        entity_name: "agilus-03"
-      }
-    }
-    alias: "agilus-03"
-  }
-}
-
-entity_updates: {
-  set_alias: {
-    entities: {
-      by_labels: {
-        label_ids: "agilus-04"
-        entity_name: "agilus-04"
-      }
-    }
-    alias: "agilus-04"
-  }
-}
-
-entity_updates: {
-  set_alias: {
-    entities: {
-      by_labels: {
-        label_ids: "iris622"
-        entity_name: "iris622"
-      }
-    }
-    alias: "iris622"
-  }
-}
-
-entity_updates: {
-  set_alias: {
-    entities: {
-      by_labels: {
-        label_ids: "iris692"
-        entity_name: "iris692"
-      }
-    }
-    alias: "iris692"
-  }
-}
-
-entity_updates: {
-  set_alias: {
-    entities: {
-      by_labels: {
-        label_ids: "agilus-03::tool"
-        entity_name: "tool"
-      }
-    }
-    alias: "agilus-03::tool"
-  }
-}
-
-entity_updates: {
-  set_alias: {
-    entities: {
-      by_labels: {
-        label_ids: "agilus-04::tool"
-        entity_name: "tool"
-      }
-    }
-    alias: "agilus-04::tool"
-  }
-}
-
-entity_updates: {
-  set_alias: {
-    entities: {
-      by_labels: {
-        label_ids: "iris622::tool"
-        entity_name: "tool"
-      }
-    }
-    alias: "iris622::tool"
-  }
-}
-
-entity_updates: {
-  set_alias: {
-    entities: {
-      by_labels: {
-        label_ids: "iris692::tool"
-        entity_name: "tool"
-      }
-    }
-    alias: "iris692::tool"
-  }
-}
-
-entity_updates: {
-  set_alias: {
-    entities: {
-      by_labels: {
-        label_ids: "workpiece"
-        entity_name: "workpiece"
-      }
-    }
-    alias: "workpiece"
-  }
-}
-
-entity_updates: {
-  set_alias: {
-    entities: {
-      by_labels: {
-        label_ids: "table"
-        entity_name: "table"
-      }
-    }
-    alias: "table"
-  }
-}
-
-entity_updates: {
-  set_alias: {
-    entities: {
-      by_labels: {
-        label_ids: "11140_agilus_cell"
-        entity_name: "11140_agilus_cell"
-      }
-    }
-    alias: "11140_agilus_cell"
-  }
-}
-
-updates: {
-  create_frame: {
-    parent_object_with_filter: { reference: {
-      by_name: {
-        object_name: "agilus-04::tool"
-      }
-    } }
     new_frame_name: "gripper"
-    parent_t_new_frame: {
-      position: { x: 0.04849 y: 0.0 z: 0.152411 }
-      orientation: { x: 0 y: 0.34202028835303799 z: 0 w: 0.93969256800025025 }
-      #orientation: {x: 0 y: 0 z: 0 w: 1}
+    parent_t_new_frame {
+      position { x: 0.04849 y: 0.0 z: 0.152411 }
+      orientation { x: 0 y: 0.34202028835303799 z: 0 w: 0.93969256800025025 }
     }
   }
 }

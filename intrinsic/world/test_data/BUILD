@@ -45,6 +45,7 @@ sdf_world(
         "//intrinsic_simulation/models/gazebo:base_models",
         "//third_party/kuka/kr6_r900_2:kr6_r900_2_resources",
     ],
+    set_default_model_aliases = True,
     updates_pbtxts = ["4_robots_cube_world_updates.pbtxt"],
 )
 
@@ -68,6 +69,7 @@ sdf_world(
         "//intrinsic_simulation/models/gazebo:base_models",
         "//third_party/kuka/kr6_r900_2:kr6_r900_2_resources",
     ],
+    set_default_model_aliases = True,
     updates_pbtxts = [
         "4_robots_cube_world_updates.pbtxt",
         "4_robots_cube_object_world_updates.pbtxt",
