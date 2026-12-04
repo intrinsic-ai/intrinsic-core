@@ -17,6 +17,8 @@
 
 #include <stdint.h>
 
+#include <chrono>
+#include <cstddef>
 #include <memory>
 #include <optional>
 #include <string>
@@ -510,7 +512,8 @@ class ClipsExecutor {
   // A clips run span is started iff there is a valid execution span.
   // The function also makes sure that a new clips_runs_span_ is started
   // for each new execution span.
-  std::shared_ptr<opentelemetry::trace::Span> StartClipsRunSpan();
+  std::shared_ptr<opentelemetry::trace::Span> StartClipsRunSpan()
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(clips_->mutex());
 
   // Assert tracing-clips-run-context depending on the given run_span for the
   // current CLIPS runs. The given span is added to the TraceSpanManager to make
@@ -522,6 +525,14 @@ class ClipsExecutor {
 
   // Remove tracing-clips-run-context that might have been set previously.
   void RemoveClipsRunContext() ABSL_EXCLUSIVE_LOCKS_REQUIRED(clips_->mutex());
+
+  // Retroactively emits a "Clips Run" span when debug extra_traces.clips_runs
+  // is enabled and the run is non-trivial (>2 rules fired or >=5ms).
+  void MaybeRecordDebugClipsRunSpan(
+      std::chrono::system_clock::time_point start_system,
+      std::chrono::steady_clock::time_point start_steady,
+      std::chrono::steady_clock::time_point end_steady,
+      size_t rules_fired) const ABSL_EXCLUSIVE_LOCKS_REQUIRED(clips_->mutex());
 
   // Call the `Conductor::PrepareProcessStart` RPC and returns the client
   // operation name. Annotated as ABSL_LOCKS_EXCLUDED because the RPC is done
@@ -610,6 +621,11 @@ class ClipsExecutor {
   // If true, 'Init' will NOT loop continuously, but 'Loop' needs to be
   // called manually. This is useful for, e.g., tests.
   bool loop_manually_ = false;
+
+  // Set via SetDebugSettings(extra_traces.clips_runs). When true, emits
+  // retroactive "Clips Run" spans for non-trivial CLIPS runs without leaking
+  // spans on idle ticks.
+  bool debug_extra_traces_clips_runs_ ABSL_GUARDED_BY(clips_->mutex()) = false;
 };
 
 }  // namespace executive

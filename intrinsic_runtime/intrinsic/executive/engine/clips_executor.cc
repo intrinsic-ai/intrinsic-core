@@ -18,6 +18,7 @@
 #include <stddef.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <iterator>
@@ -111,6 +112,7 @@
 #include "intrinsic/util/status/status_specs.h"
 #include "intrinsic/util/thread/stop_token.h"
 #include "intrinsic/util/thread/thread.h"
+#include "opentelemetry/common/timestamp.h"
 #include "opentelemetry/context/context.h"
 #include "opentelemetry/context/runtime_context.h"
 #include "opentelemetry/trace/scope.h"
@@ -783,7 +785,10 @@ std::shared_ptr<opentelemetry::trace::Span> ClipsExecutor::StartClipsRunSpan() {
   if (!span_mgr_) {
     return nullptr;
   }
-  if (!config_.tracing_show_internal_calls()) {
+  if (!config_.tracing_show_internal_calls() &&
+      !debug_extra_traces_clips_runs_) {
+    clips_runs_span_.reset();
+    clips_runs_span_parent_trace_id_.clear();
     return nullptr;
   }
 
@@ -900,6 +905,39 @@ void ClipsExecutor::RemoveClipsRunContext()
   }
 }
 
+void ClipsExecutor::MaybeRecordDebugClipsRunSpan(
+    std::chrono::system_clock::time_point start_system,
+    std::chrono::steady_clock::time_point start_steady,
+    std::chrono::steady_clock::time_point end_steady, size_t rules_fired) const
+    ABSL_EXCLUSIVE_LOCKS_REQUIRED(clips_->mutex()) {
+  // Idle ticks fire up to 2 rules (time-measurement-live-update +
+  // time-retract), so only record when more than 2 rules fire or the run takes
+  // >= 5ms.
+  constexpr size_t kMinNonTrivialRulesFired = 2;
+  constexpr std::chrono::milliseconds kMinNonTrivialClipsRunDuration(5);
+  if (!debug_extra_traces_clips_runs_ || !clips_runs_span_) {
+    return;
+  }
+  if (rules_fired <= kMinNonTrivialRulesFired &&
+      (end_steady - start_steady) < kMinNonTrivialClipsRunDuration) {
+    return;
+  }
+  opentelemetry::trace::StartSpanOptions start_options;
+  start_options.parent = clips_runs_span_->span()->GetContext();
+  start_options.start_system_time =
+      opentelemetry::common::SystemTimestamp(start_system);
+  start_options.start_steady_time =
+      opentelemetry::common::SteadyTimestamp(start_steady);
+  std::shared_ptr<opentelemetry::trace::Span> debug_run_span =
+      stats::GetTracer()->StartSpan("Clips Run", start_options);
+  debug_run_span->SetAttribute("rules_fired",
+                               static_cast<int64_t>(rules_fired));
+  opentelemetry::trace::EndSpanOptions end_options;
+  end_options.end_steady_time =
+      opentelemetry::common::SteadyTimestamp(end_steady);
+  debug_run_span->End(end_options);
+}
+
 absl::Status ClipsExecutor::Loop() ABSL_LOCKS_EXCLUDED(clips_->mutex()) {
   if (thread_) {
     return absl::FailedPreconditionError(
@@ -932,10 +970,16 @@ absl::Status ClipsExecutor::InternalLoop()
 
   const std::vector<clips::Fact> facts_before = clips_->GetFacts();
   clips_->RefreshAgenda();
+  const std::chrono::system_clock::time_point clips_run_start_system =
+      std::chrono::system_clock::now();
+  const std::chrono::steady_clock::time_point clips_run_start_steady =
+      std::chrono::steady_clock::now();
   absl::Time clips_run_start = absl::Now();
   INTR_ASSIGN_OR_RETURN(clips::Trace trace,
                         clips_->RunWithTracing(config_.clips_run_limit()));
   absl::Time clips_run_end = absl::Now();
+  const std::chrono::steady_clock::time_point clips_run_end_steady =
+      std::chrono::steady_clock::now();
   ClipsRunTimeMeasure().Record(
       absl::ToDoubleMilliseconds(
           std::max(absl::ZeroDuration(), clips_run_end - clips_run_start)),
@@ -986,6 +1030,11 @@ absl::Status ClipsExecutor::InternalLoop()
   // Unfortunately the OpenTelemetry API does not have a way to 'undo' a Span
   // once started, without ending it, but destroying the Span object potentially
   // leaks memory.
+
+  if (!run_span) {
+    MaybeRecordDebugClipsRunSpan(clips_run_start_system, clips_run_start_steady,
+                                 clips_run_end_steady, rules_fired);
+  }
 
   run_span.reset();
 
@@ -2642,6 +2691,7 @@ absl::Status ClipsExecutor::SetDebugSettings(
   }
   INTR_RETURN_IF_ERROR(clips_->SetGlobal(
       "DEBUG-EXTRA-TRACES-EMBED-SKILL-TRACES", embed_skill_traces));
+  debug_extra_traces_clips_runs_ = settings.extra_traces().clips_runs();
   INTR_RETURN_IF_ERROR(clips_->Evaluate("(debug-experiments-clear)").status());
   for (int exp_val : settings.enabled_experiments()) {
     const std::string& exp_name =

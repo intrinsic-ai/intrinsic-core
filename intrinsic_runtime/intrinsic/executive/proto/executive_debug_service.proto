@@ -117,6 +117,9 @@ message DebugSettings {
     // When unset, falls back to what user set in
     // StartOperationRequest.skill_trace_handling.
     optional bool embed_skill_traces = 3;
+    // Emit retroactive trace spans for non-trivial CLIPS runs (more than 2
+    // rules fired or duration >= 5ms) with rule count attributes.
+    bool clips_runs = 4;
   }
 
   enum Experiment {
