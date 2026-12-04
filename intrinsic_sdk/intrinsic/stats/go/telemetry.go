@@ -541,8 +541,8 @@ func TraceID(ctx context.Context) string {
 // No header is added if no tracing context exists.
 func TraceIDHandler(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		tid := ""
-		if tid := TraceID(r.Context()); tid != "" {
+		tid := TraceID(r.Context())
+		if tid != "" {
 			// Set tracing header in addition to using TraceIDWriter.
 			// TraceIDWriter does not cover cases where implicit writes are performed.
 			w.Header().Set(IDHeader, tid)
