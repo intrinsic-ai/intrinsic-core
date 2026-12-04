@@ -196,6 +196,7 @@ py_library(
         "//intrinsic_sdk/intrinsic/assets:id_utils_py",
         "//intrinsic_sdk/intrinsic/solutions/internal:skill_utils",
         "//intrinsic_sdk/intrinsic/util/grpc:error_handling",
+        "//intrinsic_sdk/intrinsic/util/status:status_exception",
         "@com_github_grpc_grpc//src/python/grpcio/grpc:grpcio",
         "@com_google_protobuf//:protobuf_python",
         "@intrinsic_apis//intrinsic/executive/proto:proto_builder_py_pb2",
