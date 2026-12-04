@@ -396,8 +396,11 @@ absl::Status TraceSpanManager::AddSpanEventAnnotation(
 absl::Status TraceSpanManager::AddChildLink(TraceSpanReferenceId id,
                                             absl::string_view trace_id_hex,
                                             absl::string_view span_id_hex) {
-  // TODO (b/525330816): implement links once available
-
+  INTR_ASSIGN_OR_RETURN(std::shared_ptr<opentelemetry::trace::Span> span,
+                        GetSpan(id));
+  INTR_ASSIGN_OR_RETURN(opentelemetry::trace::SpanContext linked_context,
+                        GetContextFromHexIds(trace_id_hex, span_id_hex));
+  span->AddLink(linked_context, {});
   return absl::OkStatus();
 }
 
@@ -434,8 +437,9 @@ absl::StatusOr<std::string> TraceSpanManager::GetSpanIdHex(
 absl::StatusOr<opentelemetry::trace::SpanContext>
 TraceSpanManager::GetContextFromHexIds(absl::string_view trace_id_hex,
                                        absl::string_view span_id_hex) {
-  std::string trace_id_bytes = absl::HexStringToBytes(trace_id_hex);
-  if (trace_id_bytes.length() != opentelemetry::trace::TraceId::kSize) {
+  std::string trace_id_bytes;
+  if (!absl::HexStringToBytes(trace_id_hex, &trace_id_bytes) ||
+      trace_id_bytes.length() != opentelemetry::trace::TraceId::kSize) {
     return absl::InvalidArgumentError(absl::StrFormat(
         "GetContextFromHexIds: %s is not a valid trace id.", trace_id_hex));
   }
@@ -444,8 +448,9 @@ TraceSpanManager::GetContextFromHexIds(absl::string_view trace_id_hex,
           reinterpret_cast<const uint8_t*>(trace_id_bytes.data()),
           opentelemetry::trace::TraceId::kSize));
 
-  std::string span_id_bytes = absl::HexStringToBytes(span_id_hex);
-  if (span_id_bytes.length() != opentelemetry::trace::SpanId::kSize) {
+  std::string span_id_bytes;
+  if (!absl::HexStringToBytes(span_id_hex, &span_id_bytes) ||
+      span_id_bytes.length() != opentelemetry::trace::SpanId::kSize) {
     return absl::InvalidArgumentError(absl::StrFormat(
         "GetContextFromHexIds: %s is not a valid span id.", span_id_hex));
   }

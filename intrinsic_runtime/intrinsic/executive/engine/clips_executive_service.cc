@@ -156,9 +156,8 @@ ABSL_FLAG(std::string, google_cloud_project, "",
           "Google Cloud project ID, used for example to create tracing links.");
 ABSL_FLAG(bool, tracing_add_info_to_state, false,
           "Add tracing info to the ExecutiveState.");
-// TODO (b/525330816): implement span linking
-ABSL_FLAG(bool, tracing_link_opencensus, false,
-          "Link tracing spans by adding a child link via opencensus.");
+ABSL_FLAG(bool, tracing_link_opencensus, true,
+          "Link tracing spans by adding a span link.");
 ABSL_FLAG(bool, tracing_show_internal_calls, false,
           "Spans are added that show internal work of the executive, e.g., "
           "gRPC calls.");
@@ -896,19 +895,9 @@ absl::Status ClipsExecutiveService::SetStartOperationModes(
   if (request->skill_trace_handling() !=
       intrinsic_proto::executive::RunMetadata::TracingInfo::
           SKILL_TRACES_UNSPECIFIED) {
-    if (request->skill_trace_handling() ==
-        intrinsic_proto::executive::RunMetadata::TracingInfo::
-            SKILL_TRACES_LINK) {
-      LOG_EVERY_N_SEC(WARNING, 60)
-          << "Skill trace linking (SKILL_TRACES_LINK) is currently unsupported "
-             "with OpenTelemetry; span links will be omitted (b/525330816).";
-    }
     INTR_RETURN_IF_ERROR(executor_->SetSkillTraceHandling(
         request->name(), request->skill_trace_handling()));
   } else {
-    LOG_EVERY_N_SEC(WARNING, 60)
-        << "Skill trace linking (SKILL_TRACES_LINK) is currently unsupported "
-           "with OpenTelemetry; span links will be omitted (b/525330816).";
     INTR_RETURN_IF_ERROR(executor_->SetSkillTraceHandling(
         request->name(), intrinsic_proto::executive::RunMetadata::TracingInfo::
                              SKILL_TRACES_LINK));

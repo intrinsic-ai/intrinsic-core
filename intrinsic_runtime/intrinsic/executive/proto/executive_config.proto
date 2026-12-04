@@ -71,7 +71,7 @@ message ExecutiveConfig {
   // Generate tracing info in the state proto.
   bool tracing_add_info_to_state = 40;
 
-  // If true, add child link traces via opencensus.
+  // If true, add child link traces via span links.
   bool tracing_link_opencensus = 34;
 
   // If true, internal calls of the executive (e.g. gRPC calls) are traced.

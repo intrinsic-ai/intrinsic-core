@@ -170,7 +170,7 @@ class TraceSpanManager {
 
   // Add a child link to the span identified by id. The linked span is
   // identified by trace_id_hex and span_id_hex.
-  // Returns an error, if the span does not exist.
+  // Returns an error, if the span does not exist or the IDs are invalid.
   absl::Status AddChildLink(TraceSpanReferenceId id,
                             absl::string_view trace_id_hex,
                             absl::string_view span_id_hex);
