@@ -42,10 +42,8 @@
 #include "intrinsic/util/status/status_macros_grpc.h"
 #include "intrinsic/util/unique_id.h"
 #include "opentelemetry/trace/span.h"
-#include "opentelemetry/trace/tracer.h"
 
-namespace intrinsic {
-namespace scene_object {
+namespace intrinsic::scene_object {
 
 using ::intrinsic_proto::scene_object::v1::CloneSceneObjectRequest;
 using ::intrinsic_proto::scene_object::v1::CreateSceneObjectRequest;
@@ -68,9 +66,7 @@ UpdateType FromProto(const UpdateTypeProto& update_type) {
     case UpdateTypeProto::UPDATE_TYPE_OBJECT_INSTANCE:
       return UpdateType::kObjectInstance;
     case UpdateTypeProto::UPDATE_TYPE_UNSPECIFIED:
-      return UpdateType::kDefault;
     case UpdateTypeProto::UPDATE_TYPE_EVERYTHING:
-      return UpdateType::kDefault;
     default:
       return UpdateType::kDefault;
   }
@@ -91,12 +87,10 @@ UpdateTypeProto ToProto(const UpdateType& update_type) {
 
 UpdatePolicy FromProto(const UpdatePolicyProto& update_policy) {
   switch (update_policy) {
-    case UpdatePolicyProto::UPDATE_POLICY_UNSPECIFIED:
-      return UpdatePolicy::kDefault;
-    case UpdatePolicyProto::UPDATE_POLICY_APPLY_ALL_OR_FAIL:
-      return UpdatePolicy::kDefault;
     case UpdatePolicyProto::UPDATE_POLICY_SKIP_FAILED:
       return UpdatePolicy::kSkipFailed;
+    case UpdatePolicyProto::UPDATE_POLICY_UNSPECIFIED:
+    case UpdatePolicyProto::UPDATE_POLICY_APPLY_ALL_OR_FAIL:
     default:
       return UpdatePolicy::kDefault;
   }
@@ -121,7 +115,7 @@ grpc::Status SceneObjectEditServiceImpl::CreateSceneObject(
 
   std::string scene_object_id = WebSafeUuid();
 
-  absl::MutexLock lock(scene_objects_mtx_);
+  const absl::MutexLock lock(scene_objects_mtx_);
   std::shared_ptr<service_internal::SceneObjectAndMutex>& object_ptr =
       scene_objects_[scene_object_id];
 
@@ -166,7 +160,7 @@ grpc::Status SceneObjectEditServiceImpl::GetSceneObjectJournal(
                              GetSceneObject(request->scene_object_id()));
 
   // Fill out the response proto.
-  absl::ReaderMutexLock scene_object_lock(object_holder->mtx);
+  const absl::ReaderMutexLock scene_object_lock(object_holder->mtx);
 
   auto* metadata = response->mutable_scene_object_metadata();
   metadata->set_scene_object_id(request->scene_object_id());
@@ -192,7 +186,7 @@ grpc::Status SceneObjectEditServiceImpl::CloneSceneObject(
   const stats::ScopedSpan span("SceneObjectEditServiceImpl/CloneSceneObject",
                                context);
 
-  absl::MutexLock lock(scene_objects_mtx_);
+  const absl::MutexLock lock(scene_objects_mtx_);
 
   // Grab a copy of the existing scene object pointer
   INTR_ASSIGN_OR_RETURN_GRPC(auto base_object_holder,
@@ -207,7 +201,7 @@ grpc::Status SceneObjectEditServiceImpl::CloneSceneObject(
     object_holder = scene_objects_[updated_scene_object_id];
   }
 
-  absl::ReaderMutexLock base_object_lock(base_object_holder->mtx);
+  const absl::ReaderMutexLock base_object_lock(base_object_holder->mtx);
   if (!request->revision_token().empty() &&
       base_object_holder->RevisionToken() != request->revision_token()) {
     // Since we created the new scene object entry we need to remove it here.
@@ -231,7 +225,7 @@ grpc::Status SceneObjectEditServiceImpl::CloneSceneObject(
   } else {
     // In the case we don't want to return the scene object, we still return
     // full metadata in the response.
-    absl::ReaderMutexLock cloned_object_lock(object_holder->mtx);
+    const absl::ReaderMutexLock cloned_object_lock(object_holder->mtx);
     auto* metadata = response->mutable_scene_object_metadata();
     metadata->set_scene_object_id(updated_scene_object_id);
     metadata->set_update_type(ToProto(object_holder->update_type));
@@ -248,10 +242,10 @@ grpc::Status SceneObjectEditServiceImpl::CloneSceneObject(
 
 grpc::Status SceneObjectEditServiceImpl::DeleteSceneObject(
     grpc::ServerContext* context, const DeleteSceneObjectRequest* request,
-    google::protobuf::Empty* response) {
+    google::protobuf::Empty* /*response*/) {
   const stats::ScopedSpan span("SceneObjectEditServiceImpl/DeleteSceneObject",
                                context);
-  absl::MutexLock lock(scene_objects_mtx_);
+  const absl::MutexLock lock(scene_objects_mtx_);
   if (!scene_objects_.contains(request->scene_object_id())) {
     return NotFoundErrorBuilderGrpc().LogError()
            << "Scene Object with id '" << request->scene_object_id()
@@ -260,7 +254,7 @@ grpc::Status SceneObjectEditServiceImpl::DeleteSceneObject(
 
   if (!request->revision_token().empty()) {
     auto object_holder = scene_objects_[request->scene_object_id()];
-    absl::MutexLock object_lock(object_holder->mtx);
+    const absl::MutexLock object_lock(object_holder->mtx);
     if (object_holder->RevisionToken() != request->revision_token()) {
       return AbortedErrorBuilderGrpc().LogError()
              << "Scene Object with id '" << request->scene_object_id()
@@ -287,10 +281,10 @@ grpc::Status SceneObjectEditServiceImpl::UpdateSceneObject(
   INTR_ASSIGN_OR_RETURN_GRPC(auto object_holder,
                              GetSceneObject(request->scene_object_id()));
 
-  std::shared_ptr<opentelemetry::trace::Span> get_mutex_span =
+  const std::shared_ptr<opentelemetry::trace::Span> get_mutex_span =
       intrinsic::stats::GetTracer()->StartSpan(
           "SceneObjectEditServiceImpl/UpdateSceneObject/get_mutex");
-  absl::MutexLock scene_object_lock(object_holder->mtx);
+  const absl::MutexLock scene_object_lock(object_holder->mtx);
   get_mutex_span->End();
 
   if (object_holder->RevisionToken() != request->revision_token()) {
@@ -302,10 +296,10 @@ grpc::Status SceneObjectEditServiceImpl::UpdateSceneObject(
   SceneObjectUpdateResult result;
 
   {  // Apply the actual updates to the scene object.
-    intrinsic::stats::ScopedSpan apply_span(
+    const intrinsic::stats::ScopedSpan apply_span(
         "SceneObjectEditServiceImpl/UpdateSceneObject/apply_updates",
         span.span());
-    SceneObjectUpdateOptions options = {
+    const SceneObjectUpdateOptions options = {
         .update_policy = FromProto(request->update_policy()),
         .update_type = object_holder->update_type,
     };
@@ -329,9 +323,9 @@ grpc::Status SceneObjectEditServiceImpl::UpdateSceneObject(
   object_holder->UpdateRevisionToken();
 
   // Add onto the journal of updates.
-  const size_t num_updates = request->scene_object_updates().updates_size();
+  const int num_updates = request->scene_object_updates().updates_size();
   for (int i = 0; i < num_updates; ++i) {
-    if (!bad_update_indices.contains(i)) {
+    if (!bad_update_indices.contains(static_cast<size_t>(i))) {
       *object_holder->scene_object_updates.add_updates() =
           request->scene_object_updates().updates(i);
     }
@@ -346,7 +340,7 @@ grpc::Status SceneObjectEditServiceImpl::UpdateSceneObject(
 
 absl::StatusOr<std::shared_ptr<service_internal::SceneObjectAndMutex>>
 SceneObjectEditServiceImpl::GetSceneObject(absl::string_view scene_object_id) {
-  absl::ReaderMutexLock lock(scene_objects_mtx_);
+  const absl::ReaderMutexLock lock(scene_objects_mtx_);
   return GetSceneObjectLocked(scene_object_id);
 }
 
@@ -376,7 +370,7 @@ SceneObjectEditServiceImpl::SceneObjectToProto(
   metadata->set_update_type(ToProto(scene_object.update_type));
 
   {
-    absl::ReaderMutexLock lock(scene_object.mtx);
+    const absl::ReaderMutexLock lock(scene_object.mtx);
     metadata->set_revision_token(scene_object.RevisionToken());
 
     INTR_RETURN_IF_ERROR(
@@ -407,5 +401,4 @@ SceneObjectEditServiceImpl::SceneObjectToProtoLocked(
   return response;
 }
 
-}  // namespace scene_object
-}  // namespace intrinsic
+}  // namespace intrinsic::scene_object

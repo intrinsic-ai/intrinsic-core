@@ -90,13 +90,14 @@ absl::StatusOr<StatusType> ReportImportStatus(
 absl::StatusOr<ImportSceneStatus> ReportImportSceneStatus(
     absl::Time start_time, std::optional<google::protobuf::Any> custom_data,
     const longrunning::OperationContext& context) {
-  return ReportImportStatus<ImportSceneStatus>(start_time, custom_data,
-                                               context);
+  return ReportImportStatus<ImportSceneStatus>(start_time,
+                                               std::move(custom_data), context);
 }
 
 absl::StatusOr<ImportSceneObjectMetadata> ReportImportSceneObjectStatus(
-    absl::Time start_time, std::optional<google::protobuf::Any> custom_data,
-    const longrunning::OperationContext& context) {
+    absl::Time /*start_time*/,
+    const std::optional<google::protobuf::Any>& /*custom_data*/,
+    const longrunning::OperationContext& /*context*/) {
   return ImportSceneObjectMetadata();
 }
 
@@ -126,7 +127,8 @@ class SceneObjectImportImpl {
       const InstantiateImportedSceneRequest* request);
 
   absl::StatusOr<ExportResponse> Export(
-      grpc::ServerContext* absl_nonnull context, const ExportRequest* request);
+      grpc::ServerContext* absl_nonnull context,
+      const ExportRequest* request) const;
 
   absl::StatusOr<google::longrunning::Operation> ScheduleImportSceneObject(
       grpc::ServerContext* absl_nonnull context,
@@ -134,7 +136,7 @@ class SceneObjectImportImpl {
 
   absl::StatusOr<ImportSceneObjectResponse> ImportSceneObjectOperation(
       const ImportSceneObjectRequest& request,
-      longrunning::OperationContext& operation_context);
+      longrunning::OperationContext& operation_context) const;
 
   absl::StatusOr<google::longrunning::Operation> ScheduleImportScene(
       grpc::ServerContext* absl_nonnull context,
@@ -142,7 +144,7 @@ class SceneObjectImportImpl {
 
   absl::StatusOr<ImportSceneResult> ImportSceneOperation(
       const ImportSceneRequest& request,
-      longrunning::OperationContext& operation_context);
+      longrunning::OperationContext& operation_context) const;
 
   absl::StatusOr<google::longrunning::Operation>
   ScheduleInstantiateImportedScene(
@@ -153,8 +155,9 @@ class SceneObjectImportImpl {
   absl::StatusOr<InstantiateImportedSceneResponse>
   InstantiateImportedSceneOperation(
       const InstantiateImportedSceneRequest& request, const acl::User& identity,
-      std::shared_ptr<InstantiateImportedSceneStatus> status);
+      std::shared_ptr<InstantiateImportedSceneStatus> status) const;
 
+ private:
   std::unique_ptr<GeometryService::StubInterface> geometry_service_stub_;
   std::unique_ptr<GeometryLibrary> geometry_library_;
   std::unique_ptr<GeometryClientWithProcessGeometryCache> geometry_client_;
@@ -176,8 +179,8 @@ SceneObjectImportImpl::SceneObjectImportImpl(
       scheduler_(std::move(ABSL_DIE_IF_NULL(scheduler))) {
   geometry_library_ =
       GetGeometryServiceGeometryLibrary(geometry_service_stub_.get());
-  auto geometry_client = GeometryClient::Create(geometry_service_stub_.get(),
-                                                geometry_operations_proxy);
+  auto geometry_client = GeometryClient::Create(
+      geometry_service_stub_.get(), std::move(geometry_operations_proxy));
   CHECK_OK(geometry_client);
   CHECK_NE(*geometry_client, nullptr);
   geometry_client_ = std::make_unique<GeometryClientWithProcessGeometryCache>(
@@ -228,7 +231,8 @@ SceneObjectImportImpl::InstantiateImportedScene(
 }
 
 absl::StatusOr<ExportResponse> SceneObjectImportImpl::Export(
-    grpc::ServerContext* absl_nonnull context, const ExportRequest* request) {
+    grpc::ServerContext* absl_nonnull /*context*/,
+    const ExportRequest* request) const {
   if (geometry_library_ == nullptr) {
     return absl::InternalError("Geometry library is not initialized.");
   }
@@ -240,12 +244,12 @@ SceneObjectImportImpl::ScheduleImportSceneObject(
     grpc::ServerContext* absl_nonnull context,
     const ImportSceneObjectRequest& request) {
   // Function to return the status of the operation.
-  longrunning::OperationSchedulerInterface::StatusFuncT<
+  const longrunning::OperationSchedulerInterface::StatusFuncT<
       ImportSceneObjectMetadata>
       status_func = ReportImportSceneObjectStatus;
 
   // Function to import the mesh data.
-  longrunning::OperationSchedulerInterface::OperationFuncT<
+  const longrunning::OperationSchedulerInterface::OperationFuncT<
       ImportSceneObjectResponse>
       operation_func = [this, request](longrunning::OperationContext context) {
         auto result = this->ImportSceneObjectOperation(request, context);
@@ -274,7 +278,7 @@ SceneObjectImportImpl::ScheduleImportSceneObject(
 absl::StatusOr<ImportSceneObjectResponse>
 SceneObjectImportImpl::ImportSceneObjectOperation(
     const ImportSceneObjectRequest& request,
-    longrunning::OperationContext& operation_context) {
+    longrunning::OperationContext& operation_context) const {
   return importer_->ImportSceneObject(request, operation_context);
 }
 
@@ -288,11 +292,12 @@ SceneObjectImportImpl::ScheduleImportScene(
   }
 
   // Function to return the status of the operation.
-  longrunning::OperationSchedulerInterface::StatusFuncT<ImportSceneStatus>
+  const longrunning::OperationSchedulerInterface::StatusFuncT<ImportSceneStatus>
       status_func = ReportImportSceneStatus;
 
   // Function to import the mesh data.
-  longrunning::OperationSchedulerInterface::OperationFuncT<ImportSceneResult>
+  const longrunning::OperationSchedulerInterface::OperationFuncT<
+      ImportSceneResult>
       operation_func = [this, request](longrunning::OperationContext context) {
         return this->ImportSceneOperation(request, context);
       };
@@ -314,7 +319,7 @@ SceneObjectImportImpl::ScheduleImportScene(
 
 absl::StatusOr<ImportSceneResult> SceneObjectImportImpl::ImportSceneOperation(
     const ImportSceneRequest& request,
-    longrunning::OperationContext& operation_context) {
+    longrunning::OperationContext& operation_context) const {
   return importer_->ImportScene(request, operation_context);
 }
 
@@ -335,24 +340,24 @@ SceneObjectImportImpl::ScheduleInstantiateImportedScene(
   }
 
   // Function to return the status of the operation.
-  longrunning::OperationSchedulerInterface::StatusFuncT<
+  const longrunning::OperationSchedulerInterface::StatusFuncT<
       InstantiateImportedSceneStatus>
-      status_func = [status](absl::Time start_time,
-                             std::optional<google::protobuf::Any> custom_data,
-                             const longrunning::OperationContext& context) {
+      status_func = [status](absl::Time /*start_time*/,
+                             const std::optional<google::protobuf::Any>&
+                             /*custom_data*/,
+                             const longrunning::OperationContext& /*context*/) {
         return *status;
       };
 
   // Function to instantiate the scene data.
-  longrunning::OperationSchedulerInterface::OperationFuncT<
+  const longrunning::OperationSchedulerInterface::OperationFuncT<
       InstantiateImportedSceneResponse>
-      operation_func =
-          [this, request, status = std::move(status),
-           shared_identity = std::move(shared_identity)](
-              [[maybe_unused]] longrunning::OperationContext /*context*/) {
-            return this->InstantiateImportedSceneOperation(
-                request, *shared_identity, std::move(status));
-          };
+      operation_func = [this, request, status = std::move(status),
+                        shared_identity = std::move(shared_identity)](
+                           const longrunning::OperationContext& /*context*/) {
+        return this->InstantiateImportedSceneOperation(
+            request, *shared_identity, status);
+      };
 
   // Set up and start the operation.
   const uint64_t request_hash = absl::HashOf(request.SerializeAsString());
@@ -372,7 +377,7 @@ SceneObjectImportImpl::ScheduleInstantiateImportedScene(
 absl::StatusOr<InstantiateImportedSceneResponse>
 SceneObjectImportImpl::InstantiateImportedSceneOperation(
     const InstantiateImportedSceneRequest& request, const acl::User& identity,
-    std::shared_ptr<InstantiateImportedSceneStatus> status) {
+    std::shared_ptr<InstantiateImportedSceneStatus> status) const {
   return imported_scene_instantiator_->InstantiateImportedScene(
       request, identity, std::move(status));
 }
@@ -386,11 +391,11 @@ absl::StatusOr<SceneObjectImportServices> CreateSceneObjectImportServices(
       std::move(geometry_service_stub), std::move(geometry_operations_proxy),
       std::move(imported_scene_instantiator),
       std::move(scheduler));
-  return SceneObjectImportServices{
-      .soii_service = std::make_unique<SceneObjectInternal>(pimpl),
-      .soi_service = std::make_unique<SceneObjectImport>(pimpl),
-      .soe_service = std::make_unique<SceneObjectExport>(pimpl),
-  };
+  SceneObjectImportServices services;
+  services.soii_service = std::make_unique<SceneObjectInternal>(pimpl);
+  services.soi_service = std::make_unique<SceneObjectImport>(pimpl);
+  services.soe_service = std::make_unique<SceneObjectExport>(pimpl);
+  return services;
 }
 
 SceneObjectInternal::SceneObjectInternal(

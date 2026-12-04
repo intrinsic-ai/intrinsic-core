@@ -33,7 +33,6 @@
 #include "intrinsic/geometry/api/renderable_generation.h"
 #include "intrinsic/geometry/gltf/gltf_io.h"
 #include "intrinsic/geometry/gltf/gltf_merge.h"
-#include "intrinsic/geometry/proto/v1/geometry.pb.h"
 #include "intrinsic/geometry/proto/v1/transformed_geometry.pb.h"
 #include "intrinsic/geometry/storage/geometry_library.h"
 #include "intrinsic/math/pose3.h"
@@ -68,14 +67,16 @@ using ::intrinsic_proto::geometry::v1::TransformedGeometry;
 using ::intrinsic_proto::scene_object::v1::Entity;
 using ::intrinsic_proto::scene_object::v1::SceneObject;
 
+constexpr double kIdentityPoseTolerance = 1e-5;
+
 // Converts a 3D vector to a glTF 3-element double array [x, y, z].
-std::vector<double> ToGltfVector(const Vector3d& v) {
-  return {v.x(), v.y(), v.z()};
+std::vector<double> ToGltfVector(const Vector3d& vec) {
+  return {vec.x(), vec.y(), vec.z()};
 }
 
 // Converts a quaternion to a glTF 4-element double array [x, y, z, w].
-std::vector<double> ToGltfQuaternion(const Quaterniond& q) {
-  return {q.x(), q.y(), q.z(), q.w()};
+std::vector<double> ToGltfQuaternion(const Quaterniond& quat) {
+  return {quat.x(), quat.y(), quat.z(), quat.w()};
 }
 
 // Creates a glTF node for every entity in `view`, resolves its local pose,
@@ -88,7 +89,7 @@ absl::StatusOr<absl::flat_hash_map<std::string, int>> BuildEntityNodeHierarchy(
   absl::flat_hash_map<std::string, int> entity_name_to_node_idx;
   entity_name_to_node_idx.reserve(view.GetNumEntities());
   for (const Entity* entity : view.GetEntitiesInTreeOrder()) {
-    const int node_idx = model.nodes.size();
+    const auto node_idx = static_cast<int>(model.nodes.size());
     entity_name_to_node_idx[entity->name()] = node_idx;
 
     tinygltf::Node node;
@@ -98,7 +99,7 @@ absl::StatusOr<absl::flat_hash_map<std::string, int>> BuildEntityNodeHierarchy(
     INTR_ASSIGN_OR_RETURN(const Pose3d local_pose,
                           view.GetPoseInParent(entity->name()));
     if (parent != nullptr && parent->has_joint() && entity->has_link() &&
-        !local_pose.isApprox(Pose3d::Identity(), 1e-5)) {
+        !local_pose.isApprox(Pose3d::Identity(), kIdentityPoseTolerance)) {
       return absl::InvalidArgumentError(
           absl::StrCat("Link entity '", entity->name(), "' parented to joint '",
                        entity->parent_name(),
@@ -122,17 +123,18 @@ absl::StatusOr<absl::flat_hash_map<std::string, int>> BuildEntityNodeHierarchy(
   return entity_name_to_node_idx;
 }
 
-// Generates a glTF sub-model for `tg`, merges its resources into `main_model`,
-// and attaches a child node for `geom_name` under `parent_entity_node_idx`
-// with any local `ref_t_shape` transform from `tg`.
+// Generates a glTF sub-model for `transformed_geo`, merges its resources into
+// `main_model`, and attaches a child node for `geom_name` under
+// `parent_entity_node_idx` with any local `ref_t_shape` transform.
 absl::Status AttachGeometryNode(absl::string_view geom_name,
-                                const TransformedGeometry& tg,
+                                const TransformedGeometry& transformed_geo,
                                 const GeometryLibrary& geo_lib,
                                 int parent_entity_node_idx,
                                 tinygltf::Model& main_model) {
-  INTR_ASSIGN_OR_RETURN(const Geometry geometry,
-                        ToGeometry(tg.geometry(), &geo_lib.Deserializer()));
-  INTR_ASSIGN_OR_RETURN(std::shared_ptr<const Renderable> renderable,
+  INTR_ASSIGN_OR_RETURN(
+      const Geometry geometry,
+      ToGeometry(transformed_geo.geometry(), &geo_lib.Deserializer()));
+  INTR_ASSIGN_OR_RETURN(const std::shared_ptr<const Renderable> renderable,
                         GenerateRenderableWithMaterialOverrides(geometry));
   if (renderable == nullptr) {
     return absl::InternalError(absl::StrCat(
@@ -143,7 +145,7 @@ absl::Status AttachGeometryNode(absl::string_view geom_name,
     return absl::InternalError(absl::StrCat(
         "Renderable has empty GLB string for geometry: ", geom_name));
   }
-  INTR_ASSIGN_OR_RETURN(tinygltf::Model sub_model, ParseGlb(glb_bytes));
+  INTR_ASSIGN_OR_RETURN(const tinygltf::Model sub_model, ParseGlb(glb_bytes));
   const MergeGltfResourcesResult merge_result =
       MergeGltfResources(sub_model, main_model);
 
@@ -153,9 +155,9 @@ absl::Status AttachGeometryNode(absl::string_view geom_name,
       .parent_node_idx = parent_entity_node_idx,
       .mesh_offset = merge_result.mesh_offset,
   };
-  if (tg.has_ref_t_shape()) {
+  if (transformed_geo.has_ref_t_shape()) {
     INTR_ASSIGN_OR_RETURN((const auto [pose, scale]),
-                          GetPoseAndScale(tg.ref_t_shape()));
+                          GetPoseAndScale(transformed_geo.ref_t_shape()));
     attach_options.translation = ToGltfVector(pose.translation());
     attach_options.rotation = ToGltfQuaternion(pose.quaternion());
     if (!scale.isApprox(Vector3d::Ones())) {
@@ -170,20 +172,21 @@ absl::Status AttachGeometryNode(absl::string_view geom_name,
 }  // namespace
 
 absl::StatusOr<tinygltf::Model> SceneObjectToGltf(
-    const SceneObject& so, const GeometryLibrary& geo_lib) {
+    const SceneObject& scene_object, const GeometryLibrary& geo_lib) {
   tinygltf::Model model;
   model.asset.version = "2.0";
   model.asset.generator = "Intrinsic SceneObjectToGlb";
   model.defaultScene = 0;
   model.scenes.resize(1);
-  model.scenes[0].name = so.name().empty() ? "Scene" : so.name();
+  model.scenes[0].name =
+      scene_object.name().empty() ? "Scene" : scene_object.name();
 
-  if (so.entities().empty()) {
+  if (scene_object.entities().empty()) {
     return model;
   }
 
   INTR_ASSIGN_OR_RETURN(const SceneObjectView view,
-                        SceneObjectView::Create(so));
+                        SceneObjectView::Create(scene_object));
   INTR_ASSIGN_OR_RETURN(
       (const absl::flat_hash_map<std::string, int> entity_name_to_node_idx),
       BuildEntityNodeHierarchy(view, model));
@@ -205,24 +208,25 @@ absl::StatusOr<tinygltf::Model> SceneObjectToGltf(
     std::vector<std::pair<absl::string_view, const TransformedGeometry*>>
         sorted_geometries;
     sorted_geometries.reserve(visual_it->second.named_geometries().size());
-    for (const auto& [geom_name, tg] : visual_it->second.named_geometries()) {
-      sorted_geometries.emplace_back(geom_name, &tg);
+    for (const auto& [geom_name, transformed_geo] :
+         visual_it->second.named_geometries()) {
+      sorted_geometries.emplace_back(geom_name, &transformed_geo);
     }
     // Geometry names are unique, so the pairs are ordered by name.
     std::ranges::sort(sorted_geometries);
-    for (const auto& [geom_name, tg] : sorted_geometries) {
-      INTR_RETURN_IF_ERROR(
-          AttachGeometryNode(geom_name, *tg, geo_lib, entity_node_idx, model));
+    for (const auto& [geom_name, transformed_geo] : sorted_geometries) {
+      INTR_RETURN_IF_ERROR(AttachGeometryNode(geom_name, *transformed_geo,
+                                              geo_lib, entity_node_idx, model));
     }
   }
 
   return model;
 }
 
-absl::StatusOr<std::string> SceneObjectToGlb(const SceneObject& so,
+absl::StatusOr<std::string> SceneObjectToGlb(const SceneObject& scene_object,
                                              const GeometryLibrary& geo_lib) {
   INTR_ASSIGN_OR_RETURN(const tinygltf::Model model,
-                        SceneObjectToGltf(so, geo_lib));
+                        SceneObjectToGltf(scene_object, geo_lib));
   return SerializeGltfToGlb(model);
 }
 

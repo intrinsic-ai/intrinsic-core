@@ -14,8 +14,11 @@
 
 #include "intrinsic/scene/sdf/scene_object_from_zipped_sdf.h"
 
+#include <array>
 #include <filesystem>
+#include <iterator>
 #include <string>
+#include <system_error>
 #include <vector>
 
 #include "absl/algorithm/container.h"
@@ -23,7 +26,6 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_join.h"
-#include "absl/strings/str_replace.h"
 #include "absl/strings/string_view.h"
 #include "absl/strings/strip.h"
 #include "absl/strings/substitute.h"
@@ -33,21 +35,19 @@
 #include "intrinsic/scene/sdf/sdf_path_resolver.h"
 #include "intrinsic/util/archive/unzip.h"
 #include "intrinsic/util/status/status_macros.h"
-#include "ortools/base/filesystem.h"
-#include "ortools/base/options.h"
 #include "ortools/base/path.h"
 #include "ortools/base/temp_path.h"
 
-namespace intrinsic {
-namespace scene_object {
+namespace intrinsic::scene_object {
 
 namespace fs = std::filesystem;
 
 namespace {
 // Resolves sdf uri fields relative to root_dir. This is useful for self
 // contained sdf packages.
-constexpr char kDefaultModelFileName[] = "model.sdf";
-constexpr absl::string_view kDirectoriesToSkip[] = {"__MACOSX"};
+constexpr absl::string_view kDefaultModelFileName = "model.sdf";
+constexpr auto kDirectoriesToSkip =
+    std::to_array<absl::string_view>({"__MACOSX"});
 
 ::intrinsic::sdf::UriResolver RootDirUriResolver(
     absl::string_view root_dir_view) {
@@ -71,32 +71,34 @@ constexpr absl::string_view kDirectoriesToSkip[] = {"__MACOSX"};
 // contained sdf scene.
 absl::StatusOr<std::string> FindMainSdfFile(absl::string_view sdf_root_dir) {
   std::vector<std::string> all_sdfs;
-  std::error_code ec;
+  std::error_code dir_err;
 
   // Finds all SDFs recursively, skipping kDirectoriesToSkip.
-  auto it = fs::recursive_directory_iterator(std::string(sdf_root_dir), ec);
-  if (ec) {
+  auto dir_it =
+      fs::recursive_directory_iterator(std::string(sdf_root_dir), dir_err);
+  if (dir_err) {
     return absl::InternalError(absl::Substitute(
-        "Failed to open directory $0: $1", sdf_root_dir, ec.message()));
+        "Failed to open directory $0: $1", sdf_root_dir, dir_err.message()));
   }
 
-  for (; it != fs::recursive_directory_iterator(); it.increment(ec)) {
-    if (ec) {
+  for (; dir_it != fs::recursive_directory_iterator();
+       dir_it.increment(dir_err)) {
+    if (dir_err) {
       return absl::InternalError(
           absl::Substitute("Error while iterating over directory $0: $1",
-                           sdf_root_dir, ec.message()));
+                           sdf_root_dir, dir_err.message()));
     }
-    const auto& path = it->path();
+    const auto& path = dir_it->path();
     const bool should_skip = absl::c_any_of(path, [](const auto& part) {
       return absl::c_linear_search(kDirectoriesToSkip, part.native());
     });
     if (should_skip) {
       // Skips descending into this directory.
-      it.disable_recursion_pending();
+      dir_it.disable_recursion_pending();
       continue;
     }
 
-    if (it->is_regular_file() && path.extension() == ".sdf") {
+    if (dir_it->is_regular_file() && path.extension() == ".sdf") {
       all_sdfs.push_back(path.string());
     }
   }
@@ -113,27 +115,30 @@ absl::StatusOr<std::string> FindMainSdfFile(absl::string_view sdf_root_dir) {
 
   // Case 2: returns the single SDF found in the root directory.
   std::vector<std::string> top_level_sdfs;
-  absl::c_copy_if(
-      all_sdfs, std::back_inserter(top_level_sdfs), [&](const std::string& f) {
-        return fs::path(f).parent_path() == fs::path(std::string(sdf_root_dir));
-      });
+  absl::c_copy_if(all_sdfs, std::back_inserter(top_level_sdfs),
+                  [&](const std::string& file_path) {
+                    return fs::path(file_path).parent_path() ==
+                           fs::path(std::string(sdf_root_dir));
+                  });
 
   if (top_level_sdfs.size() == 1) {
     return top_level_sdfs.front();
   }
 
   // Case 3: returns the single model.sdf found in the root directory.
-  auto model_it = absl::c_find_if(top_level_sdfs, [](const auto& f) {
-    return fs::path(f).filename() == kDefaultModelFileName;
-  });
+  auto model_it =
+      absl::c_find_if(top_level_sdfs, [](const std::string& file_path) {
+        return fs::path(file_path).filename() == kDefaultModelFileName;
+      });
   if (model_it != top_level_sdfs.end()) {
     return *model_it;
   }
 
   // Case 4: returns an error for multiple SDFs.
   std::vector<std::string> relative_sdfs;
-  for (const auto& f : all_sdfs) {
-    relative_sdfs.push_back(std::string(absl::StripPrefix(f, sdf_root_dir)));
+  relative_sdfs.reserve(all_sdfs.size());
+  for (const auto& file_path : all_sdfs) {
+    relative_sdfs.emplace_back(absl::StripPrefix(file_path, sdf_root_dir));
   }
   return absl::NotFoundError(absl::Substitute(
       "Multiple SDF files found, but none are the obvious entry point (single "
@@ -148,7 +153,7 @@ absl::StatusOr<intrinsic_proto::scene_object::v1::SceneObject>
 SceneObjectFromZippedSdf(absl::string_view zipped_data,
                          GeometrySerializer& geometry_serializer,
                          const SceneObjectFromSdfOptions& options) {
-  TempPath temp_path("/tmp/");
+  const TempPath temp_path("/tmp/");
   INTR_RETURN_IF_ERROR(UnzipData(zipped_data, temp_path.path(),
                                  {.strip_common_prefix_directories = true}));
 
@@ -169,7 +174,8 @@ SceneObjectFromSdfInDirectory(absl::string_view sdf_root_directory,
   }
 
   // Uses the directory containing the main SDF as the root for URI resolution.
-  std::string actual_root_dir = std::string(file::Dirname(*main_sdf_file));
+  const std::string actual_root_dir =
+      std::string(file::Dirname(*main_sdf_file));
   auto scene_object = SceneObjectFromSdfFile(
       *main_sdf_file, RootDirUriResolver(actual_root_dir), geometry_serializer,
       options);
@@ -183,5 +189,4 @@ SceneObjectFromSdfInDirectory(absl::string_view sdf_root_directory,
   return *scene_object;
 }
 
-}  // namespace scene_object
-}  // namespace intrinsic
+}  // namespace intrinsic::scene_object

@@ -16,15 +16,17 @@
 
 #include "absl/status/statusor.h"
 #include "absl/strings/substitute.h"
+#include "intrinsic/eigenmath/so3.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/math/pose3.h"
+#include "intrinsic/math/proto/quaternion.pb.h"
+#include "intrinsic/math/proto/vector3.pb.h"
 #include "intrinsic/math/proto_conversion.h"
 #include "intrinsic/scene/processing/transform_scene_object.h"
 #include "intrinsic/scene/proto/v1/imported_scene.pb.h"
 #include "intrinsic/util/status/status_macros.h"
 
-namespace intrinsic {
-namespace scene_object {
+namespace intrinsic::scene_object {
 
 using ::intrinsic_proto::Quaternion;
 using ::intrinsic_proto::Vector3;
@@ -47,10 +49,10 @@ absl::StatusOr<ImportedScene> TransformImportedScene(
   ImportedScene transformed_scene = scene;
 
   if (transformed_scene.has_scene_objects()) {
-    for (auto& [so_id, so] :
+    for (auto& [so_id, scene_object] :
          *transformed_scene.mutable_scene_objects()->mutable_objects()) {
       INTR_ASSIGN_OR_RETURN(
-          so, TransformSceneObject(so, delta_pose),
+          scene_object, TransformSceneObject(scene_object, delta_pose),
           _ << absl::Substitute("Failed to transform scene object '$0'.",
                                 so_id));
     }
@@ -68,7 +70,7 @@ absl::StatusOr<ImportedScene> TransformImportedScene(
                               ->mutable_set_relative_pose()
                               ->mutable_new_pose();
 
-      INTR_ASSIGN_OR_RETURN(Pose3d pose, FromProto(pose_proto));
+      INTR_ASSIGN_OR_RETURN(const Pose3d pose, FromProto(pose_proto));
 
       // Apply conjugation: dP * pose * dP^-1.
       // We apply this uniformly to all updates rather than just the root. This
@@ -85,5 +87,4 @@ absl::StatusOr<ImportedScene> TransformImportedScene(
   return transformed_scene;
 }
 
-}  // namespace scene_object
-}  // namespace intrinsic
+}  // namespace intrinsic::scene_object

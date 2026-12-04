@@ -23,6 +23,7 @@ cc_library(
         "//intrinsic_runtime/intrinsic/scene/proto/v1:imported_scene_cc_proto",
         "//intrinsic_runtime/intrinsic/scene/proto/v1:imported_scene_updates_cc_proto",
         "//intrinsic_sdk/intrinsic/eigenmath",
+        "//intrinsic_sdk/intrinsic/eigenmath:so3",
         "//intrinsic_sdk/intrinsic/math:pose3",
         "//intrinsic_sdk/intrinsic/math:proto_conversion",
         "//intrinsic_sdk/intrinsic/scene/processing:transform_scene_object",

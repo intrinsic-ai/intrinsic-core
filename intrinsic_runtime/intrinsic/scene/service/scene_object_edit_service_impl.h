@@ -32,8 +32,7 @@
 #include "intrinsic/scene/proto/v1/scene_object_updates.pb.h"
 #include "intrinsic/scene/service/scene_object_and_mutex.h"
 
-namespace intrinsic {
-namespace scene_object {
+namespace intrinsic::scene_object {
 
 // Implementation of the SceneObjectEditService.
 class SceneObjectEditServiceImpl final
@@ -86,12 +85,14 @@ class SceneObjectEditServiceImpl final
  private:
   SceneObjectEditServiceImpl() = default;
 
-  absl::StatusOr<intrinsic_proto::scene_object::v1::SceneObjectWithMetadata>
+  static absl::StatusOr<
+      intrinsic_proto::scene_object::v1::SceneObjectWithMetadata>
   SceneObjectToProto(absl::string_view scene_object_id,
                      service_internal::SceneObjectAndMutex& scene_object)
       ABSL_LOCKS_EXCLUDED(scene_object.mtx);
 
-  absl::StatusOr<intrinsic_proto::scene_object::v1::SceneObjectWithMetadata>
+  static absl::StatusOr<
+      intrinsic_proto::scene_object::v1::SceneObjectWithMetadata>
   SceneObjectToProtoLocked(absl::string_view scene_object_id,
                            service_internal::SceneObjectAndMutex& scene_object)
       ABSL_SHARED_LOCKS_REQUIRED(scene_object.mtx);
@@ -113,7 +114,6 @@ class SceneObjectEditServiceImpl final
   absl::Mutex scene_objects_mtx_;
 };
 
-}  // namespace scene_object
-}  // namespace intrinsic
+}  // namespace intrinsic::scene_object
 
 #endif  // INTRINSIC_SCENE_SERVICE_SCENE_OBJECT_EDIT_SERVICE_IMPL_H_

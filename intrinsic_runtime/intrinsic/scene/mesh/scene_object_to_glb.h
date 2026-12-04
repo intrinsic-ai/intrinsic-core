@@ -28,13 +28,13 @@ namespace intrinsic::scene_object {
 // containing the scene graph, entity transforms, visual meshes, and materials.
 // Only "Intrinsic_Visual" geometries and their renderables are exported.
 absl::StatusOr<tinygltf::Model> SceneObjectToGltf(
-    const intrinsic_proto::scene_object::v1::SceneObject& so,
+    const intrinsic_proto::scene_object::v1::SceneObject& scene_object,
     const GeometryLibrary& geo_lib);
 
 // Converts a SceneObject proto to a self-contained GLB binary byte buffer in
 // C++. Only "Intrinsic_Visual" geometries and their renderables are exported.
 absl::StatusOr<std::string> SceneObjectToGlb(
-    const intrinsic_proto::scene_object::v1::SceneObject& so,
+    const intrinsic_proto::scene_object::v1::SceneObject& scene_object,
     const GeometryLibrary& geo_lib);
 
 }  // namespace intrinsic::scene_object

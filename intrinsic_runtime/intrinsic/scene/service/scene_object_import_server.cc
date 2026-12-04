@@ -14,18 +14,15 @@
 
 #include "intrinsic/scene/service/scene_object_import_server.h"
 
-#include <cstdint>
 #include <memory>
 #include <string>
 #include <utility>
-#include <vector>
 
 #include "absl/log/check.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
-#include "absl/synchronization/notification.h"
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
 #include "google/longrunning/operations.grpc.pb.h"
@@ -35,7 +32,6 @@
 #include "grpcpp/server_builder.h"
 #include "intrinsic/assets/proto/asset_deployment.grpc.pb.h"
 #include "intrinsic/assets/proto/installed_assets.grpc.pb.h"
-#include "intrinsic/assets/proto/installed_assets.pb.h"
 #include "intrinsic/connect/cc/grpc/channel.h"
 #include "intrinsic/geometry/proto/geometry_service.grpc.pb.h"
 #include "intrinsic/longrunning/cc/grpc_operations_proxy.h"
@@ -120,7 +116,8 @@ CreateInstalledAssetsStub(absl::string_view workcell_cluster_service_address) {
 
 absl::Status RunSceneObjectImportServer(
     const SceneObjectImportServerOptions& options) {
-  OpenCensusPlugin open_census(/*service_name=*/"scene_object_import_service");
+  const OpenCensusPlugin open_census(
+      /*service_name=*/"scene_object_import_service");
 
   const std::string server_address = absl::StrCat("[::]:", options.port);
 
@@ -176,7 +173,7 @@ absl::Status RunSceneObjectImportServer(
                             std::move(installed_assets_service_stub),
                             std::move(installed_assets_operations_stub)));
 
-  INTR_ASSIGN_OR_RETURN(SceneObjectImportServices services,
+  INTR_ASSIGN_OR_RETURN(const SceneObjectImportServices services,
                         CreateSceneObjectImportServices(
                             std::move(geometry_service_stub),
                             std::move(geometry_operations_proxy),
@@ -192,7 +189,7 @@ absl::Status RunSceneObjectImportServer(
   // Set the authentication mechanism.
   // NOTE(pushkarj): Loas2ServerCredentials is not available for config=gce,
   // which is how all our apps are invoked from within the cluster.
-  std::shared_ptr<grpc::ServerCredentials> creds =
+  const std::shared_ptr<grpc::ServerCredentials> creds =
       grpc::InsecureServerCredentials();  // NOLINT
 
   grpc::ServerBuilder builder;
@@ -210,7 +207,7 @@ absl::Status RunSceneObjectImportServer(
   // but to prevent future breakages, set send size explicitly here.
   builder.SetMaxSendMessageSize(-1);
   builder.SetMaxReceiveMessageSize(-1);
-  std::unique_ptr<grpc::Server> server(builder.BuildAndStart());
+  const std::unique_ptr<grpc::Server> server(builder.BuildAndStart());
   if (server == nullptr) {
     LOG(QFATAL) << "Cannot create World Import Server " << server_address;
   }

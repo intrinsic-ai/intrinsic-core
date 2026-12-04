@@ -85,7 +85,7 @@ absl::StatusOr<ExportResponse> ExportSceneObject(
     fds = request.fds();
     MergeFileDescriptorSet<google::protobuf::Struct>(fds);
   }
-  SceneObjectToSdfOptions sdf_options = {
+  const SceneObjectToSdfOptions sdf_options = {
       .geometry_deserializer = &geometry_library.Deserializer(),
       .serialize_user_data = request.include_user_data(),
       .user_data_fds = fds,
