@@ -30,6 +30,7 @@
 #include "intrinsic/math/pose3.h"
 #include "intrinsic/math/proto_conversion.h"
 #include "intrinsic/scene/conversion/scene_object_model_utils.h"
+#include "intrinsic/scene/proto/v1/collision_rules.pb.h"
 #include "intrinsic/scene/validate/scene_object_validation.h"
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/world/proto/kinematics_component.pb.h"
@@ -39,7 +40,34 @@ namespace scene_object {
 namespace {
 
 using ::intrinsic_proto::FromProtoNormalized;
+using ::intrinsic_proto::scene_object::v1::CollisionEntityPair;
+using ::intrinsic_proto::scene_object::v1::CollisionExclusionRule;
 using ::intrinsic_proto::world::KinematicsComponent;
+
+// Returns true if `pair` matches `(link_a, link_b)` in either order (where an
+// empty `entity_name` acts as a wildcard matching any entity).
+bool RulePairMatches(const CollisionEntityPair& pair, absl::string_view link_a,
+                     absl::string_view link_b) {
+  const absl::string_view left = pair.left_entity().entity_name();
+  const absl::string_view right = pair.right_entity().entity_name();
+  return ((left.empty() || left == link_a) &&
+          (right.empty() || right == link_b)) ||
+         ((left.empty() || left == link_b) &&
+          (right.empty() || right == link_a));
+}
+
+// Walks `view.GetParent` upward from `name` (exclusive) and returns the nearest
+// ancestor `Entity` with `has_link()`, or nullptr if none exists.
+const SceneObjectView::Entity* FindParentLink(const SceneObjectView& view,
+                                              absl::string_view name) {
+  for (const SceneObjectView::Entity* parent = view.GetParent(name);
+       parent != nullptr; parent = view.GetParent(parent->name())) {
+    if (parent->has_link()) {
+      return parent;
+    }
+  }
+  return nullptr;
+}
 
 // Returns true when `name` identifies an existing non-fixed joint entity in
 // `view`.
@@ -260,6 +288,35 @@ std::vector<const SceneObjectView::Entity*> SceneObjectView::GetPathFromRoot(
     }
   }
   return path;
+}
+
+absl::StatusOr<bool> SceneObjectView::IsCollisionExcluded(
+    absl::string_view link_a, absl::string_view link_b) const {
+  const Entity* const entity_a = FindEntity(link_a);
+  if (entity_a == nullptr) {
+    return absl::NotFoundError(
+        absl::StrCat("Entity '", link_a, "' does not exist in scene object."));
+  }
+  const Entity* const entity_b = FindEntity(link_b);
+  if (entity_b == nullptr) {
+    return absl::NotFoundError(
+        absl::StrCat("Entity '", link_b, "' does not exist in scene object."));
+  }
+  if (entity_a == entity_b || entity_a->entity_type_case() != Entity::kLink ||
+      entity_b->entity_type_case() != Entity::kLink ||
+      FindParentLink(*this, link_a) == entity_b ||
+      FindParentLink(*this, link_b) == entity_a) {
+    return true;
+  }
+
+  bool excluded = false;
+  for (const CollisionExclusionRule& rule :
+       scene_object_->collision_rules().exclusion_rules()) {
+    if (RulePairMatches(rule.entity_pair(), link_a, link_b)) {
+      excluded = rule.is_excluded();
+    }
+  }
+  return excluded;
 }
 
 absl::StatusOr<Pose3d> SceneObjectView::GetPoseInParent(

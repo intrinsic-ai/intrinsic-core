@@ -127,6 +127,11 @@ class SceneObjectView {
   // named `name`.
   std::vector<const Entity*> GetPathFromRoot(absl::string_view name) const;
 
+  // Returns true if collision between `link_a` and `link_b` entities is
+  // excluded. If one of them is not a link, collision is always excluded.
+  absl::StatusOr<bool> IsCollisionExcluded(absl::string_view link_a,
+                                           absl::string_view link_b) const;
+
   // Returns the pose of the entity named `entity_name` relative to its parent
   // entity, or `Pose3d::Identity()` for the root entity.
   absl::StatusOr<Pose3d> GetPoseInParent(absl::string_view entity_name) const;
