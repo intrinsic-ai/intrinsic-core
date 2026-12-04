@@ -130,11 +130,13 @@
   )
 )
 
-; Resets loop-reset debug counters and starts timing when
-; ?*DEBUG-TEXT-LOGGING-LOOP-NODE-RESET* is TRUE. Returns (now) when active, or
-; an empty multifield (create$) when disabled.
+; Resets loop-reset debug counters and activates counter collection whenever
+; text logging or extra trace spans for loop node reset are enabled. Returns
+; (now) when text logging is enabled, or an empty multifield (create$) when
+; text logging is disabled.
 (deffunction debug-loop-reset-stats-start ()
-  (if (neq ?*DEBUG-TEXT-LOGGING-LOOP-NODE-RESET* TRUE) then
+  (if (and (neq ?*DEBUG-TEXT-LOGGING-LOOP-NODE-RESET* TRUE)
+           (neq ?*DEBUG-EXTRA-TRACES-LOOP-NODE-RESET* TRUE)) then
     (return (create$))
   )
   (bind ?*DEBUG-LOOP-RESET-NODES* 0)
@@ -147,6 +149,9 @@
   (bind ?*DEBUG-LOOP-RESET-BEHAVIOR-CALL-INSTANCES* 0)
   (bind ?*DEBUG-LOOP-RESET-CODE-EXECUTION-INSTANCES* 0)
   (bind ?*DEBUG-LOOP-RESET-ACTIVE* TRUE)
+  (if (neq ?*DEBUG-TEXT-LOGGING-LOOP-NODE-RESET* TRUE) then
+    (return (create$))
+  )
   (return (now))
 )
 
@@ -254,6 +259,28 @@
   (return (create$ ?full-reset-span ?reset-span))
 )
 
+(deffunction debug-loop-reset-attach-counter-attributes (?reset-span)
+  (if (= ?reset-span ?*TRACING-INVALID-SPAN-ID*) then
+    (return)
+  )
+  (span-add-attribute ?reset-span "loop_reset_nodes" ?*DEBUG-LOOP-RESET-NODES*)
+  (span-add-attribute ?reset-span "loop_reset_nodes_skipped"
+                      ?*DEBUG-LOOP-RESET-NODES-SKIPPED*)
+  (span-add-attribute ?reset-span "loop_reset_task_nodes"
+                      ?*DEBUG-LOOP-RESET-TASK-NODES*)
+  (span-add-attribute ?reset-span "loop_reset_trees" ?*DEBUG-LOOP-RESET-TREES*)
+  (span-add-attribute ?reset-span "loop_reset_trees_skipped"
+                      ?*DEBUG-LOOP-RESET-TREES-SKIPPED*)
+  (span-add-attribute ?reset-span "loop_reset_conditions"
+                      ?*DEBUG-LOOP-RESET-CONDITIONS*)
+  (span-add-attribute ?reset-span "loop_reset_plan_actions"
+                      ?*DEBUG-LOOP-RESET-PLAN-ACTIONS*)
+  (span-add-attribute ?reset-span "loop_reset_behavior_calls"
+                      ?*DEBUG-LOOP-RESET-BEHAVIOR-CALL-INSTANCES*)
+  (span-add-attribute ?reset-span "loop_reset_code_executions"
+                      ?*DEBUG-LOOP-RESET-CODE-EXECUTION-INSTANCES*)
+)
+
 ; Ends the direct "Loop node reset" span and schedules ?full-reset-span to be
 ; ended by the salience-1 rule debug-loop-reset-finish once all higher-salience
 ; post-reset rules (notably SALIENCE-HIGHER state_proto_update rules) have
@@ -261,6 +288,10 @@
 (deffunction debug-loop-reset-end-spans (?spans)
   (bind ?full-reset-span (nth$ 1 ?spans))
   (bind ?reset-span (nth$ 2 ?spans))
+  (debug-loop-reset-attach-counter-attributes ?reset-span)
+  (if (neq ?*DEBUG-TEXT-LOGGING-LOOP-NODE-RESET* TRUE) then
+    (bind ?*DEBUG-LOOP-RESET-ACTIVE* FALSE)
+  )
   (span-end ?reset-span)
   (if (<> ?full-reset-span ?*TRACING-INVALID-SPAN-ID*) then
     (assert (debug-loop-reset-pending (full-span-id ?full-reset-span)))
