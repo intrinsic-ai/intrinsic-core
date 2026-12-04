@@ -64,6 +64,12 @@ absl::StatusOr<intrinsic::eigenmath::MatrixXd> FromProto(
 
 absl::StatusOr<intrinsic::eigenmath::AffineTransform3d> FromProto(
     const Affine3d& affine3d) {
+  if (affine3d.linear().rows() != 3 || affine3d.linear().cols() != 3) {
+    return absl::InvalidArgumentError(absl::Substitute(
+        "Invalid linear matrix dimensions in Affine3d proto: $0x$1. "
+        "Expected 3x3.",
+        affine3d.linear().rows(), affine3d.linear().cols()));
+  }
   intrinsic::eigenmath::AffineTransform3d eigen_affine;
   INTR_ASSIGN_OR_RETURN(eigen_affine.linear(), FromProto(affine3d.linear()));
   eigen_affine.translation() = FromProto(affine3d.translation());
