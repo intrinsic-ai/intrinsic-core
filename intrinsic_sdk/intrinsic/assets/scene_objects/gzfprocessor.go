@@ -24,8 +24,8 @@ import (
 	"sync"
 
 	"intrinsic/assets/referenceddata"
-	"intrinsic/assets/scene_objects/gzffile"
 	"intrinsic/assets/throttle"
+	"intrinsic/scene/util/go/gzffile"
 	"intrinsic/tools/inctl/util/casgeometryuploader" 
 
 	log "github.com/golang/glog"

@@ -20,10 +20,10 @@ go_library(
     importpath = "intrinsic/assets/scene_objects/gzfprocessor",
     visibility = ["//intrinsic:public_api_users"],
     deps = [
-        ":gzffile",
         "//intrinsic/tools/inctl/util:casgeometryuploader",
         "//intrinsic_sdk/intrinsic/assets:referenceddata",
         "//intrinsic_sdk/intrinsic/assets:throttle",
+        "//intrinsic_sdk/intrinsic/scene/util/go:gzffile",
         "@com_github_golang_glog//:go_default_library",
         "@intrinsic_apis//intrinsic/assets/data/proto/v1:referenced_data_go_proto",
         "@intrinsic_apis//intrinsic/geometry/proto:geometry_storage_refs_go_proto",
@@ -35,19 +35,6 @@ go_library(
         "@org_golang_google_grpc//codes:go_default_library",
         "@org_golang_google_grpc//metadata:go_default_library",
         "@org_golang_google_grpc//status:go_default_library",
-        "@org_golang_google_protobuf//proto",
-    ],
-)
-
-go_library(
-    name = "gzffile",
-    srcs = ["gzffile.go"],
-    importpath = "intrinsic/assets/scene_objects/gzffile",
-    visibility = [
-        "//intrinsic_sdk/intrinsic/assets:__subpackages__",
-    ],
-    deps = [
-        "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_go_proto",
         "@org_golang_google_protobuf//proto",
     ],
 )
@@ -91,10 +78,10 @@ go_library(
     importpath = "intrinsic/assets/scene_objects/sceneobjectvalidate",
     visibility = ["//intrinsic:public_api_users"],
     deps = [
-        ":gzffile",
         "//intrinsic_sdk/intrinsic/assets:idutils",
         "//intrinsic_sdk/intrinsic/assets:metadatautils",
         "//intrinsic_sdk/intrinsic/assets/errors:report",
+        "//intrinsic_sdk/intrinsic/scene/util/go:gzffile",
         "//intrinsic_sdk/intrinsic/scene/validate/go:sceneobjectvalidation",
         "@intrinsic_apis//intrinsic/assets/scene_objects/proto:scene_object_manifest_go_proto",
         "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_go_proto",
