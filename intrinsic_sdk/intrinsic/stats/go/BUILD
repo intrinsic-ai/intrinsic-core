@@ -29,9 +29,7 @@ go_library(
         "@com_github_prometheus_client_golang//prometheus/promhttp",
         "@com_github_prometheus_otlptranslator//:otlptranslator",
         "@io_opencensus_go//plugin/ocgrpc:go_default_library",
-        "@io_opencensus_go//stats:go_default_library",
         "@io_opencensus_go//stats/view:go_default_library",
-        "@io_opencensus_go//tag:go_default_library",
         "@io_opencensus_go//trace:go_default_library",
         "@io_opentelemetry_go_contrib_detectors_gcp//:gcp",
         "@io_opentelemetry_go_contrib_instrumentation_google_golang_org_grpc_otelgrpc//:otelgrpc",
@@ -53,7 +51,6 @@ go_library(
         "@org_golang_google_grpc//:go_default_library",
         "@org_golang_google_grpc//codes:go_default_library",
         "@org_golang_google_grpc//credentials/oauth:go_default_library",
-        "@org_golang_google_grpc//stats:go_default_library",
         "@org_golang_google_grpc//status:go_default_library",
     ],
 )
