@@ -15,6 +15,7 @@
 #include "intrinsic/geometry/processing/processors/scale_processor.h"
 
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "absl/memory/memory.h"
@@ -24,6 +25,7 @@
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/geometry/api/apply_transform.h"
 #include "intrinsic/geometry/api/geometry.h"
+#include "intrinsic/geometry/processing/pipeline_config.pb.h"
 #include "intrinsic/longrunning/cc/operation_context.h"
 #include "intrinsic/util/status/status_macros.h"
 

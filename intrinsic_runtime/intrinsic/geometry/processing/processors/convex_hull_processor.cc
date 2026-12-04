@@ -15,6 +15,7 @@
 #include "intrinsic/geometry/processing/processors/convex_hull_processor.h"
 
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "absl/status/statusor.h"
@@ -27,7 +28,7 @@
 namespace intrinsic::geo {
 absl::StatusOr<std::unique_ptr<ConvexHullGeometryProcessor>>
 ConvexHullGeometryProcessor::Create(
-    const intrinsic_proto::geometry::ConvexHullProcessorConfig& config) {
+    const intrinsic_proto::geometry::ConvexHullProcessorConfig& /*config*/) {
   return std::make_unique<ConvexHullGeometryProcessor>();
 }
 

@@ -15,6 +15,7 @@
 #include "intrinsic/geometry/processing/processors/alpha_wrap_processor.h"
 
 #include <memory>
+#include <utility>
 #include <vector>
 
 #include "absl/memory/memory.h"

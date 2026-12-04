@@ -22,6 +22,8 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
+#include "absl/time/time.h"
+#include "grpc/grpc.h"
 #include "grpcpp/security/server_credentials.h"
 #include "grpcpp/server.h"
 #include "grpcpp/server_builder.h"
@@ -38,7 +40,6 @@
 #include "intrinsic/platform/pubsub/pubsub.h"
 #include "intrinsic/storage/content_addressable_storage/proto/cas_service.grpc.pb.h"
 #include "intrinsic/util/grpc/grpc.h"
-#include "intrinsic/util/macros.h"
 #include "intrinsic/util/status/status_macros.h"
 
 namespace intrinsic::geo {
@@ -73,8 +74,9 @@ absl::StatusOr<std::unique_ptr<GeometryServiceImpl>> CreateCloudGeometryService(
 
 absl::Status RunGeometryServer(const GeometryServerOptions& options) {
   const PubSub pubsub;
-  INTR_ASSIGN_OR_RETURN(KeyValueStore kv_store_value, pubsub.KeyValueStore());
-  auto kv_store = std::make_shared<KeyValueStore>(std::move(kv_store_value));
+  INTR_ASSIGN_OR_RETURN(const KeyValueStore kv_store_value,
+                        pubsub.KeyValueStore());
+  auto kv_store = std::make_shared<KeyValueStore>(kv_store_value);
 
   INTR_ASSIGN_OR_RETURN(
       auto scheduler,
@@ -93,7 +95,7 @@ absl::Status RunGeometryServer(const GeometryServerOptions& options) {
   longrunning::OperationsServiceImpl operations_service(scheduler);
 
   const std::string server_address = absl::StrCat("[::]:", options.port);
-  std::shared_ptr<grpc::ServerCredentials> creds =
+  const std::shared_ptr<grpc::ServerCredentials> creds =
       grpc::InsecureServerCredentials();  // NOLINT
 
   grpc::ServerBuilder builder;
@@ -107,7 +109,7 @@ absl::Status RunGeometryServer(const GeometryServerOptions& options) {
   // geometry meshes.
   builder.SetMaxReceiveMessageSize(-1);
 
-  std::unique_ptr<grpc::Server> server = builder.BuildAndStart();
+  const std::unique_ptr<grpc::Server> server = builder.BuildAndStart();
   if (server == nullptr) {
     return absl::InternalError(
         absl::StrCat("Cannot create Geometry Server ", server_address));

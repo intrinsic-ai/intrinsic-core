@@ -47,7 +47,7 @@ MeshSimplificationGeometryProcessor::Create(
         "but %f was provided.",
         config.max_hausdorff_distance()));
   }
-  INTR_ASSIGN_OR_RETURN(absl::Duration timeout,
+  INTR_ASSIGN_OR_RETURN(const absl::Duration timeout,
                         ToAbslDuration(config.timeout()));
   if (timeout < absl::ZeroDuration()) {
     return absl::InvalidArgumentError(absl::StrFormat(

@@ -12,18 +12,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include <memory>
-#include <utility>
+#include <cstdint>
+#include <string>
 
 #include "absl/flags/flag.h"
-#include "absl/log/log.h"
+#include "absl/log/check.h"
 #include "absl/synchronization/notification.h"
 #include "absl/time/time.h"
 #include "intrinsic/geometry/service/geometry_server.h"
 #include "intrinsic/icon/release/portable/init_intrinsic.h"
 #include "intrinsic/stats/opencensus.h"
-#include "intrinsic/util/grpc/grpc.h"
-#include "intrinsic/util/macros.h"
 
 ABSL_FLAG(int32_t, port, 10001, "port to listen on for geometry service");
 ABSL_FLAG(std::string, cas_service_address, "",
@@ -35,10 +33,11 @@ ABSL_FLAG(absl::Duration, shutdown_grace_period, absl::Seconds(10),
 
 int main(int argc, char** argv) {
   InitIntrinsic(argv[0], argc, argv);
-  intrinsic::OpenCensusPlugin open_census(/*service_name=*/"geometry_service");
+  const intrinsic::OpenCensusPlugin open_census(
+      /*service_name=*/"geometry_service");
 
   absl::Notification handlers_registered;
-  intrinsic::geo::GeometryServerOptions options = {
+  const intrinsic::geo::GeometryServerOptions options = {
       .port = absl::GetFlag(FLAGS_port),
       .cas_service_address = absl::GetFlag(FLAGS_cas_service_address),
       .geometry_cas_cache_size = absl::GetFlag(FLAGS_geometry_cas_cache_size),
