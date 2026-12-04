@@ -57,7 +57,6 @@ import (
 	apps "github.com/googlecloudrobotics/core/src/go/pkg/apis/apps/v1alpha1"
 	"github.com/googlecloudrobotics/core/src/go/pkg/client/versioned"
 	"github.com/pkg/errors"
-	"go.opencensus.io/plugin/ocgrpc"
 	"go.opencensus.io/trace"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc"
@@ -180,16 +179,15 @@ func makeKubeClients() (versioned.Interface, kubernetes.Interface) {
 
 func makeCloudClients() (idbcsgrpcpb.ClusterServiceClient, svsgrpcpb.SolutionVersionServiceClient, func()) {
 	log.Infof("Connecting to the cloud ingress at %q", *cloudIngressAddress)
-	conn, err := grpc.NewClient(
-		*cloudIngressAddress,
+	opts := append(telemetry.NewOtelGRPCClientOptions(),
 		// Use secure connection since this is going to the compute project
 		// endpoint, rather than just within the cluster where we can use
 		// insecure.
 		grpc.WithTransportCredentials(credentials.NewTLS(new(tls.Config))),
-		grpc.WithStatsHandler(new(ocgrpc.ClientHandler)),
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(numBytesInGiB)),
 		grpc.WithDefaultCallOptions(grpc.MaxCallSendMsgSize(numBytesInGiB)),
 	)
+	conn, err := grpc.NewClient(*cloudIngressAddress, opts...)
 	if err != nil {
 		log.Exitf("Failed to establish connection to the cloud ingress at %q: %v", *cloudIngressAddress, err)
 	}
@@ -224,11 +222,10 @@ func makeAssetCatalogInternalClient() (acigrpcpb.AssetCatalogInternalClient, fun
 
 func makeLoggerClient() (loggerservicepb.DataLoggerClient, func()) {
 	log.Infof("Connecting to the data logger at %q", *loggerServiceAddress)
-	conn, err := grpc.NewClient(
-		*loggerServiceAddress,
+	opts := append(telemetry.NewOtelGRPCClientOptions(),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithStatsHandler(new(ocgrpc.ClientHandler)),
 	)
+	conn, err := grpc.NewClient(*loggerServiceAddress, opts...)
 	if err != nil {
 		log.Exitf("Failed to connect to the data logger at %q", *loggerServiceAddress)
 	}
@@ -237,11 +234,10 @@ func makeLoggerClient() (loggerservicepb.DataLoggerClient, func()) {
 
 func makeObjectWorldClient() (owsgrpcpb.ObjectWorldServiceClient, func()) {
 	log.Infof("Connecting to the object world service at %q", *objectWorldServiceAddress)
-	conn, err := grpc.NewClient(
-		*objectWorldServiceAddress,
+	opts := append(telemetry.NewOtelGRPCClientOptions(),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithStatsHandler(new(ocgrpc.ClientHandler)),
 	)
+	conn, err := grpc.NewClient(*objectWorldServiceAddress, opts...)
 	if err != nil {
 		log.Exitf("Failed to establish connection to world service %q: %v", *objectWorldServiceAddress, err)
 	}
@@ -264,13 +260,12 @@ func makeCASClient() (caspb.ContentAddressableStorageServiceClient, func()) {
 
 func makeHSSClients() (clusterservicepb.HotSharedStateClusterServiceClient, appservicepb.HotSharedStateApplicationServiceClient, rsgrpcpb.HotSharedStateResourceSetServiceClient, func()) {
 	log.Infof("Connecting to the hot shared state service at %q", *hssServiceAddress)
-	conn, err := grpc.NewClient(
-		*hssServiceAddress,
+	opts := append(telemetry.NewOtelGRPCClientOptions(),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithStatsHandler(new(ocgrpc.ClientHandler)),
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(numBytesInGiB)),
 		grpc.WithDefaultCallOptions(grpc.MaxCallSendMsgSize(numBytesInGiB)),
 	)
+	conn, err := grpc.NewClient(*hssServiceAddress, opts...)
 	if err != nil {
 		log.Exitf("Failed to establish connection to the hot shared state service %q: %v", *hssServiceAddress, err)
 	}
@@ -279,13 +274,12 @@ func makeHSSClients() (clusterservicepb.HotSharedStateClusterServiceClient, apps
 
 func makeRuntimeDBClient() (rdbgrpcpb.RuntimeDbClient, func()) {
 	log.Infof("Connecting to the runtime db service at %q", *runtimeDbServiceAddress)
-	conn, err := grpc.NewClient(
-		*runtimeDbServiceAddress,
+	opts := append(telemetry.NewOtelGRPCClientOptions(),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithStatsHandler(new(ocgrpc.ClientHandler)),
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(numBytesInGiB)),
 		grpc.WithDefaultCallOptions(grpc.MaxCallSendMsgSize(numBytesInGiB)),
 	)
+	conn, err := grpc.NewClient(*runtimeDbServiceAddress, opts...)
 	if err != nil {
 		log.Exitf("Failed to establish connection to the runtime db service %q: %v", *runtimeDbServiceAddress, err)
 	}
@@ -294,11 +288,10 @@ func makeRuntimeDBClient() (rdbgrpcpb.RuntimeDbClient, func()) {
 
 func makeSimClient() (simgrpcpb.SimulationServiceClient, func()) {
 	log.Infof("Connecting to the simulation service at %q", *simServiceAddress)
-	conn, err := grpc.NewClient(
-		*simServiceAddress,
+	opts := append(telemetry.NewOtelGRPCClientOptions(),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithStatsHandler(new(ocgrpc.ClientHandler)),
 	)
+	conn, err := grpc.NewClient(*simServiceAddress, opts...)
 	if err != nil {
 		log.Exitf("failed to connect to sim service: %v", err.Error())
 	}
@@ -307,11 +300,10 @@ func makeSimClient() (simgrpcpb.SimulationServiceClient, func()) {
 
 func makeConductorClient() (conductorgrpcpb.ConductorServiceClient, func()) {
 	log.Infof("Connecting to ConductorService at %q", *conductorServiceAddress)
-	conn, err := grpc.NewClient(
-		*conductorServiceAddress,
+	opts := append(telemetry.NewOtelGRPCClientOptions(),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithStatsHandler(new(ocgrpc.ClientHandler)),
 	)
+	conn, err := grpc.NewClient(*conductorServiceAddress, opts...)
 	if err != nil {
 		log.Exitf("Failed to establish connection to the ConductorService at %q: %v", *conductorServiceAddress, err)
 	}
@@ -391,7 +383,6 @@ func main() {
 		telemetry.WithTracing(*opencensusTracing), // on-prem!
 		telemetry.WithProbability(*traceProbability),
 		telemetry.EnableMetrics(*prometheusPort),
-		telemetry.WithViews(append(ocgrpc.DefaultClientViews, ocgrpc.DefaultServerViews...)),
 	)
 	defer telem.Shutdown(ctx)
 
@@ -577,10 +568,10 @@ func main() {
 	if lis, err := net.Listen("tcp", fmt.Sprintf("0.0.0.0:%d", *transferServicePort)); err != nil {
 		log.ExitContextf(ctx, "Failed to listen on transfer service port: %v", err)
 	} else {
-		server := grpc.NewServer(
-			grpc.StatsHandler(&ocgrpc.ServerHandler{}),
+		serverOpts := append(telemetry.NewOtelGRPCServerOptions(),
 			grpc.MaxRecvMsgSize(numBytesInGiB),
 		)
+		server := grpc.NewServer(serverOpts...)
 		dasgrpcpb.RegisterDataAssetsServer(server, dataAssets)
 		deploygrpcpb.RegisterDeployServiceServer(server, deployService)
 		iagrpcpb.RegisterInstalledAssetsReaderServer(server, installedAssets)
@@ -608,10 +599,10 @@ func main() {
 	if lis, err := net.Listen("tcp", fmt.Sprintf("0.0.0.0:%d", *assetArtifactsPort)); err != nil {
 		log.ExitContextf(ctx, "Failed to listen on artifacts service port: %v", err)
 	} else {
-		server := grpc.NewServer(
-			grpc.StatsHandler(&ocgrpc.ServerHandler{}),
+		serverOpts := append(telemetry.NewOtelGRPCServerOptions(),
 			grpc.MaxRecvMsgSize(numBytesInGiB),
 		)
+		server := grpc.NewServer(serverOpts...)
 		assetartifactspb.RegisterAssetArtifactsServer(server, artifactsSvc)
 		lrogrpcpb.RegisterOperationsServer(server, operations.NewServer(artifactsOps))
 
@@ -643,11 +634,11 @@ func main() {
 			defer span.End()
 			return handler(ctx, req)
 		})
-		server := grpc.NewServer(
-			grpc.StatsHandler(&ocgrpc.ServerHandler{}),
+		serverOpts := append(telemetry.NewOtelGRPCServerOptions(),
 			grpc.MaxRecvMsgSize(numBytesInGiB),
 			grpc.UnaryInterceptor(stats),
 		)
+		server := grpc.NewServer(serverOpts...)
 		adsgrpcpb.RegisterAssetDeploymentServiceServer(server, ads)
 		lrogrpcpb.RegisterOperationsServer(server, operations.NewServer(assetDeploymentOps))
 
@@ -669,11 +660,11 @@ func main() {
 	if lis, err := net.Listen("tcp", fmt.Sprintf(":%d", *solutionDeploymentPort)); err != nil {
 		log.FatalContextf(ctx, "Failed to listen: %v", err)
 	} else {
-		server := grpc.NewServer(
-			grpc.StatsHandler(&ocgrpc.ServerHandler{}),
+		serverOpts := append(telemetry.NewOtelGRPCServerOptions(),
 			grpc.MaxSendMsgSize(numBytesInGiB),
 			grpc.MaxRecvMsgSize(numBytesInGiB),
 		)
+		server := grpc.NewServer(serverOpts...)
 		solutiondeploymentgrpcpb.RegisterSolutionDeploymentServiceServer(server, deployService)
 		lrogrpcpb.RegisterOperationsServer(server, operations.NewServer(solutionDeploymentOps))
 
@@ -695,11 +686,11 @@ func main() {
 	if lis, err := net.Listen("tcp", fmt.Sprintf(":%d", *assetInstancesPort)); err != nil {
 		log.FatalContextf(ctx, "Failed to listen: %v", err)
 	} else {
-		server := grpc.NewServer(
-			grpc.StatsHandler(&ocgrpc.ServerHandler{}),
+		serverOpts := append(telemetry.NewOtelGRPCServerOptions(),
 			grpc.MaxSendMsgSize(numBytesInGiB),
 			grpc.MaxRecvMsgSize(numBytesInGiB),
 		)
+		server := grpc.NewServer(serverOpts...)
 		assetinstancesgrpcpb.RegisterAssetInstancesServer(server, assetInstances)
 		assetinstancesgrpcpb.RegisterAssetInstancesReaderServer(server, assetInstances)
 
