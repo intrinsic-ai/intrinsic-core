@@ -18,6 +18,8 @@ Initializes a server with SkillProjectorServicer, SkillExecutorServicer,
 and SkillInformationServicer.
 """
 
+import signal
+
 from absl import flags
 
 from intrinsic.skills.generator import app
@@ -87,8 +89,17 @@ _ = flags.DEFINE_integer(
 _ = flags.DEFINE_bool("opencensus_tracing", True, "Dummy flag, do not use")
 
 
+def _handle_shutdown_signal(signum, frame):
+  del signum, frame  # unused
+  raise SystemExit(0)
+
+
 def main(argv):
   del argv  # unused
+
+  # Handle SIGTERM/SIGINT so the process exits promptly when running as PID 1.
+  signal.signal(signal.SIGTERM, _handle_shutdown_signal)
+  signal.signal(signal.SIGINT, _handle_shutdown_signal)
 
   if not _SKILL_SERVICE_CONFIG_FILENAME.value:
     raise SystemExit("--skill_service_config_filename not set")

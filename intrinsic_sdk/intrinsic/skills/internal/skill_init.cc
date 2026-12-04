@@ -14,7 +14,10 @@
 
 #include "intrinsic/skills/internal/skill_init.h"
 
+#include <atomic>
+#include <csignal>
 #include <cstdint>
+#include <cstdlib>
 #include <memory>
 #include <string>
 #include <vector>
@@ -34,6 +37,7 @@
 #include "grpcpp/security/server_credentials.h"
 #include "grpcpp/server.h"
 #include "grpcpp/server_builder.h"
+#include "grpcpp/support/time.h"
 #include "intrinsic/connect/cc/grpc/channel.h"
 #include "intrinsic/geometry/proto/geometry_service.grpc.pb.h"  
 #include "intrinsic/geometry/storage/geometry_service_storage.h"  
@@ -45,10 +49,21 @@
 #include "intrinsic/skills/proto/skill_service_config.pb.h"
 #include "intrinsic/skills/proto/skills.pb.h"
 #include "intrinsic/util/status/status_macros.h"
+#include "intrinsic/util/thread/thread.h"
 #include "intrinsic/world/proto/object_world_service.grpc.pb.h"
 
 namespace intrinsic::skills {
 namespace {
+
+constexpr absl::Duration kShutdownTimeout = absl::Milliseconds(250);
+std::atomic_flag g_shutdown_requested = ATOMIC_FLAG_INIT;
+
+void HandleGracefulShutdown(int /*signal*/) {
+  if (g_shutdown_requested.test_and_set()) {
+    std::_Exit(0);
+  }
+  g_shutdown_requested.notify_all();
+}
 
 using ObjectWorldService = ::intrinsic_proto::world::ObjectWorldService;
 using MotionPlannerService =
@@ -162,6 +177,15 @@ absl::Status SkillInit(
     LOG(FATAL) << "Cannot create skill service " << server_address;
   }
 
+  g_shutdown_requested.clear();
+  intrinsic::Thread shutdown_thread([&]() {
+    g_shutdown_requested.wait(/*old=*/false);
+    LOG(INFO) << "Received shutdown signal, shutting down skill service.";
+    server->Shutdown(absl::ToChronoTime(absl::Now() + kShutdownTimeout));
+  });
+  std::signal(SIGTERM, HandleGracefulShutdown);
+  std::signal(SIGINT, HandleGracefulShutdown);
+
   std::vector<std::string> skill_names = skill_repository.GetSkillAliases();
   absl::c_sort(skill_names);
 
@@ -175,6 +199,9 @@ absl::Status SkillInit(
   LOG(INFO) << "--------------------------------";
 
   server->Wait();
+  (void)g_shutdown_requested.test_and_set();
+  g_shutdown_requested.notify_all();
+  shutdown_thread.join();
   return absl::OkStatus();
 }
 
