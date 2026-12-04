@@ -26,7 +26,6 @@ import (
 	"runtime/cgo"
 
 	log "github.com/golang/glog"
-	"go.opencensus.io/plugin/ocgrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
@@ -36,6 +35,7 @@ import (
 	"intrinsic/resources/service/resourcereader"
 	"intrinsic/resources/service/resourcetyperuntime"
 	"intrinsic/resources/service/resourceworld"
+	"intrinsic/stats/go/telemetry"
 	resourcesetservicepb "intrinsic/storage/hot_shared_state/proto/v1/resource_set_service_go_proto"
 	"intrinsic/util/cgo/cgoconvert"
 	objectworldservicepb "intrinsic/world/proto/object_world_service_go_proto"
@@ -58,23 +58,21 @@ func go_c_ResourceWorldCreate(hssAddress, owsAddress C.go_c_StringIn, readerHand
 	hss := cgoconvert.TranslateStringIn(hssAddress)
 	ows := cgoconvert.TranslateStringIn(owsAddress)
 
-	hssConn, err := grpc.NewClient(
-		hss,
+	hssOpts := append(telemetry.NewOtelGRPCClientOptions(),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithStatsHandler(new(ocgrpc.ClientHandler)),
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(1024*1024*1024)),
 	)
+	hssConn, err := grpc.NewClient(hss, hssOpts...)
 	if err != nil {
 		cgoconvert.TranslateStatusOut(statusOut, err)
 		return
 	}
 	resourceSetClient := resourcesetservicepb.NewHotSharedStateResourceSetServiceClient(hssConn)
 
-	wconn, err := grpc.NewClient(
-		ows,
+	owsOpts := append(telemetry.NewOtelGRPCClientOptions(),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithStatsHandler(new(ocgrpc.ClientHandler)),
 	)
+	wconn, err := grpc.NewClient(ows, owsOpts...)
 	if err != nil {
 		cgoconvert.TranslateStatusOut(statusOut, err)
 		return
@@ -105,25 +103,23 @@ func go_c_ResourceReaderCreate(hssAddress, rtrAddress C.go_c_StringIn, handleOut
 	hss := cgoconvert.TranslateStringIn(hssAddress)
 	rtr := cgoconvert.TranslateStringIn(rtrAddress)
 
-	hssConn, err := grpc.NewClient(
-		hss,
+	hssOpts := append(telemetry.NewOtelGRPCClientOptions(),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithStatsHandler(new(ocgrpc.ClientHandler)),
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(1024*1024*1024)),
 	)
+	hssConn, err := grpc.NewClient(hss, hssOpts...)
 	if err != nil {
 		cgoconvert.TranslateStatusOut(statusOut, err)
 		return
 	}
 	resourceSetClient := resourcesetservicepb.NewHotSharedStateResourceSetServiceClient(hssConn)
 
-	runtimeDBConn, err := grpc.NewClient(
-		rtr,
+	rtrOpts := append(telemetry.NewOtelGRPCClientOptions(),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithStatsHandler(new(ocgrpc.ClientHandler)),
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(math.MaxInt)),
 		grpc.WithDefaultCallOptions(grpc.MaxCallSendMsgSize(math.MaxInt)),
 	)
+	runtimeDBConn, err := grpc.NewClient(rtr, rtrOpts...)
 	if err != nil {
 		cgoconvert.TranslateStatusOut(statusOut, err)
 		return
