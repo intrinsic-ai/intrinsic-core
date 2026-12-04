@@ -32,8 +32,6 @@
 #include "intrinsic/geometry/api/axis_aligned_bounding_box_3d.h"
 #include "intrinsic/geometry/api/compute_axis_aligned_bounding_box_3d.h"
 #include "intrinsic/geometry/api/geometry.h"
-#include "intrinsic/geometry/api/geometry_options.h"
-#include "intrinsic/geometry/proto/geometry_storage_refs.pb.h"
 #include "intrinsic/geometry/storage/geometry_deserializer.h"
 #include "intrinsic/geometry/storage/geometry_library.h"
 #include "intrinsic/geometry/storage/geometry_serializer.h"
@@ -78,6 +76,8 @@ namespace scene_object {
 
 namespace {
 
+using ::intrinsic::geo::SaveGeometryOptions;
+
 absl::Status ValidateGeneratedSceneObject(
     const intrinsic_proto::scene_object::v1::SceneObject& scene_object,
     const GeometryDeserializer& geolib,
@@ -111,14 +111,6 @@ class WriteOnlyMapAndOtherGeometryLibrary : public GeometryLibrary,
   GeometrySerializer& Serializer() override { return *this; }
   const GeometryDeserializer& Deserializer() const override { return *this; }
 
-
-  absl::StatusOr<Geometry> GetGeometry(
-      const intrinsic_proto::geometry::GeometryStorageRefs& geo_storage_refs,
-      const GeometryOptions& options) const override {
-    return map_library_->Deserializer().GetGeometry(geo_storage_refs, options);
-  }
-
-
   absl::StatusOr<Geometry> GetGeometry(
       const intrinsic_proto::geometry::v1::GeometryStorageRefs&
           geo_storage_refs,
@@ -128,24 +120,15 @@ class WriteOnlyMapAndOtherGeometryLibrary : public GeometryLibrary,
                                                     material_properties);
   }
 
-
-  absl::StatusOr<intrinsic_proto::geometry::GeometryStorageRefs> SaveGeometry(
-      const Geometry& geometry) override {
-    if (other_library_) {
-      INTR_RETURN_IF_ERROR(
-          other_library_->Serializer().SaveGeometry(geometry).status());
-    }
-    return map_library_->Serializer().SaveGeometry(geometry);
-  }
-
-
   absl::StatusOr<intrinsic_proto::geometry::v1::GeometryStorageRefs>
-  SaveGeometryV1(const Geometry& geometry) override {
+  SaveGeometry(const Geometry& geometry,
+               const SaveGeometryOptions& options) override {
     if (other_library_) {
-      INTR_RETURN_IF_ERROR(
-          other_library_->Serializer().SaveGeometryV1(geometry).status());
+      INTR_RETURN_IF_ERROR(other_library_->Serializer()
+                               .SaveGeometry(geometry, options)
+                               .status());
     }
-    return map_library_->Serializer().SaveGeometryV1(geometry);
+    return map_library_->Serializer().SaveGeometry(geometry, options);
   }
 
   MapGeometryLibrary& MapLibrary() { return *map_library_; }
@@ -187,7 +170,7 @@ absl::Status MainImpl() {
 
   QCHECK(!output_scene_object_pbtxt_file.empty())
       << "--output_scene_object_pbtxt_file must be set.";
-  QCHECK(!input_sdf_file.empty()) << "--world_sdf_file must be set.";
+  QCHECK(!input_sdf_file.empty()) << "--input_sdf_file must be set.";
 
   std::unique_ptr<GZFile> output_gzfile;
 

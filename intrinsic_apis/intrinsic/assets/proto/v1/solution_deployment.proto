@@ -1,0 +1,192 @@
+// Copyright 2026 Intrinsic Innovation LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto3";
+
+package intrinsic_proto.assets.v1;
+
+import "google/api/annotations.proto";
+import "google/longrunning/operations.proto";
+import "intrinsic/assets/proto/v1/solution.proto";
+import "intrinsic/assets/proto/v1/solution_validation_policy.proto";
+import "intrinsic/kubernetes/generator/proto/auth_options.proto";
+import "intrinsic/config/proto/operation_mode.proto";
+import "intrinsic/util/status/extended_status.proto";
+
+option go_package = "intrinsic/assets/proto/v1/solution_deployment_go_proto";
+
+// The SolutionDeploymentService manages solution deployments on a cluster.
+// There is only ever a single active solution deployment at a time.  Each call
+// acts on that deployment.
+service SolutionDeploymentService {
+  // Auth annotations for consumption by the following helm_chart:
+  //   cs/symbol://intrinsic/kubernetes/api_relay/cloud:api-relay
+  option (intrinsic_proto.auth.service_options).auth_methods =
+      AUTH_METHOD_API_KEY;
+
+  // Creates a solution deployment on the cluster from the specified versioned
+  // solution in the Solution Version Service.
+  rpc CreateSolutionDeploymentFromVersionedSolution(
+      CreateSolutionDeploymentFromVersionedSolutionRequest)
+      returns (google.longrunning.Operation) {
+    option (google.longrunning.operation_info) = {
+      metadata_type: "CreateSolutionDeploymentFromVersionedSolutionMetadata"
+      response_type: "SolutionDeployment"
+    };
+    option (google.api.http) = {
+      post: "/v1/solutionDeployment:createFromVersionedSolution"
+      body: "*"
+    };
+  }
+
+  // Stops the current solution deployment, if running.  Will not return an
+  // error if there is no active solution deployment.
+  rpc DeleteSolutionDeployment(DeleteSolutionDeploymentRequest)
+      returns (google.longrunning.Operation) {
+    option (google.longrunning.operation_info) = {
+      metadata_type: "DeleteSolutionDeploymentMetadata"
+      response_type: "google.protobuf.Empty"
+    };
+    option (google.api.http) = {
+      delete: "/v1/solutionDeployment"
+    };
+  }
+
+  // Gets the current solution deployment, if running. Returns NotFound if there
+  // is no active solution deployment.
+  rpc GetSolutionDeployment(GetSolutionDeploymentRequest)
+      returns (SolutionDeployment) {
+    option (google.api.http) = {
+      get: "/v1/solutionDeployment"
+    };
+  }
+
+  // Updates the current solution deployment, if running. It provides the
+  // option to start a solution deployment if not.
+  rpc UpdateSolutionDeployment(UpdateSolutionDeploymentRequest)
+      returns (google.longrunning.Operation) {
+    option (google.longrunning.operation_info) = {
+      metadata_type: "UpdateSolutionDeploymentMetadata"
+      response_type: "SolutionDeployment"
+    };
+    option (google.api.http) = {
+      patch: "/v1/solutionDeployment"
+    };
+  }
+}
+
+enum SolutionDeploymentView {
+  // The default/unset value (depends on the RPC being called).
+  SOLUTION_DEPLOYMENT_VIEW_UNSPECIFIED = 0;
+
+  // Provides minimal, basic information about the SolutionDeployment.
+  //
+  // In the basic view, solution will only contain id version and type
+  // information about assets and name and asset information for instances. No
+  // object world updates are included.
+  SOLUTION_DEPLOYMENT_VIEW_BASIC = 1;
+
+  // Provides all fields.
+  SOLUTION_DEPLOYMENT_VIEW_FULL = 6;
+}
+
+message SolutionDeployment {
+  // A basic view of the solution is returned by default by create calls.  In
+  // the basic view, solution will only contain id version and type information
+  // about assets and name and asset information for instances.  No object world
+  // updates are included.
+  Solution solution = 1;
+  string solution_id = 2;
+  intrinsic_proto.config.OperationMode operation_mode = 3;
+
+  // A server-assigned UUID that persists across updates from creation to
+  // deletion. This can be set during updates to enforce that the underlying
+  // solution deployment has not changed in the interim; if the specified name
+  // does not match the currently running deployment (or if no deployment is
+  // running), the update fails with FAILED_PRECONDITION.
+  string name = 4;
+
+  // The display name used for the solution deployment.  This may differ from
+  // the display name associated with solution_id.   Components may choose to
+  // prioritize the latter, but should indicate they are doing so to avoid
+  // confusion.
+  string display_name = 5;
+}
+
+message CreateSolutionDeploymentFromVersionedSolutionRequest {
+  string solution_id = 1;
+  intrinsic_proto.config.OperationMode operation_mode = 2;
+
+  // Specify the information returned in the request.
+  // SOLUTION_DEPLOYMENT_VIEW_BASIC is used by default.
+  SolutionDeploymentView view = 3;
+
+  // Policy that sets which Solution validation issues fail this deployment
+  // and which only produce warnings.
+  //
+  // Issues treated as errors fail the request. Issues treated as warnings are
+  // returned in
+  // `CreateSolutionDeploymentFromVersionedSolutionMetadata.warnings`.
+  //
+  // Use `SOLUTION_VALIDATION_POLICY_STRICT` to catch any validation errors
+  // before the deployment, rather than discovering them at runtime.
+  //
+  // If unspecified, defaults to `SOLUTION_VALIDATION_POLICY_RECOVERABLE`.
+  intrinsic_proto.assets.v1.SolutionValidationPolicy validation_policy = 4;
+}
+
+message GetSolutionDeploymentRequest {
+  // Specify the information returned in the request.
+  // SOLUTION_DEPLOYMENT_VIEW_FULL is used by default.
+  SolutionDeploymentView view = 1;
+}
+
+message UpdateSolutionDeploymentMetadata {
+  intrinsic_proto.status.ExtendedStatus warnings = 1;
+}
+
+message UpdateSolutionDeploymentRequest {
+  SolutionDeployment solution_deployment = 1;
+
+  // If set to true, and no solution deployment is running, one will be created
+  // with a newly generated `solution_deployment.name` (provided
+  // `solution_deployment.name` in the request is empty; setting a non-empty
+  // `name` when no deployment is running fails with FAILED_PRECONDITION).
+  bool allow_missing = 3;
+
+  // Specify the information returned in the request.
+  // SOLUTION_DEPLOYMENT_VIEW_BASIC is used by default.
+  SolutionDeploymentView view = 4;
+
+  // Policy that sets which Solution validation issues fail this update and
+  // which only produce warnings.
+  //
+  // Validation covers only the parts of the Solution that this update
+  // changes. Issues treated as errors fail the request. Issues treated as
+  // warnings are returned in `UpdateSolutionDeploymentMetadata.warnings`.
+  //
+  // Use `SOLUTION_VALIDATION_POLICY_RECOVERABLE` to deploy the changes despite
+  // validation issues that don't prevent the Solution from being deployed.
+  //
+  // If unspecified, defaults to `SOLUTION_VALIDATION_POLICY_STRICT`.
+  intrinsic_proto.assets.v1.SolutionValidationPolicy validation_policy = 5;
+}
+
+message CreateSolutionDeploymentFromVersionedSolutionMetadata {
+  intrinsic_proto.status.ExtendedStatus warnings = 1;
+}
+
+message DeleteSolutionDeploymentRequest {}
+
+message DeleteSolutionDeploymentMetadata {}

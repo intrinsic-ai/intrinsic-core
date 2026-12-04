@@ -13,23 +13,23 @@
 # limitations under the License.
 
 load("@com_google_protobuf//bazel:py_proto_library.bzl", "py_proto_library")
-load("//bazel:go_macros.bzl", "go_proto_library")
 load("//bazel:protos.bzl", "proto_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_proto_library")
 
 proto_library(
     name = "modified_solution_proto",
     srcs = ["modified_solution.proto"],
     visibility = [
         # Modified solution should not be added as dependencies to any other protos.
-        "//intrinsic/solution_versions/proto/v1:__pkg__",
+        "//intrinsic_sdk/intrinsic/solution_versions/proto/v1:__pkg__",
     ],
     deps = [
         "//intrinsic/config/proto:application_proto",
         "//intrinsic/config/proto:process_proto",
-        "//intrinsic/executive/proto:behavior_tree_proto",
         "//intrinsic/resources/proto:resource_type_runtime_proto",
         "//intrinsic/skills/catalog/proto:skill_deployment_data_proto",
         "@intrinsic_apis//intrinsic/config/proto:data_files_proto",
+        "@intrinsic_apis//intrinsic/executive/proto:behavior_tree_proto",
     ],
 )
 
@@ -50,17 +50,17 @@ go_proto_library(
         "//intrinsic/assets/install:__pkg__",
         "//intrinsic/kubernetes/workcell_spec:__pkg__",
         "//intrinsic/modified_solution:__subpackages__",
-        "//intrinsic/solution_versions:__subpackages__",
-        "//intrinsic/tools/inctl/cmd/solution/create:__pkg__",
-        "//intrinsic/tools/inctl/cmd/solution_version:__pkg__",
+        "//intrinsic_sdk/intrinsic/solution_versions/proto/v1:__pkg__",
+        "//intrinsic_sdk/intrinsic/tools/inctl/cmd/solution/create:__pkg__",
+        "//intrinsic_sdk/intrinsic/tools/inctl/cmd/solution_version:__pkg__",
     ],
     deps = [
         "//intrinsic/config/proto:application_go_proto",
         "//intrinsic/config/proto:process_go_proto",
-        "//intrinsic/executive/proto:behavior_tree_go_proto",
         "//intrinsic/resources/proto:resource_type_runtime_go_proto",
         "//intrinsic/skills/catalog/proto:skill_deployment_data_go_proto",
         "@intrinsic_apis//intrinsic/config/proto:data_files_go_proto",
+        "@intrinsic_apis//intrinsic/executive/proto:behavior_tree_go_proto",
         "@intrinsic_apis//intrinsic/solution_versions/proto/v1:snapshot_go_proto",
     ],
 )
@@ -77,7 +77,7 @@ go_proto_library(
     protos = [":modified_solution_metadata_proto"],
     visibility = [
         "//intrinsic/modified_solution:__subpackages__",
-        "//intrinsic/solution_versions:__subpackages__",
+        "//intrinsic_sdk/intrinsic/solution_versions/proto/v1:__pkg__",
     ],
 )
 
@@ -103,10 +103,11 @@ go_proto_library(
     visibility = [
         "//intrinsic/assets/deploy:__pkg__",
         "//intrinsic/assets/install:__pkg__",
-        "//intrinsic/frontend/solution_service:__pkg__",
         "//intrinsic/kubernetes/workcell_spec:__pkg__",
         "//intrinsic/modified_solution:__subpackages__",
         "//intrinsic/tools/inctl/cmd:__subpackages__",
+        "//intrinsic_runtime/solution_service:__pkg__",
+        "//intrinsic_sdk/intrinsic/tools/inctl/cmd:__subpackages__",
     ],
     deps = [
         ":modified_solution_metadata_go_proto",

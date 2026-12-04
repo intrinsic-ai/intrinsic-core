@@ -22,7 +22,7 @@ deploy_environment: "GCP"
 registry: "gcr.io/giza-workcells"
 # Image label for Cloud Robotics Core containers (http-relay-server and
 # http-relay-client).
-crc_version_label: "crc-0.1.0-d9f9373"
+crc_version_label: "crc-0.1.0-db2bff3"
 
 # Values filled in by inctl
 # LINT.IfChange
@@ -43,5 +43,26 @@ feature_options_overrides: ""
 # Values filled in either by ArgoCD or --values on the command-line.
 project_number: 0
 region: ""
+environment: ""
+release_channel: ""
+# True on the primary cluster of a multi-cluster project (e.g. the portal cluster serving the flowstate host).
+primaryCluster: false
 cloudInference:
   bucket_suffix: ""
+# Keep domain keys in sync with baseca.CloudDomains (global project IDs and
+# artifacts are intentionally excluded from workcell ChartAssignments).
+# LINT.IfChange(cloud_domains)
+accounts:
+  project: ""
+  domain: ""
+portal:
+  project: ""
+  domain: ""
+  equipment:
+    domain: ""
+assets:
+  project: ""
+  domain: ""
+# LINT.ThenChange(//intrinsic/kubernetes/intrinsic_base/baseca.go:cloud_domains)
+artifacts:
+  projects: []

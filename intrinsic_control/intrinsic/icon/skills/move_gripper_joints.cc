@@ -17,7 +17,6 @@
 #include <cstdint>
 #include <memory>
 #include <string>
-#include <utility>
 #include <vector>
 
 #include "Eigen/Core"
@@ -29,8 +28,7 @@
 #include "absl/time/time.h"
 #include "absl/types/span.h"
 #include "intrinsic/eigenmath/types.h"
-#include "intrinsic/icon/equipment/channel_factory.h"
-#include "intrinsic/icon/equipment/equipment_utils.h"
+#include "intrinsic/icon/equipment/resolved_dependency_utils.h"
 #include "intrinsic/icon/proto/joint_space.pb.h"
 #include "intrinsic/icon/proto/joint_trajectory_conversion.h"
 #include "intrinsic/icon/skills/move_gripper_joints.pb.h"
@@ -49,7 +47,6 @@
 #include "intrinsic/motion_planning/trajectory_planning/topp/refine_path_and_compute_acceleration_limited_trajectory.h"
 #include "intrinsic/motion_planning/trajectory_planning/topp/topp_options.h"
 #include "intrinsic/motion_planning/trajectory_planning/topp/topp_trajectory_result.h"
-#include "intrinsic/skills/cc/equipment_pack.h"
 #include "intrinsic/skills/cc/skill_interface.h"
 #include "intrinsic/skills/cc/skill_utils.h"
 #include "intrinsic/skills/proto/footprint.pb.h"
@@ -218,19 +215,8 @@ absl::StatusOr<eigenmath::VectorXd> CheckForCollisionsAndLimits(
 }  // namespace
 
 std::unique_ptr<SkillInterface> MoveGripperJoints::CreateSkill() {
-  return std::unique_ptr<MoveGripperJoints>(
-      new MoveGripperJoints(std::make_unique<icon::DefaultChannelFactory>()));
+  return std::make_unique<MoveGripperJoints>();
 }
-
-std::unique_ptr<SkillInterface> MoveGripperJoints::Create(
-    std::unique_ptr<icon::ChannelFactory> icon_channel_factory) {
-  return std::unique_ptr<MoveGripperJoints>(
-      new MoveGripperJoints(std::move(icon_channel_factory)));
-}
-
-MoveGripperJoints::MoveGripperJoints(
-    std::unique_ptr<icon::ChannelFactory> icon_channel_factory)
-    : icon_channel_factory_(std::move(icon_channel_factory)) {}
 
 absl::StatusOr<intrinsic_proto::skills::Footprint>
 MoveGripperJoints::GetFootprint(const GetFootprintRequest& request,
@@ -333,18 +319,18 @@ MoveGripperJoints::ExecuteInternal(const ExecuteRequest& request,
     return nullptr;
   }
 
-  // Use the resource handle data to connect to ICON and get the part name.
-  const EquipmentPack& equipment_pack = context.equipment();
+  // Connect to the ICON instance controlling the gripper.
   INTR_ASSIGN_OR_RETURN(
-      const icon::IconEquipment icon_equipment,
-      icon::ConnectToIconEquipment(equipment_pack, kEquipmentSlot,
-                                   *icon_channel_factory_));
+      const icon::IconResolvedDependency icon_resolved_dependency,
+      icon::ConnectToIconResolvedDependency(params.robot_controller()));
 
   std::string gripper_part(kDefaultGripperPartName);
-  if (params.has_gripper_part()) {
-    LOG(INFO) << "Using part '" << params.gripper_part() << "' for ICON";
+  if (!params.gripper_part().empty()) {
     gripper_part = params.gripper_part();
   }
+  LOG(INFO) << "Executing on ICON instance '"
+            << icon_resolved_dependency.server_name << "', gripper part '"
+            << gripper_part << "'.";
 
   const OptimizationOptions options =
       topp::ToppOptionsWithJointAndCartesianConstraints(
@@ -383,11 +369,12 @@ MoveGripperJoints::ExecuteInternal(const ExecuteRequest& request,
       const intrinsic_proto::icon::JointTrajectoryPVA trajectory_proto,
       ToProto(path_and_trajectory.trajectory_result.trajectory));
 
-  INTR_RETURN_IF_ERROR(
-      motion_planning::ExecuteJointTrajectory(
-          context.logging_context().data_logger_context, icon_equipment.channel,
-          gripper_part, trajectory_proto, kDefaultSettlingTimeoutSeconds,
-          /*use_is_settled_as_condition=*/true, context.canceller()))
+  INTR_RETURN_IF_ERROR(motion_planning::ExecuteJointTrajectory(
+                           context.logging_context().data_logger_context,
+                           icon_resolved_dependency.channel, gripper_part,
+                           trajectory_proto, kDefaultSettlingTimeoutSeconds,
+                           /*use_is_settled_as_condition=*/true,
+                           context.canceller()))
       .LogError();
 
   LOG(INFO) << "Move Gripper Joints ran successfully.";

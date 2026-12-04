@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cmath>
 #include <iomanip>
+#include <iterator>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -32,6 +33,10 @@
 #include "intrinsic/icon/utils/realtime_status_macro.h"
 #include "intrinsic/kinematics/types/check_joint_limits.h"
 #include "intrinsic/math/almost_equals.h"
+#include "intrinsic/math/linspace.h"
+#include "intrinsic/math/spline/bspline.h"
+#include "intrinsic/math/spline/bspline_parameter_integral_transform_function.h"
+#include "intrinsic/math/spline/bspline_parameter_transform_function_integrand.h"
 #include "intrinsic/math/spline/bspline_utils.h"
 #include "intrinsic/math/time_series_utils.h"
 #include "intrinsic/motion_planning/trajectory_planning/path_refinement/path_refinement_utils.h"
@@ -43,7 +48,9 @@ namespace topp {
 
 namespace {
 
-constexpr double kDoubleEqualityThreshold = 1e-10;
+constexpr double kNumericalTolerance = 1e-10;
+constexpr double kJointEqualitySegmentMarginRad = kJointConfigEqualityMarginRad;
+constexpr double kJointEqualityNumericalMarginRad = kNumericalTolerance;
 constexpr double kDefaultPathVariableTolerance = 1e-4;
 
 // Validates the structural and numerical consistency of a `PathSegment`.
@@ -52,7 +59,8 @@ constexpr double kDefaultPathVariableTolerance = 1e-4;
 // - The list of joint configurations is not empty.
 // - The number of joint configurations matches the number of joint blending
 //   parameters.
-// - Both the joint limits and Cartesian limits are valid.
+// - The joint limits, Cartesian limits, and all per-frame Cartesian limits in
+//   `frame_cartesian_limits` are valid.
 // - For each joint configuration:
 //   - The joint vector is non-empty and matches the dimension (size) of the
 //     first configuration.
@@ -84,6 +92,14 @@ absl::Status ValidatePathSegment(const PathSegment& segment) {
   if (!segment.cartesian_limits.IsValid()) {
     return absl::InvalidArgumentError(
         "Path segment Cartesian limits are invalid.");
+  }
+
+  for (const auto& frame_limits : segment.frame_cartesian_limits) {
+    if (!frame_limits.limits.IsValid()) {
+      return absl::InvalidArgumentError(
+          absl::StrCat("Path segment Cartesian limits for frame '",
+                       frame_limits.frame_name, "' are invalid."));
+    }
   }
 
   for (int i = 0; i < segment.joint_configurations.size(); ++i) {
@@ -257,6 +273,56 @@ absl::StatusOr<CartesianLimits> TakeMostConservativeLimitsBetween(
   return cart_limits;
 }
 
+// Merges two spans of per-frame Cartesian limits `a` and `b`, taking the most
+// conservative limits for frames present in both spans and keeping frames
+// present in only one span.
+//
+// Specifically, it checks that:
+// - All frame limits in `a` and `b` are valid.
+// - Frames with the same `frame_name` in `a` and `b` have matching
+//   `parent_link_name` and `parent_link_t_frame`.
+//
+// Returns the merged frame limits, or `absl::InternalError` if validation
+// fails.
+absl::StatusOr<std::vector<FrameCartesianPathLimits>>
+TakeMostConservativeLimitsBetween(
+    absl::Span<const FrameCartesianPathLimits> a,
+    absl::Span<const FrameCartesianPathLimits> b) {
+  for (const FrameCartesianPathLimits& frame_a : a) {
+    if (!frame_a.limits.IsValid()) {
+      return absl::InternalError(
+          absl::StrCat("Invalid Cartesian limits for frame '",
+                       frame_a.frame_name, "' passed in first argument."));
+    }
+  }
+
+  std::vector<FrameCartesianPathLimits> merged(a.begin(), a.end());
+  for (const FrameCartesianPathLimits& frame_b : b) {
+    if (!frame_b.limits.IsValid()) {
+      return absl::InternalError(
+          absl::StrCat("Invalid Cartesian limits for frame '",
+                       frame_b.frame_name, "' passed in second argument."));
+    }
+    auto it = std::find_if(merged.begin(), merged.end(),
+                           [&](const FrameCartesianPathLimits& existing) {
+                             return existing.frame_name == frame_b.frame_name;
+                           });
+    if (it != merged.end()) {
+      if (it->parent_link_name != frame_b.parent_link_name ||
+          !it->parent_link_t_frame.isApprox(frame_b.parent_link_t_frame)) {
+        return absl::InternalError(
+            absl::StrCat("Inconsistent parent link or transform for frame '",
+                         frame_b.frame_name, "' between path segments."));
+      }
+      INTR_ASSIGN_OR_RETURN(it->limits, TakeMostConservativeLimitsBetween(
+                                            it->limits, frame_b.limits));
+    } else {
+      merged.push_back(frame_b);
+    }
+  }
+  return merged;
+}
+
 // Validates that all points in a path polyline have consistent and non-empty
 // joint configurations.
 //
@@ -402,20 +468,27 @@ absl::StatusOr<bool> IsCornerBlendingSegmentEnd(
 // segments are connected and removes duplicated points (at segment connection
 // or within the segment). When resolving duplicates, the least restrictive
 // blending deviation is considered. In case two consecutive path segments
-// present different joint/Cartesian limits, the most conservative limits are
-// considered for the point at the segment connection. Points at the connection
-// between two segments are assigned the IDs from both segments.
+// present different joint, Cartesian, or per-frame Cartesian limits
+// (`frame_cartesian_limits`), the most conservative limits are considered for
+// the point at the segment connection. Points at the connection between two
+// segments are assigned the IDs from both segments.
 // Extracts a sequence of `PathPolylinePoint`s from a list of `PathSegment`s.
 //
 // Specifically, it performs the following steps and checks:
 // - Verifies that the input path segments list is not empty.
 // - Validates the structure and limits of each path segment.
 // - Checks that consecutive path segments are compatible and continuous.
-// - Deduplicates consecutive coincident points (both within and between
-//   segments) by:
+
+// - Ensures all indexed motion event indices are within valid bounds.
+
+// - Deduplicates consecutive coincident points (using
+//   `kJointEqualitySegmentMarginRad` at segment connections `i_wp == 0` to
+//   match `ValidateSegmentCompatibility`, and
+//   `kJointEqualityNumericalMarginRad` within a segment `i_wp > 0` so that
+//   closely spaced waypoints within a segment are preserved) by:
 //      - Keeping the largest (least restrictive) blending deviation.
-//      - Taking the most conservative joint and Cartesian limits (at segment
-//        connections).
+//      - Taking the most conservative joint, Cartesian, and per-frame Cartesian
+//        limits (`frame_cartesian_limits`) at segment connections.
 //      - Retaining the segment IDs of both connected segments.
 //      - Marking the point as blending if either of the coinciding points is on
 //        a blending segment.
@@ -445,20 +518,62 @@ absl::StatusOr<std::vector<PathPolylinePoint>> CreatePathPolylinePoints(
           ValidateSegmentCompatibility(segment, path_segments[segment_idx - 1]))
           << " (at segment " << segment_idx << ")";
     }
+
+
+    // For convenience we put the motion events into a map with the path segment
+    // joint configuration indices as keys. In this way we can efficiently
+    // access the motion events for a given sample index without searching the
+    // vector. We also check here to make sure that the indices are valid.
+    absl::flat_hash_map<
+        int, std::vector<intrinsic_proto::motion_planning::v1::MotionEvent>>
+        joint_configuration_index_to_motion_event;
+    for (const auto& motion_event_and_joint_configuration_index :
+         segment.indexed_motion_events) {
+      if (motion_event_and_joint_configuration_index.joint_configuration_index <
+              0 ||
+          motion_event_and_joint_configuration_index
+                  .joint_configuration_index >=
+              segment.joint_configurations.size()) {
+        return absl::InvalidArgumentError(
+            absl::StrCat("Joint configuration index ",
+                         motion_event_and_joint_configuration_index
+                             .joint_configuration_index,
+                         " is out of bounds [0, ",
+                         segment.joint_configurations.size() - 1, "]."));
+      }
+      joint_configuration_index_to_motion_event
+          [motion_event_and_joint_configuration_index.joint_configuration_index]
+              .push_back(
+                  motion_event_and_joint_configuration_index.motion_event);
+    }
+
+
     for (int i_wp = 0; i_wp < segment.joint_configurations.size(); ++i_wp) {
       // Deduplicate coincident consecutive points within the segment and at
       // segments connection.
+      // At segment connections (`i_wp == 0`), `ValidateSegmentCompatibility`
+      // allows an offset up to `kJointEqualitySegmentMarginRad`
+      // (`kJointConfigEqualityMarginRad`) between the last waypoint of the
+      // previous segment and the first waypoint of the current segment, so
+      // `kJointEqualitySegmentMarginRad` is used to merge the boundary points
+      // into a single connection point.
+      // Within a segment (`i_wp > 0`), only numerically identical points
+      // (within `kJointEqualityNumericalMarginRad`) are deduplicated so that
+      // closely spaced waypoints within a segment are not discarded.
+      const double deduplication_threshold_rad =
+          (i_wp == 0) ? kJointEqualitySegmentMarginRad
+                      : kJointEqualityNumericalMarginRad;
       if (!polyline_points.empty() &&
           (segment.joint_configurations[i_wp] -
            polyline_points.back().joint_configuration)
-                  .norm() < kJointConfigEqualityMarginRad) {
+                  .norm() <= deduplication_threshold_rad) {
         // Take the largest blending deviation.
         polyline_points.back().blending_deviation_rad =
             std::max(polyline_points.back().blending_deviation_rad,
                      segment.joint_blending_parameter_rad[i_wp]);
         if (i_wp == 0) {
-          // At segments connection, take the most conservative joint and
-          // Cartesian limits.
+          // At segments connection, take the most conservative joint,
+          // Cartesian, and per-frame Cartesian limits.
           INTR_ASSIGN_OR_RETURN(
               polyline_points.back().joint_limits,
               TakeMostConservativeLimitsBetween(
@@ -467,6 +582,11 @@ absl::StatusOr<std::vector<PathPolylinePoint>> CreatePathPolylinePoints(
                                 TakeMostConservativeLimitsBetween(
                                     polyline_points.back().cartesian_limits,
                                     segment.cartesian_limits));
+          INTR_ASSIGN_OR_RETURN(
+              polyline_points.back().frame_cartesian_limits,
+              TakeMostConservativeLimitsBetween(
+                  polyline_points.back().frame_cartesian_limits,
+                  segment.frame_cartesian_limits));
           // Add (or replace) second segment ID to the point at segments
           // connection. In case of multiple trivial segments with only one
           // point, the connection point might already have two IDs.
@@ -486,10 +606,22 @@ absl::StatusOr<std::vector<PathPolylinePoint>> CreatePathPolylinePoints(
             .joint_limits = segment.joint_limits,
             .cartesian_limits = segment.cartesian_limits,
             .tip_t_target = segment.tip_t_target,
+            .frame_cartesian_limits = segment.frame_cartesian_limits,
             .path_segment_ids = {std::string(segment.GetUniqueId())},
         };
         polyline_points.push_back(std::move(point));
       }
+
+      // Regardless of whether a new point was added or not, we need to add the
+      // motion events to the last added path polyline point. This accounts for
+      // the deduplication above.
+      if (joint_configuration_index_to_motion_event.contains(i_wp)) {
+        for (const auto& motion_event :
+             joint_configuration_index_to_motion_event[i_wp]) {
+          polyline_points.back().motion_events.push_back(motion_event);
+        }
+      }
+
     }
   }
 
@@ -510,8 +642,9 @@ absl::StatusOr<std::vector<PathPolylinePoint>> CreatePathPolylinePoints(
 //   - Or, the corner is the start (for left insertion) or end (for right
 //   insertion) of a blending segment.
 // - Assigns zero blending deviation to the newly created points, and
-//   properly propagates the relevant joint limits, Cartesian limits, and
-//   segment IDs (handling segment switches).
+//   properly propagates the relevant joint limits, Cartesian limits,
+//   `tip_t_target`, `frame_cartesian_limits`, and segment IDs (handling segment
+//   switches).
 //
 // Returns a vector of `PathPolylinePoint`s with the added inner points, or an
 // error status.
@@ -582,6 +715,7 @@ absl::StatusOr<std::vector<PathPolylinePoint>> AddBlendingEndpoints(
         .joint_limits = ref_corner.joint_limits,
         .cartesian_limits = ref_corner.cartesian_limits,
         .tip_t_target = ref_corner.tip_t_target,
+        .frame_cartesian_limits = ref_corner.frame_cartesian_limits,
         .path_segment_ids = {std::string{segment_id}},
         .is_on_blending_segment = is_on_blending_segment,
     };
@@ -633,9 +767,9 @@ absl::StatusOr<std::vector<PathPolylinePoint>> AddBlendingEndpoints(
         (add_blending_endpoints_to_corner_not_on_blending_segment ||
          add_right_blending_endpoint_to_corner_on_blending_segment)) {
       // Add blending endpoint on `corner`'s right side. In case of a path
-      // segment switch at `corner`, the blending endpoint is given limits and
-      // tip_t_target from the next corner to obtain a correct switch of
-      // planning data.
+      // segment switch at `corner`, the blending endpoint is given limits
+      // (including `frame_cartesian_limits`) and `tip_t_target` from the next
+      // corner to obtain a correct switch of planning data.
       const bool path_segment_switch = corner.path_segment_ids.size() == 2;
       const PathPolylinePoint& ref_corner =
           path_segment_switch ? next_corner : corner;
@@ -713,6 +847,196 @@ absl::Status FilterCollinearPoints(
   return absl::OkStatus();
 }
 
+// Subdivides two-point blending segments whose chord lengths significantly
+// exceed the discretization step of adjacent non-blending segments.
+//
+// When a path contains finely discretized non-blending segments (such as
+// Cartesian linear segments whose joint-space chords are slightly non-collinear
+// due to inverse kinematics nonlinearity) connected by a blending segment
+// `[P_0, ..., P_6]`, collinearity filtering removes the collinear points
+// `P_0, P_1, P_3, P_5, P_6` while preserving the two interior bending
+// control points `P_2` and `P_4`. For larger blending radii, the three chords
+// spanning `[W, P_2, P_4, V]` (where `W` and `V` are the closest surviving
+// non-blending waypoints before and after the blend) can be several times
+// longer than the adjacent non-blending chords. Under centripetal or
+// chord-length knot parameterization, this abrupt step-size jump causes large
+// variations in the first path derivative norm `||q'(s)||` and spikes in
+// `q''(s)` and `q'''(s)`.
+//
+// Reconstructing the clamped B-spline of degree `kMaxSplineDegree` with uniform
+// knots and seven control points `[W, W + (P_2 - W)/3, P_2, (P_2 + P_4)/2, P_4,
+// V + (P_4 - V)/3, V]` (which enforces zero second derivative at `W` and `V`)
+// and sampling it at uniform arc-length steps matching the adjacent
+// non-blending chord length equalizes `||q'(s)||` across the transition.
+// Subdividing after collinearity filtering avoids having the filter strip the
+// nearly collinear samples near the blend boundaries.
+absl::Status SubdivideBlendingSegments(
+    std::vector<PathPolylinePoint>& polyline_points,
+    const double min_corner_distance_for_addition_rad) {
+  if (polyline_points.size() < 6 ||
+      min_corner_distance_for_addition_rad <= 0.0) {
+    return absl::OkStatus();
+  }
+
+  std::vector<PathPolylinePoint> result;
+  result.reserve(polyline_points.size());
+
+  for (size_t i = 0; i < polyline_points.size(); ++i) {
+    // Identify a 2-point blending segment (`i`, `i + 1`) belonging to the same
+    // path segment left after collinear point removal, bounded by non-blending
+    // points at `i - 1` and `i + 2`.
+    const bool is_two_point_blending_segment =
+        i >= 1 && i + 2 < polyline_points.size() &&
+        !polyline_points[i - 1].is_on_blending_segment &&
+        polyline_points[i].is_on_blending_segment &&
+        polyline_points[i + 1].is_on_blending_segment &&
+        !polyline_points[i + 2].is_on_blending_segment &&
+        !polyline_points[i].path_segment_ids.empty() &&
+        !polyline_points[i + 1].path_segment_ids.empty() &&
+        polyline_points[i].path_segment_ids.front() ==
+            polyline_points[i + 1].path_segment_ids.front();
+
+    if (!is_two_point_blending_segment) {
+      result.push_back(polyline_points[i]);
+      continue;
+    }
+
+    // Require at least two non-blending points on each side to measure the
+    // incoming (`prev_step`) and outgoing (`next_step`) chord lengths.
+    if (i < 2 || i + 3 >= polyline_points.size() ||
+        polyline_points[i - 2].is_on_blending_segment ||
+        polyline_points[i + 3].is_on_blending_segment) {
+      result.push_back(polyline_points[i]);
+      continue;
+    }
+
+    // Only subdivide when the adjacent non-blending segments are finely
+    // discretized (smaller than `min_corner_distance_for_addition_rad`).
+    const double prev_step = (polyline_points[i - 1].joint_configuration -
+                              polyline_points[i - 2].joint_configuration)
+                                 .norm();
+    const double next_step = (polyline_points[i + 3].joint_configuration -
+                              polyline_points[i + 2].joint_configuration)
+                                 .norm();
+    if (prev_step <= kNumericalTolerance ||
+        prev_step >= min_corner_distance_for_addition_rad ||
+        next_step <= kNumericalTolerance ||
+        next_step >= min_corner_distance_for_addition_rad) {
+      result.push_back(polyline_points[i]);
+      continue;
+    }
+
+    const double ref_step = 0.5 * (prev_step + next_step);
+    const eigenmath::VectorNd& w = polyline_points[i - 1].joint_configuration;
+    const eigenmath::VectorNd& p2 = polyline_points[i].joint_configuration;
+    const eigenmath::VectorNd& p4 = polyline_points[i + 1].joint_configuration;
+    const eigenmath::VectorNd& v = polyline_points[i + 2].joint_configuration;
+
+    // Skip subdivision if the central turn chord `chord_p2_p4` is already at or
+    // below `ref_step`, if the blending chords are comparable to `ref_step`, or
+    // if any chord reaches `min_corner_distance_for_addition_rad`.
+    const double chord_w_p2 = (p2 - w).norm();
+    const double chord_p2_p4 = (p4 - p2).norm();
+    const double chord_p4_v = (v - p4).norm();
+    constexpr double kStepRatioThreshold = 1.5;
+    if (chord_p2_p4 <= ref_step ||
+        std::max({chord_w_p2, chord_p2_p4, chord_p4_v}) <=
+            kStepRatioThreshold * ref_step ||
+        std::max({chord_w_p2, chord_p2_p4, chord_p4_v}) >=
+            min_corner_distance_for_addition_rad) {
+      result.push_back(polyline_points[i]);
+      continue;
+    }
+
+    // Reconstruct the local clamped B-spline of degree `kMaxSplineDegree` with
+    // uniform knots over `[w, v]`. Placing the second and sixth control points
+    // at 1/3 along `[w, p2]` and `[v, p4]` enforces zero second derivative at
+    // `w` and `v`.
+    const std::vector<eigenmath::VectorNd> blend_control_points = {
+        w, w + (p2 - w) / 3.0, p2, 0.5 * (p2 + p4), p4, v + (p4 - v) / 3.0, v,
+    };
+    INTR_ASSIGN_OR_RETURN(
+        const std::vector<double> blend_knots,
+        MakeKnotVector(BSplineKnotVectorSelection::kUniformKnotVector,
+                       blend_control_points, kMaxSplineDegree));
+
+    BSplineNd blend_spline;
+    if (!blend_spline.Init(kMaxSplineDegree, blend_knots.size(), w.size()) ||
+        !blend_spline.SetKnotVector(blend_knots) ||
+        !blend_spline.SetControlPoints(blend_control_points)) {
+      return absl::InternalError(
+          "Failed to initialize B-spline for blending segment subdivision.");
+    }
+
+    // Tabulate cumulative arc length along the B-spline to re-sample it at
+    // uniform arc-length intervals matching `ref_step`.
+    constexpr int kNumArcLengthSamples = 200;
+    INTR_ASSIGN_OR_RETURN(const std::vector<double> u,
+                          Linspace(blend_knots.front(), blend_knots.back(),
+                                   kNumArcLengthSamples + 1));
+    INTR_ASSIGN_OR_RETURN(
+        auto arc_length_fcn,
+        BSplineParameterIntegralTransformFunction<SplineTraitsNd<>>::Create(
+            &blend_spline, BSplineArcLengthIntegrand<SplineTraitsNd<>>()));
+    INTR_ASSIGN_OR_RETURN(const std::vector<double> cumulative_arc_length,
+                          arc_length_fcn->Evaluate(absl::MakeConstSpan(u)));
+
+    const double total_arc_length = cumulative_arc_length.back();
+    const int num_subdivisions =
+        std::max(3, static_cast<int>(std::round(total_arc_length / ref_step)));
+
+    // Replace the two interior blending points with `num_subdivisions - 1`
+    // uniformly spaced arc-length samples, inheriting metadata from the closer
+    // original blending point (`i` or `i + 1`) with zero blending deviation and
+    // cleared motion events (since `RefinePathBSpline` extracts events from the
+    // separate `kAddBlendingEndpoints` polyline).
+    for (int j = 1; j < num_subdivisions; ++j) {
+      const double target_arc_length = total_arc_length *
+                                       static_cast<double>(j) /
+                                       static_cast<double>(num_subdivisions);
+      const auto it =
+          std::lower_bound(cumulative_arc_length.begin(),
+                           cumulative_arc_length.end(), target_arc_length);
+      const int idx = std::clamp(
+          static_cast<int>(std::distance(cumulative_arc_length.begin(), it)) -
+              1,
+          0, kNumArcLengthSamples - 1);
+      const double segment_arc_length =
+          cumulative_arc_length[idx + 1] - cumulative_arc_length[idx];
+      const double alpha =
+          (segment_arc_length > kNumericalTolerance)
+              ? (target_arc_length - cumulative_arc_length[idx]) /
+                    segment_arc_length
+              : 0.0;
+      const double u_target = (static_cast<double>(idx) + alpha) /
+                              static_cast<double>(kNumArcLengthSamples);
+
+      eigenmath::VectorNd sample_q = eigenmath::VectorNd::Zero(w.size());
+      if (!blend_spline.EvalCurve(u_target, &sample_q)) {
+        return absl::InternalError(
+            "Failed to evaluate subdivided blending segment point.");
+      }
+
+      const PathPolylinePoint& template_point =
+          (u_target <= 0.5) ? polyline_points[i] : polyline_points[i + 1];
+      PathPolylinePoint subdivided_point = template_point;
+      subdivided_point.joint_configuration = sample_q;
+      subdivided_point.blending_deviation_rad = 0.0;
+      subdivided_point.is_on_blending_segment = true;
+
+      subdivided_point.motion_events.clear();
+
+      result.push_back(std::move(subdivided_point));
+    }
+
+    // Skip `polyline_points[i + 1]` as both `i` and `i + 1` were replaced.
+    ++i;
+  }
+
+  polyline_points = std::move(result);
+  return absl::OkStatus();
+}
+
 }  // namespace
 
 absl::StatusOr<std::unique_ptr<PathPolyline>> PathPolyline::Create(
@@ -738,6 +1062,8 @@ absl::StatusOr<std::unique_ptr<PathPolyline>> PathPolyline::Create(
     case PathProcessingMode::kFilterCollinearAndAddBlendingEndpoints: {
       INTR_RETURN_IF_ERROR(FilterCollinearPoints(
           points, options.collinearity_angle_tolerance_rad));
+      INTR_RETURN_IF_ERROR(SubdivideBlendingSegments(
+          points, options.min_distance_for_blending_endpoint_addition_rad));
       INTR_ASSIGN_OR_RETURN(
           points,
           AddBlendingEndpoints(
@@ -808,7 +1134,7 @@ absl::StatusOr<std::vector<PathSample>> PathPolyline::GetSamples(
     // interval.
     int current_edge_start_point_index = GetLowerIndexForValue<double>(
         absl::MakeConstSpan(point_distances_from_start_), s);
-    if (s >= polyline_length - kDoubleEqualityThreshold) {
+    if (s >= polyline_length - kNumericalTolerance) {
       current_edge_start_point_index =
           std::max(0, static_cast<int>(points_.size()) - 2);
     }
@@ -833,6 +1159,8 @@ absl::StatusOr<std::vector<PathSample>> PathPolyline::GetSamples(
         .joint_limits = points_[current_edge_start_point_index].joint_limits,
         .cart_limits = points_[current_edge_start_point_index].cartesian_limits,
         .tip_t_target = points_[current_edge_start_point_index].tip_t_target,
+        .frame_cartesian_limits =
+            points_[current_edge_start_point_index].frame_cartesian_limits,
         .segment_id =
             points_[current_edge_start_point_index].path_segment_ids.back(),
     });

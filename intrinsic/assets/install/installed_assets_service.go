@@ -38,6 +38,7 @@ import (
 	"intrinsic/assets/orderedmap"
 	"intrinsic/assets/scene_objects/sceneobjectvalidate"
 	"intrinsic/assets/services/servicevalidate"
+	"intrinsic/assets/solutions/solutionvalidate"
 	"intrinsic/assets/typeutils"
 	"intrinsic/assets/viewutils"
 	"intrinsic/kubernetes/acl/clientcontext"
@@ -69,6 +70,7 @@ import (
 	mdpb "intrinsic/assets/proto/metadata_go_proto"
 	assetpb "intrinsic/assets/proto/v1/asset_go_proto"
 	searchpb "intrinsic/assets/proto/v1/search_go_proto"
+	svpb "intrinsic/assets/proto/v1/solution_validation_policy_go_proto"
 	viewpb "intrinsic/assets/proto/view_go_proto"
 	apb "intrinsic/config/proto/application_go_proto"
 	rspb "intrinsic/config/proto/resource_set_go_proto"
@@ -80,9 +82,9 @@ import (
 	asgrpcpb "intrinsic/storage/hot_shared_state/proto/application_service_go_proto"
 	aspb "intrinsic/storage/hot_shared_state/proto/application_service_go_proto"
 	statuspb "intrinsic/util/status/extended_status_go_proto"
-	owsgrpcpb "intrinsic/world/public/proto/object_world_service_go_proto"
-	owspb "intrinsic/world/public/proto/object_world_service_go_proto"
-	owupb "intrinsic/world/public/proto/object_world_updates_go_proto"
+	owsgrpcpb "intrinsic/world/proto/object_world_service_go_proto"
+	owspb "intrinsic/world/proto/object_world_service_go_proto"
+	owupb "intrinsic/world/proto/object_world_updates_go_proto"
 
 	lropb "cloud.google.com/go/longrunning/autogen/longrunningpb"
 	emptypb "google.golang.org/protobuf/types/known/emptypb"
@@ -297,13 +299,15 @@ func convertResourceTypeRuntimeToInstalledAssetView(rtr *rtrpb.ResourceTypeRunti
 }
 
 type assetInfo struct {
-	parts     *idutils.IDVersionParts
+	id        string
 	instances []string
 }
 
 type solutionState struct {
 	// app represents the current application stored in hot shared state.
 	app *apb.Application
+	// rtrs contain the list of resource type runtimes in the runtimedb.
+	rtrs []*rtrpb.ResourceTypeRuntime
 	// revisionToken marks the state from which app was retrieved, and must be
 	// used to update the application.
 	revisionToken string
@@ -526,7 +530,7 @@ func planActions(s *solutionState, toInstall *orderedmap.OrderedMap[string, *rtr
 		}
 	}
 	for _, ri := range actions.app.GetResources().GetResourceInstances() {
-		if rt, replace := toInstall.Get(s.installed[ri.GetTypeIdVersion()].parts.ID()); replace {
+		if rt, replace := toInstall.Get(s.installed[ri.GetTypeIdVersion()].id); replace {
 			ri.TypeIdVersion = idutils.IDVersionFromProtoUnchecked(rt.GetMetadata().GetIdVersion())
 		}
 	}
@@ -751,7 +755,7 @@ func (s *installedAssetsService) BatchGetInstalledAssets(ctx context.Context, re
 	}
 	req.View = view
 
-	allIDVs, err := s.rtrClient.List(ctx)
+	allIDVs, _, err := s.rtrClient.List(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("could not list runtime info for assets: %v", err)
 	}
@@ -802,22 +806,20 @@ func (s *installedAssetsService) BatchGetInstalledAssets(ctx context.Context, re
 // summarizeState gathers information about the current state of the solution
 // against which actions can be generated.
 func (s *installedAssetsService) summarizeState(ctx context.Context) (*solutionState, error) {
-	idvs, err := s.rtrClient.List(ctx)
+	rtrs, err := resourcetyperuntime.GetAll(ctx, s.rtrClient)
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "unable to list assets: %v", err)
+		return nil, status.Errorf(codes.Internal, "failed to fetch current runtime types: %v", err)
 	}
 
-	installed := make(map[string]*assetInfo)
-	versions := make(map[string][]string)
-	for _, idv := range idvs {
-		parts, err := idutils.NewIDVersionParts(idv)
-		if err != nil {
-			return nil, status.Errorf(codes.Internal, "invalid state in cache: %v", err)
-		}
+	installed := make(map[string]*assetInfo, len(rtrs))
+	versions := make(map[string][]string, len(rtrs))
+	for _, rtr := range rtrs {
+		id := idutils.IDFromProtoUnchecked(rtr.GetMetadata().GetIdVersion().GetId())
+		idv := idutils.IDVersionFromProtoUnchecked(rtr.GetMetadata().GetIdVersion())
 		installed[idv] = &assetInfo{
-			parts: parts,
+			id: id,
 		}
-		versions[parts.ID()] = append(versions[parts.ID()], idv)
+		versions[id] = append(versions[id], idv)
 	}
 
 	resp, err := s.appClient.GetCurrentApplication(ctx, &aspb.GetCurrentApplicationRequest{})
@@ -835,7 +837,7 @@ func (s *installedAssetsService) summarizeState(ctx context.Context) (*solutionS
 		}
 	}
 
-	return &solutionState{app, revisionToken, installed, versions}, nil
+	return &solutionState{app, rtrs, revisionToken, installed, versions}, nil
 }
 
 // createWorld constructs a temporary new world using the object world updates
@@ -958,25 +960,12 @@ type setMetadataFn func(warnings *statuspb.ExtendedStatus)
 func (s *installedAssetsService) installAssets(
 	ctx context.Context,
 	policy iapb.UpdatePolicy,
+	rule report.SeverityRule,
 	toInstall *orderedmap.OrderedMap[string, *rtrpb.ResourceTypeRuntime],
 	referencedToInstall map[string]*rtrpb.ResourceTypeRuntime,
 	mustExist map[string]struct{},
 	setMetadata setMetadataFn,
 ) error {
-	currentRTRs, err := resourcetyperuntime.GetAll(ctx, s.rtrClient)
-	if err != nil {
-		return status.Errorf(codes.Internal, "failed to fetch current runtime types: %v", err)
-	}
-
-	// Combine current and new RTRs.
-	rtrs := make(map[string]*rtrpb.ResourceTypeRuntime)
-	for _, rtr := range currentRTRs {
-		rtrs[idutils.IDVersionFromProtoUnchecked(rtr.GetMetadata().GetIdVersion())] = rtr
-	}
-	for rtr := range toInstall.Values() {
-		rtrs[idutils.IDVersionFromProtoUnchecked(rtr.GetMetadata().GetIdVersion())] = rtr
-	}
-
 	state, err := s.summarizeState(ctx)
 	if err != nil {
 		return err
@@ -991,6 +980,15 @@ func (s *installedAssetsService) installAssets(
 	pruneReferencedAssets(state, toInstall, referencedToInstall)
 	actions := planActions(state, toInstall)
 
+	// Combine current and new RTRs.
+	rtrs := make(map[string]*rtrpb.ResourceTypeRuntime)
+	for _, rtr := range state.rtrs {
+		rtrs[idutils.IDVersionFromProtoUnchecked(rtr.GetMetadata().GetIdVersion())] = rtr
+	}
+	for rtr := range toInstall.Values() {
+		rtrs[idutils.IDVersionFromProtoUnchecked(rtr.GetMetadata().GetIdVersion())] = rtr
+	}
+
 	if err := validatePolicy(policy, actions, state, rtrs); err != nil {
 		return err
 	}
@@ -1003,15 +1001,11 @@ func (s *installedAssetsService) installAssets(
 	for _, idv := range actions.remove {
 		delete(expectedRTRs, idv)
 	}
-	es, err := s.validateDependenciesAtInstall(ctx, actions.app, expectedRTRs, toInstall)
+	es, err := validateDependencies(ctx, actions.app, slices.Collect(maps.Values(expectedRTRs)), slices.Collect(toInstall.Keys()), rule, "installation")
 	if err != nil {
-		// TODO(b/536078799): As a temporary measure, we only log the errors here instead of fatally
-		// returning them. Once we are reasonably confident that this won't cause breakages for
-		// existing users, we should change this to return the error here.
-		log.ErrorContextf(ctx, "dependency validation failed during installation: %v", err)
-	} else if es != nil {
-		setMetadata(es)
+		return err
 	}
+	setMetadata(es)
 
 	tx := transaction.NewUnordered()
 	if actions.updateWorld {
@@ -1102,41 +1096,57 @@ func (s *installedAssetsService) installAssets(
 	return nil
 }
 
-func (s *installedAssetsService) validateDependenciesAtInstall(ctx context.Context, app *apb.Application, rtrs map[string]*rtrpb.ResourceTypeRuntime, toInstall *orderedmap.OrderedMap[string, *rtrpb.ResourceTypeRuntime]) (*statuspb.ExtendedStatus, error) {
-	sc, err := runtimegraph.NewSolutionContext(
-		ctx,
-		app,
-		slices.Collect(maps.Values(rtrs)),
-		runtimegraph.WithPlatformRuntime(),
-	)
+// validateDependencies validates the dependencies of the expected Solution state and classifies
+// each issue with rule.
+//
+// action describes the operation being validated (e.g., "installation") and is used in error
+// messages and report titles.
+func validateDependencies(ctx context.Context, app *apb.Application, rtrs []*rtrpb.ResourceTypeRuntime, referencesTo []string, rule report.SeverityRule, action string) (*statuspb.ExtendedStatus, error) {
+	sc, err := runtimegraph.NewSolutionContext(ctx, app.GetResources().GetResourceInstances(), rtrs, runtimegraph.WithPlatformRuntime())
 	if err != nil {
+		log.ErrorContextf(ctx, "dependency validation failed during %s: failed to build solution context: %v", action, err)
 		return nil, status.Errorf(codes.Internal, "failed to build solution context for validation: %v", err)
 	}
 
-	var installedIDs []string
-	for id := range toInstall.Keys() {
-		installedIDs = append(installedIDs, id)
+	r := report.New(report.WithSeverityRule(rule))
+	opts := []graph.ValidateGraphOption{graph.WithReport(r)}
+	if len(referencesTo) > 0 {
+		opts = append(opts, graph.WithOnlyReferencesTo(referencesTo...))
+	}
+	if err := graph.ValidateAll(sc, opts...); err != nil {
+		log.ErrorContextf(ctx, "dependency validation failed during %s: %v", action, err)
+		return nil, status.Errorf(codes.FailedPrecondition, "dependency validation failed during %s: %v", action, err)
 	}
 
-	r := report.New(report.AsWarningIfType[error]())
-	valOpts := []graph.ValidateGraphOption{
-		graph.WithReport(r),
+	title := "Dependency validation errors during Asset " + action
+	if len(r.Errors()) > 0 {
+		log.WarningContextf(ctx, "dependency validation errors during %s: %v", action, r.Errors())
+		return nil, r.ToExtendedStatus(
+			report.WithTitlePrefix(title),
+			report.WithGrpcCode(codes.FailedPrecondition),
+		).Err()
 	}
-	if len(installedIDs) > 0 {
-		valOpts = append(valOpts, graph.WithOnlyReferencesTo(installedIDs...))
+	if len(r.Warnings()) == 0 {
+		return nil, nil
 	}
+	log.WarningContextf(ctx, "dependencies validation warnings: %v", r.Warnings())
+	return r.ToExtendedStatus(report.WithTitlePrefix(title)).Proto(), nil
+}
 
-	if err := graph.ValidateAll(ctx, sc, valOpts...); err != nil {
-		return nil, fmt.Errorf("dependency validation failed: %w", err)
+// severityRule returns the severity rule for the requested Solution validation policy, falling
+// back to a default if unspecified.
+func severityRule(p, defaultPolicy svpb.SolutionValidationPolicy) (report.SeverityRule, error) {
+	if p == svpb.SolutionValidationPolicy_SOLUTION_VALIDATION_POLICY_UNSPECIFIED {
+		p = defaultPolicy
 	}
-	var es *statuspb.ExtendedStatus
-	if len(r.Warnings()) > 0 {
-		log.WarningContextf(ctx, "dependencies validation warnings: %v", r.Warnings())
-		es = r.ToExtendedStatus(
-			report.WithTitlePrefix("Dependency validation errors during Asset installation"),
-		).Proto()
+	if p == svpb.SolutionValidationPolicy_SOLUTION_VALIDATION_POLICY_UNSPECIFIED {
+		return nil, status.Errorf(codes.InvalidArgument, "invalid solution validation policy: %v", p)
 	}
-	return es, nil
+	rule, err := solutionvalidate.SeverityRuleFor(p)
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "invalid solution validation policy: %v", err)
+	}
+	return rule, nil
 }
 
 func appendAssetsToInstall(toInstall map[string]*rtrpb.ResourceTypeRuntime, rtrs []*rtrpb.ResourceTypeRuntime) error {
@@ -1156,13 +1166,15 @@ func appendAssetsToInstall(toInstall map[string]*rtrpb.ResourceTypeRuntime, rtrs
 type createOpts struct {
 	// metadataFrom returns the metadata message of the LRO from its contents -- extended status
 	// in this case, for representing dependency validation errors.
-	metadataFrom     func(warnings *statuspb.ExtendedStatus) proto.Message
-	returnConversion func(*iapb.BatchCreateInstalledAssetsResponse) proto.Message
+	metadataFrom            func(warnings *statuspb.ExtendedStatus) proto.Message
+	returnConversion        func(*iapb.BatchCreateInstalledAssetsResponse) proto.Message
+	defaultValidationPolicy svpb.SolutionValidationPolicy
 }
 
 // batchCreateInstalledAssets is an internal handler for asset creation functions. This supports singular, plural, and batch methods.
 func (s *installedAssetsService) batchCreateInstalledAssets(ctx context.Context, req *iapb.BatchCreateInstalledAssetsRequest, opts createOpts) (*lropb.Operation, error) {
 	policy := req.GetPolicy()
+	validationPolicy := req.GetValidationPolicy()
 
 	// Keep track of the order of Assets as provided in the request in a slice.
 	var toInstallIDs []string
@@ -1177,6 +1189,12 @@ func (s *installedAssetsService) batchCreateInstalledAssets(ctx context.Context,
 				return nil, status.Errorf(codes.InvalidArgument, "conflicting update policies specified: %v and %v", policy, r.GetPolicy())
 			}
 			policy = r.GetPolicy()
+		}
+		if r.GetValidationPolicy() != svpb.SolutionValidationPolicy_SOLUTION_VALIDATION_POLICY_UNSPECIFIED {
+			if validationPolicy != svpb.SolutionValidationPolicy_SOLUTION_VALIDATION_POLICY_UNSPECIFIED && validationPolicy != r.GetValidationPolicy() {
+				return nil, status.Errorf(codes.InvalidArgument, "conflicting validation policies specified: %v and %v", validationPolicy, r.GetValidationPolicy())
+			}
+			validationPolicy = r.GetValidationPolicy()
 		}
 
 		a := r.GetAsset()
@@ -1221,9 +1239,15 @@ func (s *installedAssetsService) batchCreateInstalledAssets(ctx context.Context,
 		}
 	}
 
+	rule, err := severityRule(validationPolicy, opts.defaultValidationPolicy)
+	if err != nil {
+		return nil, err
+	}
+
 	return s.gatherAndScheduleInstall(ctx, installScheduleOpts{
 		opPrefix:          "install",
 		policy:            policy,
+		severityRule:      rule,
 		toInstallIDs:      toInstallIDs,
 		mustExist:         nil, // Should only be set for update operations.
 		local:             local,
@@ -1241,6 +1265,7 @@ func (s *installedAssetsService) batchCreateInstalledAssets(ctx context.Context,
 type installScheduleOpts struct {
 	opPrefix          string
 	policy            iapb.UpdatePolicy
+	severityRule      report.SeverityRule
 	toInstallIDs      []string
 	mustExist         map[string]struct{}
 	local             []*rtrpb.ResourceTypeRuntime
@@ -1366,7 +1391,7 @@ func (s *installedAssetsService) gatherAndScheduleInstall(ctx context.Context, o
 				}
 			}
 		}
-		if err := s.installAssets(ctx, opts.policy, orderedToInstall, referencedAssets, opts.mustExist, setMetadata); err != nil {
+		if err := s.installAssets(ctx, opts.policy, opts.severityRule, orderedToInstall, referencedAssets, opts.mustExist, setMetadata); err != nil {
 			return nil, err
 		}
 
@@ -1401,9 +1426,11 @@ func (s *installedAssetsService) CreateInstalledAssets(ctx context.Context, req 
 	}
 
 	return s.batchCreateInstalledAssets(ctx, &iapb.BatchCreateInstalledAssetsRequest{
-		Requests: requests,
-		Policy:   req.GetPolicy(),
+		Requests:         requests,
+		Policy:           req.GetPolicy(),
+		ValidationPolicy: req.GetValidationPolicy(),
 	}, createOpts{
+		defaultValidationPolicy: svpb.SolutionValidationPolicy_SOLUTION_VALIDATION_POLICY_RECOVERABLE,
 		metadataFrom: func(es *statuspb.ExtendedStatus) proto.Message {
 			return &iapb.CreateInstalledAssetsMetadata{
 				Warnings: es,
@@ -1422,9 +1449,11 @@ func (s *installedAssetsService) CreateInstalledAsset(ctx context.Context, req *
 	defer span.End()
 
 	return s.batchCreateInstalledAssets(ctx, &iapb.BatchCreateInstalledAssetsRequest{
-		Requests: []*iapb.CreateInstalledAssetRequest{req},
-		Policy:   req.GetPolicy(),
+		Requests:         []*iapb.CreateInstalledAssetRequest{req},
+		Policy:           req.GetPolicy(),
+		ValidationPolicy: req.GetValidationPolicy(),
 	}, createOpts{
+		defaultValidationPolicy: svpb.SolutionValidationPolicy_SOLUTION_VALIDATION_POLICY_RECOVERABLE,
 		metadataFrom: func(es *statuspb.ExtendedStatus) proto.Message {
 			return &iapb.CreateInstalledAssetMetadata{
 				Warnings: es,
@@ -1441,6 +1470,7 @@ func (s *installedAssetsService) BatchCreateInstalledAssets(ctx context.Context,
 	defer span.End()
 
 	return s.batchCreateInstalledAssets(ctx, req, createOpts{
+		defaultValidationPolicy: svpb.SolutionValidationPolicy_SOLUTION_VALIDATION_POLICY_RECOVERABLE,
 		metadataFrom: func(es *statuspb.ExtendedStatus) proto.Message {
 			return &iapb.BatchCreateInstalledAssetsMetadata{
 				Warnings: es,
@@ -1510,8 +1540,9 @@ func convertPluralAssetToSingular(a *iapb.CreateInstalledAssetsRequest_Asset) (*
 }
 
 type updateOpts struct {
-	metadataFrom     func(warnings *statuspb.ExtendedStatus) proto.Message
-	returnConversion func(*iapb.BatchUpdateInstalledAssetsResponse) proto.Message
+	metadataFrom            func(warnings *statuspb.ExtendedStatus) proto.Message
+	returnConversion        func(*iapb.BatchUpdateInstalledAssetsResponse) proto.Message
+	defaultValidationPolicy svpb.SolutionValidationPolicy
 }
 
 func (s *installedAssetsService) batchUpdateInstalledAssets(ctx context.Context, req *iapb.BatchUpdateInstalledAssetsRequest, opts updateOpts) (*lropb.Operation, error) {
@@ -1524,6 +1555,7 @@ func (s *installedAssetsService) batchUpdateInstalledAssets(ctx context.Context,
 	mustExist := make(map[string]struct{})
 	var local []*rtrpb.ResourceTypeRuntime
 	pullFromCatalog := make(map[string]*idpb.IdVersion)
+	validationPolicy := req.GetValidationPolicy()
 
 	for _, r := range req.GetRequests() {
 		if r.GetPolicy() == iapb.UpdatePolicy_UPDATE_POLICY_ADD_NEW_ONLY {
@@ -1534,6 +1566,12 @@ func (s *installedAssetsService) batchUpdateInstalledAssets(ctx context.Context,
 				return nil, status.Errorf(codes.InvalidArgument, "conflicting update policies specified: %v and %v", policy, r.GetPolicy())
 			}
 			policy = r.GetPolicy()
+		}
+		if r.GetValidationPolicy() != svpb.SolutionValidationPolicy_SOLUTION_VALIDATION_POLICY_UNSPECIFIED {
+			if validationPolicy != svpb.SolutionValidationPolicy_SOLUTION_VALIDATION_POLICY_UNSPECIFIED && validationPolicy != r.GetValidationPolicy() {
+				return nil, status.Errorf(codes.InvalidArgument, "conflicting validation policies specified: %v and %v", validationPolicy, r.GetValidationPolicy())
+			}
+			validationPolicy = r.GetValidationPolicy()
 		}
 
 		ia := r.GetInstalledAsset()
@@ -1578,9 +1616,15 @@ func (s *installedAssetsService) batchUpdateInstalledAssets(ctx context.Context,
 		}
 	}
 
+	rule, err := severityRule(validationPolicy, opts.defaultValidationPolicy)
+	if err != nil {
+		return nil, err
+	}
+
 	return s.gatherAndScheduleInstall(ctx, installScheduleOpts{
 		opPrefix:        "update",
 		policy:          policy,
+		severityRule:    rule,
 		toInstallIDs:    toInstallIDs,
 		mustExist:       mustExist,
 		local:           local,
@@ -1599,6 +1643,7 @@ func (s *installedAssetsService) BatchUpdateInstalledAssets(ctx context.Context,
 	defer span.End()
 
 	return s.batchUpdateInstalledAssets(ctx, req, updateOpts{
+		defaultValidationPolicy: svpb.SolutionValidationPolicy_SOLUTION_VALIDATION_POLICY_RECOVERABLE,
 		metadataFrom: func(es *statuspb.ExtendedStatus) proto.Message {
 			return &iapb.BatchUpdateInstalledAssetsMetadata{
 				Warnings: es,
@@ -1615,10 +1660,12 @@ func (s *installedAssetsService) UpdateInstalledAsset(ctx context.Context, req *
 	defer span.End()
 
 	return s.batchUpdateInstalledAssets(ctx, &iapb.BatchUpdateInstalledAssetsRequest{
-		Requests:     []*iapb.UpdateInstalledAssetRequest{req},
-		Policy:       req.GetPolicy(),
-		AllowMissing: req.GetAllowMissing(),
+		Requests:         []*iapb.UpdateInstalledAssetRequest{req},
+		Policy:           req.GetPolicy(),
+		AllowMissing:     req.GetAllowMissing(),
+		ValidationPolicy: req.GetValidationPolicy(),
 	}, updateOpts{
+		defaultValidationPolicy: svpb.SolutionValidationPolicy_SOLUTION_VALIDATION_POLICY_RECOVERABLE,
 		metadataFrom: func(es *statuspb.ExtendedStatus) proto.Message {
 			return &iapb.UpdateInstalledAssetMetadata{
 				Warnings: es,
@@ -1632,49 +1679,30 @@ func (s *installedAssetsService) UpdateInstalledAsset(ctx context.Context, req *
 
 // uninstallAssets will remove the assets specified in the idsToDeleteSet from
 // the solution based on the provided policy.
-func (s *installedAssetsService) uninstallAssets(ctx context.Context, policy iapb.DeleteInstalledAssetsRequest_Policy, idsToDelete map[string]struct{}) error {
-	installed, err := s.rtrClient.List(ctx)
+func (s *installedAssetsService) uninstallAssets(ctx context.Context, policy iapb.DeleteInstalledAssetsRequest_Policy, rule report.SeverityRule, idsToDelete map[string]struct{}, setMetadata setMetadataFn) error {
+	state, err := s.summarizeState(ctx)
 	if err != nil {
-		return status.Errorf(codes.Internal, "unable to list assets: %v", err)
+		return err
 	}
 
-	installedByID := make(map[string][]*idutils.IDVersionParts)
-	for _, idv := range installed {
-		parts, err := idutils.NewIDVersionParts(idv)
-		if err != nil {
-			return status.Errorf(codes.Internal, "invalid state in cache: %v", err)
-		}
-		installedByID[parts.ID()] = append(installedByID[parts.ID()], parts)
-	}
-
-	var idVersionsToDelete []string
+	idVersionsToDelete := make(map[string]bool)
+	// A map of instances to ID versions for assets being deleted.
+	usedInstancesByIDVersion := make(map[string][]string)
 	for id := range idsToDelete {
-		idvs, ok := installedByID[id]
+		idvs, ok := state.versions[id]
 		if !ok {
 			return status.Errorf(codes.NotFound, "requested delete of %q which is not installed", id)
 		}
 		for _, idv := range idvs {
-			idVersionsToDelete = append(idVersionsToDelete, idv.IDVersion())
-		}
-	}
-
-	app, err := s.appClient.GetCurrentApplication(ctx, &aspb.GetCurrentApplicationRequest{})
-	if err != nil {
-		return status.Errorf(codes.Internal, "unable to get current state of the solution: %v", err)
-	}
-	usedInstalled := make(map[string]*idutils.IDVersionParts)
-	for _, ri := range app.GetApplication().GetResources().GetResourceInstances() {
-		parts, err := idutils.NewIDVersionParts(ri.GetTypeIdVersion())
-		if err != nil {
-			return status.Errorf(codes.Internal, "invalid state in cache: %v", err)
-		}
-		if _, ok := idsToDelete[parts.ID()]; ok {
-			usedInstalled[ri.GetName()] = parts
+			idVersionsToDelete[idv] = true
+			if instances := state.installed[idv].instances; len(instances) > 0 {
+				usedInstancesByIDVersion[idv] = instances
+			}
 		}
 	}
 
 	var newApp *apb.Application
-	if skills := app.GetApplication().GetSkills(); skills != nil {
+	if skills := state.app.GetSkills(); skills != nil {
 		var updateApp bool
 		var idvs []string
 		for _, idv := range skills.GetSkillIdVersions() {
@@ -1694,19 +1722,18 @@ func (s *installedAssetsService) uninstallAssets(ctx context.Context, policy iap
 			}
 		}
 		if updateApp {
-			newApp = proto.Clone(app.GetApplication()).(*apb.Application)
+			newApp = proto.Clone(state.app).(*apb.Application)
 			newApp.GetSkills().SkillIdVersions = idvs
 		}
 	}
 
-	if assets := app.GetApplication().GetAssets(); assets != nil {
-		for id := range idsToDelete {
-			delete(assets, id)
-		}
+	if state.app.GetAssets() != nil {
 		if newApp == nil {
-			newApp = proto.Clone(app.GetApplication()).(*apb.Application)
+			newApp = proto.Clone(state.app).(*apb.Application)
 		}
-		newApp.Assets = assets
+		for id := range idsToDelete {
+			delete(newApp.Assets, id)
+		}
 	}
 
 	switch policy {
@@ -1714,14 +1741,10 @@ func (s *installedAssetsService) uninstallAssets(ctx context.Context, policy iap
 		// User left this unspecified, so apply some reasonable default.
 		fallthrough
 	case iapb.DeleteInstalledAssetsRequest_POLICY_REJECT_USED:
-		if len(usedInstalled) > 0 {
-			id2names := make(map[string][]string)
-			for name, parts := range usedInstalled {
-				id2names[parts.IDVersion()] = append(id2names[parts.ID()], name)
-			}
+		if len(usedInstancesByIDVersion) > 0 {
 			var instances []string
-			for id, names := range id2names {
-				instances = append(instances, fmt.Sprintf("%q (Asset: %q)", strings.Join(names, ", "), id))
+			for idv, names := range usedInstancesByIDVersion {
+				instances = append(instances, fmt.Sprintf("%q (Asset: %q)", strings.Join(names, ", "), idv))
 			}
 			return status.Errorf(codes.FailedPrecondition, "update unused policy was selected, but the following instances are in use: %v", strings.Join(instances, "; "))
 		}
@@ -1729,30 +1752,44 @@ func (s *installedAssetsService) uninstallAssets(ctx context.Context, policy iap
 		return status.Errorf(codes.Unimplemented, "unrecognized policy: %d", policy)
 	}
 
+	expectedApp := state.app
+	if newApp != nil {
+		expectedApp = newApp
+	}
+
+	// Run dependency validation against the expected state of the Solution after the delete.
+	expectedRTRs := slices.DeleteFunc(slices.Clone(state.rtrs), func(rtr *rtrpb.ResourceTypeRuntime) bool {
+		return idVersionsToDelete[idutils.IDVersionFromProtoUnchecked(rtr.GetMetadata().GetIdVersion())]
+	})
+	es, err := validateDependencies(ctx, expectedApp, expectedRTRs, slices.Collect(maps.Keys(idsToDelete)), rule, "uninstallation")
+	if err != nil {
+		return err
+	}
+	if es != nil {
+		setMetadata(es)
+	}
+
 	if newApp != nil {
 		if _, err := s.appClient.SetCurrentApplication(ctx, &aspb.SetCurrentApplicationRequest{
 			Application:   newApp,
-			RevisionToken: app.GetRevisionToken(),
+			RevisionToken: state.revisionToken,
 		}); err != nil {
-			log.ErrorContextf(ctx, "SetCurrentApplication(%v, %v) failed after deployment: %v", newApp, app.GetRevisionToken(), err)
+			log.ErrorContextf(ctx, "SetCurrentApplication(%v, %v) failed after deployment: %v", newApp, state.revisionToken, err)
 			return status.Error(codes.Internal, "unable to save application state")
 		}
 	}
 
-	log.InfoContextf(ctx, "uninstalling %v", strings.Join(idVersionsToDelete, ","))
-	if err := s.rtrClient.BatchDelete(ctx, idVersionsToDelete); err != nil {
+	idvs := slices.Collect(maps.Keys(idVersionsToDelete))
+	log.InfoContextf(ctx, "uninstalling %v", strings.Join(idvs, ","))
+	if err := s.rtrClient.BatchDelete(ctx, idvs); err != nil {
 		return status.Errorf(codes.Internal, "could not remove runtime info for assets: %v", err)
 	}
 
-	currentApp := app.GetApplication()
-	if newApp != nil {
-		currentApp = newApp
-	}
 	remainingRTRs, err := resourcetyperuntime.GetAll(ctx, s.rtrClient)
 	if err != nil {
 		log.WarningContextf(ctx, "failed to get remaining runtime types for onSolutionUpdate: %v", err)
 	} else {
-		if err := s.onSolutionUpdate(ctx, currentApp, remainingRTRs); err != nil {
+		if err := s.onSolutionUpdate(ctx, expectedApp, remainingRTRs); err != nil {
 			log.WarningContextf(ctx, "onSolutionUpdate failed during uninstall: %v", err)
 		}
 	}
@@ -1760,10 +1797,14 @@ func (s *installedAssetsService) uninstallAssets(ctx context.Context, policy iap
 	return nil
 }
 
-func (s *installedAssetsService) DeleteInstalledAssets(ctx context.Context, req *iapb.DeleteInstalledAssetsRequest) (*lropb.Operation, error) {
-	ctx, span := trace.StartSpan(ctx, "installed_assets_service.DeleteInstalledAssets")
-	defer span.End()
+type deleteOpts struct {
+	// metadataFrom returns the metadata message of the LRO from its contents -- extended status
+	// in this case, for representing dependency validation errors.
+	metadataFrom            func(warnings *statuspb.ExtendedStatus) proto.Message
+	defaultValidationPolicy svpb.SolutionValidationPolicy
+}
 
+func (s *installedAssetsService) deleteInstalledAssets(ctx context.Context, req *iapb.DeleteInstalledAssetsRequest, opts deleteOpts) (*lropb.Operation, error) {
 	idsToDelete := make(map[string]struct{})
 	for _, idp := range req.GetAssets() {
 		id, err := idutils.IDFromProto(idp)
@@ -1776,11 +1817,24 @@ func (s *installedAssetsService) DeleteInstalledAssets(ctx context.Context, req 
 		idsToDelete[id] = struct{}{}
 	}
 
+	rule, err := severityRule(req.GetValidationPolicy(), opts.defaultValidationPolicy)
+	if err != nil {
+		return nil, err
+	}
+
 	// At this point the logic becomes dependent on the state of the cluster,
 	// so handle this within the queue.  There's a single worker, so requests
 	// will be handled sequentially.
-	op, err := s.runner.ScheduleNew(ctx, "delete", func(ctx context.Context) (proto.Message, error) {
-		if err := s.uninstallAssets(ctx, req.GetPolicy(), idsToDelete); err != nil {
+	op := operations.NewWithPrefix("delete")
+	err = s.runner.Schedule(ctx, op, func(ctx context.Context) (proto.Message, error) {
+		var setMetadata setMetadataFn = func(es *statuspb.ExtendedStatus) {
+			if opts.metadataFrom != nil {
+				if err := op.SetMetadata(opts.metadataFrom(es)); err != nil {
+					log.ErrorContextf(ctx, "failed to set metadata: %v", err)
+				}
+			}
+		}
+		if err := s.uninstallAssets(ctx, req.GetPolicy(), rule, idsToDelete, setMetadata); err != nil {
 			return nil, err
 		}
 		return &emptypb.Empty{}, nil
@@ -1791,19 +1845,41 @@ func (s *installedAssetsService) DeleteInstalledAssets(ctx context.Context, req 
 	return op.Proto(), nil
 }
 
+func (s *installedAssetsService) DeleteInstalledAssets(ctx context.Context, req *iapb.DeleteInstalledAssetsRequest) (*lropb.Operation, error) {
+	ctx, span := trace.StartSpan(ctx, "installed_assets_service.DeleteInstalledAssets")
+	defer span.End()
+
+	return s.deleteInstalledAssets(ctx, req, deleteOpts{
+		defaultValidationPolicy: svpb.SolutionValidationPolicy_SOLUTION_VALIDATION_POLICY_RECOVERABLE,
+		metadataFrom: func(es *statuspb.ExtendedStatus) proto.Message {
+			return &iapb.DeleteInstalledAssetsMetadata{
+				Warnings: es,
+			}
+		},
+	})
+}
+
 func (s *installedAssetsService) DeleteInstalledAsset(ctx context.Context, req *iapb.DeleteInstalledAssetRequest) (*lropb.Operation, error) {
 	ctx, span := trace.StartSpan(ctx, "installed_assets_service.DeleteInstalledAsset")
 	defer span.End()
 
 	// Unlike the create function, we don't need to do any conversion on the
 	// result, since delete methods always return an Empty proto.
-	return s.DeleteInstalledAssets(ctx, &iapb.DeleteInstalledAssetsRequest{
+	return s.deleteInstalledAssets(ctx, &iapb.DeleteInstalledAssetsRequest{
 		Assets: []*idpb.Id{
 			req.GetAsset(),
 		},
 		// We're just forcing the conversion, since the enums mirror each other.
 		// TODO - b/364732263: use DeletePolicy in a BatchDelete method.
-		Policy: iapb.DeleteInstalledAssetsRequest_Policy(int(req.GetPolicy())),
+		Policy:           iapb.DeleteInstalledAssetsRequest_Policy(int(req.GetPolicy())),
+		ValidationPolicy: req.GetValidationPolicy(),
+	}, deleteOpts{
+		defaultValidationPolicy: svpb.SolutionValidationPolicy_SOLUTION_VALIDATION_POLICY_RECOVERABLE,
+		metadataFrom: func(es *statuspb.ExtendedStatus) proto.Message {
+			return &iapb.DeleteInstalledAssetMetadata{
+				Warnings: es,
+			}
+		},
 	})
 }
 

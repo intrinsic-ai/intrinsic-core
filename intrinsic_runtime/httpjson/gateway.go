@@ -26,12 +26,13 @@ import (
 	"os"
 
 	"intrinsic/httpjson/any"
+	"intrinsic/httpjson/cachecontrol"
 	"intrinsic/httpjson/serialization"
 	"intrinsic/kubernetes/intrinsic"
 	"intrinsic/platform/pubsub/golang/pubsub"
 	"intrinsic/stats/go/telemetry"
 
-	"github.com/intrinsic-ai/insrc/intrinsic_runtime/httpjson/webrtc"
+	"intrinsic_runtime/httpjson/webrtc"
 
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	"go.opencensus.io/plugin/ocgrpc"
@@ -79,7 +80,7 @@ func run(ctx context.Context, cliArgs *arguments.CLIArguments) error {
 
 	var pubSubConnManager *webrtc.ConnectionManager
 	if cliArgs.EnableHttpGatewayPubsub {
-		configProvider, err := webpubsub.NewConfigurationProvider(cliArgs.EnableTURNAuthServers, cliArgs.CloudProjectID)
+		configProvider, err := webpubsub.NewConfigurationProvider(cliArgs.EnableTURNAuthServers, cliArgs.PortalDomain)
 		if err != nil {
 			return err
 		}
@@ -120,7 +121,7 @@ func run(ctx context.Context, cliArgs *arguments.CLIArguments) error {
 		// Block cross-origin requests.
 		// CrossOriginProtection allows all "safe" methods like GET, HEAD, and OPTIONS
 		// So reviews of APIs added to the http-gateway must make sure these methods don't change state
-		http.NewCrossOriginProtection().Handler(mux),
+		cachecontrol.NoCacheHeaders(http.NewCrossOriginProtection().Handler(mux)),
 	)
 }
 

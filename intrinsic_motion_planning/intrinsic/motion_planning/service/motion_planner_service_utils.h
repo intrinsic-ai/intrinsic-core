@@ -22,7 +22,6 @@
 #include "absl/strings/string_view.h"
 #include "absl/time/time.h"
 #include "absl/types/span.h"
-#include "intrinsic/geometry/proto/geometry_service.grpc.pb.h"
 #include "intrinsic/geometry/storage/geometry_library.h"
 #include "intrinsic/kinematics/types/joint_trajectories.h"
 #include "intrinsic/logging/structured_logging_client.h"
@@ -58,17 +57,6 @@ PlanTrajectoryImplMotionPlannerResponse(
     const intrinsic_proto::motion_planning::v1::MotionPlanningRequest& request,
     const MotionPlannerFlags& flags = {});
 
-inline constexpr double kDefaultSweptVolumeJointTravel = 0.2;
-
-// Computes the continuous swept volume geometries along the provided joint
-// path. `max_joint_travel_per_step` defines the maximum angular travel (in
-// radians) allowed for any joint between consecutive swept volume sampling
-// poses.
-absl::StatusOr<std::vector<TransformedGeometry>> ComputeSweptVolumeFromPath(
-    const World& world, RobotCollectionsEntityId robot_id,
-    const std::vector<eigenmath::VectorXd>& path,
-    double max_joint_travel_per_step = kDefaultSweptVolumeJointTravel);
-
 // Creates a `MotionPlanningRequest` from a `point_path` (i.e. a vector of
 // target joint configurations) and `motion_types`. The size of `point_path` and
 // `motion_types` must be the same, otherwise a `kInvalidArgument` error is
@@ -93,11 +81,6 @@ absl::StatusOr<
     std::unique_ptr<intrinsic_proto::world::ObjectWorldService::Stub>>
 CreateObjectWorldServiceStub(const std::string& world_service_address,
                              const absl::Duration& grpc_connect_timeout);
-
-absl::StatusOr<
-    std::unique_ptr<intrinsic_proto::geometry::GeometryService::Stub>>
-CreateGeometryServiceStub(const std::string& geometry_service_address,
-                          const absl::Duration& grpc_connect_timeout);
 
 struct StructuredLoggingClientAndStub {
   std::unique_ptr<intrinsic_proto::data_logger::DataLogger::StubInterface> stub;

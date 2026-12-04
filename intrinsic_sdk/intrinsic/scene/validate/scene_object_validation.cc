@@ -15,12 +15,11 @@
 #include "intrinsic/scene/validate/scene_object_validation.h"
 
 #include <cmath>
-#include <functional>
-#include <map>
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
-#include "absl/algorithm/container.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/log/log.h"
@@ -29,13 +28,14 @@
 #include "absl/strings/str_join.h"
 #include "absl/strings/string_view.h"
 #include "absl/strings/substitute.h"
+#include "absl/types/span.h"
 #include "google/protobuf/any.pb.h"
-#include "intrinsic/eigenmath/types.h"
 #include "intrinsic/kinematics/types/cartesian_limits.h"
 #include "intrinsic/math/pose3.h"
 #include "intrinsic/math/proto_conversion.h"
 #include "intrinsic/scene/constants.h"
 #include "intrinsic/scene/conversion/object_properties_conversion.h"
+#include "intrinsic/scene/conversion/scene_object_model_utils.h"
 #include "intrinsic/scene/proto/v1/collision_rules.pb.h"
 #include "intrinsic/scene/proto/v1/entity.pb.h"
 #include "intrinsic/scene/proto/v1/object_properties.pb.h"
@@ -53,63 +53,49 @@ using intrinsic_proto::scene_object::v1::Entity;
 using intrinsic_proto::scene_object::v1::Kinematics;
 using intrinsic_proto::scene_object::v1::SceneObject;
 
-// To detect cycles, we know that each entity only has one outgoing edge, so
-// we can do this in O(N): Keep a hash set of all entities that are *not* in
-// a cycle (e.g. they have an ancestry chain to root). If we traverse the
-// parents of an entity to the point that either it is in the set or one of
-// its ancestors is in the set, then we know it's not part of a cycle.
-absl::Status CheckEntityCycles(
-    const SceneObject& scene_object,
-    const absl::flat_hash_map<absl::string_view, absl::string_view>&
-        entity_names_to_parents,
-    absl::string_view root_entity) {
-  absl::flat_hash_set<absl::string_view> visited;
-  absl::flat_hash_set<absl::string_view> children_of_root;
-  children_of_root.insert(root_entity);
+enum class VisitState : uint8_t {
+  kUnvisited,
+  kVisiting,
+  kReachesRoot,
+};
 
-  // Returns true if we detect a cycle
-  std::function<bool(const absl::string_view)> walk_ancestors_detecting_cycles =
-      [&](const absl::string_view e) {
-        if (children_of_root.contains(e)) {
-          return false;
-        }
+// Detects parenting cycles iteratively in O(N) time using integer entity
+// indices. Because each entity has at most one parent, `visit_states` memoizes
+// all entities whose ancestry chains terminate at `root_index`. Walking upwards
+// from each entity stops as soon as it hits `kReachesRoot` or revisits an
+// entity in the current walk (`kVisiting`).
+absl::Status CheckEntityCycles(const SceneObject& scene_object,
+                               absl::Span<const int> parent_indices,
+                               int root_index) {
+  const int num_entities = scene_object.entities_size();
+  std::vector<VisitState> visit_states(num_entities, VisitState::kUnvisited);
+  visit_states[root_index] = VisitState::kReachesRoot;
 
-        // If we've already been here, then it's a cycle.
-        if (visited.contains(e)) {
-          return true;
-        }
-        visited.insert(e);
-
-        if (!walk_ancestors_detecting_cycles(entity_names_to_parents.at(e))) {
-          children_of_root.insert(e);
-          return false;
-        }
-
-        return true;
-      };
-
-  for (const Entity& e : scene_object.entities()) {
-    if (walk_ancestors_detecting_cycles(e.name())) {
-      // The entity `e` is not necessarily in the cycle itself; it may be an
-      // ancestor or descendant that merely points into a cycle. To extract the
-      // exact cycle without looping indefinitely, `seen_in_path` tracks all
-      // visited entities along the ancestry path until a repeat node is
-      // encountered.
-      std::vector<absl::string_view> path;
-      absl::flat_hash_set<absl::string_view> seen_in_path;
-      absl::string_view curr = e.name();
-      while (seen_in_path.insert(curr).second) {
-        path.push_back(curr);
-        curr = entity_names_to_parents.at(curr);
-      }
-      // `curr` is the first node visited a second time, marking the start
-      // and end of the cycle within `path`.
-      auto cycle_start_it = absl::c_find(path, curr);
-      std::vector<absl::string_view> cycle_entities(cycle_start_it, path.end());
-      cycle_entities.push_back(curr);
+  for (int i = 0; i < num_entities; ++i) {
+    if (visit_states[i] == VisitState::kReachesRoot) {
+      continue;
+    }
+    int curr = i;
+    while (visit_states[curr] == VisitState::kUnvisited) {
+      visit_states[curr] = VisitState::kVisiting;
+      curr = parent_indices[curr];
+    }
+    if (visit_states[curr] == VisitState::kVisiting) {
+      // `curr` is the first node visited a second time, marking both the start
+      // and the end of the cycle.
+      std::vector<absl::string_view> cycle_entities;
+      int node = curr;
+      do {
+        cycle_entities.push_back(scene_object.entities(node).name());
+        node = parent_indices[node];
+      } while (node != curr);
+      cycle_entities.push_back(scene_object.entities(curr).name());
       return absl::InvalidArgumentError(
           absl::Substitute("Scene object has cycle in entity parenting: $0",
                            absl::StrJoin(cycle_entities, " -> ")));
+    }
+    for (int node = i; node != curr; node = parent_indices[node]) {
+      visit_states[node] = VisitState::kReachesRoot;
     }
   }
 
@@ -118,7 +104,7 @@ absl::Status CheckEntityCycles(
 
 absl::Status ValidateKinematics(
     const Kinematics& kinematics,
-    const std::map<std::string, int>& joint_index_by_name) {
+    const absl::flat_hash_set<absl::string_view>& non_fixed_joint_names) {
   // TODO(b/343309271): Support multiple ik_solvers.
   if (kinematics.ik_solvers().size() > 1) {
     std::vector<std::string> ik_solver_keys;
@@ -140,18 +126,18 @@ absl::Status ValidateKinematics(
     }
   }
 
-  // Validation for named configurations.
+  // Validates named configurations against the set of non-fixed joints.
   for (const auto& named_config : kinematics.named_configurations()) {
     if (named_config.name().empty()) {
       return absl::InvalidArgumentError("Named configuration has no name.");
     }
 
-    if (named_config.joint_positions().size() != joint_index_by_name.size()) {
+    if (named_config.joint_positions().size() != non_fixed_joint_names.size()) {
       return absl::InvalidArgumentError(
           absl::StrCat("Named configuration '", named_config.name(), "' has ",
                        named_config.joint_positions().size(),
                        " joint positions, but there are ",
-                       joint_index_by_name.size(), " joints."));
+                       non_fixed_joint_names.size(), " joints."));
     }
 
     for (const auto& [joint_name, joint_position] :
@@ -162,8 +148,7 @@ absl::Status ValidateKinematics(
                          "' has a joint position with an empty joint name."));
       }
 
-      if (auto it = joint_index_by_name.find(joint_name);
-          it == joint_index_by_name.end()) {
+      if (!non_fixed_joint_names.contains(joint_name)) {
         return absl::InvalidArgumentError(
             absl::StrCat("Named configuration '", named_config.name(),
                          "' has a joint position for joint '", joint_name,
@@ -231,55 +216,15 @@ absl::Status ValidateParentType(const Entity& entity, const Entity& parent) {
   return absl::OkStatus();
 }
 
-absl::Status ValidateJointValue(
-    const intrinsic_proto::world::KinematicsComponent& kinematics,
-    const Pose3d& parent_t_this) {
-  // This is the default when the pose is unset, so if it's roughly identity
-  // then ignore it (as some tools may write it out when processing).
-  if (parent_t_this.isApprox(Pose3d())) {
-    return absl::OkStatus();
-  }
-
+absl::Status ValidateJointValue(const Entity& entity,
+                                const Pose3d& parent_t_this,
+                                const Pose3d& computed_parent_t_this) {
+  const auto& kinematics = entity.joint().kinematics_component();
   // If no joint value is set then it's valid.
   if (!kinematics.has_raw_value()) {
     return absl::OkStatus();
   }
 
-  Pose3d parent_t_inboard;
-  if (kinematics.has_parent_t_inboard()) {
-    INTR_ASSIGN_OR_RETURN(parent_t_inboard,
-                          FromProtoNormalized(kinematics.parent_t_inboard()));
-  }
-
-  Pose3d outboard_t_child;
-  if (kinematics.has_outboard_t_child()) {
-    INTR_ASSIGN_OR_RETURN(outboard_t_child,
-                          FromProtoNormalized(kinematics.outboard_t_child()));
-  }
-
-  Pose3d inboard_t_outboard;
-  if (kinematics.motion_type() ==
-      intrinsic_proto::world::KinematicsComponent::MOTION_TYPE_REVOLUTE) {
-    eigenmath::Vector3d axis(0.0, 0.0, 1.0);
-    if (kinematics.has_axis()) {
-      axis = FromProto(kinematics.axis());
-    }
-    inboard_t_outboard = CreateAngleAxisPose(kinematics.raw_value(), axis);
-  }
-
-  if (kinematics.motion_type() ==
-      intrinsic_proto::world::KinematicsComponent::MOTION_TYPE_PRISMATIC) {
-    eigenmath::Vector3d axis(0.0, 0.0, 1.0);
-    if (kinematics.has_axis()) {
-      axis = FromProto(kinematics.axis());
-    }
-    axis.normalize();
-    inboard_t_outboard =
-        Pose3d(eigenmath::Vector3d(kinematics.raw_value() * axis));
-  }
-
-  Pose3d computed_parent_t_this =
-      parent_t_inboard * inboard_t_outboard * outboard_t_child;
   if (!parent_t_this.isApprox(computed_parent_t_this, 0.005)) {
     return absl::InvalidArgumentError(absl::Substitute(
         "Joint value '$0' produces invalid parent_t_this from "
@@ -290,28 +235,67 @@ absl::Status ValidateJointValue(
   return absl::OkStatus();
 }
 
+template <typename EntityLookup>
+absl::Status ValidateCollisionEntityPairImpl(
+    const CollisionEntityPair& entity_pair, const EntityLookup& entities) {
+  const absl::string_view left_entity_name =
+      entity_pair.left_entity().entity_name();
+  const absl::string_view right_entity_name =
+      entity_pair.right_entity().entity_name();
+
+  if (!left_entity_name.empty() && !entities.contains(left_entity_name)) {
+    return absl::InvalidArgumentError(absl::Substitute(
+        "Entity '$0' in collision rule does not exist in the scene object.",
+        left_entity_name));
+  }
+
+  if (!right_entity_name.empty() && !entities.contains(right_entity_name)) {
+    return absl::InvalidArgumentError(absl::Substitute(
+        "Entity '$0' in collision rule does not exist in the scene object.",
+        right_entity_name));
+  }
+
+  return absl::OkStatus();
+}
+
+template <typename EntityLookup>
+absl::Status ValidateCollisionRulesImpl(const CollisionRules& collision_rules,
+                                        const EntityLookup& entities) {
+  for (const auto& rule : collision_rules.exclusion_rules()) {
+    INTR_RETURN_IF_ERROR(
+        ValidateCollisionEntityPairImpl(rule.entity_pair(), entities));
+  }
+
+  return absl::OkStatus();
+}
+
 }  // namespace
 
 absl::Status ValidateSceneObject(const SceneObject& object) {
-  absl::string_view root_entity;
-  absl::flat_hash_map<absl::string_view, absl::string_view>
-      entity_names_to_parents;
-  absl::flat_hash_set<absl::string_view> entity_names;
-  std::map<std::string, int> joint_index_by_name;
-  for (const Entity& e : object.entities()) {
+  const int num_entities = object.entities_size();
+  absl::flat_hash_map<absl::string_view, int> entities_by_name;
+  entities_by_name.reserve(num_entities);
+  for (int i = 0; i < num_entities; ++i) {
+    entities_by_name.try_emplace(object.entities(i).name(), i);
+  }
+
+  int root_index = -1;
+  std::vector<int> parent_indices(num_entities, -1);
+  absl::flat_hash_set<absl::string_view> non_fixed_joint_names;
+  for (int i = 0; i < num_entities; ++i) {
+    const Entity& e = object.entities(i);
     if (e.name().empty()) {
       return absl::InvalidArgumentError("Provided entity with no name!");
     }
 
-    if (entity_names_to_parents.contains(e.name())) {
+    // `entities_by_name` holds the first occurrence of each name.
+    if (entities_by_name.at(e.name()) != i) {
       return absl::InvalidArgumentError(
           absl::Substitute("Duplicate entity name: $0", e.name()));
     }
-    entity_names_to_parents[e.name()] = e.parent_name();
-    entity_names.insert(e.name());
 
-    if (e.parent_name().empty() && root_entity.empty()) {
-      root_entity = e.name();
+    if (e.parent_name().empty() && root_index == -1) {
+      root_index = i;
 
       // Root entity should be a link.
       if (e.entity_type_case() != Entity::kLink) {
@@ -319,33 +303,35 @@ absl::Status ValidateSceneObject(const SceneObject& object) {
             absl::Substitute("Root entity $0 must be a link.", e.name()));
       }
     } else if (e.parent_name().empty()) {
-      return absl::InvalidArgumentError(absl::Substitute(
-          "Scene object may only have a single root entity. Found: $0, $1",
-          root_entity, e.name()));
+      return absl::InvalidArgumentError(
+          absl::Substitute("Scene object may only have a single root entity. "
+                           "Found: $0, $1",
+                           object.entities(root_index).name(), e.name()));
     }
 
+    std::optional<Pose3d> parent_t_this;
     if (e.has_parent_t_this()) {
       if (e.parent_name().empty()) {
         LOG(WARNING) << "Root entity " << e.name()
                      << " has parent_t_this which will be ignored.";
       } else {
         // Non-root entities should have valid poses.
-        INTR_RETURN_IF_ERROR(FromProtoNormalized(e.parent_t_this()).status())
-            << "Invalid pose on entity " << e.name();
+        INTR_ASSIGN_OR_RETURN(parent_t_this,
+                              FromProtoNormalized(e.parent_t_this()),
+                              _ << "Invalid pose on entity " << e.name());
       }
     }
 
     if (!e.parent_name().empty()) {
-      const auto parent = absl::c_find_if(
-          object.entities(), [&](const Entity& potential_parent) {
-            return potential_parent.name() == e.parent_name();
-          });
-      if (parent == object.entities().end()) {
+      const auto parent_it = entities_by_name.find(e.parent_name());
+      if (parent_it == entities_by_name.end()) {
         return absl::InvalidArgumentError(
             absl::Substitute("Cannot find parent entity '$1' for entity '$0'",
                              e.name(), e.parent_name()));
       }
-      INTR_RETURN_IF_ERROR(ValidateParentType(e, *parent));
+      parent_indices[i] = parent_it->second;
+      INTR_RETURN_IF_ERROR(
+          ValidateParentType(e, object.entities(parent_it->second)));
     }
 
     switch (e.entity_type_case()) {
@@ -369,13 +355,18 @@ absl::Status ValidateSceneObject(const SceneObject& object) {
 
         if (kinematics.motion_type() !=
             intrinsic_proto::world::KinematicsComponent::MOTION_TYPE_FIXED) {
-          const int index = joint_index_by_name.size();
-          joint_index_by_name[e.name()] = index;
+          non_fixed_joint_names.insert(e.name());
 
-          if (e.has_parent_t_this()) {
-            INTR_ASSIGN_OR_RETURN(const Pose3d parent_t_this,
-                                  FromProtoNormalized(e.parent_t_this()));
-            INTR_RETURN_IF_ERROR(ValidateJointValue(kinematics, parent_t_this))
+          // Rejects joints whose pose cannot be computed from their
+          // kinematics, e.g., a zero axis, even if `parent_t_this` or
+          // `raw_value` is unset.
+          INTR_ASSIGN_OR_RETURN(
+              const Pose3d computed_parent_t_this, ResolveJointEntityPose(e),
+              _ << "Invalid kinematics on joint " << e.name());
+
+          if (parent_t_this.has_value()) {
+            INTR_RETURN_IF_ERROR(
+                ValidateJointValue(e, *parent_t_this, computed_parent_t_this))
                 << "Invalid joint value on joint " << e.name();
           }
         } else if (kinematics.raw_value() != 0.0) {
@@ -392,38 +383,30 @@ absl::Status ValidateSceneObject(const SceneObject& object) {
     }
   }
 
-  if (root_entity.empty()) {
+  if (root_index == -1) {
     return absl::InvalidArgumentError("Scene object has no root entities.");
   }
 
-  for (const Entity& e : object.entities()) {
-    if (!e.parent_name().empty() &&
-        !entity_names_to_parents.contains(e.parent_name())) {
-      return absl::InvalidArgumentError(absl::Substitute(
-          "Entity $0 has invalid parent: $1", e.name(), e.parent_name()));
-    }
-  }
-
-  if (object.has_properties()) {
-    if (object.properties().has_kinematics()) {
-      INTR_RETURN_IF_ERROR(ValidateKinematics(object.properties().kinematics(),
-                                              joint_index_by_name));
-    }
+  if (object.has_properties() && object.properties().has_kinematics()) {
+    INTR_RETURN_IF_ERROR(ValidateKinematics(object.properties().kinematics(),
+                                            non_fixed_joint_names));
   }
 
   if (object.has_collision_rules()) {
     INTR_RETURN_IF_ERROR(
-        ValidateCollisionRules(object.collision_rules(), entity_names));
+        ValidateCollisionRulesImpl(object.collision_rules(), entities_by_name));
   }
 
-  for (const absl::string_view reserved : kSceneObjectReservedUserDataKeys) {
-    if (object.user_data().contains(reserved)) {
-      return absl::InvalidArgumentError(
-          absl::Substitute("Found reserved user_data key: $0", reserved));
+  if (!object.user_data().empty()) {
+    for (const absl::string_view reserved : kSceneObjectReservedUserDataKeys) {
+      if (object.user_data().contains(reserved)) {
+        return absl::InvalidArgumentError(
+            absl::Substitute("Found reserved user_data key: $0", reserved));
+      }
     }
   }
 
-  return CheckEntityCycles(object, entity_names_to_parents, root_entity);
+  return CheckEntityCycles(object, parent_indices, root_index);
 }
 
 namespace {
@@ -480,10 +463,14 @@ absl::Status ValidateJointLimits(
 
 absl::Status ValidateJointLimits(
     const intrinsic_proto::world::KinematicsComponent& component) {
-  INTR_RETURN_IF_ERROR(ValidateJointLimits(component.system_limits()))
-      << "While validating system limits";
-  INTR_RETURN_IF_ERROR(ValidateJointLimits(component.application_limits()))
-      << "While validating application limits";
+  if (component.has_system_limits()) {
+    INTR_RETURN_IF_ERROR(ValidateJointLimits(component.system_limits()))
+        << "While validating system limits";
+  }
+  if (component.has_application_limits()) {
+    INTR_RETURN_IF_ERROR(ValidateJointLimits(component.application_limits()))
+        << "While validating application limits";
+  }
 
   if (component.has_system_limits() && component.has_application_limits()) {
     // If we have both system and application limits, we need to make sure that
@@ -564,33 +551,13 @@ absl::Status ValidateJointLimits(
 absl::Status ValidateCollisionEntityPair(
     const CollisionEntityPair& entity_pair,
     const absl::flat_hash_set<absl::string_view>& entity_names) {
-  const auto& left_entity_name = entity_pair.left_entity().entity_name();
-  const auto& right_entity_name = entity_pair.right_entity().entity_name();
-
-  if (!left_entity_name.empty() && !entity_names.contains(left_entity_name)) {
-    return absl::InvalidArgumentError(absl::Substitute(
-        "Entity '$0' in collision rule does not exist in the scene object.",
-        left_entity_name));
-  }
-
-  if (!right_entity_name.empty() && !entity_names.contains(right_entity_name)) {
-    return absl::InvalidArgumentError(absl::Substitute(
-        "Entity '$0' in collision rule does not exist in the scene object.",
-        right_entity_name));
-  }
-
-  return absl::OkStatus();
+  return ValidateCollisionEntityPairImpl(entity_pair, entity_names);
 }
 
 absl::Status ValidateCollisionRules(
     const CollisionRules& collision_rules,
     const absl::flat_hash_set<absl::string_view>& entity_names) {
-  for (const auto& rule : collision_rules.exclusion_rules()) {
-    INTR_RETURN_IF_ERROR(
-        ValidateCollisionEntityPair(rule.entity_pair(), entity_names));
-  }
-
-  return absl::OkStatus();
+  return ValidateCollisionRulesImpl(collision_rules, entity_names);
 }
 
 }  // namespace scene_object

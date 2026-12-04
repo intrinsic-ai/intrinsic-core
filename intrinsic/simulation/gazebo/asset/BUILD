@@ -14,9 +14,11 @@
 
 load("@com_google_protobuf//bazel:cc_proto_library.bzl", "cc_proto_library")
 load("@rules_cc//cc:cc_binary.bzl", "cc_binary")
-load("//bazel:cc_oci_image.bzl", "cc_oci_image")
 load("//bazel:protos.bzl", "proto_library")
-load("//intrinsic/assets/services/build_defs:services.bzl", "intrinsic_service")
+load("//intrinsic_sdk/intrinsic/assets/services/build_defs:services.bzl", "intrinsic_service")
+load("//intrinsic_sdk/bazel:cc_oci_image.bzl", "cc_oci_image")
+
+exports_files(["gazebo_simulator_default_config.textproto"])
 
 proto_library(
     name = "gazebo_simulator_config_proto",
@@ -67,6 +69,7 @@ intrinsic_service(
     deps = [
         ":gazebo_simulator_config_proto",
         "//intrinsic/simulation/simulator/proto/v1:simulator_control_service_proto",
+        "@intrinsic_apis//intrinsic/assets/services/proto/v1:service_state_proto",
         "@intrinsic_apis//intrinsic/simulation/gazebo/proto/v1:gazebo_service_proto",
     ],
 )

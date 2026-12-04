@@ -1,0 +1,58 @@
+# Copyright 2026 Intrinsic Innovation LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+"""GLVND GL/EGL system library stubs from an architecture sysroot.
+
+GLVND stubs are needed to route OpenGL calls to host drivers.
+"""
+
+
+package(
+    default_visibility = [
+        "//visibility:public",
+    ],
+)
+
+alias(
+    name = "lock",
+    actual = "@{target_name}//:lock",
+)
+
+filegroup(
+    name = "files",
+    srcs = glob(
+        [
+            # OpenGL and EGL deps
+            "usr/lib/*-linux-gnu/libGL.so*",
+            "usr/lib/*-linux-gnu/libGLX.so*",
+            "usr/lib/*-linux-gnu/libEGL.so*",
+            "usr/lib/*-linux-gnu/libGLdispatch.so*",
+            "usr/lib/*-linux-gnu/libOpenGL.so*",
+            "usr/lib/*-linux-gnu/libX11.so*",
+            "usr/lib/*-linux-gnu/libxcb.so*",
+            "usr/lib/*-linux-gnu/libXau.so*",
+            "usr/lib/*-linux-gnu/libXdmcp.so*",
+            "usr/lib/*-linux-gnu/libXext.so*",
+            "usr/lib/*-linux-gnu/libbsd.so*",
+            "usr/lib/*-linux-gnu/libmd.so*",
+        ],
+        allow_empty = True,
+    ),
+)
+
+# buildifier: disable=no-hdrs-no-alwayslink
+cc_library(
+    name = "glvnd_stubs",
+    srcs = [":files"],
+)

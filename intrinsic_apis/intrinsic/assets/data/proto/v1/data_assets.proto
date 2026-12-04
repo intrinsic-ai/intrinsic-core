@@ -37,7 +37,7 @@ service DataAssets {
   // Lists installed Data assets.
   rpc ListDataAssets(ListDataAssetsRequest) returns (ListDataAssetsResponse) {
     option (google.api.http) = {
-      get: "/v1/dataAssets"
+      get: "/dataAssets/v1/dataAssets"
     };
   }
 
@@ -45,14 +45,14 @@ service DataAssets {
   rpc ListDataAssetMetadata(ListDataAssetMetadataRequest)
       returns (ListDataAssetMetadataResponse) {
     option (google.api.http) = {
-      get: "/v1/dataAssets/metadata"
+      get: "/dataAssets/v1/dataAssets/metadata"
     };
   }
 
   // Gets a specific Data asset.
   rpc GetDataAsset(GetDataAssetRequest) returns (DataAsset) {
     option (google.api.http) = {
-      get: "/v1/dataAssets/{id.package}/{id.name}"
+      get: "/dataAssets/v1/dataAssets/{id.package}/{id.name}"
     };
   }
 
@@ -60,7 +60,7 @@ service DataAssets {
   rpc StreamReferencedData(StreamReferencedDataRequest)
       returns (stream StreamReferencedDataResponse) {
     option (google.api.http) = {
-      post: "/v1/dataAssets/{id.package}/{id.name}:streamReferencedData"
+      post: "/dataAssets/v1/dataAssets:streamReferencedData"
       body: "*"
     };
   }

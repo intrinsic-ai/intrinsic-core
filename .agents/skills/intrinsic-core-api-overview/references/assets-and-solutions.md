@@ -270,10 +270,10 @@ message SkillOrServiceConfig {
 
 ### Decision tree 2: `CLI` command addressing and flag selection
 
-- **Subcommands `asset`, `service`, `skill`, `icon`, `solution start/stop`, `world`**: Use `--address=localhost:17080`. For `icon` (status, enable, disable, clear-faults), always append `--instance_name=icon`. For `service add`, ensure `--config` points to a binary `.binpb` file (`google.protobuf.Any`).
+- **Subcommands `asset`, `service`, `skill`, `icon`, `solution start/status/stop`, `world`**: Use `--address=localhost:17080`. For `icon` (status, enable, disable, clear-faults), always append `--instance_name=icon`. For `service add`, ensure `--config` points to a binary `.binpb` file (`google.protobuf.Any`).
 - **Subcommands `process` (`get`, `set`)**: Use `--server=localhost:17080` (credentials auto-select insecure transport).
 - **Subcommands `executive` (`run`, `state`)**: Use `--server=localhost:17080`. For executive commands, append `--insecure_grpc` to prevent TLS handshake errors.
-- **Subcommand `doctor` (`check`)**: Execute the 4-step local inspection sequence on standalone workcells (`service state list`, `asset instance list`, `icon status`, `world reset`) rather than `inctl doctor`, whose cloud checks fail due to `platformlevelswitch` no-op.
+- **Subcommand `doctor` (`check`)**: Execute the 4-step local inspection sequence on standalone workcells (`service state list`, `asset instance list`, `icon status`, `world reset`) rather than `inctl doctor`, which only checks cloud authentication and cloud control-plane cluster/solution state (`inctl auth list`, `inctl cluster list`, `inctl solution get`).
 
 ### Decision tree 3: `OCI` direct upload and container image scheduling
 
@@ -372,7 +372,7 @@ When a client or tool needs to parse or construct `google.protobuf.Any` configur
 1. **Install the skill bundle (`inctl skill install <skill.bundle.tar> --address=localhost:17080`)**:
    Call `intrinsic_proto.assets.v1.InstalledAssets/CreateInstalledAsset` and poll `google.longrunning.Operations/WaitOperation` until `done == true`.
 2. **Reset world state prior to execution (`inctl world reset --address=localhost:17080`)**:
-   Note that `/usr/local/bin/inctl` (`inctl_external`) omits `sim` and `executive` subcommands; reset the world via `inctl world reset --address=localhost:17080` or call `intrinsic_proto.simulation.v1.SimulationService/ResetSimulation` over gRPC, retrying with exponential backoff on `codes.Unavailable` while ingress routes stabilize.
+   Note that `/usr/local/bin/inctl` omits `sim` and `executive` subcommands; reset the world via `inctl world reset --address=localhost:17080` or call `intrinsic_proto.simulation.v1.SimulationService/ResetSimulation` over gRPC, retrying with exponential backoff on `codes.Unavailable` while ingress routes stabilize.
 3. **Load and execute the behavior tree via gRPC (`ExecutiveService`)**:
    Note that `inctl process set --server=localhost:17080` only calls `ListOperations`, `DeleteOperation`, and `CreateOperation` (it never calls `StartOperation`), and `inctl process get --server=localhost:17080` only returns the static `BehaviorTree` proto definition rather than runtime execution state. To execute and monitor a behavior tree:
    - Call `intrinsic_proto.executive.ExecutiveService/ListOperations`.

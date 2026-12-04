@@ -18,8 +18,8 @@ load("@com_github_grpc_grpc//bazel:cc_grpc_library.bzl", "cc_grpc_library")
 load("@com_github_grpc_grpc//bazel:python_rules.bzl", "py_grpc_library")
 load("@com_google_protobuf//bazel:cc_proto_library.bzl", "cc_proto_library")
 load("@com_google_protobuf//bazel:py_proto_library.bzl", "py_proto_library")
-load("//bazel:go_macros.bzl", "go_proto_library")
 load("//bazel:protos.bzl", "proto_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_proto_library")
 
 proto_library(
     name = "application_service_proto",
@@ -32,7 +32,6 @@ proto_library(
 cc_proto_library(
     name = "application_service_cc_proto",
     visibility = [
-        "//intrinsic/perception:__subpackages__",
         "//intrinsic/simulation/service:__subpackages__",
         "//intrinsic/storage/hot_shared_state:__subpackages__",
     ],
@@ -44,7 +43,6 @@ cc_grpc_library(
     srcs = [":application_service_proto"],
     grpc_only = True,
     visibility = [
-        "//intrinsic/perception:__subpackages__",
         "//intrinsic/simulation/service:__subpackages__",
         "//intrinsic/storage/hot_shared_state:__subpackages__",
     ],
@@ -82,11 +80,12 @@ go_proto_library(
         "//intrinsic/assets/instances:__pkg__",
         "//intrinsic/assets/internal:__pkg__",
         "//intrinsic/assets/services:__pkg__",
-        "//intrinsic/frontend/solution_service:__pkg__",
         "//intrinsic/kubernetes/workcell_spec:__pkg__",
         "//intrinsic/resources/service:__pkg__",
         "//intrinsic/storage/hot_shared_state:__subpackages__",
         "//intrinsic/tools/inctl/cmd:__pkg__",
+        "//intrinsic_runtime/solution_service:__pkg__",
+        "//intrinsic_sdk/intrinsic/tools/inctl/cmd:__pkg__",
     ],
     deps = ["//intrinsic/config/proto:application_go_proto"],
 )

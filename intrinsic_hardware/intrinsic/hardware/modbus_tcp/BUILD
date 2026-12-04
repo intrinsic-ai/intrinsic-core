@@ -15,7 +15,7 @@
 # Modbus TCP C++ wrapper
 
 load("//bazel:cc_macros.bzl", "cc_library")
-load("//bazel:container.bzl", "container_layer")
+load("//intrinsic_sdk/bazel:container.bzl", "container_layer")
 
 package(default_visibility = ["//intrinsic_hardware/intrinsic/hardware:__subpackages__"])
 
@@ -38,7 +38,7 @@ cc_library(
     ],
     hdrs = ["modbus_tcp.h"],
     deps = [
-        "//intrinsic/util/status:status_macros",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/flags:flag",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/memory",

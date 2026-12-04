@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <initializer_list>
 #include <limits>
 #include <memory>
@@ -29,6 +30,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/container/flat_hash_set.h"
 #include "absl/log/check.h"
 #include "absl/log/log.h"
 #include "absl/log/scoped_mock_log.h"
@@ -39,8 +41,10 @@
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
+#include "absl/synchronization/barrier.h"
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
+#include "absl/types/span.h"
 #include "google/protobuf/empty.pb.h"
 #include "grpcpp/client_context.h"
 #include "grpcpp/server_builder.h"
@@ -49,10 +53,13 @@
 #include "internal/testing.h"
 #include "intrinsic/connect/cc/grpc/channel.h"
 #include "intrinsic/eigenmath/types.h"
-#include "intrinsic/geometry/proto/geometry_service.grpc.pb.h"
-#include "intrinsic/geometry/service/in_memory_geometry_service.h"
+#include "intrinsic/geometry/api/exact_geometry.h"
+#include "intrinsic/geometry/api/geometry.h"
+#include "intrinsic/geometry/proto/v1/geometry.pb.h"
+#include "intrinsic/geometry/proto/v1/geometry_storage_refs.pb.h"
+#include "intrinsic/geometry/proto/v1/transformed_geometry.pb.h"
+#include "intrinsic/geometry/storage/geometry_deserializer.h"
 #include "intrinsic/geometry/storage/geometry_library.h"
-#include "intrinsic/geometry/storage/geometry_service_storage.h"
 #include "intrinsic/icon/proto/joint_trajectory_conversion.h"
 #include "intrinsic/kinematics/types/cartesian_limits.h"
 #include "intrinsic/kinematics/types/joint_state.h"
@@ -72,7 +79,7 @@
 #include "intrinsic/motion_planning/proto/v1/motion_planner_service.grpc.pb.h"
 #include "intrinsic/motion_planning/proto/v1/motion_planner_service.pb.h"
 #include "intrinsic/motion_planning/proto/v1/motion_specification.pb.h"
-#include "intrinsic/motion_planning/service/motion_planner_cache.h"
+#include "intrinsic/motion_planning/service/cache/motion_planner_cache.h"
 #include "intrinsic/motion_planning/service/motion_planner_service_asset_utils.h"
 #include "intrinsic/motion_planning/service/motion_planner_service_base_test_fixture.h"
 #include "intrinsic/motion_planning/service/motion_planner_service_proxy.h"
@@ -84,16 +91,17 @@
 #include "intrinsic/storage/content_addressable_storage/cpp/client_helpers.h"
 #include "intrinsic/storage/content_addressable_storage/testing/in_memory_cas_service.h"
 #include "intrinsic/util/eigen.h"
-#include "intrinsic/util/path_resolver/path_resolver.h"
 #include "intrinsic/util/proto/parse_text_proto.h"
 #include "intrinsic/util/proto/type_url.h"
 #include "intrinsic/util/status/status_conversion_grpc.h"
 #include "intrinsic/util/status/status_macros.h"
+#include "intrinsic/util/thread/thread.h"
 #include "intrinsic/world/collision/collision_checker.h"
 #include "intrinsic/world/collision/util/make_collision_settings.h"
 #include "intrinsic/world/component/robot_component.h"
 #include "intrinsic/world/entity.h"
 #include "intrinsic/world/entity_id.h"
+#include "intrinsic/world/geometry_types.h"
 #include "intrinsic/world/gzfile/gzfile.h"
 #include "intrinsic/world/hashing/hashing.h"
 #include "intrinsic/world/objects/kinematic_object_internal.h"
@@ -101,7 +109,9 @@
 #include "intrinsic/world/objects/object_world_client.h"
 #include "intrinsic/world/objects/object_world_ids.h"
 #include "intrinsic/world/objects/world_object.h"
+#include "intrinsic/world/proto/geometry_component.pb.h"
 #include "intrinsic/world/proto/object_world_service.grpc.pb.h"
+#include "intrinsic/world/proto/object_world_service.pb.h"
 #include "intrinsic/world/service/objects/object_world_converter.h"
 #include "intrinsic/world/service/objects/world_comparator.h"
 #include "intrinsic/world/service/test/world_service_fake.h"
@@ -128,6 +138,9 @@ using ::testing::Not;
 using ::testing::Pointwise;
 
 using ::google::protobuf::Empty;
+using ::intrinsic_proto::motion_planning::v1::BatchCheckRequest;
+using ::intrinsic_proto::motion_planning::v1::BatchCheckResponse;
+using ::intrinsic_proto::motion_planning::v1::BatchCollisionQueryResult;
 using ::intrinsic_proto::motion_planning::v1::CheckCollisionsRequest;
 using ::intrinsic_proto::motion_planning::v1::CheckCollisionsResponse;
 using ::intrinsic_proto::motion_planning::v1::FkRequest;
@@ -145,15 +158,113 @@ TEST(MotionPlannerServiceConfigProtoTest, FromProto) {
   proto_config.mutable_flags()->set_enable_path_refinement_validation_step(
       true);
   proto_config.set_enable_motion_planner_service_caching_fuzzy_check(true);
+  proto_config.set_enable_motion_planner_service_swept_volumes(true);
   proto_config.set_joint_tolerance_in_rad(0.005);
+  proto_config.set_pin_to_performance_cores(false);
+  proto_config.set_log_all_recordings(true);
   MotionPlannerServiceConfig config;
   FromProto(proto_config, config);
 
+  // Expect that `FromProto()` populates the configuration fields from
+  // `proto_config`.
   EXPECT_TRUE(config.flags.enable_path_refinement_validation_step);
   EXPECT_TRUE(config.enable_motion_planner_service_caching_fuzzy_check);
+  EXPECT_TRUE(config.enable_motion_planner_service_swept_volumes);
   EXPECT_DOUBLE_EQ(
       config.max_diff_in_rad_for_starting_robot_configuration_threshold, 0.005);
+  EXPECT_FALSE(config.pin_to_performance_cores);
 }
+
+TEST(MotionPlannerServiceConfigProtoTest,
+     FromProtoDefaultsPinToPerformanceCoresToTrueWhenUnset) {
+  const intrinsic_proto::motion_planning::v1::MotionPlannerServiceConfig
+      proto_config;
+  MotionPlannerServiceConfig config;
+
+  FromProto(proto_config, config);
+
+  EXPECT_TRUE(config.pin_to_performance_cores);
+}
+
+class MotionPlannerServiceWithSweptVolumesDisabledTest
+    : public MotionPlannerServiceBaseTest,
+      public ::testing::Test {
+ public:
+  void SetUp() override {
+    ASSERT_OK_AND_ASSIGN(auto worlds, CreateDefault4RobotsCubeWorld(
+                                          /*set_infinite_jerk_limits=*/true));
+    MotionPlannerFlags motion_planner_flags;
+    ASSERT_OK(CheckJerkLimitsSupported(/*set_infinite_jerk_limits=*/true));
+
+    Init(/*use_nonvolatile_cache=*/false, /*extra_flags=*/motion_planner_flags,
+         /*worlds_by_name=*/std::move(worlds),
+         /*logger_client=*/nullptr,
+         /*enable_motion_planner_service_swept_volumes=*/false);
+  }
+
+  static intrinsic_proto::motion_planning::v1::MotionPlanningRequest
+  CreateDefaultTestMotionPlanningRequest() {
+    return ParseTextProtoOrDie(R"pb(
+      world_id: "world"
+      motion_specification {
+        motion_segments {
+          target {
+            joint_position { joints: [ -0.10, 0.48, -1.36, -0.77, 0.83, -1.0 ] }
+          }
+        }
+      }
+      robot_specification {
+        robot_reference { object_id { by_name { object_name: "agilus_04" } } }
+      }
+    )pb");
+  }
+};
+
+TEST_F(MotionPlannerServiceWithSweptVolumesDisabledTest,
+       PlanTrajectoryFailsWhenSweptVolumesDisabled) {
+  intrinsic_proto::motion_planning::v1::MotionPlanningRequest request =
+      CreateDefaultTestMotionPlanningRequest();
+  request.set_compute_swept_volume(true);
+  EXPECT_THAT(
+      PlanTrajectory(request),
+      StatusIs(absl::StatusCode::kFailedPrecondition,
+               HasSubstr("Swept volume computation is not enabled for this "
+                         "MotionPlannerService instance.")));
+}
+
+TEST_F(MotionPlannerServiceWithSweptVolumesDisabledTest,
+       PlanPathFailsWhenSweptVolumesDisabled) {
+  intrinsic_proto::motion_planning::v1::MotionPlanningRequest request =
+      CreateDefaultTestMotionPlanningRequest();
+  request.set_compute_swept_volume(true);
+  EXPECT_THAT(
+      PlanPath(request),
+      StatusIs(absl::StatusCode::kFailedPrecondition,
+               HasSubstr("Swept volume computation is not enabled for this "
+                         "MotionPlannerService instance.")));
+}
+
+TEST_F(MotionPlannerServiceWithSweptVolumesDisabledTest,
+       PlanTrajectorySucceedsWhenComputeSweptVolumeNotRequested) {
+  const intrinsic_proto::motion_planning::v1::MotionPlanningRequest request =
+      CreateDefaultTestMotionPlanningRequest();
+  ASSERT_OK_AND_ASSIGN(
+      const intrinsic_proto::motion_planning::v1::TrajectoryPlanningResponse
+          response,
+      PlanTrajectory(request));
+  EXPECT_THAT(response.swept_volumes(), ::testing::IsEmpty());
+}
+
+TEST_F(MotionPlannerServiceWithSweptVolumesDisabledTest,
+       PlanPathSucceedsWhenComputeSweptVolumeNotRequested) {
+  const intrinsic_proto::motion_planning::v1::MotionPlanningRequest request =
+      CreateDefaultTestMotionPlanningRequest();
+  ASSERT_OK_AND_ASSIGN(
+      const intrinsic_proto::motion_planning::v1::PathPlanningResponse response,
+      PlanPath(request));
+  EXPECT_THAT(response.swept_volumes(), ::testing::IsEmpty());
+}
+
 TEST_P(MotionPlannerServiceWithoutLoggerTest, ValidIk) {
   intrinsic_proto::motion_planning::v1::IkRequest request =
       ParseTextProtoOrDie(R"pb(
@@ -799,6 +910,724 @@ TEST_P(MotionPlannerServiceWithoutLoggerTest, CheckCollisionsDisabled) {
   ASSERT_OK_AND_ASSIGN(auto result, CheckCollisions(request));
   EXPECT_FALSE(result.has_collision());
 }
+
+// Returns a snapshot of the world `world_id` as a client holding one would
+// send it in `BatchCheckRequest.world_snapshot`: the objects from
+// `ObjectWorldService.GetWorld` with `WORLD_VIEW_FULL` and the collision
+// settings from `GetCollisionSettings`, which include the world's collision
+// exclusion pairs (e.g. between adjacent robot links).
+absl::StatusOr<intrinsic_proto::world::World> GetWorldSnapshot(
+    intrinsic_proto::world::ObjectWorldService::StubInterface& stub,
+    absl::string_view world_id) {
+  intrinsic_proto::world::GetWorldRequest get_world_request;
+  get_world_request.set_world_id(std::string(world_id));
+  get_world_request.set_view(intrinsic_proto::world::WORLD_VIEW_FULL);
+  grpc::ClientContext get_world_context;
+  intrinsic_proto::world::World snapshot;
+  INTR_RETURN_IF_ERROR(ToAbslStatus(
+      stub.GetWorld(&get_world_context, get_world_request, &snapshot)));
+
+  intrinsic_proto::world::GetCollisionSettingsRequest
+      get_collision_settings_request;
+  get_collision_settings_request.set_world_id(std::string(world_id));
+  grpc::ClientContext get_collision_settings_context;
+  INTR_RETURN_IF_ERROR(ToAbslStatus(stub.GetCollisionSettings(
+      &get_collision_settings_context, get_collision_settings_request,
+      snapshot.mutable_collision_settings())));
+  return snapshot;
+}
+
+// Returns the object `object_name` in `snapshot`. The pointer is valid as long
+// as no objects are added to `snapshot`.
+absl::StatusOr<intrinsic_proto::world::Object*> FindObjectInSnapshot(
+    absl::string_view object_name, intrinsic_proto::world::World& snapshot) {
+  for (intrinsic_proto::world::Object& object : *snapshot.mutable_objects()) {
+    if (object.name() == object_name) return &object;
+  }
+  return absl::NotFoundError(
+      absl::StrCat("Object '", object_name, "' not in snapshot."));
+}
+
+// Returns the root entity of `object`.
+absl::StatusOr<intrinsic_proto::world::Entity*> FindRootEntity(
+    intrinsic_proto::world::Object& object) {
+  const auto root_entity =
+      object.mutable_entities()->find(object.root_entity_id());
+  if (root_entity == object.mutable_entities()->end()) {
+    return absl::NotFoundError(absl::StrCat(
+        "Root entity of object '", object.name(), "' not in snapshot."));
+  }
+  return &root_entity->second;
+}
+
+// Moves the object `object_name` of `snapshot` to the pose of the object
+// `target_object_name`. Both objects must be attached to the same parent
+// entity. The pose is stored redundantly in the object and in its root entity,
+// both are updated.
+absl::Status MoveObjectInSnapshotOnto(absl::string_view object_name,
+                                      absl::string_view target_object_name,
+                                      intrinsic_proto::world::World& snapshot) {
+  INTR_ASSIGN_OR_RETURN(intrinsic_proto::world::Object* const object,
+                        FindObjectInSnapshot(object_name, snapshot));
+  INTR_ASSIGN_OR_RETURN(intrinsic_proto::world::Object* const target_object,
+                        FindObjectInSnapshot(target_object_name, snapshot));
+  INTR_ASSIGN_OR_RETURN(intrinsic_proto::world::Entity* const root_entity,
+                        FindRootEntity(*object));
+  INTR_ASSIGN_OR_RETURN(
+      const intrinsic_proto::world::Entity* const target_root_entity,
+      FindRootEntity(*target_object));
+  if (root_entity->parent_id() != target_root_entity->parent_id()) {
+    return absl::InvalidArgumentError(
+        "Objects are attached to different parent entities.");
+  }
+  *root_entity->mutable_parent_t_this() = target_root_entity->parent_t_this();
+  *object->mutable_object_component()->mutable_parent_t_this() =
+      target_object->object_component().parent_t_this();
+  return absl::OkStatus();
+}
+
+// Id of an entity that does not exist in the test world. Attaching an object to
+// it makes a world snapshot invalid.
+constexpr absl::string_view kNonexistentEntityId = "nonexistent_entity";
+
+// Attaches the object `object_name` of `snapshot` to the entity
+// `kNonexistentEntityId`, so that no world can be constructed from `snapshot`.
+absl::Status AttachObjectInSnapshotToNonexistentParent(
+    absl::string_view object_name, intrinsic_proto::world::World& snapshot) {
+  INTR_ASSIGN_OR_RETURN(intrinsic_proto::world::Object* const object,
+                        FindObjectInSnapshot(object_name, snapshot));
+  INTR_ASSIGN_OR_RETURN(intrinsic_proto::world::Entity* const root_entity,
+                        FindRootEntity(*object));
+  root_entity->set_parent_id(std::string(kNonexistentEntityId));
+  return absl::OkStatus();
+}
+
+// Verifies top-level validation rules for BatchCheckRequest.
+TEST_P(MotionPlannerServiceWithoutLoggerTest, BatchCheckValidationFailures) {
+  // Scenario 1: Neither world_snapshot nor world_id is set.
+  const BatchCheckRequest request_no_world = ParseTextProtoOrDie(R"pb(
+    robot_reference { object_id { by_name { object_name: "iris622" } } }
+    collision_queries { waypoints { joints: [ 0, -2, 2, 0, 0, 0 ] } }
+  )pb");
+  ASSERT_EQ(request_no_world.world_source_case(),
+            BatchCheckRequest::WORLD_SOURCE_NOT_SET);
+  EXPECT_THAT(BatchCheck(request_no_world),
+              StatusIs(absl::StatusCode::kInvalidArgument,
+                       HasSubstr("One of world_id or world_snapshot must be "
+                                 "set.")));
+
+  // Scenario 1b: world_id is selected but empty.
+  BatchCheckRequest request_empty_world_id = request_no_world;
+  request_empty_world_id.set_world_id("");
+  ASSERT_EQ(request_empty_world_id.world_source_case(),
+            BatchCheckRequest::kWorldId);
+  EXPECT_THAT(BatchCheck(request_empty_world_id),
+              StatusIs(absl::StatusCode::kInvalidArgument,
+                       HasSubstr("world_id must not be empty.")));
+
+  // Scenario 2: Neither IK queries nor collision queries are provided.
+  const BatchCheckRequest request_no_queries = ParseTextProtoOrDie(R"pb(
+    world_id: "world"
+    robot_reference { object_id { by_name { object_name: "iris622" } } }
+  )pb");
+  EXPECT_THAT(
+      BatchCheck(request_no_queries),
+      StatusIs(absl::StatusCode::kInvalidArgument,
+               HasSubstr("BatchCheckRequest must contain at least one IK query "
+                         "or collision query.")));
+
+  // Scenario 3: Non-positive collision_check_spacing.
+  BatchCheckRequest request_invalid_spacing = ParseTextProtoOrDie(R"pb(
+    world_id: "world"
+    robot_reference { object_id { by_name { object_name: "iris622" } } }
+    collision_queries {
+      waypoints { joints: [ 0, -2, 2, 0, 0, 0 ] }
+      waypoints { joints: [ 1.2, -2, 2, 0, 0, 0 ] }
+    }
+  )pb");
+  // Non-positive collision check spacing used to verify validation rejection.
+  constexpr double kInvalidCollisionCheckSpacing = 0.0;
+  request_invalid_spacing.mutable_collision_queries(0)
+      ->set_collision_check_spacing(kInvalidCollisionCheckSpacing);
+  EXPECT_THAT(
+      BatchCheck(request_invalid_spacing),
+      StatusIs(absl::StatusCode::kInvalidArgument,
+               HasSubstr("collision_check_spacing must be positive. Got 0")));
+
+  // Scenario 4: A world_snapshot from which no world can be constructed, here
+  // because an object is attached to a parent entity that does not exist.
+  BatchCheckRequest request_invalid_snapshot = ParseTextProtoOrDie(R"pb(
+    robot_reference { object_id { by_name { object_name: "iris622" } } }
+    collision_queries { waypoints { joints: [ 0, -2, 2, 0, 0, 0 ] } }
+  )pb");
+  ASSERT_OK_AND_ASSIGN(*request_invalid_snapshot.mutable_world_snapshot(),
+                       GetWorldSnapshot(*object_world_service_stub_, "world"));
+  ASSERT_OK(AttachObjectInSnapshotToNonexistentParent(
+      "workpiece", *request_invalid_snapshot.mutable_world_snapshot()));
+  EXPECT_THAT(BatchCheck(request_invalid_snapshot),
+              StatusIs(absl::StatusCode::kInvalidArgument,
+                       HasSubstr("Invalid world_snapshot: ")));
+}
+
+// Verifies evaluating multiple IK queries in a single BatchCheck RPC using
+// world_id.
+TEST_P(MotionPlannerServiceWithoutLoggerTest, BatchCheckIkOnlyWithWorldId) {
+  const BatchCheckRequest request = ParseTextProtoOrDie(R"pb(
+    world_id: "world"
+    robot_reference { object_id { by_name { object_name: "iris622" } } }
+    ik_queries {
+      target {
+        cartesian_pose {
+          target_frame { by_name { object { object_name: "iris622_tool" } } }
+          moving_frame { by_name { object { object_name: "iris622_tool" } } }
+          target_frame_offset {
+            position { x: 0.1 y: 0 z: 0 }
+            orientation { w: 1 x: 0 y: 0 z: 0 }
+          }
+        }
+      }
+    }
+    ik_queries {
+      target {
+        cartesian_pose {
+          target_frame { by_name { object { object_name: "iris622_tool" } } }
+          moving_frame { by_name { object { object_name: "iris622_tool" } } }
+          target_frame_offset {
+            position { x: 0.05 y: 0.05 z: 0 }
+            orientation { w: 1 x: 0 y: 0 z: 0 }
+          }
+        }
+      }
+    }
+  )pb");
+
+  ASSERT_OK_AND_ASSIGN(const auto response, BatchCheck(request));
+  ASSERT_EQ(response.ik_results_size(), 2);
+  EXPECT_EQ(response.collision_results_size(), 0);
+
+  for (const auto& ik_result : response.ik_results()) {
+    EXPECT_TRUE(ik_result.success());
+    EXPECT_GE(ik_result.solutions_size(), 1);
+  }
+}
+
+// Verifies that BatchCheck (via MakeWorldAndProto) only deserializes
+// collision geometries and does not download visual geometries.
+TEST_P(MotionPlannerServiceWithoutLoggerTest,
+       BatchCheckDoesNotDeserializeVisualGeometries) {
+  ASSERT_OK_AND_ASSIGN(intrinsic_proto::world::World snapshot,
+                       GetWorldSnapshot(*object_world_service_stub_, "world"));
+  ASSERT_OK_AND_ASSIGN(intrinsic_proto::world::Object * iris622,
+                       FindObjectInSnapshot("iris622", snapshot));
+  ASSERT_OK_AND_ASSIGN(intrinsic_proto::world::Entity * root_entity,
+                       FindRootEntity(*iris622));
+  (*(*root_entity->mutable_geometry_component()
+          ->mutable_named_geometries())[kKindVisualGeometry]
+        .mutable_named_geometries())["non_existent_visual"]
+      .mutable_geometry()
+      ->mutable_geo_ref()
+      ->set_exact_geometry_ref("in-memory://non_existent_visual_geometry");
+
+  BatchCheckRequest request = ParseTextProtoOrDie(R"pb(
+    robot_reference { object_id { by_name { object_name: "iris622" } } }
+    collision_queries { waypoints { joints: [ 0, -0.6, 1.7, 0, 0, 0 ] } }
+  )pb");
+  *request.mutable_world_snapshot() = std::move(snapshot);
+
+  ASSERT_OK_AND_ASSIGN(const BatchCheckResponse response, BatchCheck(request));
+  ASSERT_EQ(response.collision_results_size(), 1);
+  EXPECT_TRUE(response.collision_results(0).success());
+  EXPECT_FALSE(response.collision_results(0).has_collision());
+}
+
+// Verifies evaluating multiple collision queries (single configuration and
+// multi-waypoint paths) in a single BatchCheck RPC.
+TEST_P(MotionPlannerServiceWithoutLoggerTest,
+       BatchCheckCollisionOnlyWithWorldId) {
+  const BatchCheckRequest request = ParseTextProtoOrDie(R"pb(
+    world_id: "world"
+    robot_reference { object_id { by_name { object_name: "iris622" } } }
+    # Query 0: Single configuration, collision-free.
+    collision_queries { waypoints { joints: [ 0, -0.6, 1.7, 0, 0, 0 ] } }
+    # Query 1: Single configuration, in collision.
+    collision_queries { waypoints { joints: [ 0.6, -0.6, 1.7, 0, 0, 0 ] } }
+    # Query 2: Multi-waypoint path, collision-free.
+    collision_queries {
+      waypoints { joints: [ 0, -2, 2, 0, 0, 0 ] }
+      waypoints { joints: [ 1.2, -2, 2, 0, 0, 0 ] }
+    }
+    # Query 3: Multi-waypoint path, in collision.
+    collision_queries {
+      waypoints { joints: [ 0, -0.6, 1.7, 0, 0, 0 ] }
+      waypoints { joints: [ 1.2, -0.6, 1.7, 0, 0, 0 ] }
+    }
+  )pb");
+
+  ASSERT_OK_AND_ASSIGN(const auto response, BatchCheck(request));
+  ASSERT_EQ(response.collision_results_size(), 4);
+  EXPECT_EQ(response.ik_results_size(), 0);
+
+  // Single config collision-free.
+  EXPECT_TRUE(response.collision_results(0).success());
+  EXPECT_FALSE(response.collision_results(0).has_collision());
+
+  // Single config in collision.
+  EXPECT_TRUE(response.collision_results(1).success());
+  EXPECT_TRUE(response.collision_results(1).has_collision());
+
+  // Multi-waypoint path collision-free.
+  EXPECT_TRUE(response.collision_results(2).success());
+  EXPECT_FALSE(response.collision_results(2).has_collision());
+
+  // Multi-waypoint path in collision.
+  EXPECT_TRUE(response.collision_results(3).success());
+  EXPECT_TRUE(response.collision_results(3).has_collision());
+}
+
+// Verifies that starting_joints seed in one IK query does not bleed into
+// subsequent queries.
+TEST_P(MotionPlannerServiceWithoutLoggerTest,
+       BatchCheckCrossQuerySeedIndependence) {
+  // Baseline request with no seed to capture the default unseeded solution.
+  const BatchCheckRequest baseline_request = ParseTextProtoOrDie(R"pb(
+    world_id: "world"
+    robot_reference { object_id { by_name { object_name: "iris622" } } }
+    ik_queries {
+      target {
+        cartesian_pose {
+          target_frame { by_name { object { object_name: "iris622_tool" } } }
+          moving_frame { by_name { object { object_name: "iris622_tool" } } }
+          target_frame_offset {
+            position { x: 0.1 y: 0 z: 0 }
+            orientation { w: 1 x: 0 y: 0 z: 0 }
+          }
+        }
+      }
+      max_num_solutions: 1
+    }
+  )pb");
+  ASSERT_OK_AND_ASSIGN(const auto baseline_response,
+                       BatchCheck(baseline_request));
+  ASSERT_EQ(baseline_response.ik_results_size(), 1);
+  ASSERT_TRUE(baseline_response.ik_results(0).success());
+  ASSERT_EQ(baseline_response.ik_results(0).solutions_size(), 1);
+  const auto expected_unseeded_solution =
+      baseline_response.ik_results(0).solutions(0);
+
+  // Batch with Seed A in query 0, unseeded query in query 1, Seed B in query 2.
+  const BatchCheckRequest request = ParseTextProtoOrDie(R"pb(
+    world_id: "world"
+    robot_reference { object_id { by_name { object_name: "iris622" } } }
+    ik_queries {
+      target {
+        cartesian_pose {
+          target_frame { by_name { object { object_name: "iris622_tool" } } }
+          moving_frame { by_name { object { object_name: "iris622_tool" } } }
+          target_frame_offset {
+            position { x: 0.1 y: 0 z: 0 }
+            orientation { w: 1 x: 0 y: 0 z: 0 }
+          }
+        }
+      }
+      starting_joints { joints: [ 0.1, -0.5, 1.5, 0.1, -0.2, 0.3 ] }
+      max_num_solutions: 1
+    }
+    ik_queries {
+      target {
+        cartesian_pose {
+          target_frame { by_name { object { object_name: "iris622_tool" } } }
+          moving_frame { by_name { object { object_name: "iris622_tool" } } }
+          target_frame_offset {
+            position { x: 0.1 y: 0 z: 0 }
+            orientation { w: 1 x: 0 y: 0 z: 0 }
+          }
+        }
+      }
+      max_num_solutions: 1
+    }
+    ik_queries {
+      target {
+        cartesian_pose {
+          target_frame { by_name { object { object_name: "iris622_tool" } } }
+          moving_frame { by_name { object { object_name: "iris622_tool" } } }
+          target_frame_offset {
+            position { x: 0.1 y: 0 z: 0 }
+            orientation { w: 1 x: 0 y: 0 z: 0 }
+          }
+        }
+      }
+      starting_joints { joints: [ -0.2, 0.3, 1.0, -0.5, 0.4, -0.1 ] }
+      max_num_solutions: 1
+    }
+  )pb");
+
+  ASSERT_OK_AND_ASSIGN(const auto response, BatchCheck(request));
+  ASSERT_EQ(response.ik_results_size(), 3);
+  for (const auto& ik_result : response.ik_results()) {
+    EXPECT_TRUE(ik_result.success());
+    EXPECT_EQ(ik_result.solutions_size(), 1);
+  }
+
+  // Unseeded query at index 1 must match the baseline unseeded solution.
+  EXPECT_THAT(response.ik_results(1).solutions(0),
+              EqualsProto(expected_unseeded_solution));
+}
+
+// Verifies evaluating both IK and collision queries combined within the same
+// BatchCheck request.
+TEST_P(MotionPlannerServiceWithoutLoggerTest,
+       BatchCheckCombinedIkAndCollisions) {
+  const BatchCheckRequest request = ParseTextProtoOrDie(R"pb(
+    world_id: "world"
+    robot_reference { object_id { by_name { object_name: "iris622" } } }
+    ik_queries {
+      target {
+        cartesian_pose {
+          target_frame { by_name { object { object_name: "iris622_tool" } } }
+          moving_frame { by_name { object { object_name: "iris622_tool" } } }
+          target_frame_offset {
+            position { x: 0.1 y: 0 z: 0 }
+            orientation { w: 1 x: 0 y: 0 z: 0 }
+          }
+        }
+      }
+    }
+    collision_queries {
+      waypoints { joints: [ 0, -2, 2, 0, 0, 0 ] }
+      waypoints { joints: [ 1.2, -2, 2, 0, 0, 0 ] }
+    }
+    collision_queries {
+      waypoints { joints: [ 0, -0.6, 1.7, 0, 0, 0 ] }
+      waypoints { joints: [ 1.2, -0.6, 1.7, 0, 0, 0 ] }
+    }
+  )pb");
+
+  ASSERT_OK_AND_ASSIGN(const auto response, BatchCheck(request));
+  ASSERT_EQ(response.ik_results_size(), 1);
+  EXPECT_TRUE(response.ik_results(0).success());
+  EXPECT_GE(response.ik_results(0).solutions_size(), 1);
+
+  ASSERT_EQ(response.collision_results_size(), 2);
+  EXPECT_TRUE(response.collision_results(0).success());
+  EXPECT_FALSE(response.collision_results(0).has_collision());
+  EXPECT_TRUE(response.collision_results(1).success());
+  EXPECT_TRUE(response.collision_results(1).has_collision());
+}
+
+// IK and collision queries used by the BatchCheck world snapshot tests. The
+// collision queries are collision-free in the unmodified test world.
+constexpr absl::string_view kBatchCheckSnapshotTestQueries = R"pb(
+  robot_reference { object_id { by_name { object_name: "iris622" } } }
+  ik_queries {
+    target {
+      cartesian_pose {
+        target_frame { by_name { object { object_name: "iris622_tool" } } }
+        moving_frame { by_name { object { object_name: "iris622_tool" } } }
+        target_frame_offset {
+          position { x: 0.1 y: 0 z: 0 }
+          orientation { w: 1 x: 0 y: 0 z: 0 }
+        }
+      }
+    }
+  }
+  collision_queries { waypoints { joints: [ 0, -2, 2, 0, 0, 0 ] } }
+  collision_queries {
+    waypoints { joints: [ 0, -2, 2, 0, 0, 0 ] }
+    waypoints { joints: [ 1.2, -2, 2, 0, 0, 0 ] }
+  }
+)pb";
+
+// Verifies that a `world_snapshot` of the world gives the same results as
+// fetching the world via `world_id`.
+TEST_P(MotionPlannerServiceWithoutLoggerTest,
+       BatchCheckWorldSnapshotMatchesWorldId) {
+  BatchCheckRequest world_id_request =
+      ParseTextProtoOrDie(kBatchCheckSnapshotTestQueries);
+  world_id_request.set_world_id("world");
+  ASSERT_OK_AND_ASSIGN(const BatchCheckResponse world_id_response,
+                       BatchCheck(world_id_request));
+
+  BatchCheckRequest snapshot_request =
+      ParseTextProtoOrDie(kBatchCheckSnapshotTestQueries);
+  ASSERT_OK_AND_ASSIGN(*snapshot_request.mutable_world_snapshot(),
+                       GetWorldSnapshot(*object_world_service_stub_, "world"));
+  ASSERT_OK_AND_ASSIGN(const BatchCheckResponse snapshot_response,
+                       BatchCheck(snapshot_request));
+
+  ASSERT_EQ(snapshot_response.ik_results_size(), 1);
+  EXPECT_TRUE(snapshot_response.ik_results(0).success());
+  ASSERT_EQ(snapshot_response.collision_results_size(), 2);
+  EXPECT_FALSE(snapshot_response.collision_results(0).has_collision());
+  EXPECT_FALSE(snapshot_response.collision_results(1).has_collision());
+  EXPECT_THAT(snapshot_response, EqualsProto(world_id_response));
+}
+
+// Verifies that the queries are evaluated against the `world_snapshot` rather
+// than the world in the world service.
+TEST_P(MotionPlannerServiceWithoutLoggerTest, BatchCheckUsesWorldSnapshot) {
+  // Moving an obstacle onto the robot's base makes every configuration of the
+  // robot collide, but only in the snapshot.
+  ASSERT_OK_AND_ASSIGN(intrinsic_proto::world::World snapshot,
+                       GetWorldSnapshot(*object_world_service_stub_, "world"));
+  ASSERT_OK(MoveObjectInSnapshotOnto("workpiece", "iris622", snapshot));
+
+  BatchCheckRequest request =
+      ParseTextProtoOrDie(kBatchCheckSnapshotTestQueries);
+  *request.mutable_world_snapshot() = snapshot;
+  ASSERT_OK_AND_ASSIGN(const BatchCheckResponse response, BatchCheck(request));
+
+  // No collision-free IK solution exists either.
+  ASSERT_EQ(response.ik_results_size(), 1);
+  EXPECT_FALSE(response.ik_results(0).success());
+  // The collisions are caused by the moved workpiece, not by e.g. missing
+  // collision exclusions between the robot's links.
+  ASSERT_EQ(response.collision_results_size(), 2);
+  for (const BatchCollisionQueryResult& result : response.collision_results()) {
+    EXPECT_TRUE(result.success());
+    EXPECT_TRUE(result.has_collision());
+    EXPECT_THAT(result.collision_debug_msg(), HasSubstr("workpiece"));
+  }
+
+  // The world in the world service is unaffected.
+  BatchCheckRequest world_id_request =
+      ParseTextProtoOrDie(kBatchCheckSnapshotTestQueries);
+  world_id_request.set_world_id("world");
+  ASSERT_OK_AND_ASSIGN(const BatchCheckResponse world_id_response,
+                       BatchCheck(world_id_request));
+  ASSERT_EQ(world_id_response.ik_results_size(), 1);
+  EXPECT_TRUE(world_id_response.ik_results(0).success());
+  ASSERT_EQ(world_id_response.collision_results_size(), 2);
+  EXPECT_FALSE(world_id_response.collision_results(0).has_collision());
+  EXPECT_FALSE(world_id_response.collision_results(1).has_collision());
+}
+
+// Verifies that errors in individual queries do not fail the overall RPC and
+// are isolated.
+TEST_P(MotionPlannerServiceWithoutLoggerTest,
+       BatchCheckPerQueryErrorIsolation) {
+  const BatchCheckRequest request = ParseTextProtoOrDie(R"pb(
+    world_id: "world"
+    robot_reference { object_id { by_name { object_name: "iris622" } } }
+    # Query 0 (IK): Valid reachable target.
+    ik_queries {
+      target {
+        cartesian_pose {
+          target_frame { by_name { object { object_name: "iris622_tool" } } }
+          moving_frame { by_name { object { object_name: "iris622_tool" } } }
+          target_frame_offset {
+            position { x: 0.1 y: 0 z: 0 }
+            orientation { w: 1 x: 0 y: 0 z: 0 }
+          }
+        }
+      }
+    }
+    # Query 1 (IK): Invalid query with negative max_num_solutions.
+    ik_queries {
+      target {
+        cartesian_pose {
+          target_frame { by_name { object { object_name: "iris622_tool" } } }
+          moving_frame { by_name { object { object_name: "iris622_tool" } } }
+          target_frame_offset {
+            position { x: 0.1 y: 0 z: 0 }
+            orientation { w: 1 x: 0 y: 0 z: 0 }
+          }
+        }
+      }
+      max_num_solutions: -1
+    }
+    # Query 2 (Collision): Valid collision query.
+    collision_queries { waypoints { joints: [ 0, -2, 2, 0, 0, 0 ] } }
+    # Query 3 (Collision): Invalid collision query with empty waypoints.
+    collision_queries {}
+  )pb");
+
+  ASSERT_OK_AND_ASSIGN(const auto response, BatchCheck(request));
+
+  // Verify IK results.
+  ASSERT_EQ(response.ik_results_size(), 2);
+  EXPECT_TRUE(response.ik_results(0).success());
+  EXPECT_GE(response.ik_results(0).solutions_size(), 1);
+
+  EXPECT_FALSE(response.ik_results(1).success());
+  EXPECT_THAT(response.ik_results(1).error_message(),
+              HasSubstr("max_num_solutions must be non-negative"));
+
+  // Verify Collision results.
+  ASSERT_EQ(response.collision_results_size(), 2);
+  EXPECT_TRUE(response.collision_results(0).success());
+  EXPECT_FALSE(response.collision_results(0).has_collision());
+
+  EXPECT_FALSE(response.collision_results(1).success());
+  EXPECT_THAT(response.collision_results(1).error_message(),
+              HasSubstr("The input path must contain at least one joint "
+                        "configuration."));
+}
+
+// Verifies that a failing batched IK query reports the same structured
+// `MotionPlanningError` that the single-query ComputeIk RPC surfaces as a gRPC
+// status detail, and that `error_message` is populated as well.
+TEST_P(MotionPlannerServiceWithoutLoggerTest,
+       BatchCheckIkFailurePopulatesStructuredError) {
+  const BatchCheckRequest request = ParseTextProtoOrDie(R"pb(
+    world_id: "world"
+    robot_reference { object_id { by_name { object_name: "iris622" } } }
+    # Query 0 (IK): target 100 m from the world root, i.e. far outside the
+    # reachable workspace of any robot in the test world.
+    ik_queries {
+      target {
+        cartesian_pose {
+          target_frame { by_name { object { object_name: "root" } } }
+          moving_frame { by_name { object { object_name: "iris622_tool" } } }
+          target_frame_offset {
+            position { x: 100.0 y: 100.0 z: 100.0 }
+            orientation { w: 1 x: 0 y: 0 z: 0 }
+          }
+        }
+      }
+    }
+    # Query 1 (IK): reachable target, used to check that the structured error
+    # stays unset on success.
+    ik_queries {
+      target {
+        cartesian_pose {
+          target_frame { by_name { object { object_name: "iris622_tool" } } }
+          moving_frame { by_name { object { object_name: "iris622_tool" } } }
+          target_frame_offset {
+            position { x: 0.1 y: 0 z: 0 }
+            orientation { w: 1 x: 0 y: 0 z: 0 }
+          }
+        }
+      }
+    }
+  )pb");
+
+  ASSERT_OK_AND_ASSIGN(const auto response, BatchCheck(request));
+  ASSERT_EQ(response.ik_results_size(), 2);
+
+  const auto& failed_result = response.ik_results(0);
+  EXPECT_FALSE(failed_result.success());
+  // `error_message` must contain the IK solver's message. It is the only
+  // failure information available to callers built against the stripped proto.
+  EXPECT_THAT(failed_result.error_message(),
+              HasSubstr("IK solver couldn't find any solutions for the given "
+                        "constraints"));
+  ASSERT_TRUE(failed_result.has_error());
+  ASSERT_EQ(
+      failed_result.error().error_case(),
+      intrinsic_proto::motion_planning::v1::MotionPlanningError::kIkError);
+  EXPECT_EQ(failed_result.error().ik_error().error_context(),
+            intrinsic_proto::motion_planning::v1::ErrorContext::
+                IK_NO_SOLUTIONS_FOUND);
+  EXPECT_EQ(failed_result.error().ik_error().error_message(),
+            failed_result.error_message());
+
+  const auto& successful_result = response.ik_results(1);
+  EXPECT_TRUE(successful_result.success());
+  EXPECT_FALSE(successful_result.has_error());
+}
+
+// Verifies that disabling collision checking applies properly in BatchCheck.
+TEST_P(MotionPlannerServiceWithoutLoggerTest,
+       BatchCheckCollisionSettingsVariation) {
+  // Path that collides under default collision checking.
+  const BatchCheckRequest default_request = ParseTextProtoOrDie(R"pb(
+    world_id: "world"
+    robot_reference { object_id { by_name { object_name: "iris622" } } }
+    collision_queries {
+      waypoints { joints: [ 0, -0.6, 1.7, 0, 0, 0 ] }
+      waypoints { joints: [ 1.2, -0.6, 1.7, 0, 0, 0 ] }
+    }
+  )pb");
+
+  ASSERT_OK_AND_ASSIGN(const auto default_response,
+                       BatchCheck(default_request));
+  ASSERT_EQ(default_response.collision_results_size(), 1);
+  EXPECT_TRUE(default_response.collision_results(0).success());
+  EXPECT_TRUE(default_response.collision_results(0).has_collision());
+
+  // Same path evaluated with disable_collision_checking = true should not
+  // detect collision.
+  const BatchCheckRequest disabled_request = ParseTextProtoOrDie(R"pb(
+    world_id: "world"
+    robot_reference { object_id { by_name { object_name: "iris622" } } }
+    collision_settings { disable_collision_checking: true }
+    collision_queries {
+      waypoints { joints: [ 0, -0.6, 1.7, 0, 0, 0 ] }
+      waypoints { joints: [ 1.2, -0.6, 1.7, 0, 0, 0 ] }
+    }
+  )pb");
+
+  ASSERT_OK_AND_ASSIGN(const auto disabled_response,
+                       BatchCheck(disabled_request));
+  ASSERT_EQ(disabled_response.collision_results_size(), 1);
+  EXPECT_TRUE(disabled_response.collision_results(0).success());
+  EXPECT_FALSE(disabled_response.collision_results(0).has_collision());
+}
+
+
+TEST_P(MotionPlannerServiceWithoutLoggerTest, MotionEventCalculated) {
+  intrinsic_proto::motion_planning::v1::MotionPlanningRequest request =
+      ParseTextProtoOrDie(R"pb(
+        world_id: "world"
+        motion_specification {
+          motion_segments {
+            target {
+              joint_position {
+                joints: [ -0.9, 0.4, -0.1194, -0.705302, 0.673298, -1.554707 ]
+              }
+            }
+            motion_segment_events {
+              event_location {
+                relative_to: SEGMENT_TARGET
+                event_offset { time { seconds: 1 nanos: 0 } }
+              }
+              event {
+                [type.googleapis.com/google.protobuf.DoubleValue] { value: 1.0 }
+              }
+            }
+          }
+        }
+        robot_specification {
+          robot_reference { object_id { by_name { object_name: "agilus_04" } } }
+        }
+      )pb");
+  ASSERT_OK_AND_ASSIGN(auto result, PlanTrajectory(request));
+
+  intrinsic_proto::motion_planning::v1::MotionEvent expected_motion_event;
+  *expected_motion_event.mutable_event() = request.motion_specification()
+                                               .motion_segments()
+                                               .at(0)
+                                               .motion_segment_events()
+                                               .at(0)
+                                               .event();
+  intrinsic_proto::motion_planning::v1::Keypoint expected_event_keypoint;
+  *expected_event_keypoint.mutable_event_offset() =
+      request.motion_specification()
+          .motion_segments()
+          .at(0)
+          .motion_segment_events()
+          .at(0)
+          .event_location()
+          .event_offset();
+  // Keypoint is the last point in the trajectory since relative to target.
+  expected_event_keypoint.set_keypoint_cartesian_arc_length_from_start_meters(
+      result.discretized().cartesian_arc_length_meters().at(
+          result.discretized().cartesian_arc_length_meters_size() - 1));
+  *expected_event_keypoint.mutable_keypoint_time_from_start() =
+      result.discretized().time_since_start().at(
+          result.discretized().time_since_start_size() - 1);
+  *expected_motion_event.mutable_keypoint() = expected_event_keypoint;
+  // We don't care about checking the joint path variable of the keypoint so we
+  // just clear it in the result.
+  result.mutable_motion_events()
+      ->at(0)
+      .mutable_keypoint()
+      ->clear_keypoint_joint_path_variable_from_start();
+
+  EXPECT_THAT(result.motion_events().at(0), EqualsProto(expected_motion_event));
+}
+
+
 TEST_P(MotionPlannerServiceWithoutLoggerTest,
        ValidTrajectoryPlanForSingleMotionTarget) {
   intrinsic_proto::motion_planning::v1::MotionPlanningRequest request =
@@ -1524,19 +2353,19 @@ TEST_P(MotionPlannerServiceWithoutLoggerTest,
       const Pose3d root_to_reference_object_pose,
       object_world_client.GetTransform(root, reference_object));
 
-  // Move the reference object by 0.5 mm (within exact-match cache tolerance)
-  // and perturb the start configuration by 0.0005 rad (also within exact-match
+  // Move the reference object by 0.2 mm (within exact-match cache tolerance)
+  // and perturb the start configuration by 0.0002 rad (also within exact-match
   // tolerance) so a cache hit returns `original_request`'s start and end
   // states.
   ASSERT_OK(object_world_client.UpdateTransform(
       root, reference_object, reference_object,
-      root_to_reference_object_pose * toPose3d("0.0005 0 0 1 0 0 0")));
+      root_to_reference_object_pose * toPose3d("0.0002 0 0 1 0 0 0")));
 
   intrinsic_proto::motion_planning::v1::MotionPlanningRequest
       follow_up_request = original_request;
   *follow_up_request.mutable_robot_specification()
        ->mutable_start_configuration() = ParseTextProtoOrDie(R"pb(
-    joints: [ 0.0005, -2.0, 2.0, 0.0, 0.0, 0.0 ]
+    joints: [ 0.0002, -2.0, 2.0, 0.0, 0.0, 0.0 ]
   )pb");
   ASSERT_OK_AND_ASSIGN(
       const intrinsic_proto::motion_planning::v1::TrajectoryPlanningResponse
@@ -1834,4 +2663,5 @@ INSTANTIATE_TEST_SUITE_P(
     });
 
 }  // namespace
+
 }  // namespace intrinsic

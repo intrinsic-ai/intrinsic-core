@@ -15,9 +15,9 @@
 """ChArUco board macro for 3D models, scene objects, and estimators."""
 
 load("@bazel_skylib//rules:expand_template.bzl", "expand_template")
-load("//intrinsic/assets/data/build_defs:data.bzl", "intrinsic_data")
-load("//intrinsic/assets/scene_objects/build_defs:scene_object.bzl", "intrinsic_scene_object")
-load("//intrinsic/scene/build_defs:sdf_scene_object.bzl", "sdf_scene_object")
+load("//intrinsic_sdk/intrinsic/assets/data/build_defs:data.bzl", "intrinsic_data")
+load("//intrinsic_sdk/intrinsic/assets/scene_objects/build_defs:scene_object.bzl", "intrinsic_scene_object")
+load("//intrinsic_sdk/intrinsic/scene/build_defs:sdf_scene_object.bzl", "sdf_scene_object")
 
 def charuco_board(
         name,
@@ -76,11 +76,11 @@ def charuco_board(
             "%s_texture.png" % name,
         ],
         cmd = (
-            "$(location //intrinsic_perception/intrinsic/perception/calibration/charuco_boards:generate_charuco_board) " +
+            "$(execpath //intrinsic_perception/intrinsic/perception/calibration/charuco_boards:generate_charuco_board) " +
             "--name %s --rows %d --cols %d --checker_mm %s --marker_mm %s --dict_id %s " +
             "--board_width_mm %s --board_height_mm %s " +
-            "--sdf_template $(location //intrinsic_perception/intrinsic/perception/calibration/charuco_boards:model.sdf.template) " +
-            "--config_template $(location //intrinsic_perception/intrinsic/perception/calibration/charuco_boards:model.config.template) " +
+            "--sdf_template $(execpath //intrinsic_perception/intrinsic/perception/calibration/charuco_boards:model.sdf.template) " +
+            "--config_template $(execpath //intrinsic_perception/intrinsic/perception/calibration/charuco_boards:model.config.template) " +
             "--uri_prefix model://intrinsic/perception/calibration/charuco_boards " +
             "--out_dir $(RULEDIR)"
         ) % (

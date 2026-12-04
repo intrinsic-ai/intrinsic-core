@@ -18,14 +18,17 @@ package incode.perception.ioc.proto;
 
 option go_package = "intrinsic_perception/intrinsic/perception/service/ioc_train_service/proto/ioc_pose_estimator_params_go_proto";
 
-// Hyperparameters and detection thresholds for the IOC Pose Estimator.
-message IocPoseEstimatorParams {
-  // Number of refinement iterations for FoundationPose.
-  optional int32 refinement_iters = 1;
-
+// Inference parameters for the FoundationPose pipeline.
+message FoundationPoseEstimatorParams {
   // Confidence / detection score threshold for the object detector.
   optional float confidence_threshold = 2;
 
-  // Minimum visibility threshold for detected objects.
-  optional float visibility_threshold = 3;
+  // Minimum visibility threshold for detected objects (unused).
+  optional float visibility_threshold = 3 [deprecated = true];
+
+  // Text prompt for zero-shot open-vocabulary segmentation.
+  optional string text_prompt = 4;
+
+  reserved 1;
+  reserved "refinement_iters";
 }

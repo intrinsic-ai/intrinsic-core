@@ -36,7 +36,7 @@ const GeometryDeserializer& ProxyStorageLibrary::Deserializer() const {
 
 GeometrySerializer& ProxyStorageLibrary::Serializer() { return *this; }
 
-absl::StatusOr<Geometry> ProxyStorageLibrary::GetGeometry(
+absl::StatusOr<Geometry> ProxyStorageLibrary::DoGetGeometryV0(
     const intrinsic_proto::geometry::GeometryStorageRefs& geo_storage_refs,
     const GeometryOptions& options) const {
   return storage_->Deserializer().GetGeometry(geo_storage_refs, options);
@@ -50,14 +50,10 @@ absl::StatusOr<Geometry> ProxyStorageLibrary::GetGeometry(
                                               material_properties);
 }
 
-absl::StatusOr<intrinsic_proto::geometry::GeometryStorageRefs>
-ProxyStorageLibrary::SaveGeometry(const Geometry& geometry) {
-  return storage_->Serializer().SaveGeometry(geometry);
-}
-
 absl::StatusOr<intrinsic_proto::geometry::v1::GeometryStorageRefs>
-ProxyStorageLibrary::SaveGeometryV1(const Geometry& geometry) {
-  return storage_->Serializer().SaveGeometryV1(geometry);
+ProxyStorageLibrary::SaveGeometry(const Geometry& geometry,
+                                  const SaveGeometryOptions& options) {
+  return storage_->Serializer().SaveGeometry(geometry, options);
 }
 
 }  // namespace intrinsic::geo

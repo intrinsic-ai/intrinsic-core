@@ -54,7 +54,7 @@ namespace intrinsic {
 class OpenCensusPlugin {
  public:
   explicit OpenCensusPlugin(absl::string_view service_name = "",
-                            bool use_otel_metrics = false,
+                            bool use_otel_metrics = true,
                             bool initialize_sdk = true);
 
   // Disable copy and move to prevent multiple destructor calls.
@@ -82,7 +82,7 @@ class OpenCensusInterceptorFactory
     : public ::grpc::experimental::ServerInterceptorFactoryInterface {
  public:
   explicit OpenCensusInterceptorFactory(absl::string_view service_full_name,
-                                        bool use_otel_metrics = false);
+                                        bool use_otel_metrics = true);
 
   ::grpc::experimental::Interceptor* CreateServerInterceptor(
       ::grpc::experimental::ServerRpcInfo* info) override;

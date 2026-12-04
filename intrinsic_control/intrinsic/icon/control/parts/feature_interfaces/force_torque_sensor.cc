@@ -677,13 +677,14 @@ RealtimeStatus ForceTorqueSensorFeature::ReadStatus(
 
   if (!taring_state_.completed) {
     // Wrench values are unreliable during taring and often contain artificial
-    // impulses that can corrupt the stability index, leading to false
-    // positives. To prevent this, the stability monitor is reset until taring
-    // completes. This reset must occur before setting the "taring completed"
-    // state to catch taring requests that start and finish within the same
-    // cycle.
+    // impulses that can corrupt the stability index or stall the sensor,
+    // leading to false positives. Reset both the stability monitor and the
+    // constant-readings counter until taring completes. This reset must occur
+    // before setting the "taring completed" state to catch taring requests that
+    // start and finish within the same cycle.
     wrench_stability_monitor_->Reset();
     force_sensor_variables_.wrench_stability_index = 0.0;
+    constant_readings_counter_.Reset();
   }
 
   // Store the "taring completed" state if completed.
@@ -723,19 +724,25 @@ RealtimeStatus ForceTorqueSensorFeature::ReadStatus(
             ". This indicates a possible FT-sensor failure, will raise an "
             "error in force_sensor_status."));
       }
+    } else {
+      // Clear any accumulated count while the sensor is disabled so residual
+      // readings do not carry over and trip a fault upon re-enabling.
+      constant_readings_counter_.Reset();
     }
   }
 
   // This updates wrench_at_ft_unprocessed to the current reading.
   force_sensor_variables_.wrench_at_ft_unprocessed = new_reading;
 
-  wrench_at_ft = -force_sensor_variables_.wrench_at_ft_unprocessed;
+  force_sensor_variables_.wrench_at_ft_uncompensated =
+      -force_sensor_variables_.wrench_at_ft_unprocessed;
 
   // IMPORTANT! This is the key step in this controller. Since taring
   // happens before support mass compensation, the snapshot of the support
   // mass wrench taken at taring time needs to be subtracted here.
-  wrench_at_ft += force_sensor_variables_.wrench_at_ft_support_mass -
-                  force_sensor_variables_.wrench_at_ft_bias;
+  wrench_at_ft = force_sensor_variables_.wrench_at_ft_uncompensated +
+                 force_sensor_variables_.wrench_at_ft_support_mass -
+                 force_sensor_variables_.wrench_at_ft_bias;
 
   // Wrench at the target point compensated for support_mass
   Wrench wrench_at_target = TransformWrench(config_.target_t_ft, wrench_at_ft);
@@ -795,6 +802,13 @@ RealtimeStatus ForceTorqueSensorFeature::ApplyCommand(
     force_torque_command_handle_->UpdatedAt(Clock::now());
   }
 
+  return OkStatus();
+}
+
+RealtimeStatus ForceTorqueSensorFeature::Reset() {
+  constant_readings_counter_.Reset();
+  wrench_stability_monitor_->Reset();
+  force_sensor_variables_.wrench_stability_index = 0.0;
   return OkStatus();
 }
 

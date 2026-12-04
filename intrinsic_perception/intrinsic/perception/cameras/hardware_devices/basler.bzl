@@ -16,9 +16,9 @@
 
 load("@bazel_skylib//rules:expand_template.bzl", "expand_template")
 load("//bazel:xacro.bzl", "xacro_file")
-load("//intrinsic/assets/hardware_devices/build_defs:hardware_device.bzl", "intrinsic_hardware_device")
-load("//intrinsic/assets/scene_objects/build_defs:scene_object.bzl", "intrinsic_scene_object")
-load("//intrinsic/scene/build_defs:sdf_scene_object.bzl", "sdf_scene_object")
+load("//intrinsic_sdk/intrinsic/assets/hardware_devices/build_defs:hardware_device.bzl", "intrinsic_hardware_device")
+load("//intrinsic_sdk/intrinsic/assets/scene_objects/build_defs:scene_object.bzl", "intrinsic_scene_object")
+load("//intrinsic_sdk/intrinsic/scene/build_defs:sdf_scene_object.bzl", "sdf_scene_object")
 
 def basler_hardware_device(
         name,
@@ -110,7 +110,7 @@ def basler_hardware_device(
                 "basler_%s_collision.glb" % model,
                 "basler_%s_visual.glb" % model,
             ],
-            cmd = "$(location //intrinsic_perception/intrinsic/perception/cameras/hardware_devices:generate_basler_camera) --model %s --output-visual $(location basler_%s_visual.glb) --output-collision $(location basler_%s_collision.glb)" % (model, model, model),
+            cmd = "$(execpath //intrinsic_perception/intrinsic/perception/cameras/hardware_devices:generate_basler_camera) --model %s --output-visual $(execpath basler_%s_visual.glb) --output-collision $(execpath basler_%s_collision.glb)" % (model, model, model),
             tools = ["//intrinsic_perception/intrinsic/perception/cameras/hardware_devices:generate_basler_camera"],
         )
 

@@ -26,7 +26,7 @@ genrule(
     outs = [
         "arv_fake_camera_resources.c",
     ],
-    cmd = "$(location @glib//gio:glib_compile_resources) --manual-register --sourcedir=$$(dirname $(location arv_fake_camera.gresource.xml)) --generate-source --target=$@ $(location arv_fake_camera.gresource.xml)",
+    cmd = "$(execpath @glib//gio:glib_compile_resources) --manual-register --sourcedir=$$(dirname $(execpath arv_fake_camera.gresource.xml)) --generate-source --target=$@ $(execpath arv_fake_camera.gresource.xml)",
     tools = ["@glib//gio:glib_compile_resources"],
 )
 
@@ -43,11 +43,7 @@ cc_library(
         ":aravis_glib_utils",
         ":aravis_wrapper",
         ":gio_wrapper",
-        "//intrinsic/util:version",
-        "//intrinsic/util/status:annotate",
-        "//intrinsic/util/status:ret_check",
-        "//intrinsic/util/status:status_builder",
-        "//intrinsic/util/status:status_macros",
+        ":glib_wrapper",
         "//intrinsic_control/intrinsic/icon/release:source_location",
         "//intrinsic_perception/intrinsic/perception/cameras:camera_setting_properties",
         "//intrinsic_perception/intrinsic/perception/cameras:capture_result",
@@ -64,6 +60,11 @@ cc_library(
         "//intrinsic_perception/intrinsic/perception/core:opencv_wrapper",
         "//intrinsic_perception/intrinsic/perception/core:range_tools",
         "//intrinsic_sdk/intrinsic/math:pose3",
+        "//intrinsic_sdk/intrinsic/util:version",
+        "//intrinsic_sdk/intrinsic/util/status:annotate",
+        "//intrinsic_sdk/intrinsic/util/status:ret_check",
+        "//intrinsic_sdk/intrinsic/util/status:status_builder",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "//intrinsic_sdk/intrinsic/util/time:deadline_timeout",
         "@abseil-cpp//absl/algorithm:container",
         "@abseil-cpp//absl/base:core_headers",
@@ -77,6 +78,7 @@ cc_library(
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/synchronization",
         "@abseil-cpp//absl/time",
         "@magic_enum",
         "@opencv//:core",
@@ -91,9 +93,9 @@ cc_library(
     deps = [
         ":aravis_utils",
         ":aravis_wrapper",
-        "//intrinsic/util/status:status_builder",
-        "//intrinsic/util/status:status_macros",
         "//intrinsic_perception/intrinsic/perception/cameras/genicam:feature_names",
+        "//intrinsic_sdk/intrinsic/util/status:status_builder",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/base:nullability",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
@@ -108,13 +110,14 @@ cc_library(
         ":aravis_software_trigger",
         ":aravis_utils",
         ":aravis_wrapper",
-        "//intrinsic/util/status:status_builder",
-        "//intrinsic/util/status:status_macros",
         "//intrinsic_perception/intrinsic/perception/cameras/genicam:feature_names",
+        "//intrinsic_sdk/intrinsic/util/status:status_builder",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/base:nullability",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/time",
     ],
 )
 
@@ -133,7 +136,7 @@ cc_library(
 
 config_setting(
     name = "use_host_glib_setting",
-    flag_values = {"//bazel:use_host_glib": "True"},
+    flag_values = {"//intrinsic_sdk/bazel:use_host_glib": "True"},
 )
 
 selects.config_setting_group(
@@ -147,7 +150,7 @@ selects.config_setting_group(
 cc_dynamic_library(
     name = "glib_wrapper",
     deps = select({
-        ":host_glib_setting": ["@sysroot_glvnd_stubs//:system_glib"],
+        ":host_glib_setting": ["//intrinsic/production/external/host_glib:glib"],
         "//conditions:default": ["@glib//glib"],
     }),
 )
@@ -156,7 +159,7 @@ cc_dynamic_library(
     name = "gmodule_wrapper",
     dynamic_library_deps = [":glib_wrapper"],
     deps = select({
-        ":host_glib_setting": ["@sysroot_glvnd_stubs//:system_gmodule"],
+        ":host_glib_setting": ["//intrinsic/production/external/host_glib:gmodule"],
         "//conditions:default": ["@glib//gmodule"],
     }),
 )
@@ -165,7 +168,7 @@ cc_dynamic_library(
     name = "gobject_wrapper",
     dynamic_library_deps = [":glib_wrapper"],
     deps = select({
-        ":host_glib_setting": ["@sysroot_glvnd_stubs//:system_gobject"],
+        ":host_glib_setting": ["//intrinsic/production/external/host_glib:gobject"],
         "//conditions:default": ["@glib//gobject"],
     }),
 )
@@ -179,7 +182,7 @@ cc_dynamic_library(
     ],
     exports_filter = ["@zlib//:z"],
     deps = select({
-        ":host_glib_setting": ["@sysroot_glvnd_stubs//:system_gio"],
+        ":host_glib_setting": ["//intrinsic/production/external/host_glib:gio"],
         "//conditions:default": ["@glib//gio"],
     }),
 )

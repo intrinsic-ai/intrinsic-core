@@ -14,11 +14,16 @@
 
 #include "intrinsic/platform/pubsub/pubsub.h"
 
+#include <pybind11/eval.h>
 #include <pybind11/functional.h>
 #include <pybind11/pybind11.h>
 #include <pybind11/pytypes.h>
 #include <pybind11/stl.h>
 
+#include <cmath>
+#include <cstddef>
+#include <cstring>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
@@ -26,6 +31,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/cleanup/cleanup.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/flags/parse.h"
 #include "absl/log/log.h"
@@ -35,12 +41,16 @@
 #include "absl/time/time.h"
 #include "google/protobuf/any.pb.h"
 #include "google/protobuf/message.h"
+#include "intrinsic_sdk/intrinsic/middleware/buffers/buffer_factory.h"
+#include "intrinsic_sdk/intrinsic/middleware/buffers/immutable_buffer.h"
+#include "intrinsic_sdk/intrinsic/middleware/buffers/mutable_buffer.h"
 #include "intrinsic/platform/pubsub/kvstore.h"
 #include "intrinsic/platform/pubsub/liveliness_query.h"
 #include "intrinsic/platform/pubsub/publisher.h"
 #include "intrinsic/platform/pubsub/python/gil_aware_pubsub.h"
 #include "intrinsic/platform/pubsub/subscription.h"
 #include "intrinsic/platform/pubsub/zenoh_util/zenoh_handle.h"
+#include "intrinsic/util/status/status_macros.h"
 #include "pybind11/cast.h"
 #include "pybind11/native_enum.h"
 #include "pybind11_abseil/absl_casters.h"
@@ -151,34 +161,74 @@ SubscriptionErrorExpandedCallback WrapErrorExpandedCallback(
   return error_callback;
 }
 
+bool IsPythonRuntimeAlive() {
+  if (!Py_IsInitialized()) {
+    return false;
+  }
+#if PY_VERSION_HEX >= 0x030D0000
+  return !Py_IsFinalizing();
+#else
+  return !_Py_IsFinalizing();
+#endif
+}
+
+struct GilSafePyObjectDeleter {
+  void operator()(pybind11::object* p) const {
+    std::unique_ptr<pybind11::object> owned(p);
+    if (!IsPythonRuntimeAlive()) {
+      // Interpreter is finalized or finalizing; leak the Python reference
+      // rather than acquiring the GIL or calling Py_DECREF during teardown.
+      static_cast<void>(owned->release());
+      return;
+    }
+    pybind11::gil_scoped_acquire gil;
+    owned.reset();
+  }
+};
+
+// Wraps a Python callable in a shared_ptr whose deleter acquires the GIL when
+// destroyed from a non-Python thread (such as IMWZenoh's query completion,
+// reaper, or session teardown threads).
+std::shared_ptr<pybind11::object> MakeGilSafePyObject(pybind11::object obj) {
+  return std::shared_ptr<pybind11::object>(new pybind11::object(std::move(obj)),
+                                           GilSafePyObjectDeleter{});
+}
+
 KeyValueCallback WrapKeyValueCallback(pybind11::object cb) {
   if (!cb || cb.is_none()) {
     return [](absl::string_view key,
               std::unique_ptr<google::protobuf::Any> value) {};
   }
-  return [py_cb = std::move(cb)](absl::string_view key,
-                                 std::unique_ptr<google::protobuf::Any> value) {
-    pybind11::gil_scoped_acquire gil;
-    try {
-      if (value) {
-        py_cb(key, *value);
-      } else {
-        py_cb(key, pybind11::none());
-      }
-    } catch (const pybind11::error_already_set& e) {
-      LOG(ERROR) << "Exception in KeyValueCallback: " << e.what();
-    }
-  };
+  return
+      [py_cb = MakeGilSafePyObject(std::move(cb))](
+          absl::string_view key, std::unique_ptr<google::protobuf::Any> value) {
+        if (!IsPythonRuntimeAlive()) {
+          return;
+        }
+        pybind11::gil_scoped_acquire gil;
+        try {
+          if (value) {
+            (*py_cb)(key, *value);
+          } else {
+            (*py_cb)(key, pybind11::none());
+          }
+        } catch (const pybind11::error_already_set& e) {
+          LOG(ERROR) << "Exception in KeyValueCallback: " << e.what();
+        }
+      };
 }
 
 OnDoneCallback WrapOnDoneCallback(pybind11::object cb) {
   if (!cb || cb.is_none()) {
     return [](absl::string_view key) {};
   }
-  return [py_cb = std::move(cb)](absl::string_view key) {
+  return [py_cb = MakeGilSafePyObject(std::move(cb))](absl::string_view key) {
+    if (!IsPythonRuntimeAlive()) {
+      return;
+    }
     pybind11::gil_scoped_acquire gil;
     try {
-      py_cb();
+      (*py_cb)();
     } catch (const pybind11::error_already_set& e) {
       LOG(ERROR) << "Exception in OnDoneCallback: " << e.what();
     }
@@ -318,13 +368,108 @@ absl::StatusOr<KeyValueStore> CreateReplicationKVStore(GilAwarePubSub* self) {
 absl::StatusOr<KVQuery> GetAll(KeyValueStore* self, const std::string& key,
                                pybind11::object callback,
                                pybind11::object on_done) {
-  return self->GetAll(key, WrapKeyValueCallback(std::move(callback)),
-                      WrapOnDoneCallback(std::move(on_done)));
+  KeyValueCallback wrapped_cb = WrapKeyValueCallback(std::move(callback));
+  OnDoneCallback wrapped_done = WrapOnDoneCallback(std::move(on_done));
+  pybind11::gil_scoped_release release_gil;
+  return self->GetAll(key, std::move(wrapped_cb), std::move(wrapped_done));
 }
 
 absl::StatusOr<google::protobuf::Any> Get(KeyValueStore* self,
                                           const std::string& key, int timeout) {
   return self->Get<google::protobuf::Any>(key, absl::Seconds(timeout));
+}
+
+absl::StatusOr<ImmutableBuffer> CopyPyBufferToImmutableBuffer(
+    const pybind11::buffer& value) {
+  if (PyBytes_CheckExact(value.ptr())) {
+    char* src = nullptr;
+    Py_ssize_t len = 0;
+    if (PyBytes_AsStringAndSize(value.ptr(), &src, &len) != 0) {
+      throw pybind11::error_already_set();
+    }
+    if (len < 0) {
+      return absl::InvalidArgumentError("Negative Py_buffer byte length");
+    }
+    const size_t size = static_cast<size_t>(len);
+    pybind11::gil_scoped_release release_gil;
+    return CopyToImmutableBuffer(src, size);
+  }
+
+  Py_buffer view;
+  if (PyObject_GetBuffer(value.ptr(), &view, PyBUF_FULL_RO) != 0) {
+    throw pybind11::error_already_set();
+  }
+  absl::Cleanup release_view = [&view] { PyBuffer_Release(&view); };
+  if (view.len < 0) {
+    return absl::InvalidArgumentError("Negative Py_buffer byte length");
+  }
+  const size_t size = static_cast<size_t>(view.len);
+  INTR_ASSIGN_OR_RETURN(MutableBuffer buffer, AllocateMutableBuffer(size));
+  if (size > 0 &&
+      PyBuffer_ToContiguous(buffer.data(), &view, view.len, 'C') != 0) {
+    throw pybind11::error_already_set();
+  }
+  return FreezeMutableBuffer(std::move(buffer));
+}
+
+absl::Status SetRaw(KeyValueStore* self, absl::string_view key,
+                    const pybind11::buffer& value) {
+  INTR_ASSIGN_OR_RETURN(ImmutableBuffer buffer,
+                        CopyPyBufferToImmutableBuffer(value));
+  pybind11::gil_scoped_release release_gil;
+  return self->SetRaw(key, std::move(buffer));
+}
+
+absl::Status SetRawWithVerification(
+    KeyValueStore* self, absl::string_view key, const pybind11::buffer& value,
+    const KeyValueStore::SetWithVerificationOptions& options) {
+  if (options.timeout <= absl::ZeroDuration() ||
+      options.timeout == absl::InfiniteDuration()) {
+    return absl::InvalidArgumentError(
+        "SetWithVerificationOptions::timeout must be positive");
+  }
+  INTR_ASSIGN_OR_RETURN(ImmutableBuffer buffer,
+                        CopyPyBufferToImmutableBuffer(value));
+  pybind11::gil_scoped_release release_gil;
+  return self->SetRawWithVerification(key, std::move(buffer), options);
+}
+
+absl::StatusOr<pybind11::bytes> GetRaw(KeyValueStore* self,
+                                       absl::string_view key, double timeout) {
+  if (!std::isfinite(timeout) || timeout < 0.0) {
+    return absl::InvalidArgumentError("Timeout must be zero or positive");
+  }
+  absl::StatusOr<ImmutableBuffer> buffer;
+  {
+    pybind11::gil_scoped_release release_gil;
+    buffer = self->GetRaw(key, absl::Seconds(timeout));
+  }
+  if (!buffer.ok()) {
+    return buffer.status();
+  }
+  const size_t size = buffer->size();
+  if (size > static_cast<size_t>(std::numeric_limits<Py_ssize_t>::max())) {
+    return absl::ResourceExhaustedError(
+        "Raw payload exceeds Python bytes size limit");
+  }
+  PyObject* py_bytes =
+      PyBytes_FromStringAndSize(nullptr, static_cast<Py_ssize_t>(size));
+  if (py_bytes == nullptr) {
+    throw pybind11::error_already_set();
+  }
+  pybind11::bytes result =
+      pybind11::reinterpret_steal<pybind11::bytes>(py_bytes);
+  if (size > 0) {
+    const void* src = buffer->data();
+    if (src == nullptr) {
+      return absl::InternalError(
+          "Non-empty ImmutableBuffer has null data pointer");
+    }
+    char* dst = PyBytes_AS_STRING(py_bytes);
+    pybind11::gil_scoped_release release_gil;
+    std::memcpy(dst, src, size);
+  }
+  return result;
 }
 
 absl::StatusOr<std::vector<std::string>> ListAllKeys(KeyValueStore* self,
@@ -469,8 +614,8 @@ PYBIND11_MODULE(pubsub, m) {
   pybind11_protobuf::ImportNativeProtoCasters();
 
   pybind11::enum_<TopicConfig::TopicQoS>(m, "TopicQoS")
-      .value("HighReliability", TopicConfig::TopicQoS::HighReliability)
-      .value("Sensor", TopicConfig::TopicQoS::Sensor)
+      .value("HIGH_RELIABILITY", TopicConfig::TopicQoS::HighReliability)
+      .value("SENSOR", TopicConfig::TopicQoS::Sensor)
       .export_values();
 
   pybind11::class_<TopicConfig>(m, "TopicConfig")
@@ -481,48 +626,55 @@ PYBIND11_MODULE(pubsub, m) {
 
   pybind11::class_<
       GilAwarePubSub,
-      std::unique_ptr<GilAwarePubSub, PyReleaseGilDeleter<GilAwarePubSub>>>(
-      m, "PubSub")
-      .def(pybind11::init<>())
+      std::unique_ptr<GilAwarePubSub, PyReleaseGilDeleter<GilAwarePubSub>>>
+      pubsub_class(m, "PubSub");
+  pubsub_class
+      .def(pybind11::init<>(),
+           pybind11::call_guard<pybind11::gil_scoped_release>())
       .def(pybind11::init<std::string_view>(),
-           pybind11::arg("participant_name"))
+           pybind11::arg("participant_name"),
+           pybind11::call_guard<pybind11::gil_scoped_release>())
       .def(pybind11::init<std::string_view, std::string_view>(),
-           pybind11::arg("participant_name"), pybind11::arg("config"))
-      .def_static("DestroySessionWhenUnused", &PubSub::DestroySessionWhenUnused,
+           pybind11::arg("participant_name"), pybind11::arg("config"),
+           pybind11::call_guard<pybind11::gil_scoped_release>())
+      .def_static("destroy_session_when_unused",
+                  &PubSub::DestroySessionWhenUnused,
                   pybind11::call_guard<pybind11::gil_scoped_release>())
       // Cast required for overloaded methods:
       // https://pybind11.readthedocs.io/en/stable/classes.html#overloaded-methods
-      .def("CreatePublisher", &GilAwarePubSub::CreatePublisher,
+      .def("create_publisher", &GilAwarePubSub::CreatePublisher,
            pybind11::arg("topic"), pybind11::arg("config") = TopicConfig{})
-      .def("CreateSubscription", &CreateRawSubscription, pybind11::arg("topic"),
-           pybind11::arg("config"), pybind11::arg("msg_callback") = nullptr)
-      .def("CreateSubscription", &CreateSubscriptionWithConfig,
+      .def("create_subscription", &CreateRawSubscription,
+           pybind11::arg("topic"), pybind11::arg("config"),
+           pybind11::arg("msg_callback") = nullptr)
+      .def("create_subscription", &CreateSubscriptionWithConfig,
            pybind11::arg("topic"), pybind11::arg("config"),
            pybind11::arg("exemplar"), pybind11::arg("msg_callback") = nullptr,
            pybind11::arg("error_callback") = nullptr)
-      .def("CreateSubscription", &CreateSubscription, pybind11::arg("topic"),
+      .def("create_subscription", &CreateSubscription, pybind11::arg("topic"),
            pybind11::arg("exemplar"), pybind11::arg("msg_callback") = nullptr,
            pybind11::arg("error_callback") = nullptr)
-      .def("KeyValueStore", &CreateKeyValueStore,
+      .def("key_value_store", &CreateKeyValueStore,
            pybind11::arg("prefix_override") = std::nullopt)
-      .def("ReplicationKeyValueStore", &CreateReplicationKVStore)
-      .def("DeclareLivelinessToken", &DeclareLivelinessToken)
-      .def("DropLivelinessToken", &DropLivelinessToken)
-      .def("CreateLivelinessSubscription", &CreateLivelinessSubscription)
-      .def("LivelinessGet", &LivelinessGet, pybind11::arg("keyexpr"),
+      .def("replication_key_value_store", &CreateReplicationKVStore)
+      .def("declare_liveliness_token", &DeclareLivelinessToken)
+      .def("drop_liveliness_token", &DropLivelinessToken)
+      .def("create_liveliness_subscription", &CreateLivelinessSubscription)
+      .def("liveliness_get", &LivelinessGet, pybind11::arg("keyexpr"),
            pybind11::arg("callback"), pybind11::arg("on_done"))
-      .def("LivelinessGetAllSynchronous", &LivelinessGetAllSynchronous,
+      .def("liveliness_get_all_synchronous", &LivelinessGetAllSynchronous,
            pybind11::arg("keyexpr"));
 
   pybind11::class_<Publisher,
-                   std::unique_ptr<Publisher, PyReleaseGilDeleter<Publisher>>>(
-      m, "Publisher")
-      .def("Publish",
+                   std::unique_ptr<Publisher, PyReleaseGilDeleter<Publisher>>>
+      publisher_class(m, "Publisher");
+  publisher_class
+      .def("publish",
            static_cast<absl::Status (Publisher::*)(
                const google::protobuf::Message&) const>(&Publisher::Publish),
            pybind11::arg("message"))
-      .def("TopicName", &Publisher::TopicName)
-      .def("HasMatchingSubscribers", &Publisher::HasMatchingSubscribers);
+      .def("topic_name", &Publisher::TopicName)
+      .def("has_matching_subscribers", &Publisher::HasMatchingSubscribers);
 
   pybind11::class_<KVQuery>(m, "KVQuery");
 
@@ -549,20 +701,46 @@ PYBIND11_MODULE(pubsub, m) {
             opt.timeout = absl::Seconds(s);
           });
 
-  pybind11::class_<KeyValueStore>(m, "KeyValueStore")
-      .def("Set",
+  pybind11::class_<KeyValueStore, std::shared_ptr<KeyValueStore>> kvstore_class(
+      m, "KeyValueStore");
+  kvstore_class
+      .def("set",
+           static_cast<absl::Status (KeyValueStore::*)(
+               absl::string_view, const google::protobuf::Any&,
+               std::optional<bool>)>(&KeyValueStore::Set),
+           pybind11::arg("key"), pybind11::arg("value"),
+           pybind11::arg("high_consistency"),
+           pybind11::call_guard<pybind11::gil_scoped_release>())
+      .def("set",
            static_cast<absl::Status (KeyValueStore::*)(
                absl::string_view, const google::protobuf::Message&,
                std::optional<bool>)>(
                &KeyValueStore::Set<const google::protobuf::Message&>),
            pybind11::arg("key"), pybind11::arg("value"),
-           pybind11::arg("high_consistency"))
-      .def("Set",
+           pybind11::arg("high_consistency"),
+           pybind11::call_guard<pybind11::gil_scoped_release>())
+      .def("set",
+           static_cast<absl::Status (KeyValueStore::*)(
+               absl::string_view, const google::protobuf::Any&)>(
+               &KeyValueStore::Set),
+           pybind11::arg("key"), pybind11::arg("value"),
+           pybind11::call_guard<pybind11::gil_scoped_release>())
+      .def("set",
            static_cast<absl::Status (KeyValueStore::*)(
                absl::string_view, const google::protobuf::Message&)>(
                &KeyValueStore::Set<const google::protobuf::Message&>),
-           pybind11::arg("key"), pybind11::arg("value"))
-      .def("SetWithVerification",
+           pybind11::arg("key"), pybind11::arg("value"),
+           pybind11::call_guard<pybind11::gil_scoped_release>())
+      .def("set_with_verification",
+           static_cast<absl::Status (KeyValueStore::*)(
+               absl::string_view, const google::protobuf::Any&,
+               const KeyValueStore::SetWithVerificationOptions&)>(
+               &KeyValueStore::SetWithVerification),
+           pybind11::arg("key"), pybind11::arg("value"),
+           pybind11::arg("options") =
+               KeyValueStore::SetWithVerificationOptions(),
+           pybind11::call_guard<pybind11::gil_scoped_release>())
+      .def("set_with_verification",
            static_cast<absl::Status (KeyValueStore::*)(
                absl::string_view, const google::protobuf::Message&,
                const KeyValueStore::SetWithVerificationOptions&)>(
@@ -570,43 +748,59 @@ PYBIND11_MODULE(pubsub, m) {
                    const google::protobuf::Message&>),
            pybind11::arg("key"), pybind11::arg("value"),
            pybind11::arg("options") =
+               KeyValueStore::SetWithVerificationOptions(),
+           pybind11::call_guard<pybind11::gil_scoped_release>())
+      .def("set_raw", &SetRaw, pybind11::arg("key"), pybind11::arg("value"))
+      .def("set_raw_with_verification", &SetRawWithVerification,
+           pybind11::arg("key"), pybind11::arg("value"),
+           pybind11::arg("options") =
                KeyValueStore::SetWithVerificationOptions())
-      .def("Get", &Get, pybind11::arg("key"), pybind11::arg("timeout") = 10)
-      .def("GetAll", &GetAll)
-      .def("GetAllSynchronous", &GetAllSynchronous, pybind11::arg("keyexpr"),
-           pybind11::arg("timeout") = 10)
-      .def("ListAllKeys", &ListAllKeys, pybind11::arg("timeout") = 10)
-      .def("ListAllGlobalKeys", &ListAllGlobalKeys,
-           pybind11::arg("timeout") = 10)
-      .def("ListAllOnpremKeys", &ListAllOnpremKeys,
-           pybind11::arg("workcell_name"), pybind11::arg("timeout") = 10)
-      .def("Delete", &KeyValueStore::Delete, pybind11::arg("key"))
-      .def("AdminCloudCopy", &AdminCloudCopy, pybind11::arg("source_key"),
-           pybind11::arg("target_key"), pybind11::arg("timeout") = 10)
-      .def("CreateSubscription", &CreateRawKVStoreSubscription,
+      .def("get", &Get, pybind11::arg("key"), pybind11::arg("timeout") = 10,
+           pybind11::call_guard<pybind11::gil_scoped_release>())
+      .def("get_raw", &GetRaw, pybind11::arg("key"),
+           pybind11::arg("timeout") = 10.0)
+      .def("get_all", &GetAll)
+      .def("get_all_synchronous", &GetAllSynchronous, pybind11::arg("keyexpr"),
+           pybind11::arg("timeout") = 10,
+           pybind11::call_guard<pybind11::gil_scoped_release>())
+      .def("list_all_keys", &ListAllKeys, pybind11::arg("timeout") = 10,
+           pybind11::call_guard<pybind11::gil_scoped_release>())
+      .def("list_all_global_keys", &ListAllGlobalKeys,
+           pybind11::arg("timeout") = 10,
+           pybind11::call_guard<pybind11::gil_scoped_release>())
+      .def("list_all_onprem_keys", &ListAllOnpremKeys,
+           pybind11::arg("workcell_name"), pybind11::arg("timeout") = 10,
+           pybind11::call_guard<pybind11::gil_scoped_release>())
+      .def("delete", &KeyValueStore::Delete, pybind11::arg("key"),
+           pybind11::call_guard<pybind11::gil_scoped_release>())
+      .def("admin_cloud_copy", &AdminCloudCopy, pybind11::arg("source_key"),
+           pybind11::arg("target_key"), pybind11::arg("timeout") = 10,
+           pybind11::call_guard<pybind11::gil_scoped_release>())
+      .def("create_subscription", &CreateRawKVStoreSubscription,
            pybind11::arg("key_expression"), pybind11::arg("config"),
            pybind11::arg("value_callback") = nullptr,
            pybind11::arg("del_callback") = nullptr)
-      .def("CreateSubscription", &CreateKVStoreSubscription,
+      .def("create_subscription", &CreateKVStoreSubscription,
            pybind11::arg("key_expression"), pybind11::arg("config"),
            pybind11::arg("exemplar"), pybind11::arg("value_callback") = nullptr,
            pybind11::arg("del_callback") = nullptr,
            pybind11::arg("err_callback") = nullptr)
-      .def("GetWorkcellReplicationNamespace", &GetWorkcellReplicationNamespace,
-           pybind11::arg("timeout") = 10)
-      .def("GetGlobalReplicationNamespace",
+      .def("get_workcell_replication_namespace",
+           &GetWorkcellReplicationNamespace, pybind11::arg("timeout") = 10,
+           pybind11::call_guard<pybind11::gil_scoped_release>())
+      .def("get_global_replication_namespace",
            &KeyValueStore::GetGlobalReplicationNamespace)
-      .def_static("MakeKey", &MakeKey);
+      .def_static("make_key", &MakeKey);
 
   // The python GIL does not need to be locked during the entire destructor
   // of this class. Instead, the custom deleter provided during its
   // construction will acquire the GIL only during the deletion of the
   // SubscriptionData object, which holds the Python callback.
   pybind11::class_<Subscription,
-                   std::unique_ptr<Subscription, PySubscriptionDeleter>>(
-      m, "Subscription")
-      .def("TopicName", &Subscription::TopicName)
-      .def("Unsubscribe", &Subscription::Unsubscribe,
+                   std::unique_ptr<Subscription, PySubscriptionDeleter>>
+      sub_class(m, "Subscription");
+  sub_class.def("topic_name", &Subscription::TopicName)
+      .def("unsubscribe", &Subscription::Unsubscribe,
            pybind11::call_guard<pybind11::gil_scoped_release>());
 
   // The python GIL does not need to be locked during the entire destructor
@@ -615,10 +809,11 @@ PYBIND11_MODULE(pubsub, m) {
   // SubscriptionData object, which holds the Python callback.
   pybind11::class_<
       LivelinessSubscription,
-      std::unique_ptr<LivelinessSubscription, PyLivelinessSubscriptionDeleter>>(
-      m, "LivelinessSubscription")
-      .def("KeyExpression", &LivelinessSubscription::KeyExpression)
-      .def("Unsubscribe", &LivelinessSubscription::Unsubscribe,
+      std::unique_ptr<LivelinessSubscription, PyLivelinessSubscriptionDeleter>>
+      liveliness_sub_class(m, "LivelinessSubscription");
+  liveliness_sub_class
+      .def("key_expression", &LivelinessSubscription::KeyExpression)
+      .def("unsubscribe", &LivelinessSubscription::Unsubscribe,
            pybind11::call_guard<pybind11::gil_scoped_release>());
 
   // Helper function for passing command line flags from Python code
@@ -626,6 +821,99 @@ PYBIND11_MODULE(pubsub, m) {
   // and need to pass their URLs to C++ code.
   m.def("parse_command_line", &ParseCommandLine);
   m.def("imw_is_initialized", []() { return Zenoh().imw_is_initialized(); });
+
+  // Deprecation wrappers for legacy CamelCase Python APIs.
+  // We use `pybind11::exec` to dynamically wrap and bind legacy methods to
+  // their new snake_case equivalents. This avoids duplicating `.def()` calls in
+  // C++, keeping the binary smaller and ensuring default arguments are not
+  // duplicated.
+  //
+  // TODO: Remove this block and the `_deprecate` helpers when the legacy
+  // CamelCase signatures are fully obsoleted.
+  pybind11::exec(R"(
+import warnings
+import functools
+
+def _deprecate_enum(cls, old_name, new_name):
+    # Enum members are aliased directly rather than wrapped: neither
+    # pybind11::enum_ nor enum.Enum supports per-member descriptors, so no
+    # DeprecationWarning is emitted. The alias avoids duplicating the value in
+    # the C++ bindings.
+    setattr(cls, old_name, getattr(cls, new_name))
+
+def _deprecate(cls, old_name, new_name):
+    target = getattr(cls, new_name)
+
+    @functools.wraps(target)
+    def deprecated_wrapper(*args, **kwargs):
+        warnings.warn(
+            f"{cls.__name__}.{old_name} is deprecated. Use {cls.__name__}.{new_name} instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return target(*args, **kwargs)
+
+    deprecated_wrapper.__doc__ = f"Deprecated: Use `{new_name}` instead.\n\n" + (target.__doc__ or "")
+    setattr(cls, old_name, deprecated_wrapper)
+
+def _deprecate_static(cls, old_name, new_name):
+    target = getattr(cls, new_name)
+
+    @functools.wraps(target)
+    def deprecated_wrapper(*args, **kwargs):
+        warnings.warn(
+            f"{cls.__name__}.{old_name} is deprecated. Use {cls.__name__}.{new_name} instead.",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return target(*args, **kwargs)
+
+    deprecated_wrapper.__doc__ = f"Deprecated: Use `{new_name}` instead.\n\n" + (target.__doc__ or "")
+    setattr(cls, old_name, staticmethod(deprecated_wrapper))
+
+_deprecate_enum(TopicQoS, "HighReliability", "HIGH_RELIABILITY")
+_deprecate_enum(TopicQoS, "Sensor", "SENSOR")
+
+_deprecate_enum(SetWithVerificationOptions.VerificationMode, "kFirstReply", "FIRST_REPLY")
+_deprecate_enum(SetWithVerificationOptions.VerificationMode, "kHighConsistency", "HIGH_CONSISTENCY")
+
+_deprecate_static(PubSub, "DestroySessionWhenUnused", "destroy_session_when_unused")
+_deprecate(PubSub, "CreatePublisher", "create_publisher")
+_deprecate(PubSub, "CreateSubscription", "create_subscription")
+_deprecate(PubSub, "KeyValueStore", "key_value_store")
+_deprecate(PubSub, "ReplicationKeyValueStore", "replication_key_value_store")
+_deprecate(PubSub, "DeclareLivelinessToken", "declare_liveliness_token")
+_deprecate(PubSub, "DropLivelinessToken", "drop_liveliness_token")
+_deprecate(PubSub, "CreateLivelinessSubscription", "create_liveliness_subscription")
+_deprecate(PubSub, "LivelinessGet", "liveliness_get")
+_deprecate(PubSub, "LivelinessGetAllSynchronous", "liveliness_get_all_synchronous")
+
+_deprecate(Publisher, "Publish", "publish")
+_deprecate(Publisher, "TopicName", "topic_name")
+_deprecate(Publisher, "HasMatchingSubscribers", "has_matching_subscribers")
+
+_deprecate(KeyValueStore, "Set", "set")
+_deprecate(KeyValueStore, "SetWithVerification", "set_with_verification")
+_deprecate(KeyValueStore, "Get", "get")
+_deprecate(KeyValueStore, "GetAll", "get_all")
+_deprecate(KeyValueStore, "GetAllSynchronous", "get_all_synchronous")
+_deprecate(KeyValueStore, "ListAllKeys", "list_all_keys")
+_deprecate(KeyValueStore, "ListAllGlobalKeys", "list_all_global_keys")
+_deprecate(KeyValueStore, "ListAllOnpremKeys", "list_all_onprem_keys")
+_deprecate(KeyValueStore, "Delete", "delete")
+_deprecate(KeyValueStore, "AdminCloudCopy", "admin_cloud_copy")
+_deprecate(KeyValueStore, "CreateSubscription", "create_subscription")
+_deprecate(KeyValueStore, "GetWorkcellReplicationNamespace", "get_workcell_replication_namespace")
+_deprecate(KeyValueStore, "GetGlobalReplicationNamespace", "get_global_replication_namespace")
+_deprecate_static(KeyValueStore, "MakeKey", "make_key")
+
+_deprecate(Subscription, "TopicName", "topic_name")
+_deprecate(Subscription, "Unsubscribe", "unsubscribe")
+
+_deprecate(LivelinessSubscription, "KeyExpression", "key_expression")
+_deprecate(LivelinessSubscription, "Unsubscribe", "unsubscribe")
+)",
+                 m.attr("__dict__"));
 }
 
 }  // namespace pubsub

@@ -13,8 +13,8 @@
 # limitations under the License.
 
 load("@com_google_protobuf//bazel:cc_proto_library.bzl", "cc_proto_library")
-load("//bazel:go_macros.bzl", "go_proto_library")
 load("//bazel:protos.bzl", "proto_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_proto_library")
 
 package(default_visibility = ["//intrinsic_runtime/intrinsic/proto_tools/registry:__subpackages__"])
 
@@ -30,7 +30,7 @@ cc_proto_library(
 
 go_proto_library(
     name = "proto_registry_internal_go_proto",
-    importpath = "github.com/intrinsic-ai/insrc/intrinsic_runtime/intrinsic/proto_tools/proto",
+    importpath = "intrinsic/proto_tools/proto/proto_registry_internal_go_proto",
     proto = ":proto_registry_internal_proto",
 )
 
@@ -42,7 +42,7 @@ proto_library(
 
 go_proto_library(
     name = "proto_registry_pubsub_go_proto",
-    importpath = "github.com/intrinsic-ai/insrc/intrinsic_runtime/intrinsic/proto_tools/proto/proto_registry_pubsub_go_proto",
+    importpath = "intrinsic/proto_tools/proto/proto_registry_pubsub_go_proto",
     proto = ":proto_registry_pubsub_proto",
 )
 

@@ -1,0 +1,279 @@
+# Copyright 2026 Intrinsic Innovation LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: world
+spec:
+  selector:
+    matchLabels:
+      app: world
+  strategy:
+    type: Recreate
+  template:
+    metadata:
+      labels:
+        app: world
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: world
+          image: {{ .Values.registry }}{{ .Values.images.world }}
+          env:
+            # Set to "poll" as the default showed sporadic failures every few
+            # thousand calls. With "poll" process executions run for >1,000,000
+            # skill executions.
+            # TODO(b/576245575): Reconsider using the default poll strategy once
+            # its instability is understood and fixed.
+            - name: GRPC_POLL_STRATEGY
+              value: poll
+          args:
+            - intrinsic/kubernetes/waitforservices/waitforservices
+            # Wait for the Zenoh router to be ready before starting the service. Else,
+            # conductor querying for execution_context via kv store may falsely return key_not_found error.
+            - zenoh-router.app-intrinsic-base.svc.cluster.local:7447
+            - --
+            - /intrinsic_runtime/intrinsic/world/binary/world_binary
+            - --port=8080
+            - --cas_service_address=content-addressable-storage.app-intrinsic-base.svc.cluster.local:9747
+            - --resource_registry_address=resource-registry.app-intrinsic-base.svc.cluster.local:8080
+            - --grpc_client_connect_timeout=5m
+            - --opencensus_metrics_port=9101
+            - --opencensus_tracing={{ .Values.opencensus_tracing }}
+            {{- if .Values.feature_options.enable_world_service_on_change_pubsub }}
+            - --enable_on_change_pubsub={{ .Values.feature_options.enable_world_service_on_change_pubsub }}
+            {{- else }}
+            - --enable_on_change_pubsub=false
+            {{- end }}
+            - --disable_asset_frame_edits
+            # Conductor flags
+            - --hss_service_address=hot-shared-state.app-intrinsic-base.svc.cluster.local:9777
+            # The simulation service runs in this pod, so it is reachable over loopback.
+            - --sim_service_address=localhost:8088
+            - --workcell_cluster_service=workcell-cluster-service.app-intrinsic-base.svc.cluster.local:9957
+            - --asset_deployment_service=asset-deployment.app-intrinsic-base.svc.cluster.local:8080
+            - --asset_instances_service=asset-instances-v1.app-intrinsic-base.svc.cluster.local:8080
+            - --runtime_db_service_address=runtime-db.app-intrinsic-base.svc.cluster.local:8080
+            - --asset_info_internal_service_address=asset-info-internal.app-intrinsic-base.svc.cluster.local:8080
+            - --conductor_port=8082
+            {{ if .Values.feature_options.enable_sim_pause }}
+            - --enable_sim_pause
+            {{ end }}
+          securityContext:
+            readOnlyRootFilesystem: true
+        - name: simulation-service
+          image: {{ .Values.registry }}{{ .Values.images.simulation_service }}
+          args:
+            - intrinsic/kubernetes/waitforservices/waitforservices
+            # Wait for the Zenoh router to be ready before starting the service. Else,
+            # simulation service querying for stored runtime state via kv store may
+            # falsely return key_not_found error.
+            - zenoh-router.app-intrinsic-base.svc.cluster.local:7447
+            - --
+            - /intrinsic/simulation/service/simulation_service_main
+            - --grpc_verbosity=INFO
+            - --port=8088
+            - --grpc_connect_timeout=5m
+            - --resource_registry_address=resource-registry.app-intrinsic-base.svc.cluster.local:8080
+            # The world service runs in this pod, so it is reachable over loopback.
+            - --world_service_address=localhost:8080
+            - --hss_application_service_address=hot-shared-state.app-intrinsic-base.svc.cluster.local:9777
+            {{ if .Values.feature_options.enable_gzserver_asset_service }}
+            - --simulator_from_resource_registry
+            {{ else }}
+            # Address at which the SimulationControlService is advertised in gzserver.
+            # Note: 50053 is not a declared port of the simulation-server Service. We rely on it
+            # being a headless service to connect to the port. The simulation service gracefully handles
+            # connection to this address when it is unavailable.
+            - --sim_control_address=simulation-server.app-intrinsic-app-chart.svc.cluster.local:50053
+            {{ end }}
+          volumeMounts:
+            - name: simulation-tmp
+              mountPath: /tmp
+          securityContext:
+            readOnlyRootFilesystem: true
+      securityContext:
+        runAsUser: 65532
+        runAsGroup: 65532
+      volumes:
+        - name: simulation-tmp
+          emptyDir:
+            medium: Memory
+---
+# TODO(b/566183116): temporary workaround for seamless updates for existing
+# deployments since Kubernetes does not allow changing an existing headless
+# service to ClusterIP (clusterIP is immutable).
+apiVersion: v1
+kind: Service
+metadata:
+  name: world
+spec:
+  type: ExternalName
+  externalName: world2.app-intrinsic-base.svc.cluster.local
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: world2
+  labels:
+    app: world
+spec:
+  type: ClusterIP
+  ports:
+    - port: 8080
+      name: grpc-world
+    - port: 9101
+      name: http-metrics
+    # Backwards compatibility for executive.
+    - port: 8082
+      name: grpc-conductor-legacy
+      targetPort: 8082
+  selector:
+    app: world
+---
+# TODO(b/566183116): temporary workaround for seamless updates for existing
+# deployments since Kubernetes does not allow changing an existing headless
+# service to ClusterIP (clusterIP is immutable).
+apiVersion: v1
+kind: Service
+metadata:
+  name: conductor
+spec:
+  type: ExternalName
+  externalName: conductor2.app-intrinsic-base.svc.cluster.local
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: conductor2
+  labels:
+    app: world
+spec:
+  type: ClusterIP
+  ports:
+    - port: 8080
+      name: grpc-conductor
+      targetPort: 8082
+    # Backwards compatibility for executive.
+    - port: 8082
+      name: grpc-conductor-legacy
+      targetPort: 8082
+  selector:
+    app: world
+---
+# TODO(b/566183116): temporary workaround for seamless updates for existing
+# deployments since Kubernetes does not allow changing an existing headless
+# service to ClusterIP (clusterIP is immutable).
+apiVersion: v1
+kind: Service
+metadata:
+  name: simulation-service
+spec:
+  type: ExternalName
+  externalName: simulation-service2.app-intrinsic-base.svc.cluster.local
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: simulation-service2
+  labels:
+    app: simulation-service
+spec:
+  type: ClusterIP
+  ports:
+    - port: 8080
+      name: grpc-simulation-service
+      targetPort: 8088
+    # Backwards compatibility for executive.
+    - port: 8088
+      name: grpc-simulation-legacy
+      targetPort: 8088
+  selector:
+    app: world
+---
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: simulation-service
+spec:
+  # hosts & gateways are boilerplate required for externally-reachable VirtualServices.
+  hosts:
+    - "*"
+  gateways:
+    - app-ingress/gateway
+  http:
+    - match:
+        - uri:
+            prefix: /intrinsic_proto.simulation.first_party.SimulationService/
+        - uri:
+            prefix: /intrinsic_proto.simulation.v1.SimulationService/
+        - uri:
+            prefix: /intrinsic_proto.simulation.v1.SimulatorWorldSync/
+      route:
+        - destination:
+            host: simulation-service2
+            port:
+              number: 8088
+---
+apiVersion: networking.istio.io/v1beta1
+kind: VirtualService
+metadata:
+  name: world
+spec:
+  # hosts & gateways are boilerplate required for externally-reachable VirtualServices.
+  hosts:
+    - "*"
+  gateways:
+    - app-ingress/gateway
+  http:
+    - match:
+        - uri:
+            # The URI prefix is based on the proto's package & service name.
+            prefix: /intrinsic_proto.world.internal.WorldService/
+        - uri:
+            prefix: /intrinsic_proto.world.ObjectWorldService/
+        - uri:
+            prefix: /intrinsic_proto.world.WorldUpdater/
+      route:
+        - destination:
+            host: world2
+            port:
+              number: 8080
+    - match:
+        - uri:
+            prefix: /intrinsic_proto.conductor.ConductorService/
+      route:
+        - destination:
+            host: conductor2
+            port:
+              number: 8080
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: world-metrics
+  labels:
+    prometheus: kube-prometheus
+spec:
+  endpoints:
+    - port: http-metrics
+      path: /metrics
+      interval: 30s
+      metricRelabelings:   # This solves high cardinality labeling issue in prometheus tsdb, reach out to intrinsic-data-infra before removing
+        - action: labeldrop
+          regex: pod
+  selector:
+    matchLabels:
+      app: world

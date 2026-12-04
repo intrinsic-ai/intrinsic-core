@@ -49,7 +49,6 @@ from intrinsic.solutions import error_processing
 from intrinsic.solutions import errors as solution_errors
 from intrinsic.solutions import execution
 from intrinsic.solutions import ipython
-from intrinsic.solutions import pbt_registration
 from intrinsic.solutions import pose_estimation
 from intrinsic.solutions import proto_building
 from intrinsic.solutions import providers
@@ -100,7 +99,6 @@ class Solution:
     errors: Exposes error reports from executions.
     pose_estimators: Optional. Wrapper to access pose estimators.
     world: The execute belief world from the world service.
-    pbt_registry: gRPC wrapper to sideload PBTs
     proto_builder: service to build proto FileDescriptorSets from proto schemas
     code_execution_info: Provides access to information about code execution for
       PythonScript nodes.
@@ -132,7 +130,6 @@ class Solution:
   _skill_registry: skill_registry_client.SkillRegistryClient
   _resource_registry: resource_registry_client.ResourceRegistryClient
   code_execution_info: code_execution_client.InfoClient
-  pbt_registry: pbt_registration.BehaviorTreeRegistry | None
   proto_builder: proto_building.ProtoBuilder
   _proto_registry: proto_registry_client.ProtoRegistryClient
 
@@ -152,7 +149,6 @@ class Solution:
       asset_config_client: asset_configuration_client.AssetConfigurationClient,
       code_execution_info: code_execution_client.InfoClient,
       proto_builder: proto_building.ProtoBuilder,
-      pbt_registry: pbt_registration.BehaviorTreeRegistry | None = None,
       proto_registry: proto_registry_client.ProtoRegistryClient | None = None,
   ):
     self.grpc_channel: grpc.Channel = grpc_channel
@@ -182,7 +178,6 @@ class Solution:
     self.pose_estimators = pose_estimators
     self.errors = errors
     self.code_execution_info = code_execution_info
-    self.pbt_registry = pbt_registry
     self.proto_builder = proto_builder
     self._proto_registry = proto_registry
 
@@ -255,7 +250,6 @@ class Solution:
         installed_assets,
     )
 
-    pbt_registry = pbt_registration.BehaviorTreeRegistry.connect(grpc_channel)
     proto_builder = proto_building.ProtoBuilder.connect(grpc_channel)
     code_execution_info = code_execution_client.InfoClient.connect(grpc_channel)
 
@@ -280,8 +274,7 @@ class Solution:
         asset_config_client,
         code_execution_info,
         proto_builder,
-        pbt_registry,
-        proto_registry,
+        proto_registry=proto_registry,
     )
 
   @property
@@ -567,9 +560,9 @@ def _create_grpc_channel(
     except auth.OrgNotFoundError as error:
       raise solution_errors.NotFoundError(
           f"Credentials for organization '{error.organization}' not found."
-          f" Run 'inctl auth login --org {error.organization}' on a terminal"
-          " to login with this organization, or run 'inctl auth list' to see"
-          " the organizations you are currently logged in with."
+          " Run 'inctl auth login' on a terminal to login, or run"
+          " 'inctl auth list' to see the organizations you are currently"
+          " logged in with."
       ) from error
 
   if solution is not None:

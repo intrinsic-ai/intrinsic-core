@@ -14,7 +14,10 @@
 
 load("//bazel:cc_macros.bzl", "cc_library")
 
-package(default_visibility = ["//intrinsic/world:__subpackages__"])
+package(default_visibility = [
+    "//intrinsic/world:__subpackages__",
+    "//intrinsic_runtime/intrinsic/world:__subpackages__",
+])
 
 cc_library(
     name = "tf_echo_guard_interfaces",
@@ -32,8 +35,8 @@ cc_library(
     hdrs = ["tf_echo_guard.h"],
     deps = [
         ":tf_echo_guard_interfaces",
-        "//intrinsic/util:proto_time",
-        "//intrinsic/util/proto:repeated_field_util",
+        "//intrinsic_sdk/intrinsic/util:proto_time",
+        "//intrinsic_sdk/intrinsic/util/proto:repeated_field_util",
         "@abseil-cpp//absl/container:btree",
         "@abseil-cpp//absl/container:flat_hash_map",
         "@abseil-cpp//absl/log",
@@ -51,19 +54,29 @@ cc_library(
     visibility = [
         "//intrinsic/logging:__subpackages__",
         "//intrinsic/world:__subpackages__",
+        "//intrinsic_runtime/intrinsic/world:__subpackages__",
     ],
     deps = [
         ":tf_echo_guard_interfaces",
-        "//intrinsic/platform/pubsub",
-        "//intrinsic/platform/pubsub:publisher",
-        "//intrinsic/util/proto:repeated_field_util",
         "//intrinsic/world",
         "//intrinsic/world/proto:tf_associations_cc_proto",
-        "//intrinsic/world/service:world_storage",
         "//intrinsic/world/util:tf_frame_util",
+        "//intrinsic_runtime/intrinsic/world/service:world_mutex",
+        "//intrinsic_runtime/intrinsic/world/service:world_storage",
+        "//intrinsic_sdk/intrinsic/platform/pubsub",
+        "//intrinsic_sdk/intrinsic/platform/pubsub:publisher",
+        "//intrinsic_sdk/intrinsic/util/proto:repeated_field_util",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "//intrinsic_sdk/intrinsic/util/thread:periodic",
+        "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/log",
+        "@abseil-cpp//absl/log:check",
+        "@abseil-cpp//absl/memory",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/synchronization",
+        "@abseil-cpp//absl/time",
+        "@intrinsic_apis//intrinsic/math/proto:tf_message_cc_proto",
     ],
 )

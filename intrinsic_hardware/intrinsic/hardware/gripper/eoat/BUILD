@@ -34,9 +34,9 @@ py_library(
     name = "gripper_client",
     srcs = ["gripper_client.py"],
     deps = [
-        "//intrinsic/util/grpc:connection",
-        "//intrinsic/util/grpc:interceptor",
         "//intrinsic_control/intrinsic/icon/python:icon",
+        "//intrinsic_sdk/intrinsic/util/grpc:connection",
+        "//intrinsic_sdk/intrinsic/util/grpc:interceptor",
         "@com_github_grpc_grpc//src/python/grpcio/grpc:grpcio",
         "@intrinsic_apis//intrinsic/hardware/gripper/eoat:eoat_service_py_pb2",
         "@intrinsic_apis//intrinsic/hardware/gripper/eoat:eoat_service_py_pb2_grpc",
@@ -52,7 +52,7 @@ py_test(
     deps = [
         ":gripper_client",
         ":gripper_python_utils",
-        "//intrinsic/util/grpc:connection",
+        "//intrinsic_sdk/intrinsic/util/grpc:connection",
         "@com_github_grpc_grpc//src/python/grpcio/grpc:grpcio",
         "@com_google_absl_py//absl/testing:absltest",
         "@com_google_absl_py//absl/testing:parameterized",
@@ -66,8 +66,8 @@ py_test(
     srcs = ["gripper_client_test.py"],
     deps = [
         ":gripper_client",
-        "//intrinsic/util/grpc:connection",
         "//intrinsic_control/intrinsic/icon/python:icon",
+        "//intrinsic_sdk/intrinsic/util/grpc:connection",
         "@com_github_grpc_grpc//src/python/grpcio/grpc:grpcio",
         "@com_google_absl_py//absl/testing:absltest",
         "@com_google_absl_py//absl/testing:parameterized",
@@ -113,19 +113,34 @@ cc_test(
 )
 
 cc_library(
+    name = "gripper_extended_status",
+    srcs = ["gripper_extended_status.cc"],
+    hdrs = ["gripper_extended_status.h"],
+    deps = [
+        "//intrinsic_sdk/intrinsic/util/status:status_builder",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/time",
+    ],
+)
+
+cc_library(
     name = "gripper_impl",
     hdrs = ["gripper_impl.h"],
     visibility = ["//visibility:private"],
     deps = [
+        ":gripper_extended_status",
         ":gripper_utils",
         "//intrinsic/resources/health:health_state_machine",
         "//intrinsic/resources/health:operational_status",
-        "//intrinsic/util/grpc:connection_params",
-        "//intrinsic/util/status:status_conversion_grpc",
-        "//intrinsic/util/status:status_macros_grpc",
         "//intrinsic_hardware/intrinsic/hardware/gpio:gpio_client",
+        "//intrinsic_sdk/intrinsic/util/grpc:connection_params",
+        "//intrinsic_sdk/intrinsic/util/status:status_conversion_grpc",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros_grpc",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/container:flat_hash_set",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/synchronization",
         "@com_github_grpc_grpc//:grpc++",
@@ -140,9 +155,11 @@ cc_test(
     name = "gripper_impl_test",
     srcs = ["gripper_impl_test.cc"],
     deps = [
+        ":gripper_extended_status",
         ":gripper_impl",
         ":gripper_utils",
-        "//intrinsic/util/status:status_conversion_grpc",
+        "//intrinsic_sdk/intrinsic/util/status:get_extended_status",
+        "//intrinsic_sdk/intrinsic/util/status:status_conversion_grpc",
         "@abseil-cpp//absl/container:flat_hash_set",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:status_matchers",
@@ -155,6 +172,7 @@ cc_test(
         "@intrinsic_apis//intrinsic/hardware/gpio/v1:signal_cc_proto",
         "@intrinsic_apis//intrinsic/hardware/gripper/eoat:eoat_service_cc_proto",
         "@intrinsic_apis//intrinsic/hardware/gripper/eoat:gripper_config_cc_proto",
+        "@intrinsic_apis//intrinsic/util/status:extended_status_cc_proto",
     ],
 )
 
@@ -165,9 +183,9 @@ cc_library(
     deps = [
         ":gripper_impl",
         ":gripper_utils",
-        "//intrinsic/util/grpc",
-        "//intrinsic/util/status:status_macros",
         "//intrinsic_sdk/intrinsic/connect/cc/grpc:channel",
+        "//intrinsic_sdk/intrinsic/util/grpc",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/container:flat_hash_set",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
@@ -218,8 +236,8 @@ cc_library(
     hdrs = ["generic_gripper_service.h"],
     deps = [
         ":gripper_impl",
-        "//intrinsic/util/status:status_conversion_grpc",
-        "//intrinsic/util/status:status_macros_grpc",
+        "//intrinsic_sdk/intrinsic/util/status:status_conversion_grpc",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros_grpc",
         "@abseil-cpp//absl/log:die_if_null",
         "@com_github_grpc_grpc//:grpc++",
         "@intrinsic_apis//intrinsic/hardware/gripper/eoat:eoat_service_cc_proto",
@@ -256,9 +274,9 @@ cc_library(
         ":pinch_gripper_service",
         ":specialized_gripper_impl",
         ":suction_gripper_service",
-        "//intrinsic/util/status:status_conversion_grpc",
-        "//intrinsic/util/status:status_macros",
         "//intrinsic_hardware/intrinsic/hardware/gpio:gpio_service_factory",
+        "//intrinsic_sdk/intrinsic/util/status:status_conversion_grpc",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",

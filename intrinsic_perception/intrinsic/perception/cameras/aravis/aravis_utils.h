@@ -43,8 +43,7 @@
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/util/version.h"
 
-namespace intrinsic {
-namespace perception {
+namespace intrinsic::perception {
 
 class BufferHelper {
  public:
@@ -78,6 +77,9 @@ class BufferHelper {
       ArvBuffer* absl_nonnull buffer) const;
 
   // Copies an Aravis buffer to a capture result containing sensor images.
+  // If `sensor_ids` is non-empty, only sensors whose ID (part component ID for
+  // multipart buffers, or `ImageSourceInterface::kFallbackSensorId` for
+  // single-part buffers) is in `sensor_ids` are decoded.
   //
   // The Aravis buffer has to be mutable because the signature of the underlying
   // Aravis methods takes a mutable pointer. Side effects are not expected.
@@ -89,9 +91,19 @@ class BufferHelper {
           fallback_dimensions_by_sensor_id,
       const absl::flat_hash_map<int64_t, ArvPixelFormat>&
           fallback_pixel_format_by_sensor_id,
-      double distance_scale);
+      double distance_scale,
+      const absl::flat_hash_set<int64_t>& sensor_ids = {});
 
  private:
+  // Retrieves the acquisition timestamp of the buffer, preferring the chunk
+  // hardware timestamp over the packet header hardware timestamp, and falling
+  // back to the host system timestamp when the hardware clock is not
+  // epoch-aligned (e.g., free-running ticks since boot). Note that the hardware
+  // timestamp is returned in the PTP grandmaster's timescale (e.g., TAI if the
+  // grandmaster uses TAI, or UTC if synchronized to CLOCK_REALTIME with zero
+  // UTC offset).
+  absl::Time GetTimestamp(ArvBuffer* absl_nonnull buffer) const;
+
   // Retrieves the supported chunk features. If `desired_features` is not empty,
   // only the intersection of `desired_features` and the supported features is
   // returned.
@@ -175,6 +187,9 @@ absl::StatusOr<std::vector<T>> ReadRegister(std::string_view name,
   return values;
 }
 
+// Updates the Aravis device list and returns the IDs of all available devices.
+std::vector<std::string> ListAvailableDeviceIds();
+
 // Discovers a camera by its device id.
 absl::StatusOr<GObjectPtr<ArvCamera>> DiscoverCamera(
     std::string_view device_id, absl::Duration timeout = absl::Seconds(0));
@@ -232,6 +247,18 @@ std::optional<CameraSettingProperties::Float> GetExposureTimeProperties(
 std::optional<CameraSettingProperties::Float> GetGainProperties(
     ArvCamera* absl_nonnull arv_camera);
 
+// Maps a selector-governed feature name (e.g. `"TriggerSource"`) to the
+// name(s) of the selector feature(s) that control it (e.g.
+// `{"TriggerSelector"}`).
+using SelectorMap =
+    absl::flat_hash_map<std::string, absl::flat_hash_set<std::string>>;
+
+// Introspects the camera's GenICam XML DOM via Aravis `ArvGcSelector` to build
+// a map from each selected feature name (`<pSelected>`) to the selector feature
+// name(s) that control it. Returns an empty map if the camera defines no
+// selectors or if its underlying device or GenICam DOM is unavailable.
+SelectorMap GetSelectorsBySelectedFeature(ArvCamera* absl_nonnull camera);
+
 template <typename T>
 absl::StatusOr<T> BufferHelper::GetChunkValue(
     std::string_view feature_name, ArvBuffer* absl_nonnull chunk_buffer) const {
@@ -264,7 +291,6 @@ absl::StatusOr<T> BufferHelper::GetChunkValue(
   return value;
 };
 
-}  // namespace perception
-}  // namespace intrinsic
+}  // namespace intrinsic::perception
 
 #endif  // INTRINSIC_PERCEPTION_CAMERAS_ARAVIS_ARAVIS_UTILS_H_

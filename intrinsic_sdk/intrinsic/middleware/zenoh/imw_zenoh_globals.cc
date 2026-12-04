@@ -20,6 +20,7 @@
 #include "absl/base/const_init.h"
 #include "absl/base/no_destructor.h"
 #include "absl/base/thread_annotations.h"
+#include "absl/cleanup/cleanup.h"
 #include "absl/log/log.h"
 #include "absl/synchronization/mutex.h"
 #include "intrinsic_sdk/intrinsic/middleware/imw.h"
@@ -73,6 +74,8 @@ imw_ret_t CreateSessionLocked(const char* config)
   auto singleton = std::make_shared<IMWZenoh>();
   const imw_ret_t ret = singleton->create_session(config);
   if (ret != IMW_OK) {
+    // Safe to destroy under init_fini_mutex_: singleton was never published to
+    // g_imw_zenoh_singleton and has no user callbacks or introspection thread.
     return ret;
   }
   *g_imw_zenoh_singleton = std::move(singleton);
@@ -150,24 +153,47 @@ imw_ret_t DestroyEntity(Fn&& fn)
   return ret;
 }
 
+void InvokeQueryDeleterIfPresent(void* user_context,
+                                 const imw_query_options_t* options) {
+  if (options != nullptr && options->user_context_deleter != nullptr) {
+    options->user_context_deleter(user_context);
+  }
+}
+
 }  // namespace
 
 void IMWZenoh::static_data_callback(z_loaned_sample_t* sample,
                                     void* untyped_context) {
-  IMWZenohDataCallbackContext* zenoh_context =
+  auto* zenoh_context =
       static_cast<IMWZenohDataCallbackContext*>(untyped_context);
-
-  zenoh_context->get_imw_zenoh_instance()->data_callback(
-      zenoh_context->get_subscription_keyexpr(), sample);
+  std::shared_ptr<IMWZenohSubscription> sub =
+      zenoh_context->get_subscription().lock();
+  if (sub == nullptr) {
+    return;
+  }
+  IMWZenoh::data_callback(*sub, sample);
 }
 
 void IMWZenoh::static_liveliness_callback(z_loaned_sample_t* sample,
                                           void* untyped_context) {
-  IMWZenohDataCallbackContext* zenoh_context =
-      static_cast<IMWZenohDataCallbackContext*>(untyped_context);
+  auto* context = static_cast<LivelinessCallbackContext*>(untyped_context);
+  std::shared_ptr<IMWZenohLivelinessSubscription> sub =
+      context->subscription.lock();
+  if (sub == nullptr) {
+    return;
+  }
+  z_view_string_t sample_keyexpr;
+  z_keyexpr_as_view_string(z_sample_keyexpr(sample), &sample_keyexpr);
+  const std::string sample_keyexpr_str(
+      std::string_view(z_string_data(z_loan(sample_keyexpr)),
+                       z_string_len(z_loan(sample_keyexpr))));
+  const bool alive = (z_sample_kind(sample) == Z_SAMPLE_KIND_PUT);
+  sub->invoke(sample_keyexpr_str.c_str(), alive);
+}
 
-  zenoh_context->get_imw_zenoh_instance()->liveliness_callback(
-      zenoh_context->get_subscription_keyexpr(), sample);
+void IMWZenoh::static_liveliness_closure_drop(void* untyped_context) {
+  auto* context = static_cast<LivelinessCallbackContext*>(untyped_context);
+  delete context;
 }
 
 void IMWZenoh::static_closure_drop(void* untyped_context) {
@@ -200,21 +226,34 @@ void IMWZenoh::static_queryable_drop(void* untyped_context) {
 
 void IMWZenoh::static_query_callback(z_loaned_reply_t* reply,
                                      void* untyped_context) {
-  IMWZenohQueryContext* context =
-      static_cast<IMWZenohQueryContext*>(untyped_context);
-  context->imw_zenoh_instance_->query_callback(
-      context->keyexpr_, context->callback_, reply, context->user_context_,
-      &context->options_);
+  auto* context = static_cast<IMWZenohQueryClosureContext*>(untyped_context);
+  if (context == nullptr) {
+    return;
+  }
+  std::shared_ptr<IMWZenohActiveQuery> query = context->query.lock();
+  if (query == nullptr || !query->TryBeginCallback()) {
+    return;
+  }
+  absl::Cleanup end_callback = [&query]() { query->EndCallback(); };
+  IMWZenoh::query_callback(query->keyexpr().c_str(), query->callback(),
+                           query->message_callback(), reply,
+                           query->user_context(), &query->options());
 }
 
 void IMWZenoh::static_query_drop(void* untyped_context) {
-  IMWZenohQueryContext* typed_context =
-      static_cast<IMWZenohQueryContext*>(untyped_context);
-  if (typed_context != nullptr && typed_context->on_done_ != nullptr) {
-    typed_context->on_done_(typed_context->keyexpr_,
-                            typed_context->user_context_);
+  std::unique_ptr<IMWZenohQueryClosureContext> context(
+      static_cast<IMWZenohQueryClosureContext*>(untyped_context));
+  if (context == nullptr) {
+    return;
   }
-  delete typed_context;
+  std::shared_ptr<IMWZenohQueryTable> table = context->table.lock();
+  if (table == nullptr) {
+    return;
+  }
+  std::shared_ptr<IMWZenohActiveQuery> query = table->Take(context->query_id);
+  if (query != nullptr) {
+    query->CloseAndNotify();
+  }
 }
 
 void IMWZenoh::static_liveliness_get_callback(z_loaned_reply_t* reply,
@@ -322,11 +361,27 @@ imw_ret_t imw_create_subscription(const char* keyexpr,
   });
 }
 
+imw_ret_t imw_create_message_subscription(
+    const char* keyexpr, imw_subscription_message_callback_fn* callback,
+    const char* qos, void* user_context) {
+  return CreateEntity([&](IMWZenoh& s) {
+    return s.create_message_subscription(keyexpr, callback, qos, user_context);
+  });
+}
+
 imw_ret_t imw_destroy_subscription(const char* keyexpr,
                                    imw_subscription_callback_fn* callback,
                                    const void* user_context) {
   return DestroyEntity([&](IMWZenoh& s) {
     return s.destroy_subscription(keyexpr, callback, user_context);
+  });
+}
+
+imw_ret_t imw_destroy_message_subscription(
+    const char* keyexpr, imw_subscription_message_callback_fn* callback,
+    const void* user_context) {
+  return DestroyEntity([&](IMWZenoh& s) {
+    return s.destroy_message_subscription(keyexpr, callback, user_context);
   });
 }
 
@@ -351,6 +406,17 @@ imw_ret_t imw_queryable_reply(const void* query_context, const char* keyexpr,
                                     reply_bytes_len);
 }
 
+imw_ret_t imw_queryable_reply_with_encoding(const void* query_context,
+                                            const char* keyexpr,
+                                            const void* reply_bytes,
+                                            const size_t reply_bytes_len,
+                                            imw_encoding_t encoding) {
+  const std::shared_ptr<IMWZenoh> singleton = GetSingleton();
+  if (singleton == nullptr) return IMW_NOT_INITIALIZED;
+  return singleton->queryable_reply(query_context, keyexpr, reply_bytes,
+                                    reply_bytes_len, encoding);
+}
+
 imw_ret_t imw_create_queryable(const char* keyexpr,
                                imw_queryable_callback_fn* callback,
                                void* user_context,
@@ -373,9 +439,27 @@ imw_ret_t imw_query(const char* keyexpr, imw_query_callback_fn* callback,
                     const void* query_payload, const size_t query_payload_len,
                     void* user_context, imw_query_options_t* options) {
   const std::shared_ptr<IMWZenoh> singleton = GetSingleton();
-  if (singleton == nullptr) return IMW_NOT_INITIALIZED;
+  if (singleton == nullptr) {
+    InvokeQueryDeleterIfPresent(user_context, options);
+    return IMW_NOT_INITIALIZED;
+  }
   return singleton->query(keyexpr, callback, on_done, query_payload,
                           query_payload_len, user_context, options);
+}
+
+imw_ret_t imw_query_messages(const char* keyexpr,
+                             imw_query_message_callback_fn* callback,
+                             imw_query_on_done_callback_fn* on_done,
+                             const void* query_payload,
+                             const size_t query_payload_len, void* user_context,
+                             imw_query_options_t* options) {
+  const std::shared_ptr<IMWZenoh> singleton = GetSingleton();
+  if (singleton == nullptr) {
+    InvokeQueryDeleterIfPresent(user_context, options);
+    return IMW_NOT_INITIALIZED;
+  }
+  return singleton->query_messages(keyexpr, callback, on_done, query_payload,
+                                   query_payload_len, user_context, options);
 }
 
 imw_ret_t imw_set(const char* keyexpr, const void* bytes,
@@ -383,6 +467,31 @@ imw_ret_t imw_set(const char* keyexpr, const void* bytes,
   const std::shared_ptr<IMWZenoh> singleton = GetSingleton();
   if (singleton == nullptr) return IMW_NOT_INITIALIZED;
   return singleton->set(keyexpr, bytes, bytes_len);
+}
+
+imw_ret_t imw_set_with_encoding(const char* keyexpr, const void* bytes,
+                                const size_t bytes_len,
+                                imw_encoding_t encoding) {
+  const std::shared_ptr<IMWZenoh> singleton = GetSingleton();
+  if (singleton == nullptr) return IMW_NOT_INITIALIZED;
+  return singleton->set(keyexpr, bytes, bytes_len, encoding);
+}
+
+imw_ret_t imw_set_with_encoding_and_deleter(const char* keyexpr,
+                                            const void* bytes,
+                                            const size_t bytes_len,
+                                            imw_encoding_t encoding,
+                                            imw_payload_deleter_fn* deleter,
+                                            void* deleter_context) {
+  const std::shared_ptr<IMWZenoh> singleton = GetSingleton();
+  if (singleton == nullptr) {
+    if (deleter != nullptr) {
+      deleter(const_cast<void*>(bytes), deleter_context);
+    }
+    return IMW_NOT_INITIALIZED;
+  }
+  return singleton->set_with_encoding_and_deleter(
+      keyexpr, bytes, bytes_len, encoding, deleter, deleter_context);
 }
 
 imw_ret_t imw_delete_keyexpr(const char* keyexpr) {

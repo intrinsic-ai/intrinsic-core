@@ -15,12 +15,14 @@
 #ifndef INTRINSIC_ICON_HARDWARE_MODULES_UNIVERSAL_ROBOTS_UR_DRIVER_INTERFACE_H_
 #define INTRINSIC_ICON_HARDWARE_MODULES_UNIVERSAL_ROBOTS_UR_DRIVER_INTERFACE_H_
 
+#include <chrono>
 #include <cstdint>
 #include <deque>
 #include <functional>
 #include <memory>
 #include <string>
 
+#include "absl/base/attributes.h"
 #include "absl/status/status.h"
 #include "absl/strings/string_view.h"
 #include "include/ur_client_library/comm/control_mode.h"
@@ -36,13 +38,108 @@ struct ErrorCode;
 
 namespace intrinsic::icon {
 
+// Configuration options for initializing the Universal Robots driver.
+//
+// This struct serves as an Intrinsic domain abstraction rather than using
+// upstream `urcl::UrDriverConfiguration` directly:
+// 1. Decoupling: Keeps `UrDriverInterface` and mock drivers (e.g.
+// `FakeUrDriver`)
+//    vendor-neutral without pulling in heavy URCL driver headers.
+// 2. Compile-time safety: Uses `ABSL_REQUIRE_EXPLICIT_INIT` so callers must
+//    explicitly supply required fields (e.g. `robot_ip`, recipes, callback).
+// 3. Intrinsic invariants: Enforces Intrinsic-specific default values (such as
+//    reverse communication ports and lookahead time tuned for
+//    `DynamicPrefilter`).
+// Concrete drivers (like `RtdeUrDriver`) map these fields to upstream
+// `urcl::UrDriverConfiguration` internally during initialization.
+struct UrDriverConfig {
+  // IP address of the robot controller to connect to.
+  std::string robot_ip ABSL_REQUIRE_EXPLICIT_INIT;
+
+  // Path to the URScript file to be uploaded and executed on the robot
+  // controller.
+  std::string script_file ABSL_REQUIRE_EXPLICIT_INIT;
+
+  // Path to the recipe file defining RTDE output fields exported by the robot.
+  std::string output_recipe ABSL_REQUIRE_EXPLICIT_INIT;
+
+  // Path to the recipe file defining RTDE input fields accepted by the robot.
+  std::string input_recipe ABSL_REQUIRE_EXPLICIT_INIT;
+
+  // Callback function invoked when the robot program running state changes.
+  std::function<void(bool)> handle_program_state ABSL_REQUIRE_EXPLICIT_INIT;
+
+  // If true, the driver executes in headless mode directly uploading the script
+  // via the primary interface instead of relying on the PolyScope URCap.
+  bool headless_mode = true;
+
+  // Reverse port on the host used for low-latency bidirectional communication
+  // (control commands and keepalive signals from the robot).
+  uint32_t reverse_port = 7141;
+
+  // Port on the host that serves the URScript program to the robot controller.
+  uint32_t script_sender_port = 7142;
+
+  // Port on the host used to stream trajectory points to the robot.
+  uint32_t trajectory_port = 7143;
+
+  // Reverse port on the host used to send arbitrary script commands to the
+  // robot.
+  uint32_t script_command_port = 7144;
+
+  // Proportional servo gain [100, 2000] for position tracking in servoj calls.
+  int servoj_gain = 2000;
+
+  // Lookahead time [0.03, 0.2] seconds used by servoj to smooth trajectory
+  // tracking.
+  double servoj_lookahead_time = 0.1;
+
+  // Whether RTDE reads should be non-blocking. If false, reads block until
+  // a new RTDE synchronization package arrives from the robot.
+  bool non_blocking_read = false;
+
+  // Host IP address bound for reverse communication. If empty, the driver uses
+  // the local interface address connected to the robot controller.
+  std::string reverse_ip = "";
+
+  // Bounded timeouts and retry policies to fail fast during driver
+  // initialization if the robot is unreachable or powered off.
+
+  // Maximum time to wait for initial TCP socket connection to the robot.
+  std::chrono::milliseconds socket_connect_timeout =
+      std::chrono::milliseconds(2000);
+
+  // Number of socket reconnection attempts before aborting.
+  size_t socket_reconnect_attempts = 1;
+
+  // Delay between socket reconnection attempts.
+  std::chrono::milliseconds socket_reconnection_timeout =
+      std::chrono::milliseconds(500);
+
+  // Number of attempts to negotiate and initialize the RTDE protocol handshake.
+  size_t rtde_initialization_attempts = 2;
+
+  // Delay between RTDE protocol initialization attempts.
+  std::chrono::milliseconds rtde_initialization_timeout =
+      std::chrono::milliseconds(500);
+};
+
 // Interface abstraction for the Universal Robots hardware driver backend.
 class UrDriverInterface {
  public:
   virtual ~UrDriverInterface() = default;
 
   // Dashboard Client Control Interface
-  virtual absl::Status ConnectDashboard(absl::string_view robot_ip) = 0;
+
+  // Connects to the robot dashboard server on port 29999.
+  //
+  // `timeout`: Maximum duration to wait for the TCP socket connection.
+  // The default 2000 ms bound ensures initialization fails fast if the robot
+  // is powered off or unreachable, avoiding Linux TCP SYN retransmission hangs
+  // (typically 20-127 seconds).
+  virtual absl::Status ConnectDashboard(
+      absl::string_view robot_ip,
+      std::chrono::milliseconds timeout = std::chrono::milliseconds(2000)) = 0;
   virtual void DisconnectDashboard() = 0;
   virtual void ResetDashboard() = 0;
   virtual bool CommandAddToLog(absl::string_view message) = 0;
@@ -59,14 +156,7 @@ class UrDriverInterface {
   virtual bool CommandCloseSafetyPopup() = 0;
 
   // Primary & RTDE Driver Interface
-  virtual absl::Status InitializeDriver(
-      absl::string_view robot_ip, absl::string_view script_file,
-      absl::string_view output_recipe, absl::string_view input_recipe,
-      std::function<void(bool)> handle_program_state, bool headless_mode,
-      uint32_t reverse_port, uint32_t script_sender_port, int servoj_gain,
-      double servoj_lookahead_time, bool non_blocking_read,
-      absl::string_view reverse_ip, uint32_t trajectory_port,
-      uint32_t script_command_port) = 0;
+  virtual absl::Status InitializeDriver(const UrDriverConfig& config) = 0;
 
   virtual void ResetDriver() = 0;
   virtual bool IsDriverValid() const = 0;

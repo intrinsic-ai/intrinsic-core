@@ -1,0 +1,45 @@
+// Copyright 2026 Intrinsic Innovation LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto3";
+
+package intrinsic_proto.world;
+
+import "intrinsic/world/proto/world_entity.proto";
+import "intrinsic/world/proto/collision_settings.proto";
+import "intrinsic/world/proto/object_world_service.proto";
+
+option go_package = "intrinsic/world/service/world_compatibility_service_go_proto";
+
+// A set of entities in a world.
+message WorldEntitiesById {
+  // Entities keyed by their entity id.
+  map<uint32, intrinsic_proto.world.internal.WorldEntity> entities = 1;
+}
+
+message WorldWithEntities {
+  // Additional world-level metadata.
+  WorldMetadata world_metadata = 3;
+
+  // All world objects (which contain the frames in the world). Always
+  // populated according to ObjectView==FULL.
+  repeated Object objects = 1;
+
+  // The entities corresponding to each object or frame. The map is keyed with
+  // the resource id's from the object world API (see Object.id and Frame.id).
+  map<string, WorldEntitiesById> entities_by_object_world_resource_id = 2;
+
+  // The set of collision rules in use with this world.
+  CollisionSettings collision_settings = 4;
+}

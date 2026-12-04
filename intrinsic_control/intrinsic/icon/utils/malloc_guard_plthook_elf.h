@@ -27,8 +27,7 @@ struct HookTarget {
 // Installs dynamic GOT/PLT hooks for the malloc_guard interceptor functions.
 // This iterates over all loaded shared libraries and the main executable, then
 // rewrites the GOT/PLT entries for libc memory allocation functions (such as
-// malloc, free, dlopen) to point to the malloc_guard interceptors, unless
-// the library is explicitly denylisted.
+// malloc, free, dlopen) to point to the malloc_guard interceptors.
 //
 // targets: specifies a list of function names (e.g., "malloc") and their
 // corresponding custom interceptor functions to be hooked.

@@ -16,6 +16,7 @@
 
 #include <optional>
 #include <string>
+#include <utility>
 
 #include "absl/log/log.h"
 #include "absl/status/status.h"
@@ -95,6 +96,29 @@ bool HasMotionPlanningErrorPayload(const absl::Status& status) {
         }
       });
   return has_payload;
+}
+
+std::optional<MotionPlanningError> GetMotionPlanningErrorPayload(
+    const absl::Status& status) {
+  std::optional<MotionPlanningError> motion_planning_error;
+  status.ForEachPayload([&motion_planning_error](absl::string_view type_url,
+                                                 const absl::Cord& payload) {
+    // The type URL of a `MotionPipelineError` payload contains
+    // `MotionPlanningError` as well, but the payload is a different message.
+    if (motion_planning_error.has_value() ||
+        !absl::StrContains(type_url, "MotionPlanningError") ||
+        absl::StrContains(type_url, "MotionPipelineError")) {
+      return;
+    }
+    MotionPlanningError parsed_error;
+    if (!parsed_error.ParseFromCord(payload)) {
+      LOG(ERROR) << "Failed to parse MotionPlanningError from payload: "
+                 << type_url;
+      return;
+    }
+    motion_planning_error = std::move(parsed_error);
+  });
+  return motion_planning_error;
 }
 
 absl::StatusOr<intrinsic_proto::motion_planning::v1::CollisionError>
@@ -194,7 +218,8 @@ absl::Status AssignConstraintForIKError(
           if (absl::StrContains(type_url, "MotionPlanningError")) {
             MotionPlanningError motion_planning_error;
             if (absl::StrContains(type_url, "ik_error")) {
-              motion_planning_error.ParseFromString(payload);
+              static_cast<void>(motion_planning_error.ParseFromString(
+                  payload));  // TODO: Handle return value
             }
             *motion_planning_error.mutable_ik_error()->mutable_constraint() =
                 geometric_constraint;
@@ -347,13 +372,15 @@ absl::Status UpdateStatusErrorContext(
     if (absl::StrContains(type_url, "MotionPipelineError")) {
       intrinsic_proto::motion_planning::v1::MotionPipelineError
           motion_pipeline_error;
-      motion_pipeline_error.ParseFromString(payload);
+      static_cast<void>(motion_pipeline_error.ParseFromString(
+          payload));  // TODO: Handle return value
       if (!motion_pipeline_error.motion_planning_error().empty()) {
         motion_planning_error =
             motion_pipeline_error.motion_planning_error().Get(0);
       }
     } else if (absl::StrContains(type_url, "MotionPlanningError")) {
-      motion_planning_error.ParseFromString(payload);
+      static_cast<void>(motion_planning_error.ParseFromString(
+          payload));  // TODO: Handle return value
     };
     switch (motion_planning_error.error_case()) {
       case MotionPlanningError::kCollisionError:

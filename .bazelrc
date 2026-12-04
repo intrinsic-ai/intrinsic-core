@@ -13,18 +13,12 @@
 # limitations under the License.
 
 
-# Enable Bzlmod for every Bazel command
-common --enable_bzlmod
-common --enable_workspace=false
 
 # Custom downloader configs. This makes it so that external URLs to download dependencies from
 # can be rewritten at build time and, for example, support custom mirrors.
 # For more info, see go/intrinsic-content-mirror 
 common               --downloader_config=bazel/content_mirror/permissive.cfg
 common:strict_mirror --downloader_config=bazel/content_mirror/strict.cfg 
-
-# Static linking to workaround OpenCV symbol lookup errors: https://github.com/bazelbuild/rules_foreign_cc/issues/1164
-common --dynamic_mode=off
 
 # Always use the pre-configured toolchain.
 common --repo_env=BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=1
@@ -34,12 +28,9 @@ common --action_env=BAZEL_DO_NOT_DETECT_CPP_TOOLCHAIN=1
 common --cxxopt='-std=c++20'
 common --host_cxxopt='-std=c++20'
 
-# Use a static value for `PATH` and does not inherit `LD_LIBRARY_PATH`. Doesn't let environment
-# variables like `PATH` sneak into the build, which can cause massive cache misses when they change.
-# Use `--action_env=ENV_VARIABLE` if you want to inherit specific environment variables from the
-# client, but note that doing so can prevent cross-user caching if a shared cache is used.
-# Docs: https://bazel.build/reference/command-line-reference#flag--incompatible_strict_action_env
-common --incompatible_strict_action_env
+
+common --@llvm//config:fastbuild_optimization_mode=O1
+
 
 # Silences spurious warnings like:
 # `bazel-out/k8-fastbuild/bin/external/com_github_grpc_grpc/external/com_github_grpc_grpc: warning: directory does not exist`
@@ -47,14 +38,16 @@ common --incompatible_default_to_explicit_init_py
 
 # Incompatible flags which will be flipped in future Bazel versions
 # Taken from https://github.com/bazelbuild/bazel-central-registry/blob/main/incompatible_flags.yml
-# https://github.com/bazelbuild/bazel/issues/22080
-common --incompatible_disable_native_repo_rules
-# https://github.com/bazelbuild/bazel/issues/25755
-common --incompatible_disable_autoloads_in_main_repo
 # https://github.com/bazelbuild/bazel/issues/23043
-# TODO requires Bazel 8.5 or 9 for http_jar()
-# TODO requires grpc-java https://github.com/grpc/grpc-java/commit/b61a8f49c0e14f98f5315deb2ca89d67d1e2ea4a
-#common --incompatible_autoload_externally=
+# In Bazel 9, --incompatible_autoload_externally defaults to empty, disabling
+# autoloads across all external repositories. Some external dependencies do not
+# explicitly load rules like cc_library, proto_library, etc. Can be removed once all
+# external dependencies add explicit load statements for their rules.
+# Not a complete inventory, but at the time of writing:
+# * rules_cc is needed for @io_opentelemetry_cpp, @rules_android (transitive dep),
+#   and @bazel_linux_packages repository BUILD files.
+# * com_google_protobuf is needed for @tink_cc.
+common --incompatible_autoload_externally=+@rules_cc,+@com_google_protobuf
 # https://github.com/bazelbuild/bazel/issues/17032
 # TODO requires xacro https://github.com/ros/xacro/commit/1f24172cbe9af4ebd7fcb820d06f071f92fff65b
 # TODO requires protoc-gen-validate 1.3.0 https://github.com/bufbuild/protoc-gen-validate/commit/0ca681bd2fe572c34890405ff36147b22be8d8f5
@@ -64,6 +57,14 @@ common --incompatible_disable_autoloads_in_main_repo
 # https://github.com/bazelbuild/bazel/issues/23144
 # TODO requires rules_license https://github.com/bazelbuild/rules_license/pull/178
 #common --noincompatible_enable_deprecated_label_apis
+
+# In Bazel 9, external repository include directories default to -I instead of -isystem.
+# see https://github.com/bazelbuild/bazel/commit/2dde0d53a3c867b3b862c951092b25bae623d409.
+# This causes compiler warnings in third-party headers (e.g. OpenMesh, ceres, versor) to be
+# treated as errors under -Werror. Enabling external_include_paths reverts to the
+# Bazel 8 behaviour that routes external includes to -isystem, which does not have this problem..
+# Can be reverted if insrc toolchains or third-party headers are updated to eliminate all warnings (maybe unlikely).
+common --features=external_include_paths
 
 # Avoid warnings from third-party deps that we don't control.
 common --output_filter='^//((?!(external):).)*$'
@@ -78,12 +79,12 @@ common --sandbox_default_allow_network=false
 # Docker Sandbox Mode
 # https://bazel.build/remote/sandbox
 # LINT.IfChange
-common:docker --experimental_docker_image="docker://us-central1-docker.pkg.dev/intrinsic-mirror/intrinsic-build-images/bazel-rbe-executor@sha256:c2d50e5f5a3bbea4c47ffcdc1b2755168d1c682ec2b3ba620fb3134eca4bab0d"
+common:docker --experimental_docker_image="docker://us-central1-docker.pkg.dev/intrinsic-mirror/intrinsic-build-images/bazel-rbe-executor@sha256:d65e14cff14c8e81a759b3cea05a6ab48e8d35231cab240a46e1566d023f576f"
 # LINT.ThenChange(//bazel/exec_properties.bzl)
 common:docker --spawn_strategy=docker --genrule_strategy=docker
 common:docker --experimental_docker_verbose
 common:docker --experimental_enable_docker_sandbox
-common:docker --host_platform=//bazel:linux_x86_64
+common:docker --host_platform=//intrinsic_sdk/bazel:linux_x86_64
 
 # Enable absl support in googletest. If this define is set, googletest's default
 # main function initializes absl, including the command line flag subsystem.
@@ -100,7 +101,9 @@ common:intrinsic -c opt
 
 
 # go/sponge-undeclared-outputs only works if outputs are zipped.
-test --zip_undeclared_test_outputs
+# Set for every command, not only test: a test-only option gives test targets a
+# different configuration, so `bazel test` after `bazel build` re-analyzes them.
+common --zip_undeclared_test_outputs
 
 # Do not write to the shared RBE cache when running Bazel locally. This can lead
 # to cache poisoning and false positivies in the RBE based CI.
@@ -111,16 +114,18 @@ common --repo_env=CUDA_COMPILER_USE_CC_TOOLCHAIN=true
 
 # Flags for rules_cuda
 common --@rules_cuda//cuda:compiler=clang
-common --@rules_cuda//cuda:runtime=@cuda//:cuda_runtime_static
+# Statically link cudart into statically linked binaries, and use the shared
+# libcudart.so for dynamically linked targets (e.g. tests). See the rules_cuda
+# archive_override in //:MODULE.bazel.
+common --@rules_cuda//cuda:runtime=@cuda//:cuda_runtime_auto
 # sm_75 corresponding to Turing architecture in our Tesla T4 GPU Pool
 # sm_70 corresponding to Volta architecture in our NVIDIA V100 GPU Pool
 # sm_80 corresponding to Ampere architecture for A100
 # sm_86 corresponding to Ampere architecture for A5000
 # sm_89 corresponding to Ampere architecture for RTX 4090
 common --@rules_cuda//cuda:archs=sm_89,sm_86,sm_80,sm_75,sm_70
-# TODO(b/405059662): Remove once https://github.com/bazel-contrib/rules_cuda/issues/344 is fixed.
-# enable C++20 features also in clang
-common --@rules_cuda//cuda:copts='-std=c++20'
+# Forward --cxxopt (e.g. -std=c++20) to CUDA compilation.
+common --features=cuda_host_use_cxxopts
 # cuda compiler by default only supports libstdc++,
 # this has to be explicitly stated to support libc++.
 common --@rules_cuda//cuda:copts='-stdlib=libc++'
@@ -135,6 +140,9 @@ common --@aspect_rules_lint//lint:fail_on_violation=true
 
 # Enable custom profiling by default.
 common --@gz-common//profiler:config=custom
+
+# Use OpenTelemetry C++ ABI v2 (enables synchronous Gauge and Span::AddLink).
+common --@io_opentelemetry_cpp//api:abi_version_no=2
 
 # Disable the less permissive Luksan solver from nlopt.
 common --@nlopt//:use_luksan=false
@@ -162,6 +170,15 @@ common --@ffmpeg//:enable_libvpx_vp9_encoder=True
 common --@ffmpeg//:enable_libaom_av1_decoder=True
 common --@ffmpeg//:enable_libaom_av1_encoder=True
 
+# Disable OpenCV's DNN module by default so @opencv//:objdetect, :features, and :video
+# do not compile or link :dnn and its ONNX protobuf dependencies, enable Eigen
+# integration across OpenCV modules (:core, :calib, :geometry), and set the CPU
+# SIMD baseline to SSE4.2 (matching --copt=-msse4.2 while keeping 16-byte Eigen
+# alignment until b/451846278 enables -mavx2 workspace-wide).
+common --@opencv//:with_dnn=False
+common --@opencv//:with_eigen=True
+common --@opencv//:cpu_baseline=sse4_2
+
 # TODO(b/451846278): Review AVX setup
 common --copt='-DPCL_SILENCE_MALLOC_WARNING'
 
@@ -175,7 +192,6 @@ common --copt=-Werror
 # These are required to make code build which has been migrated from google3
 # (http://tools/cpp/warnings.bzl).
 common --per_file_copt=//.*@-Wno-deprecated-declarations  # TODO(b/467267084): Enable, warnings disabled because they are very spammy.
-common --per_file_copt=//.*@-Wno-error=deprecated-pragma  # TODO(b/467267841): Enable
 common --per_file_copt=//.*@-Wno-nullability-completeness # TODO(b/467268103): Enable, warnings disabled because they are very spammy.
 
 # TODO(b/381398679) Enable once https://github.com/bazel-contrib/rules_foreign_cc/issues/1333 is resolved
@@ -188,13 +204,17 @@ common --copt=-Wthread-safety-beta
 
 # Disable warnings again for some parts we enabled above, in particular
 # third_party vendored code.
-common      --per_file_copt=google3/third_party/.*,third_party/.*@-Wno-everything
-common --host_per_file_copt=google3/third_party/.*,third_party/.*@-Wno-everything
+common      --per_file_copt=google3/third_party/.*,intrinsic_sdk/third_party/.*,third_party/.*@-Wno-everything
+common --host_per_file_copt=google3/third_party/.*,intrinsic_sdk/third_party/.*,third_party/.*@-Wno-everything
 
 # insrc builds target Linux x86. Explicitly specifying this ensures we can
 # switch between --config=remote (RBE) and local builds without discarding the
 # analysis cache.
-common --host_platform=//bazel:linux_x86_64
+common --host_platform=//intrinsic_sdk/bazel:linux_x86_64
+# Name the default target platform explicitly, so that the flags of the
+# platform are applied without a configuration hash in the output directory
+# (bazel-out/haswell-opt).
+common --platforms=//intrinsic_sdk/bazel:linux_x86_64
 
 # Opt out of 3P telemetry tracking.
 common --repo_env=DO_NOT_TRACK=1
@@ -214,65 +234,58 @@ common:benchmark --features=-prefer_pic_for_opt_binaries
 
 # --config haswell for building for the Haswell architecture.
 common:haswell --cpu=haswell
-common:haswell --copt=-mcrc32
-common --config=haswell
+common:haswell --copt=-msse4.2
 
 # Address sanitizer
 common:asan --strip=never
-common:asan --copt -fsanitize=address
+common:asan --@llvm//config:asan
 common:asan --copt -DADDRESS_SANITIZER
 common:asan --copt -O1
 common:asan --copt -g
 common:asan --copt -fno-omit-frame-pointer
-common:asan --linkopt -fsanitize=address
 common:asan --test_env=ASAN_OPTIONS=detect_leaks=0:detect_odr_violation=0
 test:asan --test_tag_filters=-noasan
 
 # Memory sanitizer
 common:msan --strip=never
-common:msan --copt -fsanitize=memory
+common:msan --@llvm//config:msan
 common:msan --copt -DMEMORY_SANITIZER
 common:msan --copt -O1
 common:msan --copt -g
 common:msan --copt -fno-omit-frame-pointer
-common:msan --linkopt -fsanitize=memory
 test:msan --test_tag_filters=-nomsan
 
 # Thread sanitizer
 common:tsan --strip=never
-common:tsan --copt -fsanitize=thread
+common:tsan --@llvm//config:tsan
 common:tsan --copt -DTHREAD_SANITIZER
 common:tsan --copt -O1
 common:tsan --copt -g
 common:tsan --copt -fno-omit-frame-pointer
-common:tsan --linkopt -fsanitize=thread
 test:tsan --test_tag_filters=-notsan
 
 # Undefined Behavior sanitizer
 common:ubsan --strip=never
-common:ubsan --copt -fsanitize=undefined
+common:ubsan --@llvm//config:ubsan
 common:ubsan --copt -DUNDEFINED_BEHAVIOR_SANITIZER
 common:ubsan --copt -O1
 common:ubsan --copt -g
 common:ubsan --copt -fno-omit-frame-pointer
-common:ubsan --linkopt -fsanitize=undefined
 common:ubsan --test_env=UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=0
 test:ubsan --test_tag_filters=-noubsan
 
 # Real-time sanitizer
 common:rtsan --strip=never
-common:rtsan --copt -fsanitize=realtime
+common:rtsan --@llvm//config:rtsan
 common:rtsan --copt -DREALTIME_SANITIZER
 common:rtsan --copt -O1
 common:rtsan --copt -g
 common:rtsan --copt -fno-omit-frame-pointer
-common:rtsan --linkopt -fsanitize=realtime
 test:rtsan --test_tag_filters=-nortsan
 
 # Define a dynamic execution strategy (https://bazel.build/remote/dynamic)
 # causing some build actions to run both locally and remotely and using whichever
 # finishes first. Only usable together with --config=remote.
-common:dynamic --internal_spawn_scheduler
 # Also run for [for tool] actions
 common:dynamic --noexperimental_dynamic_exclude_tools
 # Specify which mnemonics use this strategy. To check which
@@ -295,7 +308,6 @@ common:dynamic --strategy=CppLink=dynamic
 common:dynamic --strategy=CudaCompile=dynamic
 common:dynamic --strategy=Databundle=dynamic
 common:dynamic --strategy=FileWrite=dynamic
-common:dynamic --strategy=Genrule=dynamic
 common:dynamic --strategy=GoCompilePkg=dynamic
 common:dynamic --strategy=GoCompilePkgExternal=dynamic
 common:dynamic --strategy=GoLink=dynamic
@@ -322,6 +334,13 @@ common:dynamic --strategy=UnusedTarInputs=dynamic
 common:dynamic --strategy=WasmClangCompile=dynamic
 common:dynamic --strategy=esbuild=dynamic
 common:intrinsic --config=dynamic
+
+# Mitigate CVE-2026-114938 (HotSpot AVX-512 VBMI Base64 intrinsic) on x86-64
+# hosts while remaining compatible with ARM64/macOS hosts. Bazel clears
+# _JAVA_OPTIONS before launching its server JVM, so passing UseAVX=2 via
+# startup --host_jvm_args ensures the server JVM is explicitly mitigated.
+startup --host_jvm_args=-XX:+IgnoreUnrecognizedVMOptions
+startup --host_jvm_args=-XX:UseAVX=2
 
 # Java used only by copybara
 common --java_language_version=21

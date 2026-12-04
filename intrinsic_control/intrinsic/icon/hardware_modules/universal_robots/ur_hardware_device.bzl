@@ -20,10 +20,10 @@ and execution targets (HardwareDevice, ServiceNode, SceneObject).
 """
 
 load("@bazel_skylib//rules:expand_template.bzl", "expand_template")
-load("//intrinsic/assets/hardware_devices/build_defs:hardware_device.bzl", "intrinsic_hardware_device")
-load("//intrinsic/assets/scene_objects/build_defs:scene_object.bzl", "intrinsic_scene_object")
-load("//intrinsic/assets/services/build_defs:services.bzl", "intrinsic_service")
 load("//intrinsic_control/intrinsic/icon/hal/bzl:resources.bzl", "hardware_module_manifest")
+load("//intrinsic_sdk/intrinsic/assets/hardware_devices/build_defs:hardware_device.bzl", "intrinsic_hardware_device")
+load("//intrinsic_sdk/intrinsic/assets/scene_objects/build_defs:scene_object.bzl", "intrinsic_scene_object")
+load("//intrinsic_sdk/intrinsic/assets/services/build_defs:services.bzl", "intrinsic_service")
 
 def ur_hardware_device(name, display_name, is_core_variant = False):
     """Creates service, scene object and hardware devices including manifests for a UR robot.
@@ -126,7 +126,7 @@ def ur_hardware_device(name, display_name, is_core_variant = False):
             "@intrinsic_apis//intrinsic/icon/hal/proto:hardware_module_config_proto",
             "@intrinsic_apis//intrinsic/icon/hal/proto:hardware_module_inspection_proto",
             "@intrinsic_apis//intrinsic/icon/hardware_modules/sim_bus:sim_bus_hardware_module_proto",
-            "//intrinsic/world/service/robot_calibration:robot_calibration_data_service_proto",
+            "//intrinsic_runtime/intrinsic/world/service/robot_calibration:robot_calibration_data_service_proto",
         ],
     )
 

@@ -49,42 +49,8 @@ cc_library(
 )
 
 cc_library(
-    name = "matchers",
-    testonly = True,
-    hdrs = ["matchers.h"],
-    deps = [
-        ":type_checks",
-        "//intrinsic_sdk/intrinsic/eigenmath",
-        "//intrinsic_sdk/intrinsic/math:pose3",
-        "//intrinsic_sdk/intrinsic/math:proto_conversion",
-        "@abseil-cpp//absl/log",
-        "@abseil-cpp//absl/strings",
-        "@com_github_inazarenko_protobuf_matchers//protobuf-matchers",
-        "@com_gitlab_libeigen_eigen//:eigen",
-        "@com_google_googletest//:gtest",
-        "@com_google_protobuf//:protobuf",
-        "@gloop//gloop/util/gtl:iterator_adaptors",
-        "@intrinsic_apis//intrinsic/messages:messages_cc_proto",
-    ],
-)
-
-cc_library(
     name = "scalar_utils",
     hdrs = ["scalar_utils.h"],
-)
-
-cc_library(
-    name = "type_checks",
-    hdrs = [
-        "type_checks.h",
-    ],
-    deps = [
-        "//intrinsic_sdk/intrinsic/eigenmath",
-        "//intrinsic_sdk/intrinsic/eigenmath:pose2",
-        "//intrinsic_sdk/intrinsic/eigenmath:so2",
-        "//intrinsic_sdk/intrinsic/eigenmath:so3",
-        "//intrinsic_sdk/intrinsic/math:pose3",
-    ],
 )
 
 cc_library(
@@ -93,12 +59,12 @@ cc_library(
     hdrs = ["random_number_utils.h"],
     deps = [
         ":halton_sequence",
-        "//intrinsic/util/status:status_macros",
         "//intrinsic_control/intrinsic/icon/testing:realtime_annotations",
         "//intrinsic_control/intrinsic/icon/utils:realtime_status",
         "//intrinsic_control/intrinsic/icon/utils:realtime_status_macro",
         "//intrinsic_control/intrinsic/icon/utils:realtime_status_or",
         "//intrinsic_sdk/intrinsic/eigenmath",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/log:absl_check",
         "@abseil-cpp//absl/random",
         "@abseil-cpp//absl/random:seed_sequences",
@@ -134,6 +100,18 @@ cc_library(
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/math:almost_equals",
         "//intrinsic_sdk/intrinsic/math:ipow",
+        "@com_gitlab_libeigen_eigen//:eigen",
+    ],
+)
+
+cc_library(
+    name = "eigen_file_export",
+    hdrs = ["eigen_file_export.h"],
+    deps = [
+        "//intrinsic_sdk/intrinsic/eigenmath",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings",
         "@com_gitlab_libeigen_eigen//:eigen",
     ],
 )

@@ -26,7 +26,6 @@
 #include <optional>
 #include <string>
 #include <type_traits>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -142,9 +141,6 @@ void RtSafeLog(Args&&... args) {
 // * Loading a library into a new namespace using dlmopen() with LM_ID_NEWLM is
 //   not supported and will result in a fatal error because the newly loaded
 //   library will resolve to a different allocator symbol.
-// * Denylisting and `MallocGuardCustomSetup/Teardown` are mutually exclusive.
-//   Attempting to set a denylist if custom setup/teardown functions are present
-//   causes a fatal error.
 // * Loading libraries with RTLD_DEEPBIND is not allowed. Doing so after
 //   `InstallMallocGuardHooks()` causes a fatal error.
 // * Sanitizers: When compiled with allocator-replacing sanitizers
@@ -337,20 +333,6 @@ class ScopedMallocGuardIgnore {
  private:
   [[maybe_unused]] bool disabled_rtsan_ = false;
 };
-
-// Sets a denylist of library names that should NOT be intercepted via
-// dynamic GOT/PLT hooking. The library name is matched against the dlpi_name
-// provided by dl_iterate_phdr using exact matching.
-// Note that the dlpi_name depends on how the library was loaded (e.g., an
-// absolute path, a relative path, or just the filename). You must provide the
-// exact string that dl_iterate_phdr sees to successfully exclude the library.
-void INTRINSIC_NON_REALTIME_ONLY
-SetMallocGuardDenylist(const std::unordered_set<std::string>& denylist);
-
-// Gets the denylist of library names that should NOT be intercepted via
-// dynamic GOT/PLT hooking.
-std::unordered_set<std::string> INTRINSIC_NON_REALTIME_ONLY
-GetMallocGuardDenylist();
 
 // Sets the global malloc guard reaction. SetThreadLocalMallocGuardReaction()
 // overrides this for the current thread.

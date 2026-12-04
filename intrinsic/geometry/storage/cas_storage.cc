@@ -19,7 +19,6 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include <tuple>
 #include <utility>
 
 #include "absl/log/log.h"
@@ -29,6 +28,7 @@
 #include "grpcpp/client_context.h"
 #include "grpcpp/server_context.h"
 #include "grpcpp/support/string_ref.h"
+#include "grpcpp/support/time.h"
 #include "intrinsic/geometry/api/exact_geometry.h"
 #include "intrinsic/geometry/api/geometry.h"
 #include "intrinsic/geometry/api/geometry_fingerprint.h"
@@ -47,7 +47,6 @@
 #include "intrinsic/geometry/storage/geometry_deserializer.h"
 #include "intrinsic/geometry/storage/geometry_library.h"
 #include "intrinsic/geometry/storage/geometry_serializer.h"
-#include "intrinsic/icon/release/grpc_time_support.h"
 #include "intrinsic/kubernetes/acl/cc/client_context.h"
 #include "intrinsic/storage/content_addressable_storage/cpp/client_helpers.h"
 #include "intrinsic/storage/content_addressable_storage/proto/cas_service.grpc.pb.h"
@@ -57,41 +56,6 @@ namespace intrinsic::geo {
 namespace {
 
 constexpr absl::Time kCasDeadline = absl::InfiniteFuture();
-
-absl::StatusOr<std::tuple<std::string, std::string>> UploadToCASV0(
-    std::function<std::unique_ptr<grpc::ClientContext>()>& make_client_context,
-    const Geometry& geometry,
-    intrinsic_proto::content_addressable_storage::v1::
-        ContentAddressableStorageService::StubInterface* cas_stub) {
-  INTR_ASSIGN_OR_RETURN(intrinsic_proto::geometry::Geometry geo_proto,
-                        geometry_compatibility::ToProto(geometry));
-
-  std::string geometry_uri;
-  std::string renderable_uri;
-  {
-    std::string geo_proto_contents;
-    geo_proto.SerializeToString(&geo_proto_contents);
-    auto cli_context = make_client_context();
-    INTR_ASSIGN_OR_RETURN(geometry_uri,
-                          ContentAddressableStorageCreate(
-                              cli_context.get(), cas_stub, geo_proto_contents),
-                          _ << "UploadToCAS failed to "
-                               "ContentAddressableStorageCreate() geometry");
-  }
-  {
-    INTR_ASSIGN_OR_RETURN(auto renderable, GetOrGenerateRenderable(geometry));
-    const auto glb_contents = renderable->GetGLBString();
-    auto cli_context = make_client_context();
-    INTR_ASSIGN_OR_RETURN(
-        renderable_uri,
-        ContentAddressableStorageCreate(cli_context.get(), cas_stub,
-                                        glb_contents),
-        _ << "UploadToCAS failed to ContentAddressableStorageCreate() "
-             "glb_contents");
-  }
-
-  return std::make_tuple(geometry_uri, renderable_uri);
-}
 
 struct CasRefsV1 {
   std::string exact_geo_uri;
@@ -110,7 +74,9 @@ absl::StatusOr<CasRefsV1> UploadToCASV1(
   CasRefsV1 refs;
   {
     std::string exact_geo_proto_contents;
-    exact_geo_proto.SerializeToString(&exact_geo_proto_contents);
+    if (!exact_geo_proto.SerializeToString(&exact_geo_proto_contents)) {
+      return absl::InternalError("Failed to serialize ExactGeometry proto");
+    }
     auto cli_context = make_client_context();
     INTR_ASSIGN_OR_RETURN(
         refs.exact_geo_uri,
@@ -119,7 +85,8 @@ absl::StatusOr<CasRefsV1> UploadToCASV1(
         _ << "UploadToCAS failed to "
              "ContentAddressableStorageCreate() geometry");
   }
-  {
+  // Write out the renderable only if we need to keep it.
+  if (geometry.KeepRenderableForSerialization()) {
     INTR_ASSIGN_OR_RETURN(auto renderable, GetOrGenerateRenderable(geometry));
     const auto glb_contents = renderable->GetGLBString();
     auto cli_context = make_client_context();
@@ -155,35 +122,6 @@ class CasGeometryLibrary : public GeometryLibrary,
   GeometrySerializer& Serializer() override { return *this; }
 
   absl::StatusOr<Geometry> GetGeometry(
-      const intrinsic_proto::geometry::GeometryStorageRefs& geo_storage_refs,
-      const GeometryOptions& options) const override {
-    if (std::optional<Geometry> geo = cache_->GetGeometry(geo_storage_refs);
-        geo.has_value()) {
-      return geo.value();
-    }
-
-    if (geo_storage_refs.geometry_ref().empty()) {
-      return absl::InvalidArgumentError(
-          "Geometry storage ref must have a `geometry_ref`");
-    }
-
-    auto context = make_client_context_();
-    INTR_ASSIGN_OR_RETURN(
-        auto geo_bytes,
-        ContentAddressableStorageGet(context.get(), cas_stub_.get(),
-                                     geo_storage_refs.geometry_ref()),
-        _ << "Failed to get geometry from CAS");
-    intrinsic_proto::geometry::Geometry geo_proto;
-    geo_proto.ParseFromString(geo_bytes);
-    INTR_ASSIGN_OR_RETURN(Geometry geo,
-                          geometry_compatibility::ToGeometry(geo_proto, options,
-                                                             geo_storage_refs));
-
-    cache_->InsertGeometry(geo_storage_refs, geo);
-    return geo;
-  }
-
-  absl::StatusOr<Geometry> GetGeometry(
       const intrinsic_proto::geometry::v1::GeometryStorageRefs&
           geo_storage_refs,
       std::optional<intrinsic_proto::geometry::v1::MaterialProperties>
@@ -211,7 +149,9 @@ class CasGeometryLibrary : public GeometryLibrary,
                                      geo_storage_refs.exact_geometry_ref()),
         _ << "Failed to get geometry from CAS");
     intrinsic_proto::geometry::v1::ExactGeometry geo_proto;
-    geo_proto.ParseFromString(geo_bytes);
+    if (!geo_proto.ParseFromString(geo_bytes)) {
+      return absl::InternalError("Failed to parse ExactGeometry proto");
+    }
     INTR_ASSIGN_OR_RETURN(ExactGeometry exact_geo, ToGeometry(geo_proto));
 
     std::shared_ptr<const Renderable> renderable = nullptr;
@@ -233,35 +173,14 @@ class CasGeometryLibrary : public GeometryLibrary,
     return std::move(geo);
   }
 
-  absl::StatusOr<intrinsic_proto::geometry::GeometryStorageRefs> SaveGeometry(
-      const Geometry& geometry) override {
-    INTR_ASSIGN_OR_RETURN(const std::string fingerprint,
-                          GenerateFingerprint(geometry));
-    if (std::optional<intrinsic_proto::geometry::GeometryStorageRefs> refs =
-            cache_->GetGeometryStorageRefs(fingerprint);
-        refs.has_value()) {
-      return refs.value();
-    }
-
-    // Write to CAS, and optionally cache the actual geometry.
-    std::string geometry_uri;
-    std::string renderable_uri;
-    INTR_ASSIGN_OR_RETURN(
-        const auto refs_tuple,
-        UploadToCASV0(make_client_context_, geometry, cas_stub_.get()));
-    std::tie(geometry_uri, renderable_uri) = refs_tuple;
-    intrinsic_proto::geometry::GeometryStorageRefs storage_refs;
-    storage_refs.set_fingerprint(fingerprint);
-    storage_refs.set_geometry_ref(geometry_uri);
-    storage_refs.set_renderable_ref(renderable_uri);
-
-    cache_->InsertGeometry(storage_refs, geometry);
-
-    return storage_refs;
-  }
-
   absl::StatusOr<intrinsic_proto::geometry::v1::GeometryStorageRefs>
-  SaveGeometryV1(const Geometry& geometry) override {
+  SaveGeometry(const Geometry& geometry,
+               const SaveGeometryOptions& options) override {
+    if (options.HasCustomKeys()) {
+      return absl::InvalidArgumentError(
+          "CasGeometryLibrary is content-addressed and does not accept custom "
+          "storage keys.");
+    }
     INTR_ASSIGN_OR_RETURN(const std::string fingerprint,
                           GenerateFingerprint(geometry));
     if (std::optional<intrinsic_proto::geometry::v1::GeometryStorageRefs> refs =
@@ -284,6 +203,37 @@ class CasGeometryLibrary : public GeometryLibrary,
   }
 
  private:
+  absl::StatusOr<Geometry> DoGetGeometryV0(
+      const intrinsic_proto::geometry::GeometryStorageRefs& geo_storage_refs,
+      const GeometryOptions& options) const override {
+    if (std::optional<Geometry> geo = cache_->GetGeometry(geo_storage_refs);
+        geo.has_value()) {
+      return geo.value();
+    }
+
+    if (geo_storage_refs.geometry_ref().empty()) {
+      return absl::InvalidArgumentError(
+          "Geometry storage ref must have a `geometry_ref`");
+    }
+
+    auto context = make_client_context_();
+    INTR_ASSIGN_OR_RETURN(
+        auto geo_bytes,
+        ContentAddressableStorageGet(context.get(), cas_stub_.get(),
+                                     geo_storage_refs.geometry_ref()),
+        _ << "Failed to get geometry from CAS");
+    intrinsic_proto::geometry::Geometry geo_proto;
+    if (!geo_proto.ParseFromString(geo_bytes)) {
+      return absl::InternalError("Failed to parse Geometry proto");
+    }
+    INTR_ASSIGN_OR_RETURN(Geometry geo,
+                          geometry_compatibility::ToGeometry(geo_proto, options,
+                                                             geo_storage_refs));
+
+    cache_->InsertGeometry(geo_storage_refs, geo);
+    return geo;
+  }
+
   GeometryFingerprintCacheInterface* cache_;
   std::shared_ptr<ContentAddressableStorageService::StubInterface> cas_stub_;
   std::function<std::unique_ptr<grpc::ClientContext>()> make_client_context_;

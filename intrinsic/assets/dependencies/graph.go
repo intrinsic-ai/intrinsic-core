@@ -16,7 +16,6 @@
 package graph
 
 import (
-	"context"
 	"fmt"
 	"maps"
 	"slices"
@@ -41,6 +40,14 @@ import (
 	anypb "google.golang.org/protobuf/types/known/anypb"
 )
 
+// DynamicConfigFieldPath is the path to a field in an Asset's configuration whose value may be
+// assigned at runtime (e.g., by a parameter assignment on a behavior tree node), and so may be
+// absent from the static configuration.
+//
+// It uses proto text field names separated by ".", and "[i]" for elements of repeated fields
+// (e.g., "nested.deps[1]"). Map fields are not supported.
+type DynamicConfigFieldPath string
+
 // AssetUsage is usage of an Asset within the definition of another Asset.
 type AssetUsage struct {
 	// SourceDescription will be shown to users (e.g., in errors) as the name for
@@ -51,6 +58,14 @@ type AssetUsage struct {
 	// Optional config applied to the reference within the Asset. This must be
 	// resolvable using the descriptor set for the Asset being referenced.
 	Configuration *anypb.Any
+	// DynamicConfigFields are the paths of fields in Configuration whose values may be assigned at
+	// runtime.
+	//
+	// During validation, a dependency is skipped, whether or not it is set in Configuration, if its
+	// path equals one of these paths, if one of these paths is a parent of it (e.g., "cfg" for
+	// "cfg.dep" or "deps" for "deps[0]"), or if one of these paths is a sub-field of it (e.g.,
+	// "dep.name" for "dep").
+	DynamicConfigFields []DynamicConfigFieldPath
 }
 
 // ReferencedAsset is an Asset referenced by another Asset. Referenced Assets
@@ -223,7 +238,7 @@ func WithOnlyReferencesTo(referencesTo ...string) ValidateGraphOption {
 // `name` is the Asset ID.
 //
 // The dependency graph is constructed from the Assets and instances present in the provided [SolutionContext].
-func ValidateNode(ctx context.Context, name string, sc *SolutionContext, options ...ValidateGraphOption) error {
+func ValidateNode(name string, sc *SolutionContext, options ...ValidateGraphOption) error {
 	opts := &validateGraphOptions{
 		report: report.New(),
 	}
@@ -233,7 +248,7 @@ func ValidateNode(ctx context.Context, name string, sc *SolutionContext, options
 	if err := sc.validateComponents(); err != nil {
 		return err
 	}
-	return validateNodesByName(ctx, []string{name}, sc, opts)
+	return validateNodesByName([]string{name}, sc, opts)
 }
 
 // ValidateAll validates all nodes in the dependency graph.
@@ -244,7 +259,7 @@ func ValidateNode(ctx context.Context, name string, sc *SolutionContext, options
 //
 // This function validates the dependencies of all Assets and Asset instances that are retrieved
 // from the [SolutionContext].
-func ValidateAll(ctx context.Context, sc *SolutionContext, options ...ValidateGraphOption) error {
+func ValidateAll(sc *SolutionContext, options ...ValidateGraphOption) error {
 	opts := &validateGraphOptions{
 		report: report.New(),
 	}
@@ -256,7 +271,7 @@ func ValidateAll(ctx context.Context, sc *SolutionContext, options ...ValidateGr
 		return err
 	}
 
-	if _, err := validateNodes(ctx, sc, nil, opts); err != nil {
+	if _, err := validateNodes(sc, nil, opts); err != nil {
 		return err
 	}
 	return nil
@@ -279,6 +294,12 @@ type dependency struct {
 	// For Skill nodes in a Process, this contains the Process ID and the Skill ID.
 	// The ordering of the identifiers does not matter.
 	from []string
+	// configPath contains the path to the field in the config proto or parameter message
+	// that declares this dependency.
+	//
+	// For any dependency edges not originating from the config or parameter proto, this
+	// field is empty.
+	configPath string
 }
 
 // node represents a node in the dependency graph.
@@ -306,12 +327,12 @@ type node struct {
 // and then validates them.
 //
 // It returns an error if any node was not found or if validation failed.
-func validateNodesByName(ctx context.Context, nodes []string, sc *SolutionContext, opts *validateGraphOptions) error {
+func validateNodesByName(nodes []string, sc *SolutionContext, opts *validateGraphOptions) error {
 	nodeSet := make(map[string]bool)
 	for _, node := range nodes {
 		nodeSet[node] = true
 	}
-	found, err := validateNodes(ctx, sc, nodeSet, opts)
+	found, err := validateNodes(sc, nodeSet, opts)
 	if err != nil {
 		return err
 	}
@@ -340,7 +361,7 @@ func validateNodesByName(ctx context.Context, nodes []string, sc *SolutionContex
 //
 // If filter is non-nil, only nodes with names in the filter are validated.
 // It returns the set of node names that were found.
-func validateNodes(ctx context.Context, sc *SolutionContext, filter map[string]bool, opts *validateGraphOptions) (map[string]bool, error) {
+func validateNodes(sc *SolutionContext, filter map[string]bool, opts *validateGraphOptions) (map[string]bool, error) {
 	found := make(map[string]bool)
 
 	// Sort Asset IDs to ensure deterministic validation order
@@ -371,7 +392,7 @@ func validateNodes(ctx context.Context, sc *SolutionContext, filter map[string]b
 			return nil, err
 		}
 
-		node, err := nodeFromAsset(ctx, asset.ID, sc)
+		node, err := nodeFromAsset(asset.ID, sc)
 		if err != nil {
 			return nil, err
 		}
@@ -451,12 +472,12 @@ func validateReferences(sc *SolutionContext, asset *AssetContext, opts *validate
 
 		ref := asset.References[refID]
 		target, ok := sc.Assets[refID]
-		// The Asset isn't available in the Solution.
+		// The Asset isn't installed in the Solution.
 		if !ok {
 			if len(ref.Usages) > 0 {
 				if err := opts.report.Add(dependencyerrors.Newf(
 					dependencyerrors.CodeErrMissingUsedAsset,
-					"Asset %q uses Asset %q, which is not available",
+					"Asset %q uses Asset %q, which is not installed",
 					asset.ID, refID,
 				)); err != nil {
 					return err
@@ -464,7 +485,7 @@ func validateReferences(sc *SolutionContext, asset *AssetContext, opts *validate
 			} else if ref.Declared {
 				if err := opts.report.Add(dependencyerrors.Newf(
 					dependencyerrors.CodeErrMissingReferencedAsset,
-					"Asset %q explicitly references Asset %q, which is not available",
+					"Asset %q explicitly references Asset %q, which is not installed",
 					asset.ID, refID,
 				)); err != nil {
 					return err
@@ -473,7 +494,7 @@ func validateReferences(sc *SolutionContext, asset *AssetContext, opts *validate
 		} else if ref.DeclaredVersion != "" && target.Version != "" && target.Version != ref.DeclaredVersion {
 			if err := opts.report.Add(dependencyerrors.Newf(
 				dependencyerrors.CodeErrReferencedAssetVersionMismatch,
-				"Asset %q references Asset %q at version %q, but version %q is available",
+				"Asset %q references Asset %q at version %q, but version %q is installed",
 				asset.ID, refID, ref.DeclaredVersion, target.Version,
 			)); err != nil {
 				return err
@@ -501,16 +522,18 @@ func validateNode(sc *SolutionContext, node *node, opts *validateGraphOptions) e
 		var targetAsset *AssetContext
 		var ok bool
 
-		// Find the dependency target.
-		if inst, exists := sc.Instances[dep.on]; exists {
-			targetAsset, ok = sc.Assets[inst.Asset]
-		} else if asset, exists := sc.Assets[dep.on]; exists {
-			// Data Assets are the only Assets that can be depended on directly
-			// using the Asset ID. All other Assets must be depended on by their
-			// instance names.
-			if asset.AssetType == atypepb.AssetType_ASSET_TYPE_DATA {
-				targetAsset = asset
-				ok = true
+		if dep.on != "" {
+			// Find the dependency target.
+			if inst, exists := sc.Instances[dep.on]; exists {
+				targetAsset, ok = sc.Assets[inst.Asset]
+			} else if asset, exists := sc.Assets[dep.on]; exists {
+				// Data Assets are the only Assets that can be depended on directly
+				// using the Asset ID. All other Assets must be depended on by their
+				// instance names.
+				if asset.AssetType == atypepb.AssetType_ASSET_TYPE_DATA {
+					targetAsset = asset
+					ok = true
+				}
 			}
 		}
 
@@ -520,7 +543,15 @@ func validateNode(sc *SolutionContext, node *node, opts *validateGraphOptions) e
 			continue
 		}
 
-		if !ok || targetAsset == nil {
+		if dep.on == "" {
+			if err := opts.report.Add(dependencyerrors.Newf(
+				dependencyerrors.CodeErrMissingDependencyTarget,
+				"%s has an unconfigured required dependency for the %q input", dep.sourceDescription, dep.configPath,
+			)); err != nil {
+				return err
+			}
+			continue
+		} else if !ok || targetAsset == nil {
 			if err := opts.report.Add(dependencyerrors.Newf(
 				dependencyerrors.CodeErrUnknownDependency,
 				"%s has unknown dependency %q", dep.sourceDescription, dep.on,
@@ -599,7 +630,7 @@ func nodeFromInstance(instanceName string, sc *SolutionContext) (*node, error) {
 		return nil, nil
 	}
 
-	deps, err := collectDependencies(instance.Config, fds)
+	deps, err := collectDependencies(instance.Config, fds, nil)
 	if err != nil {
 		return nil, fmt.Errorf("failed to traverse resolved dependencies for instance %q: %w", instance.Name, err)
 	}
@@ -616,7 +647,7 @@ func nodeFromInstance(instanceName string, sc *SolutionContext) (*node, error) {
 
 // nodeFromAsset returns a graph node representing the given Asset. It collects all dependencies
 // based on the references. Returns `nil` and NOT error if the Asset does not have references.
-func nodeFromAsset(ctx context.Context, assetID string, sc *SolutionContext) (*node, error) {
+func nodeFromAsset(assetID string, sc *SolutionContext) (*node, error) {
 	asset, ok := sc.Assets[assetID]
 	if !ok {
 		return nil, fmt.Errorf("Asset %q not found in the solution context", assetID)
@@ -625,7 +656,7 @@ func nodeFromAsset(ctx context.Context, assetID string, sc *SolutionContext) (*n
 	if len(references) == 0 {
 		return nil, nil
 	}
-	deps, err := extractDependenciesFromReferences(ctx, references, sc, asset)
+	deps, err := extractDependenciesFromReferences(references, sc, asset)
 	if err != nil {
 		return nil, err
 	}
@@ -636,25 +667,46 @@ func nodeFromAsset(ctx context.Context, assetID string, sc *SolutionContext) (*n
 	}, nil
 }
 
+func isDynamic(path string, dynamicFields []DynamicConfigFieldPath) bool {
+	for _, df := range dynamicFields {
+		f := string(df)
+		if f == path {
+			return true
+		}
+		// f is a parent of the field (e.g., "cfg" for "cfg.dep" or "deps" for "deps[0]").
+		if strings.HasPrefix(path, f+".") || strings.HasPrefix(path, f+"[") {
+			return true
+		}
+		// f is a sub-field of the field (e.g., "dep.name" for "dep").
+		if strings.HasPrefix(f, path+".") {
+			return true
+		}
+	}
+	return false
+}
+
 // collectDependencies collects dependencies for an Asset or Asset instance from the provided
 // configuration and file descriptor set.
 //
 // It traverses through the config message and finds dependencies configured through
 // the `ResolvedDependency` fields.
-func collectDependencies(config *anypb.Any, fds *descriptorpb.FileDescriptorSet) ([]*dependency, error) {
+//
+// Required dependency fields that are covered by one of dynamicFields are skipped.
+func collectDependencies(config *anypb.Any, fds *descriptorpb.FileDescriptorSet, dynamicFields []DynamicConfigFieldPath) ([]*dependency, error) {
 	var deps []*dependency
-	err := traversal.ForEachResolvedDependency(config, fds, func(dep *dependencypb.Dependency, msg *rdpb.ResolvedDependency) (*rdpb.ResolvedDependency, error) {
-		if msg == nil {
+	err := traversal.ForEachResolvedDependency(config, fds, func(dep *dependencypb.Dependency, msg *rdpb.ResolvedDependency, field traversal.FieldContext) (*rdpb.ResolvedDependency, error) {
+		if (msg == nil || msg.GetName() == "") && field.Optional {
 			return nil, nil
 		}
-		if msg.GetName() == "" {
-			return msg, nil
+		if isDynamic(field.Path, dynamicFields) {
+			return nil, nil
 		}
 		deps = append(deps, &dependency{
-			iface: dep,
-			on:    msg.GetName(),
+			iface:      dep,
+			on:         msg.GetName(),
+			configPath: field.Path,
 		})
-		return msg, nil
+		return nil, nil
 	})
 	if err != nil {
 		return nil, err
@@ -663,7 +715,7 @@ func collectDependencies(config *anypb.Any, fds *descriptorpb.FileDescriptorSet)
 }
 
 // extractDependenciesFromReferences collects dependent Assets from references.
-func extractDependenciesFromReferences(ctx context.Context, references map[string]ReferencedAsset, sc *SolutionContext, asset *AssetContext) ([]*dependency, error) {
+func extractDependenciesFromReferences(references map[string]ReferencedAsset, sc *SolutionContext, asset *AssetContext) ([]*dependency, error) {
 	if len(references) == 0 {
 		return nil, nil
 	}
@@ -676,7 +728,7 @@ func extractDependenciesFromReferences(ctx context.Context, references map[strin
 	for _, refID := range refIDs {
 		reference := references[refID]
 		for _, usage := range reference.Usages {
-			deps, err := extractDependenciesFromConfiguration(refID, usage.Configuration, sc)
+			deps, err := extractDependenciesFromConfiguration(refID, usage, sc)
 			if err != nil {
 				return nil, fmt.Errorf("failed to extract dependencies: %w", err)
 			}
@@ -696,9 +748,9 @@ func extractDependenciesFromReferences(ctx context.Context, references map[strin
 	return dependencies, nil
 }
 
-func extractDependenciesFromConfiguration(referenceID string, usageConfiguration *anypb.Any, sc *SolutionContext) ([]*dependency, error) {
+func extractDependenciesFromConfiguration(referenceID string, usage AssetUsage, sc *SolutionContext) ([]*dependency, error) {
 	info, ok := sc.Assets[referenceID]
-	if !ok || info.FileDescriptorSet == nil || usageConfiguration == nil {
+	if !ok || info.FileDescriptorSet == nil || usage.Configuration == nil {
 		return nil, nil
 	}
 	hasDeps, err := info.hasDependencies()
@@ -708,5 +760,5 @@ func extractDependenciesFromConfiguration(referenceID string, usageConfiguration
 	if !hasDeps {
 		return nil, nil
 	}
-	return collectDependencies(usageConfiguration, info.FileDescriptorSet)
+	return collectDependencies(usage.Configuration, info.FileDescriptorSet, usage.DynamicConfigFields)
 }

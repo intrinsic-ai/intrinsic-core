@@ -17,7 +17,14 @@
 
 #include <memory>
 #include <optional>
+#include <string>
 
+#include "absl/base/thread_annotations.h"
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
+#include "absl/strings/string_view.h"
+#include "absl/synchronization/mutex.h"
+#include "absl/time/time.h"
 #include "intrinsic/platform/pubsub/publisher.h"
 #include "intrinsic/platform/pubsub/pubsub.h"
 #include "intrinsic/util/thread/periodic.h"
@@ -79,8 +86,7 @@ class WorldTfPublisher {
   };
 
   static absl::StatusOr<std::unique_ptr<WorldTfPublisher>> Create(
-      std::future<WorldStorage*> world_storage,
-      TfEchoGuardPublisherInterface* echo_guard,
+      WorldStorage& world_storage, TfEchoGuardPublisherInterface* echo_guard,
       std::optional<Options> options = std::nullopt);
 
   // Spins up a thread to periodically publish TF frames from the belief world.
@@ -89,7 +95,7 @@ class WorldTfPublisher {
   ~WorldTfPublisher();
 
  private:
-  WorldTfPublisher(std::future<WorldStorage*> world_storage,
+  WorldTfPublisher(WorldStorage& world_storage,
                    TfEchoGuardPublisherInterface* echo_guard, Options options);
 
   // Build and publish a TF message of all frames in the belief world. Also
@@ -115,11 +121,7 @@ class WorldTfPublisher {
   std::unique_ptr<intrinsic::PeriodicOperation>
       tf_associations_computation_closure_;
 
-  absl::Mutex world_storage_mtx_;
-  std::future<WorldStorage*> world_storage_future_
-      ABSL_GUARDED_BY(world_storage_mtx_);
-  WorldStorage* world_storage_ ABSL_GUARDED_BY(world_storage_mtx_) = nullptr;
-  WorldStorage* GetWorldStorage();
+  WorldStorage& world_storage_;
 
   TfEchoGuardPublisherInterface* echo_guard_;
   absl::Mutex associations_mtx_;

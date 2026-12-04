@@ -27,6 +27,7 @@
 #include <vector>
 
 #include "absl/container/flat_hash_map.h"
+#include "absl/container/flat_hash_set.h"
 #include "absl/functional/overload.h"
 #include "absl/log/log.h"
 #include "absl/memory/memory.h"
@@ -328,7 +329,7 @@ FileImageSource::FileImageSource(
       clock_(util::Clock::RealClock()) {}
 
 absl::StatusOr<CaptureResult> FileImageSource::CaptureImpl(
-    absl::Duration timeout) {
+    absl::Duration timeout, const absl::flat_hash_set<int64_t>& sensor_ids) {
   if (next_file_ < 0) {
     return absl::InternalError("next_file_ invalid negative index!");
   }
@@ -346,6 +347,9 @@ absl::StatusOr<CaptureResult> FileImageSource::CaptureImpl(
 
   for (const ImageFileReference& file_ref : filenames_[next_file_]) {
     INTR_RET_CHECK(file_ref.sensor_id.has_value());
+    if (!sensor_ids.empty() && !sensor_ids.contains(*file_ref.sensor_id)) {
+      continue;
+    }
     INTR_ASSIGN_OR_RETURN(
         SensorImage sensor_image,
         ReadSensorImage(file_ref, file_ref.sensor_id.value(), capture_at,

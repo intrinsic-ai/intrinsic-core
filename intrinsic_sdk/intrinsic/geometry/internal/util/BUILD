@@ -16,7 +16,11 @@
 
 load("//bazel:cc_macros.bzl", "cc_library")
 
-package(default_visibility = ["//intrinsic:intrinsic_internal"])
+package(default_visibility = [
+    "//intrinsic/geometry:__subpackages__",
+    "//intrinsic_runtime/intrinsic/geometry:__subpackages__",
+    "//intrinsic_sdk/intrinsic/geometry:__subpackages__",
+])
 
 cc_library(
     name = "eigen_serialization",
@@ -27,11 +31,11 @@ cc_library(
         "eigen_serialization.h",
     ],
     deps = [
-        "//intrinsic/util/status:status_macros",
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/eigenmath:pose2",
         "//intrinsic_sdk/intrinsic/marshal:riegeli_coder",
         "//intrinsic_sdk/intrinsic/math:pose3",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
@@ -46,20 +50,18 @@ cc_library(
     srcs = ["scale_shape.cc"],
     hdrs = ["scale_shape.h"],
     visibility = [
-        "//intrinsic/geometry:__subpackages__",
-        "//intrinsic/geometry/internal/util:__pkg__",
-        "//intrinsic/perception:__subpackages__",
-        "//intrinsic/scene/sdf:__pkg__",
         "//intrinsic/simulation/world:__pkg__",
         "//intrinsic/world:__subpackages__",
+        "//intrinsic_runtime/intrinsic/scene/sdf:__pkg__",
         "//intrinsic_sdk/intrinsic/geometry:__subpackages__",
+        "//intrinsic_sdk/intrinsic/scene/sdf:__pkg__",
     ],
     deps = [
-        "//intrinsic/util/status:status_macros",
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/geometry/api:exact_geometry",
         "//intrinsic_sdk/intrinsic/geometry/shapes",
         "//intrinsic_sdk/intrinsic/geometry/shapes:geometry_shape",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
@@ -72,11 +74,11 @@ cc_library(
     hdrs = ["export_as_gltf.h"],
     visibility = [
         "//intrinsic/geometry:__subpackages__",
-        "//intrinsic/scene:__subpackages__",
+        "//intrinsic_runtime/intrinsic/geometry:__subpackages__",
+        "//intrinsic_runtime/intrinsic/scene:__subpackages__",
         "//intrinsic_sdk/intrinsic/geometry:__subpackages__",
     ],
     deps = [
-        "//intrinsic/util/status:status_macros",
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/geometry/api:exact_geometry",
         "//intrinsic_sdk/intrinsic/geometry/api:material",
@@ -84,6 +86,7 @@ cc_library(
         "//intrinsic_sdk/intrinsic/geometry/internal/mesh/io:mesh_to_ai_scene",
         "//intrinsic_sdk/intrinsic/geometry/internal/point_cloud:pts_to_ai_scene",
         "//intrinsic_sdk/intrinsic/util/object_store:object_ref",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/status",
@@ -92,6 +95,5 @@ cc_library(
         "@assimp",
         "@com_gitlab_libeigen_eigen//:eigen",
         "@or_tools//ortools/base:path",
-        "@tinygltf",
     ],
 )

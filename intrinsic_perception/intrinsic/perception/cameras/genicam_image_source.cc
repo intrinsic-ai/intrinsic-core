@@ -51,6 +51,7 @@
 #include "absl/synchronization/mutex.h"
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
+#include "absl/types/span.h"
 #include "aravis/aravis_utils.h"
 #include "intrinsic/math/pose3.h"
 #include "intrinsic/perception/cameras/aravis/aravis_glib_utils.h"
@@ -63,6 +64,7 @@
 #include "intrinsic/perception/cameras/camera_setting_properties.h"
 #include "intrinsic/perception/cameras/camera_setting_utils.h"
 #include "intrinsic/perception/cameras/capture_result.h"
+#include "intrinsic/perception/cameras/effective_camera_settings.h"
 #include "intrinsic/perception/cameras/genicam/feature_names.h"
 #include "intrinsic/perception/cameras/image_source.h"
 #include "intrinsic/perception/cameras/sensor_image.h"
@@ -80,12 +82,13 @@
 #include "intrinsic/util/status/ret_check.h"
 #include "intrinsic/util/status/status_builder.h"
 #include "intrinsic/util/status/status_macros.h"
+#include "intrinsic/util/thread/stop_token.h"
 #include "intrinsic/util/thread/sysinfo.h"
+#include "intrinsic/util/thread/thread.h"
 #include "intrinsic/util/time/deadline_timeout.h"
 #include "intrinsic/util/version.h"
 
-namespace intrinsic {
-namespace perception {
+namespace intrinsic::perception {
 namespace {
 
 constexpr char kOff[] = "Off";
@@ -94,7 +97,8 @@ constexpr char kContinuous[] = "Continuous";
 inline constexpr auto kAutoNames = std::array<const absl::string_view, 3>(
     {genicam::kExposureAuto, genicam::kGainAuto, genicam::kBalanceWhiteAuto});
 
-constexpr int kNumErrorRetries = 10;
+constexpr int kNumErrorRetries = 4;
+constexpr absl::Duration kErrorRetryDelay = absl::Milliseconds(500);
 constexpr char kIntensity[] = "Intensity";
 constexpr char kPhotoneoColorCamera[] = "ColorCamera";
 constexpr char kRange[] = "Range";
@@ -117,6 +121,7 @@ constexpr absl::Duration kProcessingOverhead = absl::Milliseconds(10);
 // Some algorithms for computing GainAuto/ExposureAuto/BalanceWhiteAuto are
 // really slow, so we force them to stop after a certain amount of frames.
 constexpr int kMaxNumFramesToConverge = 10;
+constexpr absl::Duration kMinStreamAutoConvergenceTimeout = absl::Seconds(5);
 
 constexpr unsigned int kMinimumPacketSize = 1500;
 constexpr unsigned int kMinimumJumboPacketSize = 8192;
@@ -164,6 +169,13 @@ inline constexpr std::array<absl::string_view, 2> kFrameRateEnableValues = {
 
 bool ParameterControlsFrameRateEnable(absl::string_view parameter_name) {
   return Contains(kFrameRateEnableValues, parameter_name);
+}
+
+bool ParameterIsManagedByActiveStream(absl::string_view parameter_name) {
+  return parameter_name == genicam::kAcquisitionMode ||
+         parameter_name == genicam::kTriggerMode ||
+         parameter_name == genicam::kTriggerSource ||
+         ParameterControlsFrameRateEnable(parameter_name);
 }
 
 void LogCameraInfos(ArvCamera* arv_camera) {
@@ -226,9 +238,44 @@ absl::StatusOr<int> SetPacketSizeToAutoValue(ArvCamera* arv_camera) {
   return current_packet_size;
 }
 
+absl::Status SetExposureTime(
+    ArvCamera* arv_camera, absl::Duration exposure_time,
+    const std::optional<CameraSettingProperties::Float>& exposure_time_props) {
+  const double exposure_time_us = absl::ToDoubleMicroseconds(exposure_time);
+  GError* error = nullptr;
+  arv_camera_set_exposure_time(
+      arv_camera,
+      exposure_time_props.has_value()
+          ? ClampAndRoundToIncrement(exposure_time_us, *exposure_time_props)
+          : exposure_time_us,
+      &error);
+  return ValidateAndNullArvError(error);
+}
+
+absl::Status VerifyExposureTime(
+    std::optional<absl::Duration> received_exposure_time,
+    absl::Duration expected_exposure_time, int num_tries) {
+  if (received_exposure_time.has_value() &&
+      absl::AbsDuration(*received_exposure_time - expected_exposure_time) >
+          kExposureTimeTolerance) {
+    return intrinsic::FailedPreconditionErrorBuilder()
+           << "Mismatch in exposure time (received=" << *received_exposure_time
+           << ", want=" << expected_exposure_time << ").";
+  }
+  // For cameras lacking ChunkExposureTime support, discard the first frame to
+  // flush any stale buffer exposed with previous settings (2-frame fallback).
+  if (!received_exposure_time.has_value() && num_tries == 1) {
+    return intrinsic::FailedPreconditionErrorBuilder()
+           << "Missing exposure time in first attempt (want="
+           << expected_exposure_time << ").";
+  }
+  return absl::OkStatus();
+}
+
 absl::StatusOr<CaptureResult> FuseLdrCaptureResults(
     const std::vector<CaptureResult>& ldr_capture_results,
-    HdrOperator hdr_operator, absl::Duration timeout) {
+    HdrOperator hdr_operator,
+    absl::Duration timeout = absl::InfiniteDuration()) {
   if (timeout <= absl::ZeroDuration()) {
     return absl::DeadlineExceededError(
         "Failed to start HDR image fusion within timeout.");
@@ -501,44 +548,20 @@ absl::Status GenicamImageSource::ConfigureCameraDefaults(
   aravis_camera.gain_props_ = GetGainProperties(aravis_camera.camera_.get());
   if (aravis_camera.exposure_time_props_.has_value() &&
       aravis_camera.exposure_time_props_->range.has_value()) {
-    aravis_camera.software_hdr_ =
-        SoftwareHdr(aravis_camera.exposure_time_props_->range.value());
+    if (!aravis_camera.software_hdr_.has_value()) {
+      aravis_camera.software_hdr_ =
+          SoftwareHdr(*aravis_camera.exposure_time_props_);
+    }
   } else {
     aravis_camera.software_hdr_ = std::nullopt;
   }
 
   // If available: Configure camera to send images as chunks with attached
-  // exposure time information.
+  // exposure time and hardware timestamp information.
   aravis_camera.buffer_helper_ =
       BufferHelper(aravis_camera.camera_.get(),
                    {genicam::kWidth, genicam::kHeight, genicam::kPixelFormat,
-                    genicam::kExposureTime});
-
-  // Disable packet socket, as it leads to high latencies on docker/kubernetes,
-  // see also:
-  // https://github.com/AravisProject/aravis/issues/691#issuecomment-1194287752
-  // https://github.com/AravisProject/aravis/issues/613#issuecomment-1054222737
-  if (arv_camera_is_gv_device(aravis_camera.camera_.get())) {
-    arv_camera_gv_set_stream_options(
-        aravis_camera.camera_.get(),
-        ARV_GV_STREAM_OPTION_PACKET_SOCKET_DISABLED);
-  }
-
-  aravis_camera.stream_ = GObjectPtr<ArvStream>(arv_camera_create_stream(
-      aravis_camera.camera_.get(), /*callback=*/nullptr, /*user_data=*/nullptr,
-      /*destroy=*/nullptr, &error));
-  INTR_RETURN_IF_ERROR(ValidateAndNullArvError(error));
-
-  aravis_camera.acquisition_state_ = {.is_started = false, .payload_size = 0};
-
-  // Try to avoid lost packets because of a full buffer under heavy CPU load,
-  // see also
-  // https://aravisproject.github.io/aravis/aravis-stable/ethernet.html#socket-buffer-size.
-  if (arv_camera_is_gv_device(aravis_camera.camera_.get())) {
-    g_object_set(aravis_camera.stream_.get(), "socket-buffer",
-                 ARV_GV_STREAM_SOCKET_BUFFER_AUTO, "socket-buffer-size", 0,
-                 nullptr);
-  }
+                    genicam::kExposureTime, genicam::kTimestamp});
 
   if (arv_camera_is_gv_device(aravis_camera.camera_.get())) {
     // See
@@ -553,23 +576,117 @@ absl::Status GenicamImageSource::ConfigureCameraDefaults(
     }
   }
 
-  absl::SleepFor(absl::Milliseconds(10));
-  g_signal_connect_data(aravis_camera.stream_.get(), "new-buffer",
-                        reinterpret_cast<GCallback>(OnNewBuffer),
-                        &aravis_camera, nullptr, G_CONNECT_DEFAULT);
-  arv_stream_set_emit_signals(aravis_camera.stream_.get(), 1);
-
-  // Connect control lost callback.
-  aravis_camera.lost_control_handler_id_ = g_signal_connect_data(
+  aravis_camera.control_lost_handler_.emplace(
       arv_camera_get_device(aravis_camera.camera_.get()), "control-lost",
-      reinterpret_cast<GCallback>(OnControlLost), &aravis_camera, nullptr,
-      G_CONNECT_DEFAULT);
+      reinterpret_cast<GCallback>(OnControlLost), &aravis_camera);
 
   absl::MutexLock lock(aravis_camera.mutex_);
   aravis_camera.state_.packet_size = packet_size;
   aravis_camera.state_.lost_control = false;
 
   return absl::OkStatus();
+}
+
+GenicamImageSource::AcquisitionStream::ScopedAcquisition::ScopedAcquisition(
+    GenicamImageSource& source)
+    : source_(&source) {
+  LOG(INFO) << absl::StrFormat(
+      "Started streaming acquisition for camera with ID %s.",
+      source.device_id_);
+}
+
+GenicamImageSource::AcquisitionStream::ScopedAcquisition::~ScopedAcquisition() {
+  if (source_ == nullptr) return;
+  const std::string device_id = source_->device_id_;
+  if (const absl::Status status = Stop(); !status.ok()) {
+    LOG(WARNING) << "Failed to stop acquisition for camera with ID "
+                 << device_id << ": " << status;
+  }
+}
+
+absl::Status GenicamImageSource::AcquisitionStream::ScopedAcquisition::Stop() {
+  GenicamImageSource* source = std::exchange(source_, nullptr);
+  if (source == nullptr || !source->GetFaultsStatus().ok()) {
+    return absl::OkStatus();
+  }
+  GError* error = nullptr;
+  {
+    absl::MutexLock camera_lock(source->camera_mutex_);
+    arv_camera_stop_acquisition(source->camera_.get(), &error);
+  }
+  INTR_RETURN_IF_ERROR(ValidateAndNullArvError(error));
+  LOG(INFO) << absl::StrFormat(
+      "Stopped streaming acquisition for camera with ID %s.",
+      source->device_id_);
+  return absl::OkStatus();
+}
+
+GenicamImageSource::AcquisitionStream::AcquisitionStream(
+    GenicamImageSource& source, GObjectPtr<ArvStream> arv_stream)
+    : source_(source),
+      arv_stream_(std::move(arv_stream)),
+      new_buffer_handler_(arv_stream_.get(), "new-buffer",
+                          reinterpret_cast<GCallback>(OnNewBuffer), &source) {
+  DCHECK(arv_stream_ != nullptr);
+  arv_stream_set_emit_signals(arv_stream_.get(), TRUE);
+}
+
+GenicamImageSource::AcquisitionStream::~AcquisitionStream() {
+  active_acquisition_.reset();
+  arv_stream_set_emit_signals(arv_stream_.get(), FALSE);
+}
+
+absl::Status GenicamImageSource::AcquisitionStream::Start() {
+  if (active_acquisition_.has_value()) return absl::OkStatus();
+
+  GError* error = nullptr;
+  // Here, we are creating Aravis' buffer queue. It is retrieved during frame
+  // acquisition and then repurposed once image data has been copied. The
+  // buffers depend on the PayloadSize and hence need to be recreated whenever
+  // acquisition is restarted and the PayloadSize changed.
+  int payload_size = 0;
+  {
+    absl::MutexLock camera_lock(source_.camera_mutex_);
+    payload_size = arv_camera_get_payload(source_.camera_.get(), &error);
+  }
+  INTR_RETURN_IF_ERROR(ValidateAndNullArvError(error));
+  if (payload_size_ != payload_size) {
+    arv_stream_delete_buffers(arv_stream_.get());
+    payload_size_ = 0;
+    arv_stream_create_buffers(arv_stream_.get(), kNumStreamBuffers, nullptr,
+                              nullptr, &error);
+    INTR_RETURN_IF_ERROR(ValidateAndNullArvError(error));
+    payload_size_ = payload_size;
+  }
+
+  {
+    absl::MutexLock camera_lock(source_.camera_mutex_);
+    arv_camera_start_acquisition(source_.camera_.get(), &error);
+  }
+  INTR_RETURN_IF_ERROR(ValidateAndNullArvError(error));
+  active_acquisition_.emplace(source_);
+  return absl::OkStatus();
+}
+
+absl::Status GenicamImageSource::AcquisitionStream::Stop() {
+  if (!active_acquisition_.has_value()) return absl::OkStatus();
+  absl::Status status = active_acquisition_->Stop();
+  active_acquisition_.reset();
+  return status;
+}
+
+absl::Status GenicamImageSource::AcquisitionStream::Pause() {
+  if (!active_acquisition_.has_value()) return absl::OkStatus();
+  GError* error = nullptr;
+  arv_stream_stop_acquisition(arv_stream_.get(), &error);
+  return ValidateAndNullArvError(error);
+}
+
+absl::Status GenicamImageSource::AcquisitionStream::Resume() {
+  if (!active_acquisition_.has_value()) return absl::OkStatus();
+  GError* error = nullptr;
+  arv_stream_start_acquisition(arv_stream_.get(), &error);
+  return ValidateAndNullArvError(error);
 }
 
 absl::Status GenicamImageSource::RetryOnPermissionDeniedOrTimeoutOrBusy(
@@ -579,21 +696,37 @@ absl::Status GenicamImageSource::RetryOnPermissionDeniedOrTimeoutOrBusy(
     status = fn();
     switch (status.code()) {
       case absl::StatusCode::kPermissionDenied: {
-        LOG(WARNING) << "Permission denied, trying again after camera "
-                        "rediscovery. Status: "
-                     << status;
+        LOG(WARNING) << "Permission denied, trying again after "
+                     << kErrorRetryDelay << ". Status: " << status;
+        absl::SleepFor(kErrorRetryDelay);
+        // For GigE Vision devices, try re-acquiring the control channel in
+        // place before falling back to full camera recreation (which
+        // re-downloads and re-parses the camera's GenICam XML).
+        if (camera_ != nullptr && arv_camera_is_gv_device(camera_.get())) {
+          GError* error = nullptr;
+          const bool took_control = arv_gv_device_take_control(
+              ARV_GV_DEVICE(arv_camera_get_device(camera_.get())), &error);
+          if (ValidateAndNullArvError(error).ok() && took_control) {
+            break;
+          }
+        }
+        LOG(WARNING) << "Rediscovering camera " << device_id_ << ".";
+        control_lost_handler_.reset();
+        stream_.reset();
         camera_.reset();
         INTR_ASSIGN_OR_RETURN(camera_, DiscoverCamera(device_id_));
+        control_lost_handler_.emplace(
+            arv_camera_get_device(camera_.get()), "control-lost",
+            reinterpret_cast<GCallback>(OnControlLost), this);
         break;
       }
       // This is mainly caused by a device such as Photoneo still being busy
       // while capturing for a long time.
       case absl::StatusCode::kDeadlineExceeded:
       case absl::StatusCode::kUnavailable: {
-        LOG(WARNING)
-            << "Device timeout or busy, trying again after 500ms. Status: "
-            << status;
-        absl::SleepFor(absl::Milliseconds(500));
+        LOG(WARNING) << "Device timeout or busy, trying again after "
+                     << kErrorRetryDelay << ". Status: " << status;
+        absl::SleepFor(kErrorRetryDelay);
         break;
       }
       default: {
@@ -614,11 +747,7 @@ absl::Status GenicamImageSource::Init(bool requires_device_reset) {
   // before applying any default values.
   if (requires_device_reset) {
     INTR_RETURN_IF_ERROR(RetryOnPermissionDeniedOrTimeoutOrBusy([this] {
-      if (lost_control_handler_id_ > 0) {
-        g_signal_handler_disconnect(arv_camera_get_device(camera_.get()),
-                                    lost_control_handler_id_);
-        lost_control_handler_id_ = 0;
-      }
+      control_lost_handler_.reset();
       GError* error = nullptr;
       arv_camera_execute_command(camera_.get(), genicam::kDeviceReset, &error);
       return ValidateAndNullArvError(error);
@@ -626,12 +755,17 @@ absl::Status GenicamImageSource::Init(bool requires_device_reset) {
 
     LOG(INFO) << "Camera was reset to its power up state and needs to be "
                  "rediscovered.";
+    stream_.reset();
     camera_.reset();
     INTR_ASSIGN_OR_RETURN(camera_,
                           DiscoverCamera(device_id_, kDeviceResetTimeout));
   }
 
   INTR_RETURN_IF_ERROR(ConfigureCameraDefaults(*this));
+  EffectiveCameraSettings::SelectorMap selectors =
+      intrinsic::perception::GetSelectorsBySelectedFeature(camera_.get());
+  absl::MutexLock lock(mutex_);
+  selectors_by_selected_feature_ = std::move(selectors);
   return absl::OkStatus();
 }
 
@@ -674,11 +808,17 @@ GenicamImageSource::GenicamImageSource(std::string_view device_id)
     : device_id_(device_id) {}
 
 GenicamImageSource::~GenicamImageSource() {
-  if (absl::Status status = GetFaultsStatus(); !status.ok()) {
+  control_lost_handler_.reset();
+  StopStreamDispatchThread();
+  if (const absl::Status status = GetFaultsStatus(); !status.ok()) {
     LOG(ERROR) << status;
-  } else if (status = StopAsyncAcquisition(); !status.ok()) {
+    stream_.reset();
+    return;
+  }
+  if (const absl::Status status = StopStreamImpl(); !status.ok()) {
     LOG(ERROR) << status;
   }
+  stream_.reset();
 }
 
 absl::Duration GenicamImageSource::MimimalAcquisitionTimeout(
@@ -743,14 +883,14 @@ GenicamImageSource::DescribeCameraSensorsImpl() const {
 }
 
 absl::StatusOr<CaptureResult> GenicamImageSource::CaptureImpl(
-    absl::Duration timeout) {
+    absl::Duration timeout, const absl::flat_hash_set<int64_t>& sensor_ids) {
   const stats::ScopedSpan span("GenicamImageSource::CaptureImpl");
   {
-    // We do not allow streaming and capturing at the same time. This can be
-    // problematic if the camera parameters are not the same. See the TDD for
-    // more details: go/intrinsic-camera-streaming-design
+    // Concurrent `ImageSource::Capture` calls piggyback on the active stream in
+    // `ImageSource::TryCaptureFromActiveStream`, so `CaptureImpl` and
+    // `StartStreamImpl` are never interleaved on the hardware stream.
     absl::MutexLock lock(mutex_);
-    if (streaming_params_.has_value()) {
+    if (streaming_state_.has_value()) {
       return absl::FailedPreconditionError(
           "We do not allow Capture calls while there is a stream running.");
     }
@@ -761,126 +901,56 @@ absl::StatusOr<CaptureResult> GenicamImageSource::CaptureImpl(
 
   INTR_RETURN_IF_ERROR(GetFaultsStatus());
 
-  // Store any initial `Once` and `Continuous` auto settings. Depending on
-  // whether the camera is in free-running mode (not using software triggering)
-  // or not we need to adjust them accordingly.
-  std::vector<CameraSetting> auto_settings;
+  const bool hdr_enabled =
+      software_hdr_.has_value() && software_hdr_->IsEnabled();
   {
-    const stats::ScopedSpan span("GenicamImageSource::CaptureImpl::StoreAuto");
-    INTR_ASSIGN_OR_RETURN(
-        auto_settings, [this]() -> absl::StatusOr<std::vector<CameraSetting>> {
-          std::vector<CameraSetting> settings;
-          for (const absl::string_view auto_name : kAutoNames) {
-            const absl::StatusOr<CameraSettingAccess> access =
-                ReadCameraSettingAccess(auto_name);
-            if (!access.ok() ||
-                access->mode != CameraSettingAccess::Mode::kReadWrite)
-              continue;
-            INTR_ASSIGN_OR_RETURN(const CameraSetting setting,
-                                  ReadCameraSetting(auto_name));
-            INTR_ASSIGN_OR_RETURN(const std::string enum_value,
-                                  GetEnumerationValue(setting));
-            if (enum_value != kOff) {
-              settings.push_back(setting);
-            }
-          }
-          return settings;
-        }());
+    absl::MutexLock lock(mutex_);
+    // Skip early sensor filtering when software HDR is enabled: HDR fusion
+    // (`FuseLdrCaptureResults` and the intensity-component `INTR_RET_CHECK`
+    // before it) requires the full unfiltered `CaptureResult` with the
+    // intensity image at `sensor_images.front()`. Requested `sensor_ids` are
+    // still filtered afterward in `ImageSource::PostCaptureImplProcessing`.
+    state_.requested_sensor_ids =
+        hdr_enabled ? absl::flat_hash_set<int64_t>{} : sensor_ids;
   }
+  const absl::Cleanup clear_requested_sensors = [this] {
+    absl::MutexLock lock(mutex_);
+    state_.requested_sensor_ids.clear();
+  };
 
-  // In case we trigger each frame manually by software, we can't be sure about
-  // when the last frame was actually acquired, so any auto settings may be
-  // outdated. Therefore switch `Continuous` ones to `Once`, so we can wait
-  // until the camera driver is finished with auto processing and sets them to
-  // `Off`. This way we can ensure to return the optimum frame.
-  // Only `Continuous`, but not `Once` auto settings need to be restored, as the
-  // camera driver sets them to `Off` in the loop below, and we don't want to do
-  // `Once` a second time.
-  // For HDR we need the same behavior, as the internal change of exposure
-  // times can confuse any automatic adjustments.
-  std::vector<CameraSetting> auto_settings_to_restore;
-  std::vector<absl::string_view> remaining_auto_settings_to_wait_for;
-  if (use_software_trigger_ ||
-      (software_hdr_.has_value() && software_hdr_->IsEnabled())) {
-    const stats::ScopedSpan span("GenicamImageSource::CaptureImpl::SetOnce");
-    remaining_auto_settings_to_wait_for.reserve(auto_settings.size());
-    for (const CameraSetting& auto_setting : auto_settings) {
-      remaining_auto_settings_to_wait_for.push_back(auto_setting.name);
-      INTR_ASSIGN_OR_RETURN(const std::string enum_value,
-                            GetEnumerationValue(auto_setting));
-      if (enum_value == kContinuous) {
-        INTR_RETURN_IF_ERROR(UpdateCameraSetting(
-            CreateEnumCameraSetting(auto_setting.name, kOnce)));
-        auto_settings_to_restore.push_back(auto_setting);
-      }
-    }
+  // Store any initial `Once` and `Continuous` auto settings when software
+  // triggering or software HDR is active.
+  std::vector<CameraSetting> auto_settings;
+  if (use_software_trigger_ || hdr_enabled) {
+    const stats::ScopedSpan span("GenicamImageSource::CaptureImpl::StoreAuto");
+    INTR_ASSIGN_OR_RETURN(auto_settings, GetActiveAutoSettings());
   }
 
   CaptureResult capture_result;
   std::vector<CaptureResult> ldr_capture_results;
+  std::vector<CameraSetting> auto_settings_to_restore;
   {
     // Try to restore all modified auto settings after acquisition is done.
     const absl::Cleanup on_return = [&] {
-      for (const CameraSetting& auto_setting : auto_settings_to_restore) {
-        if (const absl::Status status = UpdateCameraSetting(auto_setting);
-            !status.ok()) {
-          LOG(ERROR) << status;
-        }
+      if (const absl::Status status =
+              RestoreAutoSettings(auto_settings_to_restore);
+          !status.ok()) {
+        LOG(ERROR) << status;
       }
     };
 
-    // In case we are in software triggering mode, now wait until all auto
-    // settings are `Off`. Local experiments in the lab showed that for software
-    // triggering convergence is usually reached after about 3 to 6 calculation
-    // cycles with a Basler acA1920-50gc camera, depending on whether initial
-    // settings were close or far from ideal ones. According to
-    // https://docs.baslerweb.com/exposure-auto#enabling-or-disabling-exposure-auto
-    // the maximum number of calculation cycles is 30. Other cameras of course
-    // may differ. In any case, the loop will error out after the specified
-    // timeout is reached.
-    // In case we are in free-running mode, the loop will exit after one
-    // iteration.
-    int num_frames = 0;
     acquisition_measurements_per_exposure_time_.clear();
-    do {
+    if (!auto_settings.empty()) {
       INTR_ASSIGN_OR_RETURN(
           capture_result,
-          GetLdrCaptureResult(ToTimeout(deadline),
-                              /*requires_exact_exposure_time=*/false),
-          _ << (remaining_auto_settings_to_wait_for.empty()
-                    ? ""
-                    : absl::StrCat(
-                          "Failed to wait for [",
-                          absl::StrJoin(remaining_auto_settings_to_wait_for,
-                                        ","),
-                          "] computations to finish within ", timeout, ".")));
-      for (auto it = remaining_auto_settings_to_wait_for.begin();
-           it != remaining_auto_settings_to_wait_for.end();) {
-        INTR_ASSIGN_OR_RETURN(const CameraSetting setting,
-                              ReadCameraSetting(*it));
-        INTR_ASSIGN_OR_RETURN(const std::string enum_value,
-                              GetEnumerationValue(setting));
-        if (enum_value == kOff)
-          it = remaining_auto_settings_to_wait_for.erase(it);
-        else
-          ++it;
-      }
-      if (++num_frames >= kMaxNumFramesToConverge &&
-          !remaining_auto_settings_to_wait_for.empty()) {
-        LOG(WARNING) << "Reached the maximum number of "
-                     << kMaxNumFramesToConverge
-                     << " frames to converge, switching off any remaining auto "
-                        "settings.";
-        for (absl::string_view name : remaining_auto_settings_to_wait_for) {
-          INTR_RETURN_IF_ERROR(
-              UpdateCameraSetting(CreateEnumCameraSetting(name, kOff)));
-        }
-        // This will break the loop below.
-        remaining_auto_settings_to_wait_for.clear();
-      }
-    } while (!remaining_auto_settings_to_wait_for.empty());
+          ConvergeAutoSettings(auto_settings, ToTimeout(deadline),
+                               auto_settings_to_restore));
+    } else {
+      INTR_ASSIGN_OR_RETURN(capture_result,
+                            GetLdrCaptureResult(ToTimeout(deadline)));
+    }
 
-    if (software_hdr_.has_value() && software_hdr_->IsEnabled()) {
+    if (hdr_enabled) {
       INTR_ASSIGN_OR_RETURN(ldr_capture_results,
                             GetLdrCaptureResults(ToTimeout(deadline)));
     }
@@ -934,58 +1004,207 @@ absl::StatusOr<CaptureResult> GenicamImageSource::CaptureImpl(
   return capture_result;
 }
 
+absl::StatusOr<std::vector<CameraSetting>>
+GenicamImageSource::GetActiveAutoSettings() const {
+  std::vector<CameraSetting> settings;
+  for (const absl::string_view auto_name : kAutoNames) {
+    const absl::StatusOr<CameraSettingAccess> access =
+        ReadCameraSettingAccess(auto_name);
+    if (!access.ok() || access->mode != CameraSettingAccess::Mode::kReadWrite) {
+      continue;
+    }
+    INTR_ASSIGN_OR_RETURN(const CameraSetting setting,
+                          ReadCameraSetting(auto_name));
+    INTR_ASSIGN_OR_RETURN(const std::string enum_value,
+                          GetEnumerationValue(setting));
+    if (enum_value != kOff) {
+      settings.push_back(setting);
+    }
+  }
+  return settings;
+}
+
+absl::StatusOr<CaptureResult> GenicamImageSource::ConvergeAutoSettings(
+    absl::Span<const CameraSetting> active_auto_settings,
+    absl::Duration timeout,
+    std::vector<CameraSetting>& auto_settings_to_restore) {
+  INTR_RET_CHECK(!active_auto_settings.empty());
+  const absl::Time deadline = ToDeadline(timeout);
+
+  // In case we trigger each frame manually by software, we can't be sure about
+  // when the last frame was actually acquired, so any auto settings may be
+  // outdated. Therefore switch `Continuous` ones to `Once`, so we can wait
+  // until the camera driver is finished with auto processing and sets them to
+  // `Off`. This way we can ensure to return the optimum frame.
+  // Only `Continuous`, but not `Once` auto settings need to be restored, as the
+  // camera driver sets them to `Off` in the loop below, and we don't want to do
+  // `Once` a second time.
+  // For HDR (both single-frame capture and streaming) we need the same
+  // behavior, as the internal change of exposure times would otherwise conflict
+  // with automatic adjustments.
+  std::vector<absl::string_view> remaining_auto_settings_to_wait_for;
+  {
+    const stats::ScopedSpan span(
+        "GenicamImageSource::ConvergeAutoSettings::SetOnce");
+    remaining_auto_settings_to_wait_for.reserve(active_auto_settings.size());
+    for (const CameraSetting& auto_setting : active_auto_settings) {
+      remaining_auto_settings_to_wait_for.push_back(auto_setting.name);
+      INTR_ASSIGN_OR_RETURN(const std::string enum_value,
+                            GetEnumerationValue(auto_setting));
+      if (enum_value == kContinuous) {
+        INTR_RETURN_IF_ERROR(UpdateCameraSettingInternal(
+            CreateEnumCameraSetting(auto_setting.name, kOnce)));
+        auto_settings_to_restore.push_back(auto_setting);
+      }
+    }
+  }
+
+  // Wait until all active auto settings converge to `Off`. Local experiments
+  // in the lab showed that for software triggering convergence is usually
+  // reached after about 3 to 6 calculation cycles with a Basler acA1920-50gc
+  // camera, depending on whether initial settings were close or far from
+  // ideal ones. According to
+  // https://docs.baslerweb.com/exposure-auto#enabling-or-disabling-exposure-auto
+  // the maximum number of calculation cycles is 30. Other cameras of course
+  // may differ. In any case, the loop will error out after the specified
+  // timeout is reached.
+  CaptureResult capture_result;
+  int num_frames = 0;
+  do {
+    INTR_ASSIGN_OR_RETURN(
+        capture_result, GetLdrCaptureResult(ToTimeout(deadline)),
+        _ << "Failed to wait for ["
+          << absl::StrJoin(remaining_auto_settings_to_wait_for, ",")
+          << "] computations to finish within " << timeout << ".");
+    for (auto it = remaining_auto_settings_to_wait_for.begin();
+         it != remaining_auto_settings_to_wait_for.end();) {
+      INTR_ASSIGN_OR_RETURN(const CameraSetting setting,
+                            ReadCameraSetting(*it));
+      INTR_ASSIGN_OR_RETURN(const std::string enum_value,
+                            GetEnumerationValue(setting));
+      if (enum_value == kOff) {
+        it = remaining_auto_settings_to_wait_for.erase(it);
+      } else {
+        ++it;
+      }
+    }
+    if (++num_frames >= kMaxNumFramesToConverge &&
+        !remaining_auto_settings_to_wait_for.empty()) {
+      LOG(WARNING) << "Reached the maximum number of "
+                   << kMaxNumFramesToConverge
+                   << " frames to converge, switching off any remaining auto "
+                      "settings.";
+      for (absl::string_view name : remaining_auto_settings_to_wait_for) {
+        INTR_RETURN_IF_ERROR(
+            UpdateCameraSettingInternal(CreateEnumCameraSetting(name, kOff)));
+      }
+      remaining_auto_settings_to_wait_for.clear();
+    }
+  } while (!remaining_auto_settings_to_wait_for.empty());
+
+  return capture_result;
+}
+
+absl::Status GenicamImageSource::RestoreAutoSettings(
+    absl::Span<const CameraSetting> auto_settings_to_restore) {
+  absl::Status status = absl::OkStatus();
+  for (const CameraSetting& auto_setting : auto_settings_to_restore) {
+    status.Update(UpdateCameraSettingInternal(auto_setting));
+  }
+  return status;
+}
+
+absl::StatusOr<std::vector<absl::Duration>>
+GenicamImageSource::GetHdrExposureTimes() const {
+  if (!software_hdr_.has_value() || !software_hdr_->IsEnabled()) {
+    return std::vector<absl::Duration>{};
+  }
+  INTR_ASSIGN_OR_RETURN(const CameraSetting init_exposure_time,
+                        ReadCameraSetting(genicam::kExposureTime));
+  INTR_ASSIGN_OR_RETURN(const double init_exposure_time_us,
+                        GetValue<double>(init_exposure_time));
+  return software_hdr_->HdrExposureTimes(
+      absl::Microseconds(init_exposure_time_us));
+}
+
 absl::StatusOr<std::vector<CaptureResult>>
 GenicamImageSource::GetLdrCaptureResults(absl::Duration timeout) {
   const stats::ScopedSpan span("GenicamImageSource::GetLdrCaptureResults");
   const absl::Time deadline = ToDeadline(timeout);
 
-  // Get the current exposure time.
-  INTR_ASSIGN_OR_RETURN(const CameraSetting init_exposure_time,
-                        ReadCameraSetting(genicam::kExposureTime));
-
-  CHECK(software_hdr_.has_value());
-  INTR_ASSIGN_OR_RETURN(
-      const std::vector<CameraSetting> ldr_exposure_times,
-      software_hdr_->HdrExposureTimeSettings(init_exposure_time));
-  if (ldr_exposure_times.empty()) {
+  INTR_ASSIGN_OR_RETURN(const std::vector<absl::Duration> exposure_times,
+                        GetHdrExposureTimes());
+  if (exposure_times.size() <= 1) {
     return std::vector<CaptureResult>{};
   }
 
-  std::vector<CaptureResult> ldr_capture_results;
-  ldr_capture_results.reserve(ldr_exposure_times.size());
+  // In software-triggered mode, some rolling-shutter cameras (e.g., Allied
+  // Vision Alvium) ignore a `TriggerSoftware` command sent immediately after
+  // reconfiguring `ExposureTime`. This happens in two cases:
+  // 1. When decreasing `ExposureTime`, the sensor's rolling-shutter reset timer
+  //    remains active for up to `prev_exposure - next_exposure` after readout.
+  // 2. After a very short exposure, frame transfer to the host can complete
+  //    slightly before the sensor's vertical blanking interval (and minimum
+  //    frame period `1 / AcquisitionFrameRateMax`) has elapsed.
+  //
+  // Calling `StopAsyncAcquisition` (`AcquisitionStop`, without deallocating
+  // stream buffers) before `SetExposureTime` synchronously resets the camera's
+  // acquisition state machine (`GetCaptureResultAsync` restarts acquisition
+  // before triggering), while avoiding acquisition restarts in free-running
+  // mode.
+  absl::Duration current_exposure_time = exposure_times.front();
+  const auto update_exposure_time =
+      [this, &current_exposure_time](
+          absl::Duration next_exposure_time) -> absl::Status {
+    if (next_exposure_time == current_exposure_time) {
+      return absl::OkStatus();
+    }
+    if (use_software_trigger_) {
+      INTR_RETURN_IF_ERROR(StopAsyncAcquisition());
+    }
+    INTR_RETURN_IF_ERROR(SetExposureTime(camera_.get(), next_exposure_time,
+                                         exposure_time_props_));
+    current_exposure_time = next_exposure_time;
+    return absl::OkStatus();
+  };
 
   // In case anything goes wrong during HDR acquisition, try to restore the
   // original exposure time setting on exit.
-  const absl::Cleanup on_return = [&] {
-    if (const absl::Status status = UpdateCameraSetting(init_exposure_time);
+  const absl::Cleanup restore_exposure_on_return = [&] {
+    if (const absl::Status status =
+            update_exposure_time(exposure_times.front());
         !status.ok()) {
       LOG(ERROR) << status;
     }
   };
 
-  for (const CameraSetting& ldr_exposure_time : ldr_exposure_times) {
-    INTR_RETURN_IF_ERROR(UpdateCameraSetting(ldr_exposure_time));
-
-    // Capture LDR sensor images.
+  std::vector<CaptureResult> ldr_capture_results;
+  ldr_capture_results.reserve(exposure_times.size() - 1);
+  for (const absl::Duration exposure_time :
+       absl::MakeSpan(exposure_times).subspan(1)) {
+    INTR_RETURN_IF_ERROR(update_exposure_time(exposure_time));
     INTR_ASSIGN_OR_RETURN(
         CaptureResult ldr_capture_result,
-        GetLdrCaptureResult(
-            ToTimeout(deadline),
-            /*requires_exact_exposure_time=*/!use_software_trigger_));
+        GetLdrCaptureResult(ToTimeout(deadline), exposure_time));
     ldr_capture_results.push_back(std::move(ldr_capture_result));
   }
   return ldr_capture_results;
 }
 
 absl::StatusOr<CaptureResult> GenicamImageSource::GetLdrCaptureResult(
-    absl::Duration timeout, bool requires_exact_exposure_time) {
+    absl::Duration timeout,
+    std::optional<absl::Duration> expected_exposure_time) {
   const stats::ScopedSpan span("GenicamImageSource::GetLdrCaptureResult");
-  // Get the current exposure time.
-  INTR_ASSIGN_OR_RETURN(const CameraSetting exposure_time_setting,
-                        ReadCameraSetting(genicam::kExposureTime));
-  INTR_ASSIGN_OR_RETURN(const double exposure_time_us,
-                        GetValue<double>(exposure_time_setting));
-  const absl::Duration exposure_time = absl::Microseconds(exposure_time_us);
+  absl::Duration exposure_time;
+  if (expected_exposure_time.has_value()) {
+    exposure_time = *expected_exposure_time;
+  } else {
+    INTR_ASSIGN_OR_RETURN(const CameraSetting exposure_time_setting,
+                          ReadCameraSetting(genicam::kExposureTime));
+    INTR_ASSIGN_OR_RETURN(const double exposure_time_us,
+                          GetValue<double>(exposure_time_setting));
+    exposure_time = absl::Microseconds(exposure_time_us);
+  }
   const absl::Duration minimal_timeout =
       MimimalAcquisitionTimeout(exposure_time);
   if (timeout < minimal_timeout) {
@@ -1000,6 +1219,8 @@ absl::StatusOr<CaptureResult> GenicamImageSource::GetLdrCaptureResult(
            "exposure time.";
   }
 
+  const bool requires_exact_exposure_time =
+      expected_exposure_time.has_value() && !use_software_trigger_;
   int num_tries = 0;
   absl::StatusOr<CaptureResultWithExposureTime> status_or_capture_result;
   const absl::Time start_time = absl::Now();
@@ -1007,25 +1228,43 @@ absl::StatusOr<CaptureResult> GenicamImageSource::GetLdrCaptureResult(
   do {
     ++num_tries;
     status_or_capture_result = GetCaptureResultAsync(deadline);
-    if (!status_or_capture_result.ok()) continue;
-    if (requires_exact_exposure_time) {
-      std::string error_message;
-      if (status_or_capture_result->exposure_time.has_value() &&
-          absl::AbsDuration(*status_or_capture_result->exposure_time -
-                            exposure_time) > kExposureTimeTolerance) {
-        error_message = absl::StrCat("Mismatch in exposure time (received=",
-                                     *status_or_capture_result->exposure_time,
-                                     ", want=", exposure_time, ").");
-      } else if (!status_or_capture_result->exposure_time.has_value() &&
-                 num_tries == 1) {
-        error_message = absl::StrCat(
-            "Missing exposure time in first attempt (want=", exposure_time,
-            ").");
+    if (!status_or_capture_result.ok()) {
+      // Note: Do not break on `kDeadlineExceeded` while `absl::Now() <
+      // deadline`, because Aravis also maps per-frame packet retention timeouts
+      // (`ARV_BUFFER_STATUS_TIMEOUT`) and single-command GVCP timeouts
+      // (`ARV_DEVICE_ERROR_TIMEOUT`) to `kDeadlineExceeded`.
+      if (absl::Status faults_status = GetFaultsStatus(); !faults_status.ok()) {
+        LOG(WARNING) << "Attempt " << num_tries
+                     << " to acquire frame from camera " << device_id_
+                     << " failed: " << status_or_capture_result.status()
+                     << "; aborting due to camera fault.";
+        status_or_capture_result = std::move(faults_status);
+        break;
       }
-      if (!error_message.empty()) {
-        status_or_capture_result = intrinsic::FailedPreconditionErrorBuilder()
-                                   << error_message;
-        LOG(INFO) << "Retrying to acquire frame. " << error_message;
+      if (absl::IsPermissionDenied(status_or_capture_result.status()) ||
+          absl::Now() >= deadline) {
+        break;
+      }
+      LOG(WARNING) << "Attempt " << num_tries
+                   << " to acquire frame from camera " << device_id_
+                   << " failed: " << status_or_capture_result.status()
+                   << "; retrying.";
+      if (use_software_trigger_) {
+        if (const absl::Status stop_status = StopAsyncAcquisition();
+            !stop_status.ok()) {
+          LOG(WARNING) << "Failed to stop acquisition before retry for camera "
+                       << device_id_ << ": " << stop_status;
+        }
+      }
+      continue;
+    }
+    if (requires_exact_exposure_time) {
+      if (absl::Status verify_status =
+              VerifyExposureTime(status_or_capture_result->exposure_time,
+                                 exposure_time, num_tries);
+          !verify_status.ok()) {
+        LOG(INFO) << "Retrying to acquire frame. " << verify_status.message();
+        status_or_capture_result = std::move(verify_status);
         continue;
       }
     }
@@ -1034,13 +1273,18 @@ absl::StatusOr<CaptureResult> GenicamImageSource::GetLdrCaptureResult(
     VLOG(1) << absl::StrFormat(
         "Retrieved frame from camera %s after attempt number %d.", device_id_,
         num_tries);
-    return std::move(status_or_capture_result.value().capture_result);
+    return std::move(status_or_capture_result->capture_result);
   } while (absl::Now() < deadline /* time left */);
 
   absl::Status status = status_or_capture_result.status();
   CHECK(!status.ok());
 
   if (absl::IsDeadlineExceeded(status)) {
+    // Timed out waiting for a buffer from ArvStream. Reset `stream_` so the
+    // next Capture() or StartStream() creates a fresh ArvStream (recovering if
+    // the host ArvGvStream UDP socket wedged and discarding any late packets
+    // from the timed-out frame).
+    stream_.reset();
     // Append additional information to the status message, so the user knows
     // what the currently used timeout is.
     std::string error_message(status.message());
@@ -1057,8 +1301,10 @@ absl::StatusOr<CaptureResult> GenicamImageSource::GetLdrCaptureResult(
     status = intrinsic::DeadlineExceededErrorBuilder() << error_message;
   }
 
-  LOG(WARNING) << "Failed to acquire image within " << timeout << " after "
-               << num_tries << " tries. Last error: " << status;
+  LOG(WARNING) << "Failed to acquire image from camera " << device_id_
+               << " after " << num_tries << " tries ("
+               << (absl::Now() - start_time) << " elapsed, timeout " << timeout
+               << "). Last error: " << status;
   return status;
 }
 
@@ -1121,7 +1367,7 @@ GenicamImageSource::GetCaptureResultAsync(absl::Time deadline) {
     mutex_.unlock();
 
     absl::Time aravis_buffer_reception_time =
-        local_capture.capture_result.sensor_images.front().acquisition_time();
+        local_capture.capture_result.capture_at;
     absl::Time buffer_finished_time = absl::Now();
 
     // Time between triggering and having the final image available.
@@ -1190,6 +1436,7 @@ GenicamImageSource::ReadCameraSettingAccessImpl(absl::string_view name) const {
     return software_hdr_->ReadCameraSettingAccess(name);
   }
 
+  absl::MutexLock lock(camera_mutex_);
   if ((name == genicam::kSensorPixelWidth ||
        name == genicam::kSensorPixelHeight) &&
       SensorPixelSize(GetVendorName(camera_.get()), GetModelName(camera_.get()))
@@ -1240,6 +1487,7 @@ GenicamImageSource::ReadCameraSettingPropertiesImpl(
     return software_hdr_->ReadCameraSettingProperties(name);
   }
 
+  absl::MutexLock lock(camera_mutex_);
   GError* error = nullptr;
 
   // Different camera vendors have different ways to get the exposure time,
@@ -1394,6 +1642,18 @@ absl::StatusOr<CameraSetting> GenicamImageSource::ReadCameraSettingImpl(
     return software_hdr_->ReadCameraSetting(name);
   }
 
+  if (name == genicam::kExposureTime) {
+    absl::MutexLock state_lock(mutex_);
+    if (streaming_state_.has_value() && streaming_state_->is_active &&
+        streaming_state_->hdr.has_value() &&
+        !streaming_state_->hdr->exposure_times.empty()) {
+      return CreateCameraSetting(
+          name, absl::ToDoubleMicroseconds(
+                    streaming_state_->hdr->exposure_times.front()));
+    }
+  }
+
+  absl::MutexLock lock(camera_mutex_);
   GError* error = nullptr;
 
   // Different camera vendors have different ways to get the exposure time,
@@ -1471,23 +1731,153 @@ absl::StatusOr<CameraSetting> GenicamImageSource::ReadCameraSettingImpl(
 
 absl::Status GenicamImageSource::UpdateCameraSettingImpl(
     const CameraSetting& camera_setting) {
-  INTR_RETURN_IF_ERROR(GetFaultsStatus());
-
   {
-    // We do not allow streaming and setting updates at the same time. This can
-    // be problematic if the camera parameters are not the same. See the TDD for
-    // more details: go/intrinsic-camera-streaming-design
     absl::MutexLock lock(mutex_);
-    if (streaming_params_.has_value() && !is_stream_starting_) {
+    if (streaming_state_.has_value() && !streaming_state_->is_active) {
       return absl::FailedPreconditionError(
-          "We do not allow updating the camera setting while there is a stream "
-          "running.");
+          "Cannot update camera settings while stream startup or teardown is "
+          "in progress.");
     }
   }
+  return UpdateCameraSettingInternal(camera_setting);
+}
 
-  return RetryOnPermissionDeniedOrTimeoutOrBusy([this, &camera_setting] {
-    return UpdateCameraSettingOnce(camera_setting);
-  });
+absl::Status GenicamImageSource::UpdateCameraSettingInternal(
+    const CameraSetting& camera_setting) {
+  if (camera_setting.name.empty()) {
+    return absl::InvalidArgumentError("Camera setting 'name' cannot be empty.");
+  }
+  INTR_RETURN_IF_ERROR(GetFaultsStatus());
+
+  absl::Status status =
+      RetryOnPermissionDeniedOrTimeoutOrBusy([this, &camera_setting] {
+        return UpdateCameraSettingOnce(camera_setting);
+      });
+  if (!status.ok()) {
+    if (ParameterRequiresAcquisitionRestart(camera_setting.name) ||
+        !stream_.has_value()) {
+      if (const absl::Status recovery_status = RecoverActiveStreamAcquisition();
+          !recovery_status.ok()) {
+        LOG(WARNING) << "Failed to recover active stream after failed setting "
+                        "update: "
+                     << recovery_status;
+      }
+    }
+    return status;
+  }
+  return absl::OkStatus();
+}
+
+absl::Status GenicamImageSource::RefreshStreamingHdrState() {
+  bool was_hdr_active = false;
+  {
+    absl::MutexLock lock(mutex_);
+    if (!streaming_state_.has_value() || !streaming_state_->is_active) {
+      return absl::OkStatus();
+    }
+    was_hdr_active = streaming_state_->hdr.has_value();
+  }
+
+  INTR_ASSIGN_OR_RETURN(const std::vector<absl::Duration> hdr_exposure_times,
+                        GetHdrExposureTimes());
+  if (!hdr_exposure_times.empty()) {
+    INTR_ASSIGN_OR_RETURN(const HdrOperator hdr_operator,
+                          software_hdr_->HdrOperator());
+    std::vector<CameraSetting> new_auto_settings_to_restore;
+    if (!was_hdr_active) {
+      INTR_ASSIGN_OR_RETURN(
+          const std::vector<CameraSetting> active_auto_settings,
+          GetActiveAutoSettings());
+      for (const CameraSetting& auto_setting : active_auto_settings) {
+        INTR_ASSIGN_OR_RETURN(const std::string enum_value,
+                              GetEnumerationValue(auto_setting));
+        if (enum_value == kContinuous) {
+          new_auto_settings_to_restore.push_back(auto_setting);
+        }
+        INTR_RETURN_IF_ERROR(
+            RetryOnPermissionDeniedOrTimeoutOrBusy([this, &auto_setting] {
+              return UpdateCameraSettingOnce(
+                  CreateEnumCameraSetting(auto_setting.name, kOff));
+            }));
+      }
+    }
+    absl::MutexLock lock(mutex_);
+    if (!streaming_state_.has_value() || !streaming_state_->is_active) {
+      return absl::OkStatus();
+    }
+    streaming_state_->hdr = StreamingHdrState{
+        .exposure_times = hdr_exposure_times,
+        .auto_settings_to_restore =
+            streaming_state_->hdr.has_value()
+                ? std::move(streaming_state_->hdr->auto_settings_to_restore)
+                : std::move(new_auto_settings_to_restore),
+        .hdr_operator = hdr_operator,
+    };
+    streaming_state_->pending_frame.reset();
+    // Hold `mutex_` while locking `camera_mutex_`
+    // (`ABSL_ACQUIRED_AFTER(mutex_)`) so the `streaming_state_->hdr` reset and
+    // initial bracket `SetExposureTime` are atomic with respect to
+    // `QueueStreamingFrame` on the stream thread.
+    absl::MutexLock camera_lock(camera_mutex_);
+    return SetExposureTime(camera_.get(),
+                           streaming_state_->hdr->exposure_times.front(),
+                           exposure_time_props_);
+  }
+
+  std::vector<CameraSetting> auto_settings_to_restore;
+  absl::Status status;
+  {
+    absl::MutexLock lock(mutex_);
+    if (!streaming_state_.has_value() || !streaming_state_->is_active ||
+        !streaming_state_->hdr.has_value()) {
+      return absl::OkStatus();
+    }
+    const absl::Duration base_exposure_time =
+        streaming_state_->hdr->exposure_times.front();
+    auto_settings_to_restore =
+        std::move(streaming_state_->hdr->auto_settings_to_restore);
+    streaming_state_->hdr.reset();
+    streaming_state_->pending_frame.reset();
+    // Hold `mutex_` while locking `camera_mutex_`
+    // (`ABSL_ACQUIRED_AFTER(mutex_)`) so `streaming_state_->hdr.reset()` and
+    // restoring `base_exposure_time` are atomic with respect to
+    // `QueueStreamingFrame` on the stream thread.
+    absl::MutexLock camera_lock(camera_mutex_);
+    status = SetExposureTime(camera_.get(), base_exposure_time,
+                             exposure_time_props_);
+  }
+  status.Update(RestoreAutoSettings(auto_settings_to_restore));
+  return status;
+}
+
+absl::Status GenicamImageSource::RecoverActiveStreamAcquisition() {
+  if (camera_ == nullptr) {
+    return absl::OkStatus();
+  }
+  std::optional<absl::Duration> exposure_time_to_set;
+  {
+    absl::MutexLock lock(mutex_);
+    if (!streaming_state_.has_value() || !streaming_state_->is_active) {
+      return absl::OkStatus();
+    }
+    streaming_state_->pending_frame.reset();
+    if (streaming_state_->hdr.has_value() &&
+        !streaming_state_->hdr->exposure_times.empty()) {
+      streaming_state_->hdr->ldr_frames.clear();
+      streaming_state_->hdr->num_tries = 0;
+      exposure_time_to_set = streaming_state_->hdr->exposure_times.front();
+    }
+  }
+  {
+    absl::MutexLock camera_lock(camera_mutex_);
+    INTR_RETURN_IF_ERROR(ConfigurePtpSyncAndStreamingTrigger(camera_.get()));
+    if (exposure_time_to_set.has_value()) {
+      INTR_RETURN_IF_ERROR(SetExposureTime(camera_.get(), *exposure_time_to_set,
+                                           exposure_time_props_));
+    }
+  }
+  use_software_trigger_ = false;
+  return StartAsyncAcquisition();
 }
 
 absl::Status GenicamImageSource::UpdateCameraSettingOnce(
@@ -1501,30 +1891,70 @@ absl::Status GenicamImageSource::UpdateCameraSettingOnce(
       return intrinsic::FailedPreconditionErrorBuilder()
              << "Software HDR is unavailable.";
     }
-    return software_hdr_->UpdateCameraSetting(camera_setting);
+    INTR_RETURN_IF_ERROR(software_hdr_->UpdateCameraSetting(camera_setting));
+    return RefreshStreamingHdrState();
   }
 
-  if (ParameterRequiresAcquisitionRestart(camera_setting.name)) {
-    // Stops the camera acquisition and deletes the current stream.
+  // While streaming is active, `GenicamImageSource` owns the acquisition
+  // transport settings (`AcquisitionMode`, `TriggerMode`, `TriggerSource`, and
+  // `AcquisitionFrameRateEnable`). Ignore external updates to those settings so
+  // callers re-applying an idle `CameraConfig` or reverting HTTP stream
+  // settings do not switch hardware back to software trigger mid-stream.
+  if (ParameterIsManagedByActiveStream(camera_setting.name)) {
+    absl::MutexLock lock(mutex_);
+    if (streaming_state_.has_value() && streaming_state_->is_active) {
+      LOG(WARNING) << "Ignoring stream-transport setting (" << camera_setting
+                   << ") on camera " << device_id_
+                   << " while streaming is active.";
+      return absl::OkStatus();
+    }
+  }
+
+  // Software-triggered 3D scanners (such as Photoneo PhoXi) report
+  // AcquisitionFrameRate = 0.0 when queried via ReadCameraSetting. Ignore
+  // non-positive frame rate updates early without pausing the stream or
+  // calling arv_camera_set_frame_rate.
+  if (ParameterControlsFrameRate(camera_setting.name)) {
+    if (const auto* float_val =
+            std::get_if<CameraSetting::Float>(&camera_setting.value);
+        float_val != nullptr && float_val->value <= 0.0) {
+      LOG(WARNING) << "Ignoring non-positive frame rate setting '"
+                   << camera_setting.name << "' (" << float_val->value
+                   << ") on camera " << device_id_ << ".";
+      return absl::OkStatus();
+    }
+  }
+
+  const bool requires_restart =
+      ParameterRequiresAcquisitionRestart(camera_setting.name);
+  if (requires_restart) {
+    // Stops the camera acquisition while keeping the current stream allocated,
+    // unless GevSCPSPacketSize is changing (which ArvGvStream caches at stream
+    // creation time).
     INTR_RETURN_IF_ERROR(StopAsyncAcquisition());
+    if (camera_setting.name == genicam::kGevSCPSPacketSize) {
+      stream_.reset();
+    }
   }
 
   // Temporarily stop the thread responsible for streaming, so we can quickly
   // change our parameter.
   INTR_RETURN_IF_ERROR(PauseStream());
   absl::Status status = UpdateCameraSettingOnceWithPausedStream(camera_setting);
+  if (status.ok() && camera_setting.name == genicam::kExposureTime) {
+    status.Update(RefreshStreamingHdrState());
+  }
   status.Update(ResumeStream());
+
+  if ((requires_restart || !stream_.has_value()) &&
+      !absl::IsPermissionDenied(status)) {
+    status.Update(RecoverActiveStreamAcquisition());
+  }
   return status;
 }
 
 absl::Status GenicamImageSource::UpdateCameraSettingOnceWithPausedStream(
     const CameraSetting& camera_setting) {
-  if (camera_setting == CreateEnumCameraSetting(genicam::kTriggerMode, "On")) {
-    // Make sure that the camera is in software trigger mode. Otherwise the
-    // option "On" might not be available. See b/341888014.
-    INTR_RETURN_IF_ERROR(SetSoftwareTrigger(camera_.get()));
-  }
-
   GError* error = nullptr;
   INTR_RETURN_IF_ERROR(std::visit(
       absl::Overload{
@@ -1532,6 +1962,7 @@ absl::Status GenicamImageSource::UpdateCameraSettingOnceWithPausedStream(
               -> absl::Status {
             INTR_ASSIGN_OR_RETURN(const int64_t integer_value,
                                   GetValue<int64_t>(camera_setting));
+            absl::MutexLock camera_lock(camera_mutex_);
             if (camera_setting.name == genicam::kGevSCPSPacketSize &&
                 arv_camera_is_gv_device(camera_.get())) {
               arv_camera_gv_set_packet_size(camera_.get(), integer_value,
@@ -1546,6 +1977,7 @@ absl::Status GenicamImageSource::UpdateCameraSettingOnceWithPausedStream(
               -> absl::Status {
             INTR_ASSIGN_OR_RETURN(const double float_value,
                                   GetValue<double>(camera_setting));
+            absl::MutexLock camera_lock(camera_mutex_);
             // Different camera vendors have different ways to set the exposure
             // time, gain, and frame rate, use aravis to handle this.
             if (camera_setting.name == genicam::kExposureTime) {
@@ -1553,13 +1985,9 @@ absl::Status GenicamImageSource::UpdateCameraSettingOnceWithPausedStream(
               // time. For example, the Basler acA1920-25gc allows to set any
               // exposure time, but only the ones that are multiples of the
               // increment are actually applied.
-              arv_camera_set_exposure_time(
-                  camera_.get(),
-                  exposure_time_props_.has_value()
-                      ? ClampAndRoundToIncrement(float_value,
-                                                 *exposure_time_props_)
-                      : float_value,
-                  &error);
+              return SetExposureTime(camera_.get(),
+                                     absl::Microseconds(float_value),
+                                     exposure_time_props_);
             } else if (camera_setting.name == genicam::kGain) {
               arv_camera_set_gain(
                   camera_.get(),
@@ -1580,7 +2008,13 @@ absl::Status GenicamImageSource::UpdateCameraSettingOnceWithPausedStream(
                        << " when setting the frame rate. Please downgrade "
                           "your version.";
               }
+              const bool restore_software_trigger = this->use_software_trigger_;
               arv_camera_set_frame_rate(camera_.get(), float_value, &error);
+              INTR_RETURN_IF_ERROR(ValidateAndNullArvError(error));
+              if (restore_software_trigger) {
+                INTR_RETURN_IF_ERROR(SetSoftwareTrigger(camera_.get()));
+              }
+              return absl::OkStatus();
             } else {
               arv_camera_set_float(camera_.get(), camera_setting.name.c_str(),
                                    float_value, &error);
@@ -1591,6 +2025,7 @@ absl::Status GenicamImageSource::UpdateCameraSettingOnceWithPausedStream(
               -> absl::Status {
             INTR_ASSIGN_OR_RETURN(const bool bool_value,
                                   GetValue<bool>(camera_setting));
+            absl::MutexLock camera_lock(camera_mutex_);
             if (ParameterControlsFrameRateEnable(camera_setting.name)) {
               arv_camera_set_frame_rate_enable(camera_.get(), bool_value,
                                                &error);
@@ -1604,6 +2039,7 @@ absl::Status GenicamImageSource::UpdateCameraSettingOnceWithPausedStream(
               -> absl::Status {
             INTR_ASSIGN_OR_RETURN(const std::string string_value,
                                   GetValue<std::string>(camera_setting));
+            absl::MutexLock camera_lock(camera_mutex_);
             arv_camera_set_string(camera_.get(), camera_setting.name.c_str(),
                                   string_value.c_str(), &error);
             return ValidateAndNullArvError(error);
@@ -1612,11 +2048,49 @@ absl::Status GenicamImageSource::UpdateCameraSettingOnceWithPausedStream(
               -> absl::Status {
             INTR_ASSIGN_OR_RETURN(const std::string enum_value,
                                   GetEnumerationValue(camera_setting));
-            // In Aravis, enumerations are also set through
-            // arv_camera_set_string()
-            arv_camera_set_string(camera_.get(), camera_setting.name.c_str(),
-                                  enum_value.c_str(), &error);
-            return ValidateAndNullArvError(error);
+            {
+              absl::MutexLock camera_lock(camera_mutex_);
+              if (camera_setting.name == genicam::kTriggerMode) {
+                if (enum_value == "On") {
+                  // Make sure that the camera is in software trigger mode.
+                  // Otherwise the option "On" might not be available. See
+                  // b/341888014.
+                  return SetSoftwareTrigger(camera_.get());
+                } else if (enum_value == "Off") {
+                  return SetFreeRunningTrigger(camera_.get());
+                }
+              }
+              // In Aravis, enumerations are also set through
+              // arv_camera_set_string()
+              arv_camera_set_string(camera_.get(), camera_setting.name.c_str(),
+                                    enum_value.c_str(), &error);
+              INTR_RETURN_IF_ERROR(ValidateAndNullArvError(error));
+            }
+            if (Contains(kAutoNames, camera_setting.name)) {
+              absl::MutexLock lock(mutex_);
+              if (streaming_state_.has_value() && streaming_state_->is_active &&
+                  streaming_state_->hdr.has_value()) {
+                // Keep auto settings in `Off` mode on hardware while HDR
+                // exposure bracketing is active so they do not conflict with
+                // `SetExposureTime`, and update `auto_settings_to_restore` for
+                // when HDR or the stream stops.
+                if (enum_value != kOff) {
+                  absl::MutexLock camera_lock(camera_mutex_);
+                  arv_camera_set_string(
+                      camera_.get(), camera_setting.name.c_str(), kOff, &error);
+                  INTR_RETURN_IF_ERROR(ValidateAndNullArvError(error));
+                }
+                std::erase_if(streaming_state_->hdr->auto_settings_to_restore,
+                              [&](const CameraSetting& setting) {
+                                return setting.name == camera_setting.name;
+                              });
+                if (enum_value == kContinuous) {
+                  streaming_state_->hdr->auto_settings_to_restore.push_back(
+                      camera_setting);
+                }
+              }
+            }
+            return absl::OkStatus();
           },
           [&](const intrinsic::perception::CameraSetting::Command&)
               -> absl::Status {
@@ -1625,6 +2099,7 @@ absl::Status GenicamImageSource::UpdateCameraSettingOnceWithPausedStream(
             if (camera_setting.name == genicam::kDeviceReset) {
               INTR_RETURN_IF_ERROR(Init(/*requires_device_reset=*/true));
             } else {
+              absl::MutexLock camera_lock(camera_mutex_);
               arv_camera_execute_command(camera_.get(),
                                          camera_setting.name.c_str(), &error);
             }
@@ -1636,9 +2111,13 @@ absl::Status GenicamImageSource::UpdateCameraSettingOnceWithPausedStream(
           }},
       camera_setting.value));
 
-  INTR_ASSIGN_OR_RETURN(
-      bool use_software_trigger,
-      intrinsic::perception::UsesSoftwareTrigger(this->camera_.get()));
+  bool use_software_trigger = false;
+  {
+    absl::MutexLock camera_lock(camera_mutex_);
+    INTR_ASSIGN_OR_RETURN(
+        use_software_trigger,
+        intrinsic::perception::UsesSoftwareTrigger(this->camera_.get()));
+  }
   if (this->use_software_trigger_ != use_software_trigger) {
     this->use_software_trigger_ = use_software_trigger;
     LOG(INFO) << "Software trigger: " << (use_software_trigger ? "On" : "Off");
@@ -1651,7 +2130,17 @@ absl::Status GenicamImageSource::UpdateCameraSettingOnceWithPausedStream(
   }
 
   absl::MutexLock lock(mutex_);
-  if (camera_setting.name == genicam::kGevSCPSPacketSize) {
+  if (camera_setting.name == genicam::kExposureTime) {
+    if (streaming_state_.has_value() && streaming_state_->hdr.has_value() &&
+        !streaming_state_->hdr->exposure_times.empty()) {
+      INTR_ASSIGN_OR_RETURN(const double float_value,
+                            GetValue<double>(camera_setting));
+      streaming_state_->hdr->exposure_times.front() = absl::Microseconds(
+          exposure_time_props_.has_value()
+              ? ClampAndRoundToIncrement(float_value, *exposure_time_props_)
+              : float_value);
+    }
+  } else if (camera_setting.name == genicam::kGevSCPSPacketSize) {
     INTR_ASSIGN_OR_RETURN(this->state_.packet_size,
                           GetValue<int>(camera_setting));
     LOG(INFO) << "Packet size: " << this->state_.packet_size;
@@ -1662,8 +2151,11 @@ absl::Status GenicamImageSource::UpdateCameraSettingOnceWithPausedStream(
     INTR_ASSIGN_OR_RETURN(this->state_.dimensions_by_sensor_id[sensor_id].rows,
                           GetValue<int32_t>(camera_setting));
   } else if (camera_setting.name == genicam::kPixelFormat) {
-    ArvPixelFormat pixel_format =
-        arv_camera_get_pixel_format(camera_.get(), &error);
+    ArvPixelFormat pixel_format;
+    {
+      absl::MutexLock camera_lock(camera_mutex_);
+      pixel_format = arv_camera_get_pixel_format(camera_.get(), &error);
+    }
     INTR_RETURN_IF_ERROR(ValidateAndNullArvError(error));
     this->state_.pixel_format_by_sensor_id[sensor_id] = pixel_format;
   } else if (camera_setting.name == genicam::kComponentEnable) {
@@ -1708,29 +2200,29 @@ void GenicamImageSource::OnNewBuffer(ArvStream* arv_stream, void* data) {
     if (buffer != nullptr) {
       // We can now give back the buffer to the camera queue after copying all
       // image data from it.
-      arv_stream_push_buffer(camera->stream_.get(), buffer);
+      arv_stream_push_buffer(arv_stream, buffer);
     }
     absl::MutexLock lock(camera->mutex_);
     camera->status_ = status;
     camera->buffer_callback_time_ = onb_start;
 
-    // Only if we are not currently streaming do we notify the capture callback
-    // that we have handled the buffer. In the cases where we are streaming we
-    // have already handled the processing in this callback.
-    //
-    // Since we do not allow capture calls and streaming calls to be
-    // interleaved, we can avoid an extra copy and consume the buffer directly.
-    // See go/intrinsic-camera-streaming-design for more details.
-    camera->new_buffer_handled_ = !camera->streaming_params_.has_value();
+    // Only if we are not currently streaming (or while `StartStream` is still
+    // converging auto settings) do we notify `GetCaptureResultAsync` that we
+    // have handled the buffer. Once streaming is active, frames are handed off
+    // to `stream_dispatch_thread_` via `streaming_state_->pending_frame` (and
+    // concurrent `ImageSource::Capture` calls piggyback on the active stream in
+    // `ImageSource::TryCaptureFromActiveStream`).
+    camera->new_buffer_handled_ = !camera->streaming_state_.has_value() ||
+                                  !camera->streaming_state_->is_active;
 
     VLOG(1) << "Buffer conversion took: " << absl::Now() - onb_start;
-    if (ABSL_VLOG_IS_ON(1) && camera->streaming_params_.has_value() &&
-        !status.ok()) {
-      LOG(ERROR) << "Error while streaming: " << status;
+    if (camera->streaming_state_.has_value() && !status.ok()) {
+      LOG_EVERY_N_SEC(WARNING, 5)
+          << "Error while streaming (" << camera->device_id_ << "): " << status;
     }
   };
 
-  buffer = arv_stream_pop_buffer(camera->stream_.get());
+  buffer = arv_stream_pop_buffer(arv_stream);
   VLOG(1) << "Retrieved buffer from stream.";
   if (buffer == nullptr) {
     status = absl::DataLossError("No buffer received.");
@@ -1743,21 +2235,36 @@ void GenicamImageSource::OnNewBuffer(ArvStream* arv_stream, void* data) {
     const int64_t frame_id = arv_buffer_get_frame_id(buffer);
     VLOG(1) << "New frame received: " << frame_id << ", TID: " << GetTID();
 
-    // Within this callback it is important to only use aravis functions which
-    // are thread-safe, see also
+    // Within this callback it is important to avoid concurrent unlocked access
+    // to `ArvCamera` across threads, see also
     // https://aravisproject.github.io/aravis/aravis-stable/thread-safety.html.
-    // This is why we need to pass fallback parameters instead of e.g. an aravis
-    // camera, as the camera must not be accessed during the callback from the
-    // aravis capturing thread.
+    // Frame decoding uses cached fallback parameters rather than querying
+    // `camera_`, and any `camera_` access during streaming (such as updating
+    // `ExposureTime` in `QueueStreamingFrame` or reading camera settings)
+    // is serialized under `camera_mutex_`.
     camera->mutex_.lock();
     const absl::flat_hash_map<int64_t, Dimensions> fallback_dimensions =
         camera->state_.dimensions_by_sensor_id;
     const absl::flat_hash_map<int64_t, ArvPixelFormat> fallback_pixel_format =
         camera->state_.pixel_format_by_sensor_id;
-    const std::optional<CaptureArgs> streaming_params =
-        camera->streaming_params_;
-    const bool should_use_stream_callbacks = streaming_params.has_value();
+    const bool should_use_stream_callbacks =
+        camera->streaming_state_.has_value() &&
+        camera->streaming_state_->is_active;
+    const bool streaming_hdr_active = should_use_stream_callbacks &&
+                                      camera->streaming_state_->hdr.has_value();
+    absl::flat_hash_set<int64_t> requested_sensor_ids =
+        should_use_stream_callbacks ? absl::flat_hash_set<int64_t>{}
+                                    : camera->state_.requested_sensor_ids;
     camera->mutex_.unlock();
+    // Query active stream sensor IDs outside camera->mutex_ so we do not nest
+    // ImageSource locks (callback_mutex_, sensor_info_mutex_) inside mutex_.
+    // Streaming HDR keeps all sensors unfiltered across bracket frames because
+    // `FuseLdrCaptureResults` expects the intensity image at
+    // `sensor_images.front()`; per-consumer `sensor_ids` filtering still runs
+    // afterward in `InvokeCaptureCallbacks` / `PostCaptureImplProcessing`.
+    if (should_use_stream_callbacks && !streaming_hdr_active) {
+      requested_sensor_ids = camera->GetActiveStreamSensorIds();
+    }
     // Create a new capture result. This will be moved from the receiving thread
     // to the thread owning the camera and later from there to the client. This
     // is important as we will move the 'camera->capture_result_' to the client
@@ -1769,7 +2276,7 @@ void GenicamImageSource::OnNewBuffer(ArvStream* arv_stream, void* data) {
       capture_result = camera->buffer_helper_.ToCaptureResult(
           buffer, camera->factory_camera_params_by_sensor_id_,
           camera->camera_t_sensor_by_sensor_id_, fallback_dimensions,
-          fallback_pixel_format, camera->distance_scale_);
+          fallback_pixel_format, camera->distance_scale_, requested_sensor_ids);
     }
     status = capture_result.status();
 
@@ -1779,31 +2286,22 @@ void GenicamImageSource::OnNewBuffer(ArvStream* arv_stream, void* data) {
       return;
     }
 
-    // If we are in the middle of a streaming session, we need to notify the
-    // client about the new frame. We also consume the buffer directly here to
-    // prevent an additional copy as we know there is no capture callback
-    // waiting for this result.
-    if (should_use_stream_callbacks) {
-      if (!streaming_params.has_value()) {
-        LOG(ERROR) << "Skipping callbacks! No streaming params found.";
-        return;
-      }
+    const std::optional<absl::Duration> exposure_time =
+        camera->buffer_helper_.GetExposureTime(buffer);
 
-      // The post processing needs to be applied to the resulting images.
-      auto callback_capture_result = camera->PostCaptureImplProcessing(
-          *std::move(capture_result), streaming_params.value());
-      if (!callback_capture_result.ok()) {
+    // If we are in the middle of a streaming session, hand off the decoded
+    // frame to `stream_dispatch_thread_` via the latest-frame slot so Aravis's
+    // packet-receiving thread can immediately return the buffer and keep
+    // reading packets.
+    if (should_use_stream_callbacks) {
+      status = camera->QueueStreamingFrame(*std::move(capture_result),
+                                           exposure_time, frame_id,
+                                           std::move(requested_sensor_ids));
+      if (!status.ok()) {
         LOG(ERROR)
-            << "Skipping callbacks! Failed to undistort image for callbacks: "
-            << callback_capture_result.status();
-      } else {
-        absl::MutexLock lock(camera->callback_mutex_);
-        for (auto& [_, callback] : camera->callbacks_) {
-          if (absl::Status status = callback(*callback_capture_result);
-              !status.ok()) {
-            LOG(ERROR) << "Callback returned error status: " << status;
-          }
-        }
+            << "Skipping callbacks! Failed to process streaming HDR frame: "
+            << status;
+        return;
       }
     } else {
       // If we are not in the middle of a streaming session we can return the
@@ -1811,7 +2309,7 @@ void GenicamImageSource::OnNewBuffer(ArvStream* arv_stream, void* data) {
       absl::MutexLock lock(camera->mutex_);
       camera->capture_result_ = {
           .capture_result = *std::move(capture_result),
-          .exposure_time = camera->buffer_helper_.GetExposureTime(buffer),
+          .exposure_time = exposure_time,
       };
     }
   } else {
@@ -1869,6 +2367,152 @@ void GenicamImageSource::OnNewBuffer(ArvStream* arv_stream, void* data) {
   }
 }
 
+void GenicamImageSource::StorePendingStreamFrame(
+    PendingStreamFrame pending_frame) {
+  if (streaming_state_->pending_frame.has_value()) {
+    ++streaming_state_->dropped_frames;
+    LOG_EVERY_N_SEC(WARNING, 5)
+        << "Overwriting undispatched streaming frame (slow consumer; "
+        << streaming_state_->dropped_frames
+        << " frame(s) dropped in current stream).";
+  }
+  streaming_state_->pending_frame = std::move(pending_frame);
+}
+
+absl::Status GenicamImageSource::QueueHdrStreamingFrame(
+    CaptureResult capture_result,
+    std::optional<absl::Duration> received_exposure, int64_t frame_id,
+    absl::flat_hash_set<int64_t> captured_sensor_ids) {
+  StreamingHdrState& hdr = *streaming_state_->hdr;
+  const int num_exposures = hdr.exposure_times.size();
+  const int current_idx = hdr.ldr_frames.size();
+  INTR_RET_CHECK(current_idx < num_exposures);
+  const absl::Duration expected_exposure = hdr.exposure_times[current_idx];
+  ++hdr.num_tries;
+  if (const absl::Status verify_status = VerifyExposureTime(
+          received_exposure, expected_exposure, hdr.num_tries);
+      !verify_status.ok()) {
+    if (hdr.num_tries >= kMaxNumFramesToConverge) {
+      LOG_EVERY_N_SEC(WARNING, 5)
+          << "Repeated exposure mismatch during streaming HDR after "
+          << hdr.num_tries << " frames (" << verify_status.message()
+          << "); re-applying target exposure " << expected_exposure << ".";
+      {
+        absl::MutexLock camera_lock(camera_mutex_);
+        INTR_RETURN_IF_ERROR(SetExposureTime(camera_.get(), expected_exposure,
+                                             exposure_time_props_));
+      }
+      hdr.num_tries = 0;
+    } else {
+      VLOG(1) << "Skipping frame " << frame_id
+              << " during streaming HDR: " << verify_status.message();
+    }
+    return absl::OkStatus();
+  }
+  const int next_idx = (current_idx + 1) % num_exposures;
+  {
+    absl::MutexLock camera_lock(camera_mutex_);
+    INTR_RETURN_IF_ERROR(SetExposureTime(
+        camera_.get(), hdr.exposure_times[next_idx], exposure_time_props_));
+  }
+  hdr.num_tries = 0;
+  hdr.ldr_frames.push_back(std::move(capture_result));
+  if (hdr.ldr_frames.size() < hdr.exposure_times.size()) {
+    return absl::OkStatus();
+  }
+  StorePendingStreamFrame(PendingStreamFrame{
+      .frames = std::move(hdr.ldr_frames),
+      .hdr_operator = hdr.hdr_operator,
+      .captured_sensor_ids = std::move(captured_sensor_ids),
+  });
+  hdr.ldr_frames.clear();
+  hdr.ldr_frames.reserve(hdr.exposure_times.size());
+  return absl::OkStatus();
+}
+
+absl::Status GenicamImageSource::QueueStreamingFrame(
+    CaptureResult capture_result,
+    std::optional<absl::Duration> received_exposure, int64_t frame_id,
+    absl::flat_hash_set<int64_t> captured_sensor_ids) {
+  absl::MutexLock lock(mutex_);
+  if (!streaming_state_.has_value() || !streaming_state_->is_active) {
+    return absl::OkStatus();
+  }
+  if (!streaming_state_->hdr.has_value()) {
+    StorePendingStreamFrame(PendingStreamFrame{
+        .frames = {std::move(capture_result)},
+        .captured_sensor_ids = std::move(captured_sensor_ids),
+    });
+    return absl::OkStatus();
+  }
+  return QueueHdrStreamingFrame(std::move(capture_result), received_exposure,
+                                frame_id, std::move(captured_sensor_ids));
+}
+
+void GenicamImageSource::RunStreamDispatchLoop(
+    intrinsic::StopToken stop_token, const CaptureArgs& streaming_params) {
+  while (!stop_token.stop_requested()) {
+    std::optional<PendingStreamFrame> pending_frame;
+    {
+      absl::MutexLock lock(mutex_);
+      const auto has_work_or_stopped =
+          [this, &stop_token]() ABSL_SHARED_LOCKS_REQUIRED(mutex_) {
+            return stop_token.stop_requested() ||
+                   !streaming_state_.has_value() ||
+                   !streaming_state_->is_active ||
+                   streaming_state_->pending_frame.has_value();
+          };
+      mutex_.Await(absl::Condition(&has_work_or_stopped));
+      if (stop_token.stop_requested() || !streaming_state_.has_value() ||
+          !streaming_state_->is_active) {
+        return;
+      }
+      pending_frame = std::move(streaming_state_->pending_frame);
+      streaming_state_->pending_frame.reset();
+    }
+
+    if (pending_frame->frames.empty()) {
+      LOG(ERROR) << "Skipping callbacks! Pending stream frame contains no "
+                    "images.";
+      continue;
+    }
+
+    CaptureResult frame_to_dispatch;
+    if (pending_frame->hdr_operator.has_value()) {
+      absl::StatusOr<CaptureResult> fused_result = FuseLdrCaptureResults(
+          pending_frame->frames, *pending_frame->hdr_operator);
+      if (!fused_result.ok()) {
+        LOG(ERROR) << "Skipping callbacks! Failed to fuse streaming HDR frame: "
+                   << fused_result.status();
+        continue;
+      }
+      frame_to_dispatch = *std::move(fused_result);
+    } else {
+      frame_to_dispatch = std::move(pending_frame->frames.front());
+    }
+
+    InvokeCaptureCallbacks(std::move(frame_to_dispatch), streaming_params,
+                           pending_frame->captured_sensor_ids);
+  }
+}
+
+void GenicamImageSource::StopStreamDispatchThread() {
+  std::optional<intrinsic::Thread> dispatch_thread;
+  {
+    absl::MutexLock lock(mutex_);
+    if (stream_dispatch_thread_.has_value()) {
+      stream_dispatch_thread_->request_stop();
+      dispatch_thread = std::move(stream_dispatch_thread_);
+      stream_dispatch_thread_.reset();
+    }
+    if (streaming_state_.has_value()) {
+      streaming_state_->is_active = false;
+      streaming_state_->pending_frame.reset();
+    }
+  }
+  dispatch_thread.reset();
+}
+
 void GenicamImageSource::OnControlLost(ArvDevice* arv_device, void* data) {
   LOG(ERROR) << "Camera control lost.";
   // A handle to the instance of the camera which registered this callback is
@@ -1888,11 +2532,16 @@ absl::Status GenicamImageSource::ClearFaults() {
   {
     absl::MutexLock lock(mutex_);
     if (!state_.lost_control) return absl::OkStatus();
+  }
+  control_lost_handler_.reset();
+  stream_.reset();
+  camera_.reset();
+  {
+    absl::MutexLock lock(mutex_);
     // As the lost control flag is queried recursively during camera
     // initialization, we already need to disable it here.
     state_.lost_control = false;
   }
-  camera_.reset();
   absl::Status status = Init(/*requires_device_reset=*/false);
   if (!status.ok()) {
     status = intrinsic::DataLossErrorBuilder()
@@ -1903,109 +2552,221 @@ absl::Status GenicamImageSource::ClearFaults() {
   return status;
 }
 
-absl::Status GenicamImageSource::StartStream(const CaptureArgs& params) {
+EffectiveCameraSettings::SelectorMap
+GenicamImageSource::GetSelectorsBySelectedFeature() const {
+  absl::MutexLock lock(mutex_);
+  return selectors_by_selected_feature_;
+}
+
+absl::Status GenicamImageSource::StartStreamImpl(const CaptureArgs& params) {
   {
     absl::MutexLock lock(mutex_);
-    if (streaming_params_.has_value()) {
+    if (streaming_state_.has_value()) {
       return absl::FailedPreconditionError(
           "Stream is already running. Call StopStream() first.");
     }
-    is_stream_starting_ = true;
-    streaming_params_ = params;
+    streaming_state_.emplace();
   }
-
-  // Apply all camera settings once before we start the capture loop.
-  for (const CameraSetting& camera_setting :
-       params.camera_config.camera_settings) {
-    if (std::holds_alternative<CameraSetting::Command>(camera_setting.value)) {
-      INTR_RETURN_IF_ERROR(UpdateCameraSetting(camera_setting));
-    } else if (const absl::StatusOr<CameraSetting> current_setting =
-                   ReadCameraSetting(camera_setting.name);
-               !current_setting.ok() || *current_setting != camera_setting) {
-      INTR_RETURN_IF_ERROR(UpdateCameraSetting(camera_setting));
+  std::optional<StreamingHdrState> hdr_state;
+  bool stream_started = false;
+  const absl::Cleanup cleanup_on_error = [&] {
+    if (!stream_started) {
+      {
+        absl::MutexLock lock(mutex_);
+        if (!streaming_state_.has_value()) {
+          streaming_state_.emplace();
+        }
+        if (!streaming_state_->hdr.has_value()) {
+          streaming_state_->hdr = std::move(hdr_state);
+        }
+      }
+      if (const absl::Status status = StopStreamImpl(); !status.ok()) {
+        LOG(ERROR) << "Failed to clean up after stream start failure: "
+                   << status;
+      }
     }
-  }
-
-  {
-    absl::MutexLock lock(mutex_);
-    is_stream_starting_ = false;
-  }
+  };
 
   INTR_RETURN_IF_ERROR(GetFaultsStatus());
   INTR_RETURN_IF_ERROR(StopAsyncAcquisition());
-  INTR_RETURN_IF_ERROR(ConfigurePtpSyncAndStreamingTrigger(camera_.get()));
+  {
+    absl::MutexLock lock(camera_mutex_);
+    INTR_RETURN_IF_ERROR(ConfigurePtpSyncAndStreamingTrigger(camera_.get()));
+  }
 
   use_software_trigger_ = false;
 
+  if (software_hdr_.has_value() && software_hdr_->IsEnabled()) {
+    hdr_state.emplace();
+    // Converge any active auto settings (`Once` or `Continuous`) before
+    // computing the HDR exposure brackets, so that:
+    // 1. Any `Once` or `Continuous` auto settings settle on a converged base
+    //    `ExposureTime`, `Gain`, and `BalanceRatio` before HDR exposure
+    //    bracketing begins.
+    // 2. All auto settings are in `Off` mode during HDR streaming so they do
+    //    not conflict with alternating exposure times.
+    // 3. Only `Continuous` auto settings are recorded in
+    //    `auto_settings_to_restore` to be restored when `StopStream()` is
+    //    called (`Once` settings were genuinely applied and converged to
+    //    `Off`).
+    INTR_ASSIGN_OR_RETURN(const std::vector<CameraSetting> active_auto_settings,
+                          GetActiveAutoSettings());
+    if (!active_auto_settings.empty()) {
+      INTR_RETURN_IF_ERROR(
+          ConvergeAutoSettings(
+              active_auto_settings,
+              std::max(params.timeout, kMinStreamAutoConvergenceTimeout),
+              hdr_state->auto_settings_to_restore)
+              .status());
+    }
+
+    INTR_ASSIGN_OR_RETURN(const std::vector<absl::Duration> hdr_exposure_times,
+                          GetHdrExposureTimes());
+    if (!hdr_exposure_times.empty()) {
+      INTR_ASSIGN_OR_RETURN(hdr_state->hdr_operator,
+                            software_hdr_->HdrOperator());
+      {
+        absl::MutexLock lock(camera_mutex_);
+        INTR_RETURN_IF_ERROR(SetExposureTime(
+            camera_.get(), hdr_exposure_times.front(), exposure_time_props_));
+      }
+      // Initialize `num_tries = 1` because `SetExposureTime` above has already
+      // applied the first bracket exposure before streaming begins, so the very
+      // first streamed frame already has that exposure time (unless an earlier
+      // frame from `ConvergeAutoSettings` was already in flight, which will be
+      // skipped if `ChunkExposureTime` is available). Subsequent bracket
+      // transitions in `QueueStreamingFrame` reset `num_tries = 0` so
+      // cameras without `ChunkExposureTime` skip 1 in-flight frame
+      // (`num_tries == 1`) before accepting the next frame (`num_tries == 2`).
+      hdr_state->exposure_times = hdr_exposure_times;
+      hdr_state->num_tries = 1;
+      hdr_state->ldr_frames.reserve(hdr_exposure_times.size());
+    } else {
+      if (!hdr_state->auto_settings_to_restore.empty()) {
+        INTR_RETURN_IF_ERROR(
+            RestoreAutoSettings(hdr_state->auto_settings_to_restore));
+      }
+      hdr_state = std::nullopt;
+    }
+  }
+
+  {
+    absl::MutexLock lock(mutex_);
+    if (!streaming_state_.has_value()) {
+      return absl::CancelledError(
+          "Stream start was interrupted by StopStream.");
+    }
+    streaming_state_->is_active = true;
+    streaming_state_->hdr = std::move(hdr_state);
+    streaming_state_->pending_frame.reset();
+    streaming_state_->dropped_frames = 0;
+    new_buffer_handled_ = false;
+    capture_result_ = {};
+    stream_dispatch_thread_.emplace(
+        [this, params](intrinsic::StopToken stop_token) {
+          RunStreamDispatchLoop(std::move(stop_token), params);
+        });
+  }
   INTR_RETURN_IF_ERROR(StartAsyncAcquisition());
+  stream_started = true;
   return absl::OkStatus();
 }
 
-absl::Status GenicamImageSource::StopStream() {
+absl::Status GenicamImageSource::StopStreamImpl() {
+  std::optional<absl::Duration> base_exposure_time;
+  std::vector<CameraSetting> auto_settings_to_restore;
   {
     absl::MutexLock lock(mutex_);
-    if (!streaming_params_.has_value()) {
+    if (!streaming_state_.has_value()) {
       return absl::OkStatus();
     }
-
-    streaming_params_ = std::nullopt;
+    if (streaming_state_->hdr.has_value()) {
+      if (!streaming_state_->hdr->exposure_times.empty()) {
+        base_exposure_time = streaming_state_->hdr->exposure_times.front();
+      }
+      auto_settings_to_restore =
+          std::move(streaming_state_->hdr->auto_settings_to_restore);
+    }
   }
+  StopStreamDispatchThread();
 
-  INTR_RETURN_IF_ERROR(StopAsyncAcquisition());
-  INTR_RETURN_IF_ERROR(SetSoftwareTrigger(camera_.get()));
-  use_software_trigger_ = true;
-  return absl::OkStatus();
+  absl::Status status = StopAsyncAcquisition();
+  if (base_exposure_time.has_value()) {
+    absl::MutexLock lock(camera_mutex_);
+    status.Update(SetExposureTime(camera_.get(), *base_exposure_time,
+                                  exposure_time_props_));
+  }
+  status.Update(RestoreAutoSettings(auto_settings_to_restore));
+  {
+    absl::MutexLock lock(camera_mutex_);
+    if (const absl::Status trigger_status = SetSoftwareTrigger(camera_.get());
+        trigger_status.ok()) {
+      use_software_trigger_ = true;
+    } else {
+      status.Update(trigger_status);
+    }
+  }
+  {
+    absl::MutexLock lock(mutex_);
+    streaming_state_ = std::nullopt;
+    new_buffer_handled_ = false;
+    capture_result_ = {};
+  }
+  return status;
 }
 
 absl::Status GenicamImageSource::StartAsyncAcquisition() {
-  if (acquisition_state_.is_started) return absl::OkStatus();
-  GError* error = nullptr;
+  if (!stream_.has_value()) {
+    GError* error = nullptr;
+    GObjectPtr<ArvStream> new_stream;
+    {
+      absl::MutexLock camera_lock(camera_mutex_);
+      // Disable packet socket, as it leads to high latencies on
+      // docker/kubernetes, see also:
+      // https://github.com/AravisProject/aravis/issues/691#issuecomment-1194287752
+      // https://github.com/AravisProject/aravis/issues/613#issuecomment-1054222737
+      if (arv_camera_is_gv_device(camera_.get())) {
+        arv_camera_gv_set_stream_options(
+            camera_.get(), ARV_GV_STREAM_OPTION_PACKET_SOCKET_DISABLED);
+      }
 
-  // Here, we are creating Aravis' buffer queue. It is retrieved during frame
-  // acquisition and then repurposed once image data has been copied. The
-  // buffers depend on the PayloadSize and hence need to be recreated whenever
-  // acquisition is restarted and the PayloadSize changed.
-  int payload_size = arv_camera_get_payload(camera_.get(), &error);
-  INTR_RETURN_IF_ERROR(ValidateAndNullArvError(error));
-  if (acquisition_state_.payload_size != payload_size) {
-    arv_stream_delete_buffers(stream_.get());
-    arv_stream_create_buffers(stream_.get(), kNumStreamBuffers, nullptr,
-                              nullptr, &error);
-    INTR_RETURN_IF_ERROR(ValidateAndNullArvError(error));
-    acquisition_state_.payload_size = payload_size;
+      new_stream.reset(arv_camera_create_stream(
+          camera_.get(), /*callback=*/nullptr, /*user_data=*/nullptr,
+          /*destroy=*/nullptr, &error));
+      INTR_RETURN_IF_ERROR(ValidateAndNullArvError(error));
+      if (new_stream == nullptr) {
+        return absl::InternalError("Failed to create Aravis stream.");
+      }
+
+      // Try to avoid lost packets because of a full buffer under heavy CPU
+      // load, see also
+      // https://aravisproject.github.io/aravis/aravis-stable/ethernet.html#socket-buffer-size.
+      if (arv_camera_is_gv_device(camera_.get())) {
+        g_object_set(new_stream.get(), "socket-buffer",
+                     ARV_GV_STREAM_SOCKET_BUFFER_AUTO, "socket-buffer-size", 0,
+                     nullptr);
+      }
+    }
+
+    absl::SleepFor(absl::Milliseconds(10));
+    stream_.emplace(*this, std::move(new_stream));
   }
-
-  arv_camera_start_acquisition(camera_.get(), &error);
-  INTR_RETURN_IF_ERROR(ValidateAndNullArvError(error));
-  LOG(INFO) << absl::StrFormat(
-      "Started streaming acquisition for camera with ID %s.", device_id_);
-  acquisition_state_.is_started = true;
-  return absl::OkStatus();
+  return stream_->Start();
 }
 
 absl::Status GenicamImageSource::StopAsyncAcquisition() {
-  if (!acquisition_state_.is_started) return absl::OkStatus();
-  GError* error = nullptr;
-  arv_camera_stop_acquisition(camera_.get(), &error);
-  INTR_RETURN_IF_ERROR(ValidateAndNullArvError(error));
-  LOG(INFO) << absl::StrFormat(
-      "Stopped streaming acquisition for camera with ID %s.", device_id_);
-  acquisition_state_.is_started = false;
-  return absl::OkStatus();
+  if (!stream_.has_value()) return absl::OkStatus();
+  return stream_->Stop();
 }
 
 absl::Status GenicamImageSource::PauseStream() {
-  if (!acquisition_state_.is_started) return absl::OkStatus();
-  GError* error = nullptr;
-  arv_stream_stop_acquisition(stream_.get(), &error);
-  return ValidateAndNullArvError(error);
+  if (!stream_.has_value()) return absl::OkStatus();
+  return stream_->Pause();
 }
 
 absl::Status GenicamImageSource::ResumeStream() {
-  if (!acquisition_state_.is_started) return absl::OkStatus();
-  GError* error = nullptr;
-  arv_stream_start_acquisition(stream_.get(), &error);
-  return ValidateAndNullArvError(error);
+  if (!stream_.has_value()) return absl::OkStatus();
+  return stream_->Resume();
 }
 
 REGISTER_IMAGE_SOURCE(GenicamImageSource, "genicam",
@@ -2013,5 +2774,4 @@ REGISTER_IMAGE_SOURCE(GenicamImageSource, "genicam",
 REGISTER_IMAGE_SOURCE(FakeGenicamImageSource, "fake_genicam",
                       GenicamImageSource::CreateFake);
 
-}  // namespace perception
-}  // namespace intrinsic
+}  // namespace intrinsic::perception

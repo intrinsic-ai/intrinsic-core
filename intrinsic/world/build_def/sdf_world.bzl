@@ -14,7 +14,7 @@
 
 """Custom rules for creating World from SDF."""
 
-load("//bazel:sh_macros.bzl", "sh_test")
+load("//intrinsic_sdk/bazel:sh_macros.bzl", "sh_test")
 load("//bazel:xacro.bzl", "xacro_file")
 
 def _sdf_world_impl(ctx):
@@ -36,6 +36,9 @@ def _sdf_world_impl(ctx):
     raw_gzf_args.add("--output_world_gz_file", raw_gzf.path)
     if ctx.attr.generate_group_ids:
         raw_gzf_args.add("--generate_group_ids")
+
+    if ctx.attr.set_default_model_aliases:
+        raw_gzf_args.add("--set_default_model_aliases")
 
     if ctx.attr.large_mesh_checks_max_mesh_diagonal:
         raw_gzf_args.add("--large_mesh_checks_max_mesh_diagonal")
@@ -105,6 +108,7 @@ _sdf_world = rule(
             """,
         ),
         "sdf_assets": attr.label_list(allow_files = True),
+        "set_default_model_aliases": attr.bool(),
         "src": attr.label(allow_single_file = True),
         "updates_pbtxts": attr.label_list(allow_files = True),
         "_check_objects": attr.label(
@@ -140,6 +144,7 @@ def sdf_world(
         enable_object_world = True,
         large_mesh_checks_max_mesh_diagonal = None,
         generate_group_ids = False,  # TODO(b/283374158): Remove this option
+        set_default_model_aliases = False,
         model_resource_names = {},
         compatible_with = [],
         target_compatible_with = [],
@@ -167,6 +172,9 @@ def sdf_world(
         any mesh has a bounding box that exceeds this value. Setting to a value
         < 0 disables these checks completely.
       generate_group_ids: If set, the output world will have group ids generated for the models.
+      set_default_model_aliases: If set, sets a default global alias on every
+        non-empty model collections entity so models can be referenced by name
+        in ObjectWorld.
       model_resource_names: A dictionary whose keys are model names and whose
         values are the resource names set in the corresponding world objects.
       compatible_with: The list of environments this target can be built for,
@@ -211,6 +219,7 @@ def sdf_world(
         enable_object_world = enable_object_world,
         large_mesh_checks_max_mesh_diagonal = large_mesh_checks_max_mesh_diagonal,
         generate_group_ids = generate_group_ids,
+        set_default_model_aliases = set_default_model_aliases,
         model_resource_names = model_resource_names,
         compatible_with = compatible_with,
         target_compatible_with = target_compatible_with,
@@ -237,7 +246,7 @@ def sdf_world(
                 name,
             ],
             args = [
-                "--world_gzf_filename=$(location %s)" % name,
+                "--world_gzf_filename=$(rootpath %s)" % name,
                 "--additional_check_objects_args='--sdf_to_object_world_authoring_hints'",
             ],
             compatible_with = compatible_with,

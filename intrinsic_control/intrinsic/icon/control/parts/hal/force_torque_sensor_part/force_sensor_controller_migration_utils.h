@@ -66,6 +66,8 @@ class ConstSensorReadingsCounter {
 
   int num_constant_readings() const { return num_constant_readings_; }
 
+  void Reset() { num_constant_readings_ = 0; }
+
  private:
   double const_readings_threshold_;
   int num_constant_readings_;

@@ -34,13 +34,16 @@
 package pubsub
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
+	"math"
 	"runtime/cgo"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -49,6 +52,7 @@ import (
 
 	"github.com/cenkalti/backoff/v4"
 	log "github.com/golang/glog"
+	"golang.org/x/time/rate"
 	"google.golang.org/protobuf/proto"
 
 	pubsubpb "intrinsic/platform/pubsub/adapters/pubsub_go_proto"
@@ -64,13 +68,15 @@ import (
 )
 
 /*
+#include <stdint.h>
 #include <stdlib.h>  // for C.free
 #include "intrinsic/platform/pubsub/golang/pubsub_c.h"
 
 // We forward declare functions that will be implemented below so we can take their address from Go code.
 void intrinsic_ImwSubscriptionCallback(void*, void*, size_t, void*);
-void intrinsic_ImwQueryStaticCallback(void*, void*, size_t, void*);
-void intrinsic_ImwQueryDoneStaticCallback(void*, void*);
+void intrinsic_ImwMessageSubscriptionCallback(void*, void*, size_t, int, int, uintptr_t);
+void intrinsic_ImwQueryMessageStaticCallback(void*, void*, size_t, int, int, uintptr_t);
+void intrinsic_ImwQueryDoneStaticCallback(void*, uintptr_t);
 void intrinsic_ImwQueryableStaticCallback(void*, void*, size_t, void*, void*);
 void intrinsic_ImwLivelinessSubscriptionCallback(void*, bool, void*);
 void intrinsic_ImwLivelinessGetCallback(void*, void*);
@@ -79,6 +85,8 @@ void intrinsic_ImwLivelinessOnDoneCallback(void*, void*);
 import "C"
 
 var (
+	logDeprecatedHighConsistencyWarning = rate.Sometimes{Interval: 10 * time.Second}
+
 	zenohRouter = flag.String(
 		"zenoh_router",
 		"",
@@ -90,16 +98,73 @@ var (
 )
 
 const (
-	highConsistencyTimeout           = 30 * time.Second
+	// Default budget for verification polling when no deadline is set on ctx,
+	// and frozen timeout for the deprecated Set/SetAny highConsistency=true path.
+	defaultVerificationTimeout = 30 * time.Second
+
+	// Maximum timeout for the pre-write initial read under HighConsistency mode.
+	// Clamped to the caller's remaining context deadline if shorter.
 	highConsistencyInitialGetTimeout = 10 * time.Second
-	highConsistencyGetTimeout        = 100 * time.Millisecond
-	highConsistencyRetryDelayMin     = 10 * time.Millisecond
-	highConsistencyRetryDelayMax     = 2500 * time.Millisecond
-	highConsistencyRetryDelayFactor  = 5
-	defaultKeyPrefix                 = "kv_store"
-	replicationKeyPrefix             = "kv_store_repl"
-	workcellInfoKey                  = "workcell_info"
-	globalReplicationNamespace       = "global"
+
+	// Per-poll query timeout during verification polling (clamped to remaining deadline).
+	verificationGetTimeout       = 5 * time.Second
+	verificationRetryDelayMin    = 10 * time.Millisecond
+	verificationRetryDelayMax    = 2500 * time.Millisecond
+	verificationRetryDelayFactor = 5
+
+	payloadByteSizeWarningThreshold = 25 * 1024 * 1024 // 25 MiB
+
+	defaultKeyPrefix           = "kv_store"
+	replicationKeyPrefix       = "kv_store_repl"
+	workcellInfoKey            = "workcell_info"
+	globalReplicationNamespace = "global"
+
+	imwMessageKindPut    = int(C.ZENOH_HANDLE_IMW_MESSAGE_KIND_PUT)
+	imwMessageKindDelete = int(C.ZENOH_HANDLE_IMW_MESSAGE_KIND_DELETE)
+
+	imwEncodingVarintPrefixedBytes    = imwEncoding(C.ZENOH_HANDLE_IMW_ENCODING_VARINT_PREFIXED_BYTES)
+	imwEncodingApplicationOctetStream = imwEncoding(C.ZENOH_HANDLE_IMW_ENCODING_APPLICATION_OCTET_STREAM)
+	imwEncodingApplicationProtobuf    = imwEncoding(C.ZENOH_HANDLE_IMW_ENCODING_APPLICATION_PROTOBUF)
+	imwEncodingUnknown                = imwEncoding(C.ZENOH_HANDLE_IMW_ENCODING_UNKNOWN)
+)
+
+type imwEncoding int
+
+func isProtobufEncoding(encoding imwEncoding) bool {
+	switch encoding {
+	case imwEncodingApplicationProtobuf,
+		imwEncodingVarintPrefixedBytes: // Legacy KVStore and HTTP REST framing (until b/585031754)
+		return true
+	case imwEncodingApplicationOctetStream, imwEncodingUnknown:
+		return false
+	default:
+		return false
+	}
+}
+
+// kvStroreTimingConfig contains timeouts and retry intervals
+// used by the KV store.
+// Those values can be overriden in tests where we have to use
+// the real clock. In those tests, it may be possible to
+// use smaller timeouts to reduce run time.
+type kvStroreTimingConfig struct {
+	defaultVerificationTimeout       time.Duration
+	highConsistencyInitialGetTimeout time.Duration
+	verificationGetTimeout           time.Duration
+	verificationRetryDelayMin        time.Duration
+	verificationRetryDelayMax        time.Duration
+	verificationRetryDelayFactor     float64
+}
+
+var (
+	kvStoreTiming = kvStroreTimingConfig{
+		defaultVerificationTimeout:       defaultVerificationTimeout,
+		highConsistencyInitialGetTimeout: highConsistencyInitialGetTimeout,
+		verificationGetTimeout:           verificationGetTimeout,
+		verificationRetryDelayMin:        verificationRetryDelayMin,
+		verificationRetryDelayMax:        verificationRetryDelayMax,
+		verificationRetryDelayFactor:     verificationRetryDelayFactor,
+	}
 )
 
 // NewPubSub creates a new PubSub adapter if possible. Returns either a valid handle
@@ -413,6 +478,9 @@ func (ps *Handle) LivelinessGetAllSynchronous(keyExpr string) ([]string, error) 
 //   - It doesn't modify the key in any way, e.g. doesn't add the `in/` prefix we use for pub/sub.
 //   - When the value corresponding to the given key changes, this function expects to receive `anypb.Any`,
 //     not `pubsubpb.PubSubPacket`.
+//   - Raw-byte (`APPLICATION_OCTET_STREAM`) values are ignored so Go KVStore watches only decode protobuf
+//     (`VARINT_PREFIXED_BYTES` and `APPLICATION_PROTOBUF`) updates, whereas Zenoh `DELETE` tombstones carry no prior
+//     encoding so `deletionCallback` still fires when a raw-byte key matching `key` is deleted.
 func (ps *Handle) NewKVStoreSubscription(key string, config pubsubinterface.TopicConfig, msgCallback func(string, *anypb.Any), deletionCallback func(string)) (pubsubinterface.Subscription, error) {
 	log.Infof("KVStore Subscribe for key: %s", key)
 	topicQos, err := topicConfigToZenohQos(config)
@@ -421,29 +489,36 @@ func (ps *Handle) NewKVStoreSubscription(key string, config pubsubinterface.Topi
 	}
 
 	subscription := &subscriptionHandle{
-		topicName:     key,
-		fullTopicName: key, // Not adding a prefix
-		zenohHandle:   ps.zenohHandle,
-		exemplar:      &anypb.Any{},
-		callback: func(sub *subscriptionHandle, key string, bytes []byte) {
-			if len(bytes) == 0 {
-				deletionCallback(key)
+		topicName:      key,
+		fullTopicName:  key, // Not adding a prefix
+		zenohHandle:    ps.zenohHandle,
+		acceptEncoding: isProtobufEncoding,
+		messageCallback: func(sub *subscriptionHandle, key string, bytes []byte, isDelete bool) {
+			if isDelete {
+				if deletionCallback != nil {
+					deletionCallback(key)
+				}
 				return
 			}
-			any := &anypb.Any{} // It's Any, not a PubSubPacket.
-			if err := proto.Unmarshal(bytes, any); err != nil {
+			anyVal := &anypb.Any{} // It's Any, not a PubSubPacket.
+			if err := proto.Unmarshal(bytes, anyVal); err != nil {
 				log.Errorf("Failed to unmarshal packet: %v", err)
 				return
 			}
-			msgCallback(key, any)
+			if msgCallback != nil {
+				msgCallback(key, anyVal)
+			}
 		},
 	}
 	subh := cgo.NewHandle(subscription)
 	subscription.subHandle = subh
 
-	if err := ps.zenohHandle.ImwCreateSubscription(key, subscription, topicQos); err != nil {
+	messageSubCtx, err := ps.zenohHandle.ImwCreateMessageSubscription(key, subscription, topicQos)
+	if err != nil {
+		subscription.subHandle.Delete()
 		return nil, err
 	}
+	subscription.messageSubscriptionContext = messageSubCtx
 
 	return subscription, nil
 }
@@ -496,10 +571,13 @@ func (ps *Handle) Close() {
 }
 
 type subscriptionHandle struct {
-	topicName     string
-	fullTopicName string
-	zenohHandle   zenohHandle
-	callback      func(sub *subscriptionHandle, topic string, bytes []byte)
+	topicName                  string
+	fullTopicName              string
+	zenohHandle                zenohHandle
+	callback                   func(sub *subscriptionHandle, topic string, bytes []byte)
+	acceptEncoding             func(imwEncoding) bool
+	messageCallback            func(sub *subscriptionHandle, topic string, bytes []byte, isDelete bool)
+	messageSubscriptionContext unsafe.Pointer
 
 	callbackPtr unsafe.Pointer
 	exemplar    proto.Message
@@ -512,7 +590,12 @@ func (s *subscriptionHandle) TopicName() string { return s.topicName }
 
 func (s *subscriptionHandle) Close() {
 	s.closeOnce.Do(func() {
-		if err := s.zenohHandle.ImwDestroySubscription(s.fullTopicName, s); err != nil {
+		if s.messageSubscriptionContext != nil {
+			if err := s.zenohHandle.ImwDestroyMessageSubscription(s.fullTopicName, s.messageSubscriptionContext); err != nil {
+				panic(err)
+			}
+			s.messageSubscriptionContext = nil
+		} else if err := s.zenohHandle.ImwDestroySubscription(s.fullTopicName, s); err != nil {
 			panic(err)
 		}
 		s.subHandle.Delete()
@@ -612,13 +695,16 @@ func (kv *kvStoreHandle) addKeyPrefix(key string) string {
 	if kv.keyPrefix != "" {
 		keyPrefix = kv.keyPrefix
 	}
+	if key == "" {
+		return keyPrefix
+	}
 	if key[0] == '/' {
 		return keyPrefix + key
 	}
 	return keyPrefix + "/" + key
 }
 
-func (kv *kvStoreHandle) Set(key string, value proto.Message, highConsistency bool) error {
+func (kv *kvStoreHandle) SetWithVerification(ctx context.Context, key string, value proto.Message, opts ...kvstore.SetWithVerificationOption) error {
 	valueAny, ok := value.(*anypb.Any)
 	if !ok {
 		var err error
@@ -628,89 +714,231 @@ func (kv *kvStoreHandle) Set(key string, value proto.Message, highConsistency bo
 		}
 	}
 
-	return kv.SetAny(key, valueAny, highConsistency)
+	return kv.SetAnyWithVerification(ctx, key, valueAny, opts...)
 }
 
-func (kv *kvStoreHandle) SetAny(key string, valueAny *anypb.Any, highConsistency bool) error {
+func wrapContextDeadlineErr(ctx context.Context, deadlinePrefix string, key string) error {
+	err := ctx.Err()
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fmt.Errorf("timeout waiting for %s%q: %w", deadlinePrefix, key, kvstore.ErrDeadlineExceeded)
+	}
+	return fmt.Errorf("context canceled while waiting for %q: %w", key, err)
+}
+
+func (kv *kvStoreHandle) SetAnyWithVerification(ctx context.Context, key string, valueAny *anypb.Any, opts ...kvstore.SetWithVerificationOption) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, kvStoreTiming.defaultVerificationTimeout)
+		defer cancel()
+	}
+
+	options := kvstore.SetWithVerificationOptions{
+		Mode: kvstore.HighConsistency,
+	}
+	for _, opt := range opts {
+		opt(&options)
+	}
+	switch options.Mode {
+	case kvstore.HighConsistency, kvstore.FirstReply:
+	default:
+		return fmt.Errorf("unsupported verification mode: %v", options.Mode)
+	}
+
+	if err := validZenohKey(key); err != nil {
+		return err
+	}
+	if err := wrapContextDeadlineErr(ctx, "verification for key ", key); err != nil {
+		return err
+	}
+
+	prefixedKey := kv.addKeyPrefix(key)
+	log.Infof("KVStore SetWithVerification for key: %s", prefixedKey)
+	valueBytes, err := proto.Marshal(valueAny)
+	if err != nil {
+		return err
+	}
+	if len(valueBytes) > payloadByteSizeWarningThreshold {
+		log.Warningf("Setting value with large byte size (actual: %d, threshold: %d) for key %q. This can lead to performance issues.", len(valueBytes), payloadByteSizeWarningThreshold, key)
+	}
+
+	var initial rawKeyState
+	if options.Mode == kvstore.HighConsistency {
+		timeout := kvStoreTiming.highConsistencyInitialGetTimeout
+		msg, err := kv.getEncodedMessage(ctx, prefixedKey, &timeout, false)
+		if err == nil {
+			initial = msg.toRawKeyState()
+		} else if !errors.Is(err, kvstore.ErrNotFound) {
+			// If the initial read failed for another reason (e.g. timeout),
+			// we log a warning and proceed without an initial value.
+			// Leaving initial unset means that if a value actually existed
+			// in the store and we couldn't read it, the verification loop
+			// will treat any non-matching value as a conflict and abort.
+			log.Warningf("Initial read failed during high consistency check for key %q: %v", key, err)
+		}
+	}
+
+	if err := wrapContextDeadlineErr(ctx, "verification for key ", key); err != nil {
+		return err
+	}
+	if err := kv.zenohHandle.ImwSet(prefixedKey, valueBytes); err != nil {
+		return err
+	}
+
+	return kv.waitForVerification(ctx, verificationRequest{
+		prefixedKey: prefixedKey,
+		key:         key,
+		valueBytes:  valueBytes,
+		initial:     initial,
+	}, options)
+}
+
+// TODO(methyldragon): Remove the deprecated highConsistency parameter so the two-argument
+// Set(key, value) signature becomes the canonical unverified write API.
+func (kv *kvStoreHandle) Set(key string, value proto.Message, highConsistency ...bool) error {
+	valueAny, ok := value.(*anypb.Any)
+	if !ok {
+		var err error
+		valueAny, err = anypb.New(value)
+		if err != nil {
+			return err
+		}
+	}
+
+	return kv.SetAny(key, valueAny, highConsistency...)
+}
+
+// TODO(methyldragon): Remove the deprecated highConsistency parameter so the two-argument
+// SetAny(key, valueAny) signature becomes the canonical unverified write API.
+func (kv *kvStoreHandle) SetAny(key string, valueAny *anypb.Any, highConsistency ...bool) error {
+	if len(highConsistency) > 1 {
+		return fmt.Errorf("at most one highConsistency value may be specified, got %d", len(highConsistency))
+	}
+	useHighConsistency := false
+	if len(highConsistency) > 0 {
+		useHighConsistency = highConsistency[0]
+	}
+
+	if useHighConsistency {
+		logDeprecatedHighConsistencyWarning.Do(func() {
+			log.Warning("Passing highConsistency to Set() or SetAny() is deprecated. Use SetWithVerification() or SetAnyWithVerification() instead.")
+		})
+		ctx, cancel := context.WithTimeout(context.Background(), kvStoreTiming.defaultVerificationTimeout)
+		defer cancel()
+		return kv.SetAnyWithVerification(ctx, key, valueAny)
+	}
+
+	if err := validZenohKey(key); err != nil {
+		return err
+	}
+
 	prefixedKey := kv.addKeyPrefix(key)
 	log.Infof("KVStore Set for key: %s", prefixedKey)
 	valueBytes, err := proto.Marshal(valueAny)
 	if err != nil {
 		return err
 	}
-
-	var initialValue *anypb.Any
-	if highConsistency {
-		timeout := highConsistencyInitialGetTimeout
-		var err error
-		initialValue, err = kv.Get(key, &timeout)
-		if err != nil && !errors.Is(err, kvstore.ErrNotFound) {
-			// If the initial read fails due to a transient error (e.g. deadline exceeded),
-			// we intentionally leave initialValue empty (nil). This ensures that if
-			// the key was already populated, our conflict check later will see the pre-existing
-			// value and abort the operation. The caller can then retry the set idempotently.
-			// This is preferred over skipping the conflict check.
-			log.Warningf("Initial read failed during high consistency check for key %q: %v", key, err)
-			initialValue = nil
-		}
+	if len(valueBytes) > payloadByteSizeWarningThreshold {
+		log.Warningf("Setting value with large byte size (actual: %d, threshold: %d) for key %q. This can lead to performance issues.", len(valueBytes), payloadByteSizeWarningThreshold, key)
 	}
 
-	if err := kv.zenohHandle.ImwSet(kv.addKeyPrefix(key), valueBytes); err != nil {
-		return err
-	}
-
-	if highConsistency {
-		return kv.waitForHighConsistency(context.Background(), key, valueAny, initialValue)
-	}
-	return nil
+	return kv.zenohHandle.ImwSet(prefixedKey, valueBytes)
 }
 
-// fetchCurrentState returns the current state of a key based on the output of a Get operation.
-// Returning (nil, nil) represents an unset key (kvstore.ErrNotFound), while returning
-// a non-nil error indicates a transient failure or unexpected state.
-func fetchCurrentState(key string, currentValue *anypb.Any, err error) (*anypb.Any, error) {
+type encodedMessage struct {
+	bytes    []byte
+	encoding imwEncoding
+	isProto  bool
+}
+
+func (m encodedMessage) toRawKeyState() rawKeyState {
+	return rawKeyState{
+		bytes:   m.bytes,
+		isProto: m.isProto,
+		exists:  true,
+	}
+}
+
+type rawKeyState struct {
+	bytes   []byte
+	isProto bool
+	exists  bool
+}
+
+type verificationRequest struct {
+	prefixedKey string
+	key         string
+	valueBytes  []byte
+	initial     rawKeyState
+}
+
+// classifyRawStateRead translates the output of getEncodedMessage into a rawKeyState.
+// A zero rawKeyState with nil error represents an unset key (kvstore.ErrNotFound).
+func classifyRawStateRead(key string, msg encodedMessage, err error) (rawKeyState, error) {
 	switch {
 	case err == nil:
-		// Value exists.
-		return currentValue, nil
+		return msg.toRawKeyState(), nil
 	case errors.Is(err, kvstore.ErrNotFound):
-		// Value does not exist (unset).
-		return nil, nil
+		return rawKeyState{}, nil
 	case errors.Is(err, kvstore.ErrDeadlineExceeded):
 		// Transient network timeout reading value. Propagate to retry.
-		return nil, err
+		return rawKeyState{}, err
 	default:
-		return nil, fmt.Errorf("failed to read current state for key %q during high consistency check: %w", key, err)
+		return rawKeyState{}, fmt.Errorf("failed to read current state for key %q during verification check: %w", key, err)
 	}
 }
 
-// waitForHighConsistency polls the KVStore until the specified key converges to the given valueAny.
+func evaluateVerificationMessage(key string, valueBytes []byte, initial rawKeyState, current rawKeyState, mode kvstore.VerificationMode) error {
+	if mode == kvstore.FirstReply {
+		// Retry when missing or still holding a prior raw-byte value before ImwSet lands.
+		if current.exists && current.isProto {
+			return nil
+		}
+		return kvstore.ErrDeadlineExceeded
+	}
+
+	// HighConsistency mode
+	if current.exists && current.isProto && bytes.Equal(current.bytes, valueBytes) {
+		return nil
+	}
+	if current.exists != initial.exists || current.isProto != initial.isProto || (current.isProto && !bytes.Equal(current.bytes, initial.bytes)) {
+		return backoff.Permanent(fmt.Errorf("value for key %q was modified by another process while waiting for high consistency: %w", key, kvstore.ErrAborted))
+	}
+	return kvstore.ErrDeadlineExceeded
+}
+
+// waitForVerification polls the KVStore until the specified key converges to req.valueBytes.
 //
-// It uses exponential backoff internally via the backoff library and fails if the operation
-// takes longer than highConsistencyTimeout.
-// It aborts with kvstore.ErrAborted if the value changes to a value other than the newly-written
-// valueAny, indicating a race condition with other writers (using initialValue to know what the
-// key started with).
+// It uses exponential backoff internally via the backoff library until ctx expires or is canceled.
+// Under HighConsistency mode, it aborts with kvstore.ErrAborted if the value changes to a value other than the newly-written
+// valueBytes (or switches between unset, Protobuf, and raw-byte states), indicating a race condition with other writers.
+// Under FirstReply mode, it returns as soon as any Protobuf value exists.
 //
 // Returns kvstore.ErrDeadlineExceeded if the value did not converge in time.
-func (kv *kvStoreHandle) waitForHighConsistency(parentCtx context.Context, key string, valueAny *anypb.Any, initialValue *anypb.Any) error {
-	if parentCtx == nil {
-		parentCtx = context.Background()
+func (kv *kvStoreHandle) waitForVerification(ctx context.Context, req verificationRequest, options kvstore.SetWithVerificationOptions) error {
+	if ctx == nil {
+		ctx = context.Background()
 	}
-	ctx, cancel := context.WithTimeout(parentCtx, highConsistencyTimeout)
-	defer cancel()
 
 	b := backoff.NewExponentialBackOff()
-	b.InitialInterval = highConsistencyRetryDelayMin
-	b.MaxInterval = highConsistencyRetryDelayMax
-	b.Multiplier = highConsistencyRetryDelayFactor
+	b.InitialInterval = kvStoreTiming.verificationRetryDelayMin
+	b.MaxInterval = kvStoreTiming.verificationRetryDelayMax
+	b.Multiplier = kvStoreTiming.verificationRetryDelayFactor
 	b.MaxElapsedTime = 0 // Handled by ctx timeout
 
 	operation := func() error {
-		timeout := highConsistencyGetTimeout
-		currentValue, err := kv.Get(key, &timeout)
+		if err := ctx.Err(); err != nil {
+			return backoff.Permanent(err)
+		}
 
-		currentState, err := fetchCurrentState(key, currentValue, err)
+		timeout := kvStoreTiming.verificationGetTimeout
+		msg, err := kv.getEncodedMessage(ctx, req.prefixedKey, &timeout, options.Mode == kvstore.FirstReply)
+		current, err := classifyRawStateRead(req.key, msg, err)
 		if err != nil {
 			if errors.Is(err, kvstore.ErrDeadlineExceeded) {
 				return err // Retryable
@@ -718,16 +946,7 @@ func (kv *kvStoreHandle) waitForHighConsistency(parentCtx context.Context, key s
 			return backoff.Permanent(err)
 		}
 
-		if proto.Equal(currentState, valueAny) {
-			// Key value is committed.
-			return nil
-		}
-
-		if !proto.Equal(currentState, initialValue) {
-			return backoff.Permanent(fmt.Errorf("value for key %q was modified by another process while waiting for high consistency: %w", key, kvstore.ErrAborted))
-		}
-
-		return kvstore.ErrDeadlineExceeded
+		return evaluateVerificationMessage(req.key, req.valueBytes, req.initial, current, options.Mode)
 	}
 
 	if err := backoff.Retry(operation, backoff.WithContext(b, ctx)); err != nil {
@@ -736,26 +955,33 @@ func (kv *kvStoreHandle) waitForHighConsistency(parentCtx context.Context, key s
 			return err
 		}
 
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, kvstore.ErrDeadlineExceeded) {
-			return fmt.Errorf("timeout waiting for high consistency for key %q: %w", key, kvstore.ErrDeadlineExceeded)
+		if ctxErr := wrapContextDeadlineErr(ctx, "verification for key ", req.key); ctxErr != nil {
+			return ctxErr
 		}
-		return err
+		return fmt.Errorf("timeout waiting for verification for key %q: %w", req.key, kvstore.ErrDeadlineExceeded)
 	}
 	return nil
 }
 
-type queryHandle struct {
-	query func(keyexpr string, bytes []byte)
-	done  func(keyexpr string)
+type queryOptions struct {
+	timeout                    *time.Duration
+	keysOnly                   bool
+	includeNonProtobufMetadata bool
+}
 
-	handle    cgo.Handle
-	closeOnce sync.Once
+type queryHandle struct {
+	onMessage                  func(keyexpr string, bytes []byte, encoding imwEncoding)
+	done                       func(keyexpr string)
+	keysOnly                   bool
+	includeNonProtobufMetadata bool
+
+	handle      cgo.Handle
+	closed      atomic.Bool
+	releaseOnce sync.Once
 }
 
 func (q *queryHandle) Close() {
-	q.closeOnce.Do(func() {
-		q.handle.Delete()
-	})
+	q.closed.Store(true)
 }
 
 type queryableHandle struct {
@@ -816,70 +1042,71 @@ func (ps *Handle) CreateQueryable(keyexpr string, callback func(string, []byte, 
 }
 
 func (kv *kvStoreHandle) GetAll(key string, valueCallback func(*anypb.Any), ondoneCallback func(string)) (kvstore.KVQuery, error) {
-	queryCallback := func(keyexpr string, bytes []byte) {
-		valueCallback(value(bytes))
+	if key == "" {
+		return nil, fmt.Errorf("Keyexpr must not be empty")
 	}
-	return kv.query(kv.addKeyPrefix(key), queryCallback, ondoneCallback)
+	queryCallback := func(keyexpr string, bytes []byte, _ imwEncoding) {
+		val := &anypb.Any{}
+		if err := proto.Unmarshal(bytes, val); err != nil {
+			log.Errorf("Failed to unmarshal KVStore value for %q: %v", keyexpr, err)
+			return
+		}
+		if valueCallback != nil {
+			valueCallback(val)
+		}
+	}
+	return kv.queryMessages(kv.addKeyPrefix(key), queryCallback, ondoneCallback, queryOptions{})
 }
 
 func (kv *kvStoreHandle) ListAllKeys(key string, keyCallback func(string), ondoneCallback func(string)) (kvstore.KVQuery, error) {
-	queryCallback := func(keyexpr string, bytes []byte) {
-		keyCallback(keyexpr)
+	if key == "" {
+		return nil, fmt.Errorf("Keyexpr must not be empty")
 	}
-	return kv.query(kv.addKeyPrefix(key), queryCallback, ondoneCallback)
+	queryCallback := func(keyexpr string, _ []byte, _ imwEncoding) {
+		if keyCallback != nil {
+			keyCallback(keyexpr)
+		}
+	}
+	return kv.queryMessages(kv.addKeyPrefix(key), queryCallback, ondoneCallback, queryOptions{
+		keysOnly:                   true,
+		includeNonProtobufMetadata: true,
+	})
 }
 
-func value(bytes []byte) *anypb.Any {
-	value := &anypb.Any{}
-	if err := proto.Unmarshal(bytes, value); err != nil {
-		panic(err)
-	}
-	return value
-}
-
-// query invokes the queryCallback for each given key that matches the expression.
+// queryMessages invokes onMessage for each matching PUT message according to opts
+// (DELETE tombstones are always skipped; raw-byte messages are skipped unless
+// opts.includeNonProtobufMetadata is true; payloads are skipped when
+// opts.keysOnly is true or for non-Protobuf messages).
 // The key expression is used as-is, i.e. no prefixes are added to it.
 //
 // This function is not exported because the raw keys contain prefixes not known
 // to the client code, such as `kv_store` or `kv_store_repl`.
-func (kv *kvStoreHandle) query(rawKey string, queryCallback func(keyexpr string, bytes []byte), ondoneCallback func(string)) (kvstore.KVQuery, error) {
-	var qh *queryHandle
-	qh = &queryHandle{
-		query: queryCallback,
-		done: func(keyexpr string) {
-			ondoneCallback(keyexpr)
-		},
+func (kv *kvStoreHandle) queryMessages(rawKey string, onMessage func(keyexpr string, bytes []byte, encoding imwEncoding), ondoneCallback func(string), opts queryOptions) (kvstore.KVQuery, error) {
+	qh := &queryHandle{
+		onMessage:                  onMessage,
+		done:                       ondoneCallback,
+		keysOnly:                   opts.keysOnly,
+		includeNonProtobufMetadata: opts.includeNonProtobufMetadata,
 	}
 	qh.handle = cgo.NewHandle(qh)
 
-	if err := kv.zenohHandle.ImwQuery(rawKey, qh); err != nil {
+	var timeoutMs uint64
+	if opts.timeout != nil && *opts.timeout > 0 {
+		timeoutMs = uint64(max(opts.timeout.Milliseconds(), 1))
+	}
+
+	if err := kv.zenohHandle.ImwQueryMessages(rawKey, qh, timeoutMs); err != nil {
+		qh.releaseOnce.Do(qh.handle.Delete)
 		return nil, err
 	}
 
 	return qh, nil
 }
 
-//export intrinsic_ImwQueryStaticCallback
-func intrinsic_ImwQueryStaticCallback(keyexpr unsafe.Pointer, responseBytes unsafe.Pointer, responseBytesLen C.size_t, userContext unsafe.Pointer) {
-	if userContext == nil {
-		return
-	}
-	h := *(*cgo.Handle)(userContext)
-	callbacks := h.Value().(*queryHandle)
-	callbacks.query(C.GoString((*C.char)(keyexpr)), C.GoBytes(responseBytes, C.int(responseBytesLen)))
-}
-
-//export intrinsic_ImwQueryDoneStaticCallback
-func intrinsic_ImwQueryDoneStaticCallback(keyexpr unsafe.Pointer, userContext unsafe.Pointer) {
-	if userContext == nil {
-		return
-	}
-	h := *(*cgo.Handle)(userContext)
-	callbacks := h.Value().(*queryHandle)
-	callbacks.done(C.GoString((*C.char)(keyexpr)))
-}
-
 func (kv *kvStoreHandle) Get(key string, timeout *time.Duration) (*anypb.Any, error) {
+	if key == "" {
+		return nil, fmt.Errorf("Keyexpr must not be empty")
+	}
 	prefixedKey := kv.addKeyPrefix(key)
 	log.Infof("KVStore Get for key: %s", prefixedKey)
 	return kv.getRaw(prefixedKey, timeout)
@@ -891,81 +1118,137 @@ func (kv *kvStoreHandle) Get(key string, timeout *time.Duration) (*anypb.Any, er
 // This function is not exported because the raw keys contain prefixes not known
 // to the client code, such as `kv_store` or `kv_store_repl`.
 func (kv *kvStoreHandle) getRaw(rawKey string, timeout *time.Duration) (*anypb.Any, error) {
-	ctx := context.Background()
+	msg, err := kv.getEncodedMessage(context.Background(), rawKey, timeout, false)
+	if err != nil {
+		return nil, err
+	}
+	if !msg.isProto {
+		if msg.encoding == imwEncodingApplicationOctetStream {
+			return nil, fmt.Errorf("key %q stores raw bytes, not a protobuf message: %w", rawKey, kvstore.ErrWrongEncoding)
+		}
+		return nil, fmt.Errorf("key %q has unsupported non-protobuf encoding (%d): %w", rawKey, msg.encoding, kvstore.ErrWrongEncoding)
+	}
+	val := &anypb.Any{}
+	if err := proto.Unmarshal(msg.bytes, val); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal value for %q: %w", rawKey, err)
+	}
+	return val, nil
+}
 
+type encodedQueryResult struct {
+	message encodedMessage
+	err     error
+}
+
+type encodedQueryAccumulator struct {
+	rawKey           string
+	resultCh         chan *encodedQueryResult
+	once             sync.Once
+	fallbackMu       sync.Mutex
+	fallbackNonProto *encodedMessage
+}
+
+func (a *encodedQueryAccumulator) sendFirst(msg encodedMessage, err error) {
+	a.once.Do(func() {
+		a.resultCh <- &encodedQueryResult{message: msg, err: err}
+	})
+}
+
+func (a *encodedQueryAccumulator) sendFallbackOrErr(ctx context.Context, fallbackErr error) {
+	a.fallbackMu.Lock()
+	fb := a.fallbackNonProto
+	a.fallbackMu.Unlock()
+	if fb != nil && !errors.Is(ctx.Err(), context.Canceled) {
+		a.sendFirst(*fb, nil)
+		return
+	}
+	a.sendFirst(encodedMessage{}, fallbackErr)
+}
+
+func (a *encodedQueryAccumulator) onMessage(_ string, bytes []byte, encoding imwEncoding) {
+	if isProtobufEncoding(encoding) {
+		a.sendFirst(encodedMessage{bytes: bytes, encoding: encoding, isProto: true}, nil)
+		return
+	}
+	a.fallbackMu.Lock()
+	if a.fallbackNonProto == nil {
+		a.fallbackNonProto = &encodedMessage{bytes: bytes, encoding: encoding, isProto: false}
+	}
+	a.fallbackMu.Unlock()
+}
+
+func (a *encodedQueryAccumulator) onDone(ctx context.Context) {
+	if err := wrapContextDeadlineErr(ctx, "", a.rawKey); err != nil {
+		a.sendFallbackOrErr(ctx, err)
+		return
+	}
+	a.sendFallbackOrErr(ctx, fmt.Errorf("%q not found: %w", a.rawKey, kvstore.ErrNotFound))
+}
+
+// getEncodedMessage returns the first Protobuf PUT message (with its encoding
+// metadata) for the given key, falling back to a non-Protobuf reply only if no
+// matching queryable returns Protobuf before query completion.
+// The key is used as-is, i.e. no prefixes are added to it.
+func (kv *kvStoreHandle) getEncodedMessage(ctx context.Context, rawKey string, timeout *time.Duration, keysOnly bool) (encodedMessage, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	var cancel context.CancelFunc
 	if timeout != nil {
-		ctx, _ = context.WithTimeout(ctx, *timeout)
+		ctx, cancel = context.WithTimeout(ctx, *timeout)
+		defer cancel()
+	}
+	if err := wrapContextDeadlineErr(ctx, "", rawKey); err != nil {
+		return encodedMessage{}, err
 	}
 
-	// queryResult represents the final outcome of processing a query.
-	// That outcome may be a value obtained from the KV store, or an error.
-	type queryResult struct {
-		result *anypb.Any
-		err    error
+	var effectiveTimeout *time.Duration
+	if deadline, ok := ctx.Deadline(); ok {
+		// Pad the C-level Zenoh query timeout so Go's ctx.Done() is the sole
+		// timeout authority and never loses a sub-millisecond truncation race
+		// against onDoneCallback, while still bounding query handle cleanup.
+		cTimeout := max(time.Until(deadline), 0) + 250*time.Millisecond
+		effectiveTimeout = &cTimeout
 	}
 
-	// Channel for query results.
-	resultCh := make(chan *queryResult)
-
-	// Channel for notifying the goroutine executing the query that the query can be
-	// closed. The query can only be closed after it completes, so a value is pushed
-	// to this channel at the end of onDoneCallback.
-	canCloseQueryCh := make(chan struct{}, 1)
-
-	var once sync.Once
-
-	sendFirstQueryResult := func(result *anypb.Any, err error) {
-		once.Do(func() {
-			resultCh <- &queryResult{result: result, err: err}
-		})
+	acc := &encodedQueryAccumulator{
+		rawKey:   rawKey,
+		resultCh: make(chan *encodedQueryResult, 1),
 	}
 
-	queryCallback := func(keyexpr string, bytes []byte) {
-		// The first received result will be the one returned to the client.
-		// When the `key` parameter is really a key (not a keyexpr with
-		// wildcards), then this behavior is always correct.
-		// If the `key` parameter contains wildcards, then the first value
-		// passed to this callback will be returned to the caller of `Get`.
-		sendFirstQueryResult(value(bytes), nil /* error */)
-	}
+	callerDone := make(chan struct{})
+	defer close(callerDone)
 
-	onDoneCallback := func(keyexpr string) {
-		sendFirstQueryResult(
-			nil, /* result */
-			fmt.Errorf("%q not found: %w", rawKey, kvstore.ErrNotFound))
-		canCloseQueryCh <- struct{}{}
-	}
-
-	// Starting the query in a separate goroutine. Callbacks will be called
-	// in that goroutine.
 	go func() {
-		query, err := kv.query(rawKey, queryCallback, onDoneCallback)
+		query, err := kv.queryMessages(rawKey, acc.onMessage, func(string) { acc.onDone(ctx) }, queryOptions{
+			timeout:                    effectiveTimeout,
+			keysOnly:                   keysOnly,
+			includeNonProtobufMetadata: true,
+		})
 		if err != nil {
-			sendFirstQueryResult(nil /* result */, err)
+			acc.sendFirst(encodedMessage{}, err)
 			return
 		}
-		// When a value for the given key exists in the KV store,
-		// kv.query is blocks until the query completes. But when there is
-		// no value, kv.query may return before onDoneCallback is called.
-		// We need to keep the query alive until all callbacks are called,
-		// otherwise, we'll get a "use of invalid handle" error.
-		<-canCloseQueryCh
+		// Wait until getEncodedMessage returns (on the first message or ctx.Done())
+		// before marking the query closed, while handleDone still owns handle.Delete().
+		<-callerDone
 		query.Close()
 	}()
 
-	for {
-		select {
-		case result := <-resultCh:
-			return result.result, result.err
-		case _ = <-ctx.Done():
-			go sendFirstQueryResult(
-				nil, /* result */
-				fmt.Errorf("timeout waiting for %q: %w", rawKey, kvstore.ErrDeadlineExceeded))
-		}
+	select {
+	case result := <-acc.resultCh:
+		return result.message, result.err
+	case <-ctx.Done():
+		acc.sendFallbackOrErr(ctx, wrapContextDeadlineErr(ctx, "", rawKey))
+		result := <-acc.resultCh
+		return result.message, result.err
 	}
 }
 
 func (kv *kvStoreHandle) Delete(key string) error {
+	if key == "" {
+		return fmt.Errorf("Keyexpr must not be empty")
+	}
 	prefixedKey := kv.addKeyPrefix(key)
 	log.Infof("KVStore Delete for key: %s", prefixedKey)
 
@@ -1022,13 +1305,20 @@ func (kv *kvStoreHandle) Subscribe(
 	deletionCallback func(string),
 	errCallback func(string, *anypb.Any, error),
 ) (pubsubinterface.Subscription, error) {
+	if keyExpression == "" {
+		return nil, fmt.Errorf("Keyexpr must not be empty")
+	}
 	typeCheckingCallback := func(key string, any *anypb.Any) {
 		msg := exemplar.ProtoReflect().New().Interface()
 		if err := any.UnmarshalTo(msg); err != nil {
-			errCallback(key, any, err)
+			if errCallback != nil {
+				errCallback(key, any, err)
+			}
 			return
 		}
-		msgCallback(key, msg)
+		if msgCallback != nil {
+			msgCallback(key, msg)
+		}
 	}
 
 	return kv.ps.NewKVStoreSubscription(
@@ -1044,6 +1334,9 @@ func (kv *kvStoreHandle) SubscribeToRawValues(
 	msgCallback func(string, *anypb.Any),
 	deletionCallback func(string),
 ) (pubsubinterface.Subscription, error) {
+	if keyExpression == "" {
+		return nil, fmt.Errorf("Keyexpr must not be empty")
+	}
 	return kv.ps.NewKVStoreSubscription(
 		kv.addKeyPrefix(keyExpression),
 		config,
@@ -1079,14 +1372,16 @@ type zenohHandle interface {
 	ImwPublish(keyExpr string, bytes []byte) error
 	ImwPublisherHasMatchingSubscribers(keyExpr string) (bool, error)
 	ImwCreateSubscription(keyExpr string, sub *subscriptionHandle, qos string) error
+	ImwCreateMessageSubscription(keyExpr string, sub *subscriptionHandle, qos string) (unsafe.Pointer, error)
 	ImwDestroySubscription(keyExpr string, sub *subscriptionHandle) error
+	ImwDestroyMessageSubscription(keyExpr string, subscriptionContext unsafe.Pointer) error
 	ImwDeclareLivelinessToken(keyExpr string) error
 	ImwDropLivelinessToken(keyExpr string) error
 	ImwCreateLivelinessSubscription(keyExpr string, notifyAboutExistingTokens bool, sub *livelinessSubscriptionHandle) error
 	ImwDestroyLivelinessSubscription(keyExpr string, sub *livelinessSubscriptionHandle) error
 	ImwLivelinessGet(keyExpr string, query *livelinessQueryHandle) error
 	ImwSet(keyExpr string, value []byte) error
-	ImwQuery(keyExpr string, query *queryHandle) error
+	ImwQueryMessages(keyExpr string, query *queryHandle, timeoutMs uint64) error
 	ImwCreateQueryable(keyExpr string, queryable *queryableHandle, isRosService bool) error
 	ImwDestroyQueryable(keyExpr string, queryable *queryableHandle) error
 	ImwQueryableReply(queryContext unsafe.Pointer, keyExpr string, reply []byte) error
@@ -1124,11 +1419,9 @@ func getZenohHandle() (zenohHandle, error) {
 // no active PubSub handles or child entities (publishers, subscriptions,
 // queryables) remain.
 func DestroySessionWhenUnused() error {
-	zenohHandleMutex.Lock()
-	zh := globalZenohHandle
-	zenohHandleMutex.Unlock()
-	if zh == nil {
-		return nil
+	zh, err := getZenohHandle()
+	if err != nil {
+		return err
 	}
 	return zh.ImwDestroySessionWhenUnused()
 }
@@ -1217,6 +1510,42 @@ func intrinsic_ImwSubscriptionCallback(keyexpr unsafe.Pointer, bytes unsafe.Poin
 	sub.callback(sub, C.GoString((*C.char)(keyexpr)), C.GoBytes(bytes, C.int(bytesLen)))
 }
 
+func copyCBytes(ptr unsafe.Pointer, n uint64) ([]byte, bool) {
+	if n == 0 {
+		return nil, true
+	}
+	if ptr == nil || n > math.MaxInt32 {
+		log.Errorf("Dropping IMW message with invalid buffer (ptr=%p, len=%d)", ptr, n)
+		return nil, false
+	}
+	return C.GoBytes(ptr, C.int(n)), true
+}
+
+func (s *subscriptionHandle) handleMessage(keyexpr string, bytes unsafe.Pointer, bytesLen uint64, messageKind int, encoding imwEncoding) {
+	isDelete := messageKind == imwMessageKindDelete
+	if !isDelete && s.acceptEncoding != nil && !s.acceptEncoding(encoding) {
+		return
+	}
+	var payload []byte
+	if !isDelete {
+		var ok bool
+		payload, ok = copyCBytes(bytes, bytesLen)
+		if !ok {
+			return
+		}
+	}
+	s.messageCallback(s, keyexpr, payload, isDelete)
+}
+
+//export intrinsic_ImwMessageSubscriptionCallback
+func intrinsic_ImwMessageSubscriptionCallback(keyexpr unsafe.Pointer, bytes unsafe.Pointer, bytesLen C.size_t, messageKind C.int, encoding C.int, userContext C.uintptr_t) {
+	if userContext == 0 {
+		return
+	}
+	sub := cgo.Handle(userContext).Value().(*subscriptionHandle)
+	sub.handleMessage(C.GoString((*C.char)(keyexpr)), bytes, uint64(bytesLen), int(messageKind), imwEncoding(encoding))
+}
+
 func (z *zenohHandleImpl) ImwCreateSubscription(keyExpr string, sub *subscriptionHandle, qos string) error {
 	inKeyExprString := C.CString(keyExpr)
 	defer C.free(unsafe.Pointer(inKeyExprString))
@@ -1231,11 +1560,44 @@ func (z *zenohHandleImpl) ImwCreateSubscription(keyExpr string, sub *subscriptio
 	return nil
 }
 
+func (z *zenohHandleImpl) ImwCreateMessageSubscription(keyExpr string, sub *subscriptionHandle, qos string) (unsafe.Pointer, error) {
+	inKeyExprString := C.CString(keyExpr)
+	defer C.free(unsafe.Pointer(inKeyExprString))
+
+	qosString := C.CString(qos)
+	defer C.free(unsafe.Pointer(qosString))
+
+	var messageSubCtx unsafe.Pointer
+	if res := C.ZenohHandleImwCreateMessageSubscription(
+		z.ptr,
+		inKeyExprString,
+		C.zenoh_handle_imw_subscription_message_callback_fn(C.intrinsic_ImwMessageSubscriptionCallback),
+		qosString,
+		C.uintptr_t(sub.subHandle),
+		&messageSubCtx,
+	); res != 0 {
+		return nil, errorFromImwRet(res)
+	}
+
+	return messageSubCtx, nil
+}
+
 func (z *zenohHandleImpl) ImwDestroySubscription(keyExpr string, sub *subscriptionHandle) error {
 	inKeyExprString := C.CString(keyExpr)
 	defer C.free(unsafe.Pointer(inKeyExprString))
 
 	if res := C.ZenohHandleImwDestroySubscription(z.ptr, inKeyExprString, C.zenoh_handle_imw_subscription_callback_fn(C.intrinsic_ImwSubscriptionCallback), unsafe.Pointer(&sub.subHandle)); res != 0 {
+		return errorFromImwRet(res)
+	}
+
+	return nil
+}
+
+func (z *zenohHandleImpl) ImwDestroyMessageSubscription(keyExpr string, subscriptionContext unsafe.Pointer) error {
+	inKeyExprString := C.CString(keyExpr)
+	defer C.free(unsafe.Pointer(inKeyExprString))
+
+	if res := C.ZenohHandleImwDestroyMessageSubscription(z.ptr, inKeyExprString, subscriptionContext); res != 0 {
 		return errorFromImwRet(res)
 	}
 
@@ -1341,24 +1703,75 @@ func (z *zenohHandleImpl) ImwLivelinessGet(keyExpr string, query *livelinessQuer
 	return nil
 }
 
-func (z *zenohHandleImpl) ImwSet(keyExpr string, value []byte) error {
+func (z *zenohHandleImpl) imwSet(keyExpr string, value []byte, encoding imwEncoding) error {
 	keyExprString := C.CString(keyExpr)
 	defer C.free(unsafe.Pointer(keyExprString))
 
 	bytesArray := C.CBytes(value)
 	defer C.free(bytesArray)
 
-	if res := C.ZenohHandleImwSet(z.ptr, keyExprString, bytesArray, C.size_t(len(value))); res != 0 {
+	if res := C.ZenohHandleImwSetWithEncoding(z.ptr, keyExprString, bytesArray, C.size_t(len(value)), C.int(encoding)); res != 0 {
 		return errorFromImwRet(res)
 	}
 	return nil
 }
 
-func (z *zenohHandleImpl) ImwQuery(keyExpr string, query *queryHandle) error {
+func (z *zenohHandleImpl) ImwSet(keyExpr string, value []byte) error {
+	return z.imwSet(keyExpr, value, imwEncodingVarintPrefixedBytes)
+}
+
+func (q *queryHandle) handleMessage(keyexpr string, responseBytes unsafe.Pointer, responseBytesLen uint64, messageKind int, encoding imwEncoding) {
+	if messageKind == imwMessageKindDelete || q.onMessage == nil || q.closed.Load() {
+		return
+	}
+	isProto := isProtobufEncoding(encoding)
+	if !isProto && !q.includeNonProtobufMetadata {
+		return
+	}
+	var payload []byte
+	if isProto && !q.keysOnly {
+		var ok bool
+		payload, ok = copyCBytes(responseBytes, responseBytesLen)
+		if !ok {
+			return
+		}
+	}
+	q.onMessage(keyexpr, payload, encoding)
+}
+
+func (q *queryHandle) handleDone(keyexpr string) {
+	defer q.releaseOnce.Do(q.handle.Delete)
+	if !q.closed.Load() && q.done != nil {
+		q.done(keyexpr)
+	}
+}
+
+//export intrinsic_ImwQueryMessageStaticCallback
+func intrinsic_ImwQueryMessageStaticCallback(keyexpr unsafe.Pointer, responseBytes unsafe.Pointer, responseBytesLen C.size_t, messageKind C.int, encoding C.int, userContext C.uintptr_t) {
+	if userContext == 0 || int(messageKind) == imwMessageKindDelete {
+		return
+	}
+	callbacks := cgo.Handle(userContext).Value().(*queryHandle)
+	if callbacks.closed.Load() {
+		return
+	}
+	callbacks.handleMessage(C.GoString((*C.char)(keyexpr)), responseBytes, uint64(responseBytesLen), int(messageKind), imwEncoding(encoding))
+}
+
+//export intrinsic_ImwQueryDoneStaticCallback
+func intrinsic_ImwQueryDoneStaticCallback(keyexpr unsafe.Pointer, userContext C.uintptr_t) {
+	if userContext == 0 {
+		return
+	}
+	callbacks := cgo.Handle(userContext).Value().(*queryHandle)
+	callbacks.handleDone(C.GoString((*C.char)(keyexpr)))
+}
+
+func (z *zenohHandleImpl) ImwQueryMessages(keyExpr string, query *queryHandle, timeoutMs uint64) error {
 	keyExprString := C.CString(keyExpr)
 	defer C.free(unsafe.Pointer(keyExprString))
 
-	if res := C.ZenohHandleImwQuery(z.ptr, keyExprString, C.zenoh_handle_imw_query_callback_fn(C.intrinsic_ImwQueryStaticCallback), C.zenoh_handle_imw_query_on_done_fn(C.intrinsic_ImwQueryDoneStaticCallback), nil, 0, unsafe.Pointer(&query.handle), C.uint64_t(0), false); res != 0 {
+	if res := C.ZenohHandleImwQueryMessages(z.ptr, keyExprString, C.zenoh_handle_imw_query_message_callback_fn(C.intrinsic_ImwQueryMessageStaticCallback), C.zenoh_handle_imw_message_query_on_done_fn(C.intrinsic_ImwQueryDoneStaticCallback), C.uintptr_t(query.handle), C.uint64_t(timeoutMs)); res != 0 {
 		return errorFromImwRet(res)
 	}
 
@@ -1387,18 +1800,22 @@ func (z *zenohHandleImpl) ImwDestroyQueryable(keyExpr string, queryable *queryab
 	return nil
 }
 
-func (z *zenohHandleImpl) ImwQueryableReply(queryContext unsafe.Pointer, keyExpr string, reply []byte) error {
+func (z *zenohHandleImpl) imwQueryableReply(queryContext unsafe.Pointer, keyExpr string, reply []byte, encoding imwEncoding) error {
 	keyExprString := C.CString(keyExpr)
 	defer C.free(unsafe.Pointer(keyExprString))
 
 	replyBytes := C.CBytes(reply)
 	defer C.free(replyBytes)
 
-	if res := C.ZenohHandleImwQueryableReply(z.ptr, queryContext, keyExprString, replyBytes, C.size_t(len(reply))); res != 0 {
+	if res := C.ZenohHandleImwQueryableReplyWithEncoding(z.ptr, queryContext, keyExprString, replyBytes, C.size_t(len(reply)), C.int(encoding)); res != 0 {
 		return errorFromImwRet(res)
 	}
 
 	return nil
+}
+
+func (z *zenohHandleImpl) ImwQueryableReply(queryContext unsafe.Pointer, keyExpr string, reply []byte) error {
+	return z.imwQueryableReply(queryContext, keyExpr, reply, imwEncodingVarintPrefixedBytes)
 }
 
 func (z *zenohHandleImpl) Ptr() unsafe.Pointer {

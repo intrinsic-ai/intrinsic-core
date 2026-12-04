@@ -22,14 +22,19 @@ load("@aspect_rules_lint//lint:clang_tidy.bzl", "lint_clang_tidy_aspect")
 load("@rules_cc//cc/common:cc_info.bzl", "CcInfo")
 
 clang_tidy = lint_clang_tidy_aspect(
-    # Use the hermetic LLVM Clang-Tidy binary provided by @toolchains_llvm
-    binary = Label("@llvm_toolchain_llvm//:clang-tidy"),
+    # Use the hermetic LLVM Clang-Tidy binary provided by @llvm
+    binary = Label("@llvm-project//clang-tools-extra/clang-tidy:clang-tidy"),
 
     # Mount and pass the repository root .clang-tidy configuration file
     global_config = [Label("//:.clang-tidy")],
 
     # Enable linting on libraries, binaries, and tests
     rule_kinds = ["cc_binary", "cc_library", "cc_test"],
+
+    # Treat all findings as build-breaking errors (strict "zero-warning" policy).
+    # This is set here rather than via `WarningsAsErrors` in .clang-tidy so that
+    # IDEs (clangd) report findings as warnings instead of errors.
+    args = ["--warnings-as-errors=*"],
 )
 
 # Output groups defined by aspect_rules_lint (not LLVM toolchain internals):

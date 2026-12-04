@@ -311,10 +311,10 @@ class HardwareModuleRuntime::CallbackHandler final {
       INTRINSIC_RT_LOG_THROTTLED(ERROR)
           << message << "\nLatest stacktrace:\n"
           << GenerateRtErrorStackTrace(
-                 std::span(icon::GetThreadLocalMallocViolations()
-                               .latest_violation_stack_trace->stack_trace,
-                           icon::GetThreadLocalMallocViolations()
-                               .latest_violation_stack_trace->num_frames));
+                 absl::MakeSpan(icon::GetThreadLocalMallocViolations()
+                                    .latest_violation_stack_trace->stack_trace,
+                                icon::GetThreadLocalMallocViolations()
+                                    .latest_violation_stack_trace->num_frames));
       if (SetStateDirectly(intrinsic_fbs::StateCode::kFaulted, message)) {
         // Cancel all requests since we got a new error.
         CancelPendingRequests(
@@ -371,10 +371,10 @@ class HardwareModuleRuntime::CallbackHandler final {
       INTRINSIC_RT_LOG_THROTTLED(ERROR)
           << message << "\nLatest stacktrace:\n"
           << GenerateRtErrorStackTrace(
-                 std::span(icon::GetThreadLocalMallocViolations()
-                               .latest_violation_stack_trace->stack_trace,
-                           icon::GetThreadLocalMallocViolations()
-                               .latest_violation_stack_trace->num_frames));
+                 absl::MakeSpan(icon::GetThreadLocalMallocViolations()
+                                    .latest_violation_stack_trace->stack_trace,
+                                icon::GetThreadLocalMallocViolations()
+                                    .latest_violation_stack_trace->num_frames));
       if (SetStateDirectly(intrinsic_fbs::StateCode::kFaulted, message)) {
         // Cancel all requests since we got a new error.
         CancelPendingRequests(
@@ -971,8 +971,14 @@ absl::Status HardwareModuleRuntime::Run(
   };
   HardwareModuleInitContext init_context(interface_registry_, server_builder,
                                          hardware_module_.config);
-  const auto init_status =
-      set_init_failed_on_error(hardware_module_.instance->Init(init_context));
+  absl::Status init_status = hardware_module_.instance->Init(init_context);
+  if (init_status.ok() && hardware_module_.config.GetPayloadSchedules().ok() &&
+      !init_context.ArePayloadSchedulesSupported()) {
+    init_status = absl::InvalidArgumentError(
+        "HardwareModuleConfig.payload_schedules is set, but this hardware "
+        "module does not support payload schedules.");
+  }
+  init_status = set_init_failed_on_error(init_status);
   if (!init_status.ok()) {
     LOG(ERROR) << "Initializing the module failed with: " << init_status;
   }
@@ -1011,8 +1017,8 @@ absl::Status HardwareModuleRuntime::Run(
     auto cycle_time_metrics_helper =
         intrinsic::icon::CycleTimeMetricsHelper::Create(
             cycle_duration,
-            /*log_cycle_time_warnings=*/init_context
-                .AreCycleTimeWarningsEnabled());
+            /*log_cycle_time_warnings=*/
+            init_context.AreCycleTimeWarningsEnabled(), clock_);
 
     if (cycle_time_metrics_helper.ok()) {
       cycle_time_metrics_helper_ = std::make_unique<CycleTimeMetricsHelper>(

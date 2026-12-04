@@ -12,28 +12,26 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:container.bzl", "container_image")
-load("//bazel:go_macros.bzl", "go_binary")
+load("//intrinsic_sdk/bazel:container.bzl", "container_image")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_binary")
 
 go_binary(
     name = "skillregistryservice_main",
     srcs = ["skillregistryservice_main.go"],
     importpath = "intrinsic/skills/tools/skillregistryservice_main",
     deps = [
-        "//intrinsic/assets/proto:installed_assets_go_proto",
         "//intrinsic/kubernetes:intrinsic",
         "//intrinsic/resources/proto:runtime_db_go_proto",
         "//intrinsic/resources/service:resourcetyperuntime",
         "//intrinsic/skills/internal:skillcomposer",
         "//intrinsic/skills/internal:skillregistryservice",
         "//intrinsic/skills/internal:skillruntime",
-        "//intrinsic/skills/internal/proto:behavior_tree_registry_internal_go_proto",
-        "//intrinsic/skills/internal/proto:skill_registry_internal_go_proto",
-        "//intrinsic/skills/proto:behavior_tree_registry_go_proto",
-        "//intrinsic/skills/proto:skill_registry_config_go_proto",
-        "//intrinsic/stats/go:telemetry",
         "//intrinsic/util/go:shutdown",
+        "//intrinsic_sdk/intrinsic/stats/go:telemetry",
         "@com_github_golang_glog//:go_default_library",
+        "@intrinsic_apis//intrinsic/skills/internal/proto:behavior_tree_registry_internal_go_proto",
+        "@intrinsic_apis//intrinsic/skills/internal/proto:skill_registry_internal_go_proto",
+        "@intrinsic_apis//intrinsic/skills/proto:behavior_tree_registry_go_proto",
         "@intrinsic_apis//intrinsic/skills/proto:skill_registry_go_proto",
         "@io_k8s_client_go//informers:go_default_library",
         "@io_k8s_client_go//kubernetes:go_default_library",

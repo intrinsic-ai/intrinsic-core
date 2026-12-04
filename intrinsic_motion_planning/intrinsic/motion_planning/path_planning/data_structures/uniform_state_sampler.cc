@@ -130,8 +130,8 @@ absl::StatusOr<eigenmath::VectorXd> UniformStateSampler::GetRandomConfiguration(
     const PathPlannerGraph* start_graph, const PathPlannerGraph* goal_graph) {
   constexpr double kLowerLimit = 0;
   constexpr double kUpperLimit = 1;
-  auto sampling_probability =
-      GetQuasiRandomValue(kLowerLimit, kUpperLimit, &halton_sequence_index_);
+  auto sampling_probability = GetQuasiRandomValue(
+      kLowerLimit, kUpperLimit, &goal_sampling_probability_halton_index_);
 
   if (sampling_probability <= goal_sampling_probability_) {
     return GetGoalSamplingConfiguration(goal);
@@ -152,6 +152,14 @@ absl::StatusOr<eigenmath::VectorXd>
 UniformStateSampler::GetRandomConfigurationNearby(
     const eigenmath::VectorXd& seed_configuration,
     const eigenmath::VectorXd& distance) {
+  return GetRandomConfigurationNearbyWithIndex(seed_configuration, distance,
+                                               halton_sequence_index_);
+}
+
+absl::StatusOr<eigenmath::VectorXd>
+UniformStateSampler::GetRandomConfigurationNearbyWithIndex(
+    const eigenmath::VectorXd& seed_configuration,
+    const eigenmath::VectorXd& distance, int& halton_index) {
   CHECK_EQ(distance.size(), sampling_limits_.size())
       << "Dimensions of provided distance vector does not correspond the "
          "dimensionality of the dof limits for this state sampler.";
@@ -173,10 +181,9 @@ UniformStateSampler::GetRandomConfigurationNearby(
   // necessary to ensure the generated configuration is truly within the joint
   // limits.
   while (true) {
-    INTR_ASSIGN_OR_RETURN(
-        eigenmath::VectorXd random_config,
-        eigenmath::GetQuasiRandomVectorXd(lower_limits, upper_limits,
-                                          &halton_sequence_index_));
+    INTR_ASSIGN_OR_RETURN(eigenmath::VectorXd random_config,
+                          eigenmath::GetQuasiRandomVectorXd(
+                              lower_limits, upper_limits, &halton_index));
     if (dof_validator_fn_(random_config)) {
       return random_config;
     }
@@ -186,7 +193,9 @@ UniformStateSampler::GetRandomConfigurationNearby(
 absl::StatusOr<eigenmath::VectorXd>
 UniformStateSampler::GetGoalSamplingConfiguration(
     const eigenmath::VectorXd& goal) {
-  return GetRandomConfigurationNearby(goal, goal_sampling_distance_);
+  return GetRandomConfigurationNearbyWithIndex(
+      goal, eigenmath::VectorXd::Constant(goal.size(), goal_sampling_distance_),
+      goal_sampling_config_halton_index_);
 }
 
 void UniformStateSampler::AddSamplingSeedConfiguration(

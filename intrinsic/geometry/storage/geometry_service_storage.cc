@@ -30,6 +30,7 @@
 #include "grpcpp/client_context.h"
 #include "grpcpp/server_context.h"
 #include "grpcpp/support/channel_arguments.h"
+#include "grpcpp/support/time.h"
 #include "intrinsic/connect/cc/grpc/channel.h"
 #include "intrinsic/geometry/api/exact_geometry.h"
 #include "intrinsic/geometry/api/geometry.h"
@@ -47,7 +48,6 @@
 #include "intrinsic/geometry/storage/geometry_deserializer.h"
 #include "intrinsic/geometry/storage/geometry_library.h"
 #include "intrinsic/geometry/storage/geometry_serializer.h"
-#include "intrinsic/icon/release/grpc_time_support.h"
 #include "intrinsic/kubernetes/acl/cc/client_context.h"
 #include "intrinsic/util/macros.h"
 #include "intrinsic/util/status/status_conversion_grpc.h"
@@ -55,8 +55,6 @@
 
 namespace intrinsic::geo {
 namespace {
-
-using ::intrinsic_proto::geometry::GeometryStorageRefs;
 
 absl::Time kGeometryServiceDeadline = absl::InfiniteFuture();
 
@@ -127,6 +125,85 @@ class GeometryServiceGeometryLibrary : public GeometryLibrary,
   const GeometryDeserializer& Deserializer() const override { return *this; }
 
   absl::StatusOr<Geometry> GetGeometry(
+      const intrinsic_proto::geometry::v1::GeometryStorageRefs&
+          geo_storage_refs,
+      std::optional<intrinsic_proto::geometry::v1::MaterialProperties>
+          material_properties) const override {
+    if (std::optional<Geometry> geo = cache_->GetGeometry(geo_storage_refs);
+        geo.has_value()) {
+      if (material_properties.has_value()) {
+        return Geometry(geo->GetExactGeometry(), geo->GetRenderable(),
+                        geo->KeepRenderableForSerialization(),
+                        material_properties.value());
+      }
+      return *geo;
+    }
+
+    intrinsic_proto::geometry::GetGeometryRequest request;
+    *request.mutable_geometry_storage_refs() = geo_storage_refs;
+
+    auto client_context = make_client_context_();
+    ConfigureClientContextForGeo(client_context.get());
+
+    intrinsic_proto::geometry::GeometryWithMetadata response;
+    INTR_RETURN_IF_ERROR(ToAbslStatus(
+        stub_->GetGeometry(client_context.get(), request, &response)));
+
+    Geometry geo;
+    if (response.has_inline_geometry()) {
+      INTR_ASSIGN_OR_RETURN(geo, ToGeometry(response.inline_geometry()));
+    } else {
+      return absl::InternalError("GeometryService returned empty geometry.");
+    }
+
+    // Add the material properties to the result geo.
+    if (material_properties.has_value()) {
+      geo = Geometry(ExactGeometry(geo.GetExactGeometry()), geo.GetRenderable(),
+                     geo.KeepRenderableForSerialization(),
+                     material_properties.value());
+    }
+
+    cache_->InsertGeometry(geo_storage_refs, geo);
+    return geo;
+  }
+
+  absl::StatusOr<intrinsic_proto::geometry::v1::GeometryStorageRefs>
+  SaveGeometry(const Geometry& geometry,
+               const SaveGeometryOptions& options) override {
+    if (options.HasCustomKeys()) {
+      return absl::InvalidArgumentError(
+          "GeometryServiceGeometryLibrary delegates to CAS-backed "
+          "CreateGeometry and does not accept custom storage keys.");
+    }
+    INTR_ASSIGN_OR_RETURN(std::string hash_id, GenerateFingerprint(geometry));
+    if (auto refs = cache_->GetGeometryStorageRefsV1(hash_id);
+        refs.has_value()) {
+      return std::move(refs).value();
+    }
+
+    intrinsic_proto::geometry::CreateGeometryRequest request;
+    INTR_ASSIGN_OR_RETURN(auto inlined_geo_proto, ToInlinedProto(geometry));
+    *request.mutable_data()->mutable_inline_geometry() =
+        std::move(inlined_geo_proto.inline_geometry_data());
+
+    auto client_context = make_client_context_();
+    ConfigureClientContextForGeo(client_context.get());
+    intrinsic_proto::geometry::GeometryWithMetadata response;
+
+    INTR_RETURN_IF_ERROR(ToAbslStatus(
+        stub_->CreateGeometry(client_context.get(), request, &response)));
+    if (!response.has_geometry_storage_refs()) {
+      return absl::InternalError(
+          "GeometryService.CreateGeometry returned empty v1 geometry storage "
+          "refs.");
+    }
+    auto response_storage_refs_v1 = response.geometry_storage_refs();
+    cache_->InsertGeometry(response_storage_refs_v1, geometry);
+    return response_storage_refs_v1;
+  }
+
+ private:
+  absl::StatusOr<Geometry> DoGetGeometryV0(
       const intrinsic_proto::geometry::GeometryStorageRefs& geo_storage_refs,
       const GeometryOptions& options) const override {
     if (std::optional<Geometry> geo = cache_->GetGeometry(geo_storage_refs);
@@ -171,95 +248,6 @@ class GeometryServiceGeometryLibrary : public GeometryLibrary,
     return geo_with_options;
   }
 
-  absl::StatusOr<Geometry> GetGeometry(
-      const intrinsic_proto::geometry::v1::GeometryStorageRefs&
-          geo_storage_refs,
-      std::optional<intrinsic_proto::geometry::v1::MaterialProperties>
-          material_properties) const override {
-    if (std::optional<Geometry> geo = cache_->GetGeometry(geo_storage_refs);
-        geo.has_value()) {
-      if (material_properties.has_value()) {
-        return Geometry(geo->GetExactGeometry(), geo->GetRenderable(),
-                        geo->KeepRenderableForSerialization(),
-                        material_properties.value());
-      }
-      return *geo;
-    }
-
-    intrinsic_proto::geometry::GetGeometryRequest request;
-    *request.mutable_geometry_storage_refs() = geo_storage_refs;
-
-    auto client_context = make_client_context_();
-    ConfigureClientContextForGeo(client_context.get());
-
-    intrinsic_proto::geometry::GeometryWithMetadata response;
-    INTR_RETURN_IF_ERROR(ToAbslStatus(
-        stub_->GetGeometry(client_context.get(), request, &response)));
-
-    Geometry geo;
-    if (response.has_inline_geometry()) {
-      INTR_ASSIGN_OR_RETURN(geo, ToGeometry(response.inline_geometry()));
-    } else {
-      return absl::InternalError("GeometryService returned empty geometry.");
-    }
-
-    // Add the material properties to the result geo.
-    if (material_properties.has_value()) {
-      geo = Geometry(ExactGeometry(geo.GetExactGeometry()), geo.GetRenderable(),
-                     geo.KeepRenderableForSerialization(),
-                     material_properties.value());
-    }
-
-    cache_->InsertGeometry(geo_storage_refs, geo);
-    return geo;
-  }
-
-  absl::StatusOr<GeometryStorageRefs> SaveGeometry(
-      const Geometry& geometry) override {
-    INTR_ASSIGN_OR_RETURN(std::string hash_id, GenerateFingerprint(geometry));
-    if (auto refs = cache_->GetGeometryStorageRefs(hash_id); refs.has_value()) {
-      return std::move(refs).value();
-    }
-
-    INTR_RETURN_IF_ERROR(SaveGeometryV1(geometry).status());
-
-    GeometryStorageRefs v0_refs;
-    v0_refs.set_fingerprint(hash_id);
-
-    cache_->InsertGeometry(v0_refs, geometry);
-    return v0_refs;
-  }
-
-  absl::StatusOr<intrinsic_proto::geometry::v1::GeometryStorageRefs>
-  SaveGeometryV1(const Geometry& geometry) override {
-    INTR_ASSIGN_OR_RETURN(std::string hash_id, GenerateFingerprint(geometry));
-    if (auto refs = cache_->GetGeometryStorageRefsV1(hash_id);
-        refs.has_value()) {
-      return std::move(refs).value();
-    }
-
-    intrinsic_proto::geometry::CreateGeometryRequest request;
-    INTR_ASSIGN_OR_RETURN(auto inlined_geo_proto, ToInlinedProto(geometry));
-    *request.mutable_data()->mutable_inline_geometry() =
-        std::move(inlined_geo_proto.inline_geometry_data());
-
-    auto client_context = make_client_context_();
-    ConfigureClientContextForGeo(client_context.get());
-    intrinsic_proto::geometry::GeometryWithMetadata response;
-
-    INTR_RETURN_IF_ERROR(ToAbslStatus(
-        stub_->CreateGeometry(client_context.get(), request, &response)));
-    if (!response.has_geometry_storage_refs()) {
-      return absl::InternalError(
-          "GeometryService.CreateGeometry returned empty v1 geometry storage "
-          "refs.");
-    }
-    auto response_storage_refs_v1 = response.geometry_storage_refs();
-    cache_->InsertGeometry(response_storage_refs_v1, geometry);
-    return response_storage_refs_v1;
-  }
-
- private:
   std::unique_ptr<GeometryFingerprintCacheInterface> owned_cache_;
   GeometryFingerprintCacheInterface* cache_;
 

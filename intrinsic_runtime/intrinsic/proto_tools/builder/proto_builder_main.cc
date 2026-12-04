@@ -41,7 +41,8 @@ int main(int argc, char* argv[]) {
   // introduce hard-to-debug behavior or flaky tests.
   builder.AddChannelArgument(GRPC_ARG_ALLOW_REUSEPORT, 0);
 
-  intrinsic::executive::ProtoBuilderService service;
+  intrinsic::executive::
+      ProtoBuilderService service;
   builder.RegisterService(&service);
 
   std::unique_ptr<grpc::Server> server(builder.BuildAndStart());

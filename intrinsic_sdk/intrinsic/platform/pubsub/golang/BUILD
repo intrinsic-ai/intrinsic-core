@@ -13,7 +13,7 @@
 # limitations under the License.
 
 load("//bazel:cc_macros.bzl", "cc_library")
-load("//bazel:go_macros.bzl", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -21,20 +21,13 @@ cc_library(
     name = "pubsub_c",
     srcs = ["pubsub_c.cc"],
     hdrs = ["pubsub_c.h"],
-    visibility = ["//visibility:private"],
+    visibility = ["//intrinsic_sdk/intrinsic/platform/pubsub/golang:__pkg__"],
     deps = [
+        "//intrinsic_sdk/intrinsic/middleware:imw_interface",
         "//intrinsic_sdk/intrinsic/platform/pubsub/zenoh_util:zenoh_config",
         "//intrinsic_sdk/intrinsic/platform/pubsub/zenoh_util:zenoh_handle",
         "@abseil-cpp//absl/base:core_headers",
-        "@abseil-cpp//absl/log:check",
-        "@abseil-cpp//absl/memory",
-        "@abseil-cpp//absl/status",
-        "@abseil-cpp//absl/status:statusor",
-        "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/synchronization",
-        "@abseil-cpp//absl/time",
-        "@com_google_protobuf//:protobuf",
-        "@intrinsic_apis//intrinsic/platform/pubsub/adapters:pubsub_cc_proto",
     ],
 )
 
@@ -59,6 +52,7 @@ go_library(
         "@org_golang_google_protobuf//proto",
         "@org_golang_google_protobuf//types/known/anypb",
         "@org_golang_google_protobuf//types/known/timestamppb",
+        "@org_golang_x_time//rate",
     ],
 )
 

@@ -14,7 +14,6 @@
 
 #include "intrinsic/icon/utils/malloc_guard.h"
 
-#include <asm/unistd_64.h>
 #include <dlfcn.h>
 #include <execinfo.h>
 #include <link.h>
@@ -31,7 +30,6 @@
 #include <mutex>
 #include <optional>
 #include <string_view>
-#include <unordered_set>
 
 #include "intrinsic/icon/utils/log.h"
 #include "intrinsic/icon/utils/realtime_stack_trace.h"
@@ -111,9 +109,6 @@ volatile std::atomic_int malloc_guard_install_counter = 0;
 static_assert(decltype(malloc_guard_install_counter)::is_always_lock_free);
 // Mutex to protect concurrent enabling/disabling of the malloc guard.
 std::mutex malloc_guard_install_counter_mutex;
-
-std::unordered_set<std::string> malloc_guard_denylist;
-std::mutex malloc_guard_denylist_mutex;
 
 // The global malloc guard reaction that is used when no thread local reaction
 // is set.
@@ -598,27 +593,6 @@ ScopedMallocGuardIgnore::~ScopedMallocGuardIgnore() {
   }
 }
 
-void INTRINSIC_NON_REALTIME_ONLY
-SetMallocGuardDenylist(const std::unordered_set<std::string>& denylist) {
-  if (MallocGuardCustomSetup != nullptr &&
-      MallocGuardCustomTeardown != nullptr) {
-    RtSafeLog(
-        "ERROR: This binary defines MallocGuardCustomSetup() and "
-        "MallocGuardCustomTeardown(), so MallocGuard does not support library "
-        "denylisting.");
-    std::exit(1);
-  }
-  ScopedMallocGuardIgnore ignore;
-  std::lock_guard<std::mutex> lock(malloc_guard_denylist_mutex);
-  malloc_guard_denylist = denylist;
-}
-
-std::unordered_set<std::string> INTRINSIC_NON_REALTIME_ONLY
-GetMallocGuardDenylist() {
-  std::lock_guard<std::mutex> lock(malloc_guard_denylist_mutex);
-  return malloc_guard_denylist;
-}
-
 void SetGlobalMallocGuardReaction(MallocGuardReaction reaction) {
   global_malloc_guard_reaction.store(reaction, std::memory_order_relaxed);
 }
@@ -945,8 +919,7 @@ void* malloc_guard_intercept_dlopen(const char* filename, int flags) {
         intrinsic::icon::RtSafeLog(
             "FATAL ERROR: Library '", filename,
             "' uses a different allocator than the main binary. MallocGuard "
-            "does not support this, consider excluding the library from checks "
-            "using `SetMallocGuardDenylist()`.");
+            "does not support this.");
         std::exit(1);
       }
     }
@@ -1024,9 +997,7 @@ void* malloc_guard_intercept_dlmopen(Lmid_t lmid, const char* filename,
           intrinsic::icon::RtSafeLog(
               "FATAL ERROR: Library '", filename,
               "' uses a different allocator than the main binary. MallocGuard "
-              "does not support this, consider excluding the library from "
-              "checks "
-              "using `SetMallocGuardDenylist()`.");
+              "does not support this.");
           std::exit(1);
         }
       }

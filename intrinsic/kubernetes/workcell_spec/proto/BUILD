@@ -14,8 +14,8 @@
 
 # gRPC service definition for the workcell-spec-service.
 
-load("//bazel:go_macros.bzl", "go_proto_library")
 load("//bazel:protos.bzl", "proto_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_proto_library")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -36,27 +36,4 @@ go_proto_library(
     ],
     importpath = "intrinsic/kubernetes/workcell_spec/proto/solution_internal_go_proto",
     protos = [":solution_internal_proto"],
-)
-
-proto_library(
-    name = "deploy_proto",
-    srcs = ["deploy.proto"],
-    deps = [
-        "//intrinsic/config/proto:application_proto",
-        "@intrinsic_apis//intrinsic/kubernetes/generator/proto:auth_options_proto",
-    ],
-)
-
-go_proto_library(
-    name = "deploy_go_proto",
-    compilers = [
-        "@io_bazel_rules_go//proto:go_grpc_v2",
-        "@io_bazel_rules_go//proto:go_proto",
-    ],
-    importpath = "intrinsic/kubernetes/workcell_spec/proto/deploy_go_proto",
-    protos = [":deploy_proto"],
-    deps = [
-        "//intrinsic/config/proto:application_go_proto",
-        "@intrinsic_apis//intrinsic/kubernetes/generator/proto:auth_options_go_proto",
-    ],
 )

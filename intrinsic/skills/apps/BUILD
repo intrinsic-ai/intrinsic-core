@@ -18,10 +18,10 @@
 load("@com_google_protobuf//bazel:cc_proto_library.bzl", "cc_proto_library")
 load("@com_google_protobuf//bazel:py_proto_library.bzl", "py_proto_library")
 load("//bazel:cc_macros.bzl", "cc_library")
-load("//bazel:go_macros.bzl", "go_proto_library")
 load("//bazel:protos.bzl", "proto_library")
 load("//bazel:python.bzl", "py_library")
-load("//intrinsic/skills/build_defs:skill.bzl", "cc_skill", "py_skill", "skill_manifest")
+load("//intrinsic_sdk/intrinsic/skills/build_defs:skill.bzl", "cc_skill", "py_skill", "skill_manifest")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_proto_library")
 
 # ----------------------------------------------------------------------------
 # Skill definition for 'detach_object'
@@ -51,6 +51,7 @@ go_proto_library(
     name = "detach_object_go_proto",
     importpath = "intrinsic/skills/apps/detach_object_go_proto",
     protos = [":detach_object_proto"],
+    visibility = ["//intrinsic/manipulation/skills:__pkg__"],
     deps = ["@intrinsic_apis//intrinsic/world/proto:object_world_refs_go_proto"],
 )
 
@@ -61,21 +62,18 @@ cc_library(
     visibility = [
         "//intrinsic/manipulation/skills:__subpackages__",
         "//intrinsic_motion_planning/intrinsic/motion_planning/skills:__pkg__",
-        "//incode/motion_planning/skills:__pkg__",
     ],
     deps = [
         ":detach_object_cc_proto",
-        "//intrinsic/skills/proto:skill_service_cc_proto",
         "//intrinsic/stats:scoped_span",
-        "//intrinsic/util:proto_time",
-        "//intrinsic/util/status:status_macros",
-        "//intrinsic/world/proto:object_world_updates_cc_proto",
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/math:pose3",
         "//intrinsic_sdk/intrinsic/math:proto_conversion",
         "//intrinsic_sdk/intrinsic/skills/cc:skill_interface",
         "//intrinsic_sdk/intrinsic/skills/cc:skill_interface_utils",
         "//intrinsic_sdk/intrinsic/skills/cc:skill_utils",
+        "//intrinsic_sdk/intrinsic/util:proto_time",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "//intrinsic_sdk/intrinsic/world/objects:object_entity_filter",
         "//intrinsic_sdk/intrinsic/world/objects:object_world_client",
         "//intrinsic_sdk/intrinsic/world/objects:object_world_ids",
@@ -86,6 +84,8 @@ cc_library(
         "@abseil-cpp//absl/time",
         "@com_google_protobuf//:protobuf",
         "@intrinsic_apis//intrinsic/skills/proto:footprint_cc_proto",
+        "@intrinsic_apis//intrinsic/skills/proto:skill_service_cc_proto",
+        "@intrinsic_apis//intrinsic/world/proto:object_world_updates_cc_proto",
     ],
     alwayslink = 1,
 )
@@ -121,20 +121,18 @@ cc_library(
     visibility = [
         "//intrinsic/manipulation/skills:__subpackages__",
         "//intrinsic_motion_planning/intrinsic/motion_planning/skills:__pkg__",
-        "//incode/motion_planning/skills:__pkg__",
     ],
     deps = [
         ":attach_object_to_robot_cc_proto",
-        "//intrinsic/skills/proto:skill_service_cc_proto",
         "//intrinsic/stats:scoped_span",
-        "//intrinsic/util:proto_time",
-        "//intrinsic/util/status:status_macros",
-        "//intrinsic/world/proto:object_world_updates_cc_proto",
         "//intrinsic_sdk/intrinsic/math:pose3",
         "//intrinsic_sdk/intrinsic/math:proto_conversion",
         "//intrinsic_sdk/intrinsic/skills/cc:skill_interface",
         "//intrinsic_sdk/intrinsic/skills/cc:skill_interface_utils",
         "//intrinsic_sdk/intrinsic/skills/cc:skill_utils",
+        "//intrinsic_sdk/intrinsic/util:proto_time",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "//intrinsic_sdk/intrinsic/world/objects:kinematic_object",
         "//intrinsic_sdk/intrinsic/world/objects:object_entity_filter",
         "//intrinsic_sdk/intrinsic/world/objects:object_world_client",
         "//intrinsic_sdk/intrinsic/world/objects:world_object",
@@ -142,6 +140,8 @@ cc_library(
         "@abseil-cpp//absl/time",
         "@com_google_protobuf//:protobuf",
         "@intrinsic_apis//intrinsic/skills/proto:footprint_cc_proto",
+        "@intrinsic_apis//intrinsic/skills/proto:skill_service_cc_proto",
+        "@intrinsic_apis//intrinsic/world/proto:object_world_updates_cc_proto",
     ],
 )
 
@@ -173,6 +173,7 @@ go_proto_library(
     name = "attach_object_to_robot_go_proto",
     importpath = "intrinsic/skills/apps/attach_object_to_robot_go_proto",
     protos = [":attach_object_to_robot_proto"],
+    visibility = ["//intrinsic/manipulation/skills:__pkg__"],
     deps = [
         "@intrinsic_apis//intrinsic/math/proto:pose_go_proto",
         "@intrinsic_apis//intrinsic/world/proto:object_world_refs_go_proto",
@@ -211,7 +212,7 @@ proto_library(
         "//intrinsic_motion_planning/intrinsic/motion_planning/skills:__pkg__",
     ],
     deps = [
-        "//intrinsic/world/proto:object_world_updates_proto",
+        "@intrinsic_apis//intrinsic/world/proto:object_world_updates_proto",
     ],
 )
 
@@ -219,7 +220,6 @@ cc_proto_library(
     name = "update_world_cc_proto",
     visibility = [
         "//intrinsic_motion_planning/intrinsic/motion_planning/skills:__pkg__",
-        "//incode/motion_planning/skills:__pkg__",
     ],
     deps = [":update_world_proto"],
 )
@@ -233,8 +233,9 @@ go_proto_library(
     name = "update_world_go_proto",
     importpath = "intrinsic/skills/apps/update_world_go_proto",
     protos = [":update_world_proto"],
+    visibility = ["//intrinsic/manipulation/skills:__pkg__"],
     deps = [
-        "//intrinsic/world/proto:object_world_updates_go_proto",
+        "@intrinsic_apis//intrinsic/world/proto:object_world_updates_go_proto",
     ],
 )
 
@@ -253,14 +254,14 @@ py_library(
     srcs = ["update_world.py"],
     deps = [
         ":update_world_py_pb2",
-        "//intrinsic/util:decorators",
-        "//intrinsic/world/proto:object_world_service_py_pb2",
-        "//intrinsic/world/proto:object_world_updates_py_pb2",
         "//intrinsic_sdk/intrinsic/skills/python:skill_interface",
+        "//intrinsic_sdk/intrinsic/util:decorators",
+        "//intrinsic_sdk/intrinsic/world/proto:object_world_service_py_pb2",
         "//intrinsic_sdk/intrinsic/world/python:object_world_client",
         "//intrinsic_sdk/intrinsic/world/python:object_world_resources",
         "@intrinsic_apis//intrinsic/skills/proto:footprint_py_pb2",
         "@intrinsic_apis//intrinsic/world/proto:object_world_refs_py_pb2",
+        "@intrinsic_apis//intrinsic/world/proto:object_world_updates_py_pb2",
     ],
 )
 

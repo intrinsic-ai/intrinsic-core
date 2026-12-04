@@ -39,10 +39,8 @@ static std::unordered_map<std::string, std::unordered_map<std::string, void*>>
 static std::mutex original_functions_mutex;
 
 // Callback executed by dl_iterate_phdr for each loaded shared library.
-// Opens each library's GOT/PLT using plthook, checks if the
-// library has been denylisted to be checked by the malloc_guard. If not,
-// rewrites the pointers for the libc allocator functions to point to
-// malloc_guard's interceptor functions.
+// Opens each library's GOT/PLT using plthook and rewrites the pointers for the
+// libc allocator functions to point to malloc_guard's interceptor functions.
 //
 // Returns 0 to continue to the next library, or 1 to abort iteration.
 static int HookLibraryCallback(struct dl_phdr_info* info, size_t size,
@@ -70,9 +68,6 @@ static int HookLibraryCallback(struct dl_phdr_info* info, size_t size,
     // PLT/GOT mechanisms, so we cannot and do not need to hook it. See
     // https://man7.org/linux/man-pages/man7/vdso.7.html
     if (libname_str == "linux-vdso.so.1") {
-      return 0;
-    }
-    if (GetMallocGuardDenylist().contains(libname_str)) {
       return 0;
     }
     if (plthook_open(&plthook, libname) != 0) {
@@ -107,10 +102,8 @@ static int HookLibraryCallback(struct dl_phdr_info* info, size_t size,
   return 0;
 }
 
-// Opens each library's GOT/PLT using plthook, checks if the
-// library has been denylisted to be checked by the malloc_guard. If not,
-// rewrites the pointers for the libc allocator functions back to their original
-// unhooked state.
+// Opens each library's GOT/PLT using plthook and rewrites the pointers for the
+// libc allocator functions back to their original unhooked state.
 //
 // Returns 0 to continue to the next library, or 1 to abort iteration.
 static int UnhookLibraryCallback(struct dl_phdr_info* info, size_t size,
@@ -126,9 +119,6 @@ static int UnhookLibraryCallback(struct dl_phdr_info* info, size_t size,
     }
   } else {
     if (libname_str == "linux-vdso.so.1") {
-      return 0;
-    }
-    if (GetMallocGuardDenylist().contains(libname_str)) {
       return 0;
     }
     if (plthook_open(&plthook, libname) != 0) {

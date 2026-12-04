@@ -21,8 +21,8 @@ cc_library(
     srcs = ["dynamic_riccati_equation.cc"],
     hdrs = ["dynamic_riccati_equation.h"],
     deps = [
-        "//intrinsic/util/status:status_macros",
         "//intrinsic_sdk/intrinsic/eigenmath",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/status",
         "@com_gitlab_libeigen_eigen//:eigen",
     ],
@@ -38,5 +38,17 @@ cc_library(
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
+    ],
+)
+
+cc_library(
+    name = "kalman_criterions",
+    srcs = ["kalman_criterions.cc"],
+    hdrs = ["kalman_criterions.h"],
+    deps = [
+        "//intrinsic_sdk/intrinsic/eigenmath",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
     ],
 )

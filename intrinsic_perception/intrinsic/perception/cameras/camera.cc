@@ -24,6 +24,7 @@
 #include "absl/base/no_destructor.h"
 #include "absl/base/nullability.h"
 #include "absl/functional/any_invocable.h"
+#include "absl/log/die_if_null.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -31,10 +32,13 @@
 #include "absl/strings/string_view.h"
 #include "absl/synchronization/mutex.h"
 #include "absl/synchronization/notification.h"
+#include "absl/time/clock.h"
 #include "absl/time/time.h"
+#include "absl/types/span.h"
 #include "grpcpp/support/client_callback.h"
+#include "grpcpp/support/time.h"
 #include "intrinsic/assets/interface_utils.h"
-#include "intrinsic/icon/release/grpc_time_support.h"
+#include "intrinsic/assets/proto/v1/resolved_dependency.pb.h"
 #include "intrinsic/perception/cameras/camera_factory.h"
 #include "intrinsic/perception/cameras/camera_identifier.h"
 #include "intrinsic/perception/cameras/camera_lister.h"
@@ -58,8 +62,7 @@
 #include "intrinsic/util/status/status_conversion_grpc.h"
 #include "intrinsic/util/status/status_macros.h"
 
-namespace intrinsic {
-namespace perception {
+namespace intrinsic::perception {
 
 namespace {
 constexpr char kCameraConfigEquipmentKey[] = "CameraConfig";
@@ -166,6 +169,11 @@ absl::StatusOr<CaptureResult> Camera::Capture(const CaptureArgs& args) const {
   return image_source_interface_->Capture(args);
 }
 
+absl::StatusOr<std::optional<CaptureResult>> Camera::TryCaptureFromActiveStream(
+    const CaptureArgs& args) const {
+  return image_source_interface_->TryCaptureFromActiveStream(args);
+}
+
 absl::StatusOr<CameraSettingAccess> Camera::ReadCameraSettingAccess(
     absl::string_view name) const {
   return image_source_interface_->ReadCameraSettingAccess(name);
@@ -185,6 +193,11 @@ absl::Status Camera::UpdateCameraSetting(const CameraSetting& camera_setting) {
   return image_source_interface_->UpdateCameraSetting(camera_setting);
 }
 
+absl::Status Camera::ApplyCameraSettings(
+    absl::Span<const CameraSetting> camera_settings) {
+  return image_source_interface_->ApplyCameraSettings(camera_settings);
+}
+
 absl::Status Camera::GetFaultsStatus() const {
   return image_source_interface_->GetFaultsStatus();
 }
@@ -194,8 +207,22 @@ absl::Status Camera::ClearFaults() {
 }
 
 absl::StatusOr<ImageSourceInterface::CallbackToken> Camera::AddCaptureCallback(
-    absl::AnyInvocable<absl::Status(const CaptureResult&)> callback) {
-  return image_source_interface_->AddCaptureCallback(std::move(callback));
+    absl::AnyInvocable<absl::Status(const CaptureResult&)> callback,
+    std::optional<CaptureCallbackOptions> options) {
+  return image_source_interface_->AddCaptureCallback(std::move(callback),
+                                                     std::move(options));
+}
+
+absl::Status Camera::UpdateCaptureCallbackOptions(
+    const ImageSourceInterface::CallbackToken& token,
+    CaptureCallbackOptions options) {
+  return image_source_interface_->UpdateCaptureCallbackOptions(
+      token, std::move(options));
+}
+
+absl::Status Camera::CheckStreamSettingsCompatibility(
+    absl::Span<const CameraSetting> settings) const {
+  return image_source_interface_->CheckStreamSettingsCompatibility(settings);
 }
 
 absl::Status Camera::RemoveCaptureCallback(
@@ -211,8 +238,8 @@ absl::Status Camera::StopStream() {
   return image_source_interface_->StopStream();
 }
 
-ConcurrentCamera::ConcurrentCamera(std::unique_ptr<Camera> camera)
-    : camera_(std::move(camera)) {}
+ConcurrentCamera::ConcurrentCamera(std::unique_ptr<Camera> absl_nonnull camera)
+    : camera_(ABSL_DIE_IF_NULL(std::move(camera))) {}
 
 absl::StatusOr<std::shared_ptr<ConcurrentCamera>> ConcurrentCamera::Create(
     const CameraIdentifier& identifier) {
@@ -236,15 +263,26 @@ absl::StatusOr<ActiveCameraConfig> ActiveCameraConfig::FromProto(
   INTR_ASSIGN_OR_RETURN(
       (auto [camera_config, camera_id]),
       intrinsic_proto::perception::v1::FromProto(camera_config_proto));
+  std::optional<intrinsic_proto::assets::v1::ResolvedDependency>
+      intrinsic_runtime;
+  if (camera_config_proto.has_intrinsic_runtime()) {
+    intrinsic_runtime = camera_config_proto.intrinsic_runtime();
+  }
   return ActiveCameraConfig{
       .identifier = std::move(camera_id),
       .config = std::move(camera_config),
+      .intrinsic_runtime = std::move(intrinsic_runtime),
   };
 }
 
 intrinsic_proto::perception::v1::CameraConfig ActiveCameraConfig::ToProto()
     const {
-  return intrinsic_proto::perception::v1::ToProto(config, identifier);
+  intrinsic_proto::perception::v1::CameraConfig proto =
+      intrinsic_proto::perception::v1::ToProto(config, identifier);
+  if (intrinsic_runtime.has_value()) {
+    *proto.mutable_intrinsic_runtime() = *intrinsic_runtime;
+  }
+  return proto;
 }
 
 CameraManager::CameraManager(const ActiveCameraConfig& active_camera)
@@ -261,15 +299,9 @@ absl::StatusOr<ActiveCameraConfig> CameraManager::GetActiveCameraConfig()
 
 absl::StatusOr<std::shared_ptr<ConcurrentCamera>>
 CameraManager::GetActiveCamera() {
-  CameraIdentifier identifier;
-  {
-    const absl::MutexLock lock(mutex_);
-    if (!active_camera_config_.has_value()) {
-      return absl::FailedPreconditionError("No active camera set.");
-    }
-    identifier = active_camera_config_->identifier;
-  }
-  return Get(identifier);
+  INTR_ASSIGN_OR_RETURN(const ActiveCameraConfig active_camera_config,
+                        GetActiveCameraConfig());
+  return Get(active_camera_config.identifier);
 }
 
 absl::StatusOr<std::shared_ptr<ConcurrentCamera>> CameraManager::Get(
@@ -278,15 +310,54 @@ absl::StatusOr<std::shared_ptr<ConcurrentCamera>> CameraManager::Get(
     return absl::FailedPreconditionError("No valid camera identifier.");
   }
 
-  const absl::MutexLock lock(mutex_);
-  auto it = camera_by_id_.find(identifier);
-  if (it != camera_by_id_.end()) {
-    if (std::shared_ptr<ConcurrentCamera> camera = it->second.lock();
-        camera != nullptr) {
-      return camera;
+  auto find_cached =
+      [&]() ABSL_LOCKS_EXCLUDED(mutex_) -> std::shared_ptr<ConcurrentCamera> {
+    const absl::MutexLock lock(mutex_);
+    if (auto it = camera_by_id_.find(identifier); it != camera_by_id_.end()) {
+      return it->second.lock();
+    }
+    return nullptr;
+  };
+
+  // Fast path: only lock `mutex_` to check `camera_by_id_` so that lookups for
+  // already-cached cameras (as well as `GetActiveCameraConfig()` and
+  // `SetActiveCamera()`) do not wait on `creation_mutex_` while a slow
+  // `ConcurrentCamera::Create()` is in flight.
+  if (std::shared_ptr<ConcurrentCamera> camera = find_cached();
+      camera != nullptr) {
+    return camera;
+  }
+
+  // `creation_mutex_` serializes `ConcurrentCamera::Create()` calls without
+  // holding `mutex_` during slow hardware discovery. Once `creation_mutex_` is
+  // acquired, `find_cached()` still locks `mutex_` (nested under
+  // `creation_mutex_`) to safely read `camera_by_id_` in case another thread
+  // created and inserted this camera while we waited for `creation_mutex_`.
+  const absl::MutexLock creation_lock(creation_mutex_);
+  if (std::shared_ptr<ConcurrentCamera> camera = find_cached();
+      camera != nullptr) {
+    return camera;
+  }
+
+  INTR_ASSIGN_OR_RETURN(std::shared_ptr<ConcurrentCamera> camera,
+                        ConcurrentCamera::Create(identifier));
+  std::vector<CameraSetting> initial_settings;
+  {
+    const absl::MutexLock lock(mutex_);
+    if (active_camera_config_.has_value() &&
+        identifier == active_camera_config_->identifier) {
+      initial_settings = active_camera_config_->config.camera_settings;
     }
   }
-  INTR_ASSIGN_OR_RETURN(auto camera, ConcurrentCamera::Create(identifier));
+  if (!initial_settings.empty()) {
+    if (absl::Status status =
+            camera->Call(&Camera::ApplyCameraSettings, initial_settings);
+        !status.ok()) {
+      LOG(WARNING) << "Failed to apply initial camera settings for "
+                   << identifier << ": " << status;
+    }
+  }
+  const absl::MutexLock lock(mutex_);
   camera_by_id_[identifier] = camera;
   if (active_camera_config_.has_value() &&
       identifier == active_camera_config_->identifier) {
@@ -296,33 +367,49 @@ absl::StatusOr<std::shared_ptr<ConcurrentCamera>> CameraManager::Get(
 }
 
 void CameraManager::SetActiveCamera(const ActiveCameraConfig& active_camera) {
-  absl::MutexLock lock(mutex_);
+  absl::ReleasableMutexLock lock(mutex_);
   if (active_camera_config_.has_value() &&
       active_camera_config_->identifier == active_camera.identifier) {
-    active_camera_config_->config = active_camera.config;
+    *active_camera_config_ = active_camera;
     return;
   }
-  active_concurrent_camera_ = nullptr;
+  std::shared_ptr<ConcurrentCamera> old_active_camera =
+      std::move(active_concurrent_camera_);
   active_camera_config_ = active_camera;
+  // If a caller currently holds an open instance for the new active camera,
+  // retain it immediately so the connection stays open.
+  if (auto it = camera_by_id_.find(active_camera.identifier);
+      it != camera_by_id_.end()) {
+    active_concurrent_camera_ = it->second.lock();
+  }
+  // Release `mutex_` before `old_active_camera` is destroyed so closing the
+  // old hardware connection does not happen under lock.
+  lock.Release();
 }
 
-absl::StatusOr<std::shared_ptr<GrpcCamera::CameraConnection>>
-GrpcCamera::GetConnection(const ConnectionParams& connection_params) const {
-  return connection_cache_.Get(connection_params);
+absl::StatusOr<std::shared_ptr<Channel>> GrpcCamera::GetChannel(
+    const ConnectionParams& connection_params) const {
+  return channel_cache_.Get(connection_params);
 }
 
 absl::StatusOr<intrinsic_proto::perception::v1::CameraConfig>
-GrpcCamera::GetCameraConfig(const ConnectionParams& connection_params) const {
-  INTR_ASSIGN_OR_RETURN(std::shared_ptr<CameraConfigConnection> connection,
-                        config_connection_cache_.Get(connection_params));
+GrpcCamera::GetCameraConfig(const ConnectionParams& connection_params,
+                            std::optional<absl::Duration> rpc_timeout) const {
+  INTR_ASSIGN_OR_RETURN(std::shared_ptr<Channel> channel,
+                        channel_cache_.Get(connection_params));
+  std::unique_ptr<intrinsic_proto::perception::v1::CameraConfigService::Stub>
+      stub = intrinsic_proto::perception::v1::CameraConfigService::NewStub(
+          channel->GetChannel());
   std::unique_ptr<grpc::ClientContext> client_context =
-      connection->channel->GetClientContextFactory()();
+      channel->GetClientContextFactory()();
+  if (rpc_timeout.has_value()) {
+    client_context->set_deadline(::grpc::DeadlineFromDuration(*rpc_timeout));
+  }
   intrinsic_proto::perception::v1::GetCameraConfigRequest request;
   intrinsic_proto::perception::v1::CameraConfig response;
-  INTR_RETURN_IF_ERROR(ToAbslStatus(connection->stub->GetCameraConfig(
-      client_context.get(), request, &response)));
+  INTR_RETURN_IF_ERROR(ToAbslStatus(
+      stub->GetCameraConfig(client_context.get(), request, &response)));
   return response;
 }
 
-}  // namespace perception
-}  // namespace intrinsic
+}  // namespace intrinsic::perception

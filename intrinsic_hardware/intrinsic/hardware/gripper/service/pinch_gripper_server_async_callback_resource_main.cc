@@ -58,7 +58,8 @@ MakeGenericGripperService(const int port) {
 
 int main(int argc, char* argv[]) {
   InitIntrinsic(argv[0], argc, argv);
-  intrinsic::OpenCensusPlugin opencensus;
+  intrinsic::OpenCensusPlugin opencensus(
+      /*service_name=*/"pinch_gripper_service");
 
   LOG(INFO) << "Reading runtime context from "
             << absl::GetFlag(FLAGS_runtime_context_file);

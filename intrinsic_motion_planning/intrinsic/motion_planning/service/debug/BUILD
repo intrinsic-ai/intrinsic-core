@@ -14,8 +14,8 @@
 
 load("@com_google_protobuf//bazel:cc_proto_library.bzl", "cc_proto_library")
 load("//bazel:cc_macros.bzl", "cc_library")
-load("//bazel:go_macros.bzl", "go_proto_library")
 load("//bazel:protos.bzl", "proto_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_proto_library")
 
 # keep
 proto_library(
@@ -53,8 +53,8 @@ cc_library(
     ],
     deps = [
         ":time_interval_cc_proto",
-        "//intrinsic/logging/proto:log_item_cc_proto",
         "//intrinsic_sdk/intrinsic/logging:data_logger_client",
+        "//intrinsic_sdk/intrinsic/logging/proto:log_item_cc_proto",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/time",
         "@com_google_protobuf//:json_util",

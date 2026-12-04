@@ -21,10 +21,11 @@ import (
 	"maps"
 	"path"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"time"
 
-	"intrinsic/assets/conversion/applicationasset"
-	"intrinsic/assets/conversion/runtime"
+	"intrinsic/assets/conversion/solutionconversion"
 	"intrinsic/assets/dependencies/graph"
 	"intrinsic/assets/dependencies/platform"
 	"intrinsic/assets/dependencies/runtimegraph"
@@ -33,6 +34,7 @@ import (
 	"intrinsic/assets/errors/report"
 	"intrinsic/assets/idutils"
 	"intrinsic/assets/instances/instanceconversion"
+	"intrinsic/assets/solutions/solutionvalidate"
 	"intrinsic/assets/viewutils"
 	"intrinsic/config/applicationview"
 	"intrinsic/config/convertrunnables"
@@ -64,6 +66,7 @@ import (
 	icpb "intrinsic/assets/proto/v1/instance_config_go_proto"
 	solutiondeploymentpb "intrinsic/assets/proto/v1/solution_deployment_go_proto"
 	solutionpb "intrinsic/assets/proto/v1/solution_go_proto"
+	svpb "intrinsic/assets/proto/v1/solution_validation_policy_go_proto"
 	conductorgrpcpb "intrinsic/conductor/proto/conductor_go_proto"
 	conductorpb "intrinsic/conductor/proto/conductor_go_proto"
 	apb "intrinsic/config/proto/application_go_proto"
@@ -90,7 +93,7 @@ import (
 	aspb "intrinsic/storage/hot_shared_state/proto/application_service_go_proto"
 	csgrpcpb "intrinsic/storage/hot_shared_state/proto/v1/cluster_service_go_proto"
 	cspb "intrinsic/storage/hot_shared_state/proto/v1/cluster_service_go_proto"
-	owupb "intrinsic/world/public/proto/object_world_updates_go_proto"
+	owupb "intrinsic/world/proto/object_world_updates_go_proto"
 
 	lropb "cloud.google.com/go/longrunning/autogen/longrunningpb"
 	"google.golang.org/protobuf/types/known/emptypb"
@@ -106,6 +109,11 @@ var (
 		return "", nil
 	}
 )
+
+type deploymentState struct {
+	appDeploymentID string
+	isIdle          bool
+}
 
 // The DeployService can deploy applications on the cluster.
 type DeployService struct {
@@ -128,6 +136,7 @@ type DeployService struct {
 	clusterInfo         transfersvc.ClusterInfo
 	clusterParams       render.ClusterParams
 	initDataFiles       render.InitDataFilesParams
+	deploymentState     atomic.Pointer[deploymentState]
 }
 
 // Options contains options for a deploy service.
@@ -182,20 +191,31 @@ func New(opts Options) *DeployService {
 	}
 }
 
+func (s *DeployService) setDeploymentState(appDeploymentID string, isIdle bool) {
+	s.deploymentState.Store(&deploymentState{
+		appDeploymentID: appDeploymentID,
+		isIdle:          isIdle,
+	})
+}
+
 // StartIdleWorkcellSpec applies the default workcell spec to the cluster in order to cache container images.
 func (s *DeployService) StartIdleWorkcellSpec(ctx context.Context) error {
 	ctx, span := trace.StartSpan(ctx, "StartIdleWorkcellSpec")
 	defer span.End()
 
-	// Only start the idle workcell spec if there isn't a workcell spec already
-	// installed. This avoids unnecessarily updating an existing solution
+	// Only start the idle workcell spec if there isn't a solution already
+	// running. This avoids unnecessarily updating an existing solution
 	// deployment with defaults.
 	if ca, err := s.transferService.CurrentExclusiveChart(ctx); err != nil {
 		return fmt.Errorf("failed to get current exclusive chart: %w", err)
-	} else if running, err := transfersvc.IsSolutionRunning(ca); err != nil {
+	} else if running, appID, err := transfersvc.IsSolutionRunning(ca); err != nil {
 		return fmt.Errorf("failed to check running state of exclusive chart: %w", err)
 	} else if running {
 		log.InfoContextf(ctx, "Solution deployment already exists, skipping StartIdleWorkcellSpec")
+		if appID == "" {
+			appID = newAppDeploymentID()
+		}
+		s.setDeploymentState(appID, false)
 		return nil
 	}
 
@@ -228,6 +248,8 @@ func (s *DeployService) applyIdleWorkcellSpec(ctx context.Context) error {
 		log.ErrorContextf(ctx, "s.transferService.ApplyWorkcellSpec(ws=%v) failed: %v", ws, err)
 		return fmt.Errorf("failed to apply the workcell spec: %w", err)
 	}
+	s.setDeploymentState("", true)
+
 	return nil
 }
 
@@ -461,8 +483,13 @@ func (s *DeployService) DeployApplication(ctx context.Context, req *deploypb.Dep
 		trace.StringAttribute("cluster", s.clusterInfo.Name),
 	)
 
+	rule, err := severityRule(svpb.SolutionValidationPolicy_SOLUTION_VALIDATION_POLICY_UNSPECIFIED, svpb.SolutionValidationPolicy_SOLUTION_VALIDATION_POLICY_RECOVERABLE)
+	if err != nil {
+		return nil, err
+	}
+
 	if branchName := req.GetApplication().GetMetadata().GetName(); branchName != "" {
-		op, err := s.scheduleVersionedSolution(ctx, branchName, req.GetApplication().GetOperationMode(), true /* allowRunning */, solutiondeploymentpb.SolutionDeploymentView_SOLUTION_DEPLOYMENT_VIEW_UNSPECIFIED)
+		op, err := s.scheduleVersionedSolution(ctx, branchName, req.GetApplication().GetOperationMode(), true /* allowRunning */, solutiondeploymentpb.SolutionDeploymentView_SOLUTION_DEPLOYMENT_VIEW_UNSPECIFIED, rule)
 		if err != nil {
 			return nil, err
 		}
@@ -475,12 +502,9 @@ func (s *DeployService) DeployApplication(ctx context.Context, req *deploypb.Dep
 
 	log.InfoContext(ctx, "Solution is not a branch.  No save data will be retrieved.")
 	var validateDependencies deployValidator = func(ctx context.Context, app *apb.Application, rts map[string]*rtrpb.ResourceTypeRuntime) error {
-		_, err := s.validateDependencies(ctx, app, rts)
-		if err != nil {
-			// TODO(b/536078799): As a temporary measure, we only log the errors here instead of fatally
-			// returning them. Once we are reasonably confident that this won't cause breakages for
-			// existing users, we should change this to return the error here.
+		if _, err := s.validateDependencies(ctx, app, rts, rule, codes.InvalidArgument); err != nil {
 			log.ErrorContextf(ctx, "dependency validation failed in DeployApplication: %v", err)
+			return err
 		}
 		return nil
 	}
@@ -492,6 +516,8 @@ func (s *DeployService) DeployApplication(ctx context.Context, req *deploypb.Dep
 		req.GetApplication().Metadata = &commonpb.Metadata{}
 	}
 	req.GetApplication().Metadata.SolutionDeploymentId = newSolutionDeploymentID()
+	// Explicitly clear any user provided input for category.
+	req.GetApplication().Metadata.Category = commonpb.Metadata_CATEGORY_UNDEFINED
 
 	if _, err := s.deployApplication(ctx, req.GetApplication(), nil, nil, deployOpts{validate: validateDependencies}); err != nil {
 		log.ErrorContextf(ctx, "deployApplication failed: %v", err)
@@ -505,6 +531,13 @@ type deployValidator func(ctx context.Context, app *apb.Application, rts map[str
 type deployOpts struct {
 	// validate is a callback to run validation during solution deployment.
 	validate deployValidator
+	// appDeploymentID is the app_deployment_id to use for the deployment.
+	// If empty, a new app_deployment_id is generated.
+	appDeploymentID string
+	// Whether the solution being deployed is a saved solution.
+	// This is a temporary flag to allow backwards compatibility with existing
+	// saved solutions when making changes to the deployment process.
+	savedSolution bool
 }
 
 func (s *DeployService) deployApplication(
@@ -517,10 +550,6 @@ func (s *DeployService) deployApplication(
 	ctx, span := trace.StartSpan(ctx, "DeployService.deployApplication")
 	defer span.End()
 
-	if cat := app.GetMetadata().GetCategory(); cat != commonpb.Metadata_INSTANCE && cat != commonpb.Metadata_BRANCH {
-		log.ErrorContextf(ctx, "invalid app category of %v", cat)
-		return nil, status.Errorf(codes.Internal, "request to deploy an application of category %q, want INSTANCE or BRANCH", cat)
-	}
 	if app.GetMetadata().GetSolutionDeploymentId() == "" {
 		log.ErrorContext(ctx, "missing solution deployment ID")
 		return nil, status.Error(codes.Internal, "request to deploy an application without a solution deployment ID")
@@ -559,6 +588,7 @@ func (s *DeployService) deployApplication(
 	}
 
 	// After normalizeApp, all assets are in the resource set.
+	var configIncompatibilities []string
 	for _, ri := range app.GetResources().GetResourceInstances() {
 		idVersion, err := idutils.IDOrIDVersionProtoFrom(ri.GetTypeIdVersion())
 		if err != nil {
@@ -571,6 +601,28 @@ func (s *DeployService) deployApplication(
 		// Ensure the Asset instance name is not reserved.
 		if err := platform.ValidateInstanceNameNotReserved(ri.GetName()); err != nil {
 			return nil, err
+		}
+
+		if ri.GetConfiguration() != nil {
+			rt, ok := rts[ri.GetTypeIdVersion()]
+			if !ok {
+				// This check should have been caught earlier, and should ideally never happen.
+				return nil, status.Errorf(codes.Internal, "Asset instance %q requires Asset %q which is not found in the solution", ri.GetName(), ri.GetTypeIdVersion())
+			}
+			assetConfigMsgName := rt.GetServiceDef().GetConfigMessageFullName()
+			if assetConfigMsgName == "" && rt.GetServiceDef() != nil && rt.GetDefaultConfiguration() != nil {
+				assetConfigMsgName = string(rt.GetDefaultConfiguration().MessageName())
+			}
+			instanceConfigMsgName := string(ri.GetConfiguration().MessageName())
+			if assetConfigMsgName != instanceConfigMsgName {
+				configIncompatibilities = append(configIncompatibilities, fmt.Sprintf("%q expects %q, got %q", ri.GetName(), assetConfigMsgName, instanceConfigMsgName))
+			}
+		}
+	}
+	if len(configIncompatibilities) > 0 {
+		log.ErrorContextf(ctx, "Solution contains Asset instances with invalid configuration message types: %s", strings.Join(configIncompatibilities, "; "))
+		if !opts.savedSolution {
+			return nil, status.Errorf(codes.InvalidArgument, "solution contains Asset instances with invalid configuration message types: %s", strings.Join(configIncompatibilities, "; "))
 		}
 	}
 
@@ -593,7 +645,10 @@ func (s *DeployService) deployApplication(
 		log.ErrorContextf(ctx, "render.IsSimulated failed: %v", err)
 		return nil, status.Errorf(codes.Internal, "render workcell spec: %v", err)
 	}
-	appDeploymentID := newAppDeploymentID()
+	appDeploymentID := opts.appDeploymentID
+	if appDeploymentID == "" {
+		appDeploymentID = newAppDeploymentID()
+	}
 	ws, err := render.WorkcellSpecFromApplication(&render.ApplicationParams{
 		DefaultWorkcellSpec:     defaultWorkcellSpec,
 		ResourceInstances:       app.GetResources().GetResourceInstances(),
@@ -663,20 +718,15 @@ func (s *DeployService) deployApplication(
 		log.ErrorContextf(ctx, "s.transferService.ApplyWorkcellSpec(ws=%v) failed: %v", ws, err)
 		return nil, status.Errorf(codes.Internal, "failed to create and apply workcell spec: %v", err)
 	}
+	s.setDeploymentState(appDeploymentID, false)
 
 	log.InfoContextf(ctx, "DeployApplication done")
-	solution, err := asSolution(app, rts)
+	sd, err := solutionconversion.AsSolutionDeployment(app, rts)
 	if err != nil {
-		log.ErrorContextf(ctx, "asSolution(app, rts) failed: %v", err)
+		log.ErrorContextf(ctx, "solutionconversion.AsSolutionDeployment(app, rts) failed: %v", err)
 		return nil, status.Errorf(codes.Internal, "failed to convert local state to a solution: %v", err)
 	}
-	return &solutiondeploymentpb.SolutionDeployment{
-		Name:          app.GetMetadata().GetSolutionDeploymentId(),
-		DisplayName:   app.GetMetadata().GetDisplayName(),
-		SolutionId:    app.GetMetadata().GetName(),
-		OperationMode: app.GetOperationMode(),
-		Solution:      solution,
-	}, nil
+	return sd, nil
 }
 
 func (s *DeployService) StopApplication(ctx context.Context, req *deploypb.StopApplicationRequest) (*deploypb.StopApplicationResponse, error) {
@@ -938,14 +988,18 @@ func (s *DeployService) CreateSolutionDeploymentFromVersionedSolution(ctx contex
 	} else {
 		req.View = view
 	}
-	op, err := s.scheduleVersionedSolution(ctx, req.GetSolutionId(), req.GetOperationMode(), false /* allowRunning */, req.GetView())
+	rule, err := severityRule(req.GetValidationPolicy(), svpb.SolutionValidationPolicy_SOLUTION_VALIDATION_POLICY_RECOVERABLE)
+	if err != nil {
+		return nil, err
+	}
+	op, err := s.scheduleVersionedSolution(ctx, req.GetSolutionId(), req.GetOperationMode(), false /* allowRunning */, req.GetView(), rule)
 	if err != nil {
 		return nil, err
 	}
 	return op.Proto(), nil
 }
 
-func (s *DeployService) scheduleVersionedSolution(ctx context.Context, solutionID string, operationMode opmodepb.OperationMode, allowRunning bool, view solutiondeploymentpb.SolutionDeploymentView) (*operations.Operation, error) {
+func (s *DeployService) scheduleVersionedSolution(ctx context.Context, solutionID string, operationMode opmodepb.OperationMode, allowRunning bool, view solutiondeploymentpb.SolutionDeploymentView, rule report.SeverityRule) (*operations.Operation, error) {
 	op := operations.New(&lropb.Operation{
 		Name: path.Join(deploymentPrefix, "create-from-versioned-solution", newOperationName()),
 	})
@@ -984,7 +1038,6 @@ func (s *DeployService) scheduleVersionedSolution(ctx context.Context, solutionI
 		app := applicationview.WithMetadataFrom(ms.GetApplication(), &apb.Application{
 			Metadata: &commonpb.Metadata{
 				Name:        solutionID,
-				Category:    commonpb.Metadata_BRANCH,
 				DisplayName: branch.GetDisplayName(),
 			},
 			OperationMode: operationMode,
@@ -992,12 +1045,10 @@ func (s *DeployService) scheduleVersionedSolution(ctx context.Context, solutionI
 		app.Metadata.SolutionDeploymentId = newSolutionDeploymentID()
 
 		var validateDependencies deployValidator = func(ctx context.Context, app *apb.Application, rts map[string]*rtrpb.ResourceTypeRuntime) error {
-			es, err := s.validateDependencies(ctx, app, rts)
+			es, err := s.validateDependencies(ctx, app, rts, rule, codes.FailedPrecondition)
 			if err != nil {
-				// TODO(b/536078799): As a temporary measure, we only log the errors here instead of fatally
-				// returning them. Once we are reasonably confident that this won't cause breakages for
-				// existing users, we should change this to return the error here.
 				log.ErrorContextf(ctx, "dependency validation failed in CreateSolutionDeploymentFromVersionedSolution: %v", err)
+				return err
 			} else if es != nil {
 				metadata := &solutiondeploymentpb.CreateSolutionDeploymentFromVersionedSolutionMetadata{
 					Warnings: es,
@@ -1009,7 +1060,8 @@ func (s *DeployService) scheduleVersionedSolution(ctx context.Context, solutionI
 			return nil
 		}
 		solutionDeployment, err := s.deployApplication(ctx, app, ms.GetSideloadedResourceTypes(), ms.GetSideloadedParameterizableBehaviorTrees(), deployOpts{
-			validate: validateDependencies,
+			validate:      validateDependencies,
+			savedSolution: true,
 		})
 		if err != nil {
 			return nil, err
@@ -1064,6 +1116,11 @@ func (s *DeployService) UpdateSolutionDeployment(ctx context.Context, req *solut
 		req.View = view
 	}
 
+	rule, err := severityRule(req.GetValidationPolicy(), svpb.SolutionValidationPolicy_SOLUTION_VALIDATION_POLICY_STRICT)
+	if err != nil {
+		return nil, err
+	}
+
 	op := operations.New(&lropb.Operation{
 		Name: path.Join(deploymentPrefix, "update", newOperationName()),
 	})
@@ -1073,6 +1130,7 @@ func (s *DeployService) UpdateSolutionDeployment(ctx context.Context, req *solut
 
 	if err := s.runner.Schedule(ctx, op, func(ctx context.Context) (proto.Message, error) {
 		var solutionDeploymentID string
+		var appDeploymentID string
 		var appRunning bool
 		// Right now we only use the response here to get the solution
 		// deployment id.  We could potentially use more of the response,
@@ -1089,6 +1147,9 @@ func (s *DeployService) UpdateSolutionDeployment(ctx context.Context, req *solut
 		} else {
 			appRunning = true
 			solutionDeploymentID = currApp.GetApplication().GetMetadata().GetSolutionDeploymentId()
+			if st := s.deploymentState.Load(); st != nil && !st.isIdle {
+				appDeploymentID = st.appDeploymentID
+			}
 		}
 		if reqName := req.GetSolutionDeployment().GetName(); reqName != "" && reqName != solutionDeploymentID {
 			if !appRunning {
@@ -1099,11 +1160,15 @@ func (s *DeployService) UpdateSolutionDeployment(ctx context.Context, req *solut
 		if solutionDeploymentID == "" {
 			solutionDeploymentID = newSolutionDeploymentID()
 		}
+		if req.SolutionDeployment == nil {
+			req.SolutionDeployment = &solutiondeploymentpb.SolutionDeployment{}
+		}
+		req.SolutionDeployment.Name = solutionDeploymentID
 
-		app, err := asApplication(req.GetSolutionDeployment().GetSolution())
+		app, err := solutionconversion.AsApplication(req.GetSolutionDeployment())
 		if err != nil {
-			log.ErrorContextf(ctx, "failed to convert solution to application: %v", err)
-			return nil, status.Errorf(codes.InvalidArgument, "failed to convert solution to application: %v", err)
+			log.ErrorContextf(ctx, "failed to convert solution deployment to application: %v", err)
+			return nil, status.Errorf(codes.InvalidArgument, "failed to convert solution deployment to application: %v", err)
 		}
 
 		if email, err := userEmailFromContext(ctx); err != nil {
@@ -1111,21 +1176,12 @@ func (s *DeployService) UpdateSolutionDeployment(ctx context.Context, req *solut
 		} else if email != "" {
 			app.Metadata.LastUpdatedBy = email
 		}
-		if solutionID := req.GetSolutionDeployment().GetSolutionId(); solutionID != "" {
-			app.Metadata.Category = commonpb.Metadata_BRANCH
-			app.Metadata.Name = solutionID
-		}
-		app.Metadata.SolutionDeploymentId = solutionDeploymentID
-		app.Metadata.DisplayName = req.GetSolutionDeployment().GetDisplayName()
-		app.OperationMode = req.GetSolutionDeployment().GetOperationMode()
 
 		var validateDependencies deployValidator = func(ctx context.Context, app *apb.Application, rts map[string]*rtrpb.ResourceTypeRuntime) error {
-			es, err := s.validateDependencies(ctx, app, rts)
+			es, err := s.validateDependencies(ctx, app, rts, rule, codes.InvalidArgument)
 			if err != nil {
-				// TODO(b/536078799): As a temporary measure, we only log the errors here instead of fatally
-				// returning them. Once we are reasonably confident that this won't cause breakages for
-				// existing users, we should change this to return the error here.
 				log.ErrorContextf(ctx, "dependency validation failed in UpdateSolutionDeployment: %v", err)
+				return err
 			} else if es != nil {
 				metadata := &solutiondeploymentpb.UpdateSolutionDeploymentMetadata{
 					Warnings: es,
@@ -1137,7 +1193,8 @@ func (s *DeployService) UpdateSolutionDeployment(ctx context.Context, req *solut
 			return nil
 		}
 		solutionDeployment, err := s.deployApplication(ctx, app, nil, nil, deployOpts{
-			validate: validateDependencies,
+			validate:        validateDependencies,
+			appDeploymentID: appDeploymentID,
 		})
 		if err != nil {
 			return nil, err
@@ -1175,96 +1232,24 @@ func (s *DeployService) GetSolutionDeployment(ctx context.Context, req *solution
 	}
 
 	app := resp.GetApplication()
-	rts, err := runtimedbtransfer.Retrieve(ctx, s.resourceTypeRuntimeClient, app)
+	rtrs, err := resourcetyperuntime.GetAll(ctx, s.resourceTypeRuntimeClient)
 	if err != nil {
 		log.ErrorContextf(ctx, "Failed to get application: %v", err)
 		return nil, status.Errorf(codes.Internal, "failed to retrieve asset information: %v", err)
 	}
+	rts := make(map[string]*rtrpb.ResourceTypeRuntime, len(rtrs))
+	for _, rtr := range rtrs {
+		rts[idutils.IDVersionFromProtoUnchecked(rtr.GetMetadata().GetIdVersion())] = rtr
+	}
 
-	solution, err := asSolution(app, rts)
+	sd, err := solutionconversion.AsSolutionDeployment(app, rts)
 	if err != nil {
-		log.ErrorContextf(ctx, "asSolution failed: %v", err)
+		log.ErrorContextf(ctx, "solutionconversion.AsSolutionDeployment failed: %v", err)
 		return nil, status.Errorf(codes.Internal, "failed to convert to solution: %v", err)
 	}
 
 	log.InfoContext(ctx, "Returning solution deployment")
-	sd := &solutiondeploymentpb.SolutionDeployment{
-		Name:          app.GetMetadata().GetSolutionDeploymentId(),
-		DisplayName:   app.GetMetadata().GetDisplayName(),
-		SolutionId:    app.GetMetadata().GetName(),
-		OperationMode: app.GetOperationMode(),
-		Solution:      solution,
-	}
 	return asView(sd, req.GetView()), nil
-}
-
-func asApplication(sol *solutionpb.Solution) (*apb.Application, error) {
-	assets := make(map[string]*apb.Application_Asset)
-	for id, asset := range sol.GetAssets() {
-		appAsset, err := applicationasset.AssetToApplicationAsset(asset)
-		if err != nil {
-			return nil, fmt.Errorf("failed to convert asset %q: %w", id, err)
-		}
-		assets[id] = appAsset
-	}
-
-	instances := make(map[string]*apb.Application_Instance)
-	for name, inst := range sol.GetInstances() {
-		instances[name] = &apb.Application_Instance{
-			Asset:  inst.GetAsset(),
-			Config: inst.GetConfig(),
-		}
-	}
-
-	return &apb.Application{
-		Metadata: &commonpb.Metadata{
-			Category: commonpb.Metadata_INSTANCE,
-		},
-		Process:            &processpb.Process{},
-		Assets:             assets,
-		Instances:          instances,
-		ObjectWorldUpdates: sol.GetObjectWorldUpdates(),
-	}, nil
-}
-
-func asSolution(app *apb.Application, rts map[string]*rtrpb.ResourceTypeRuntime) (*solutionpb.Solution, error) {
-	rtsByID := map[string]*rtrpb.ResourceTypeRuntime{}
-	for _, rt := range rts {
-		id := idutils.IDFromProtoUnchecked(rt.GetMetadata().GetIdVersion().GetId())
-		rtsByID[id] = rt
-	}
-
-	assets := make(map[string]*assetpb.Asset)
-	for id, rtr := range rtsByID {
-		asset, err := runtime.RuntimeToAsset(rtr)
-		if err != nil {
-			// TODO: b/517345754: Remove when all old-style pose estimators and
-			// resources using world fragments have been removed from all solutions
-			// and we can enforce this conversion.
-			log.Warningf("Omitting %q from solution because runtime.RuntimeToAsset failed: %v", id, err)
-		} else {
-			assets[id] = asset
-		}
-	}
-
-	instances := make(map[string]*aigrpcpb.AssetInstance)
-	for _, ri := range app.GetResources().GetResourceInstances() {
-		id, err := idutils.RemoveVersionFrom(ri.GetTypeIdVersion())
-		if err != nil {
-			return nil, fmt.Errorf("invalid type_id_version for instance %q: %w", ri.GetName(), err)
-		}
-		rtr, ok := rtsByID[id]
-		if !ok {
-			return nil, fmt.Errorf("missing runtime for instance %q (type %q)", ri.GetName(), id)
-		}
-		instances[ri.GetName()] = instanceconversion.ConvertResourceInstanceToAssetInstance(ri, rtr)
-	}
-
-	return &solutionpb.Solution{
-		Assets:             assets,
-		Instances:          instances,
-		ObjectWorldUpdates: app.GetResources().GetObjectWorldUpdates().GetUpdates(),
-	}, nil
 }
 
 func viewOrDefault(view solutiondeploymentpb.SolutionDeploymentView, defaultView solutiondeploymentpb.SolutionDeploymentView) (solutiondeploymentpb.SolutionDeploymentView, error) {
@@ -1316,20 +1301,51 @@ func basicSolutionView(solution *solutionpb.Solution) *solutionpb.Solution {
 	}
 }
 
-func (s *DeployService) validateDependencies(ctx context.Context, app *apb.Application, rts map[string]*rtrpb.ResourceTypeRuntime) (*espb.ExtendedStatus, error) {
-	r := report.New(report.AsWarningIfType[error]())
-	sc, err := runtimegraph.NewSolutionContext(ctx, app, slices.Collect(maps.Values(rts)), runtimegraph.WithPlatformRuntime())
+// severityRule returns the severity rule for the requested Solution validation policy, falling
+// back to a default if unspecified. Returns an InvalidArgument error if the policy is not
+// supported.
+func severityRule(p, defaultPolicy svpb.SolutionValidationPolicy) (report.SeverityRule, error) {
+	if p == svpb.SolutionValidationPolicy_SOLUTION_VALIDATION_POLICY_UNSPECIFIED {
+		p = defaultPolicy
+	}
+	if p == svpb.SolutionValidationPolicy_SOLUTION_VALIDATION_POLICY_UNSPECIFIED {
+		return nil, status.Errorf(codes.InvalidArgument, "invalid solution validation policy: %v", p)
+	}
+	rule, err := solutionvalidate.SeverityRuleFor(p)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create solution context: %w", err)
+		return nil, status.Errorf(codes.InvalidArgument, "invalid solution validation policy: %v", err)
 	}
-	if err := graph.ValidateAll(ctx, sc, graph.WithReport(r)); err != nil {
-		return nil, err
+	return rule, nil
+}
+
+// validateDependencies validates Asset dependencies.
+//
+// It returns an ExtendedStatus describing any validation issues that the given rule classifies as
+// warnings. If validation fails, or finds issues that rule classifies as errors, it returns an
+// error with gRPC code errCode and the error carries an ExtendedStatus detail
+// describing those issues.
+func (s *DeployService) validateDependencies(ctx context.Context, app *apb.Application, rts map[string]*rtrpb.ResourceTypeRuntime, rule report.SeverityRule, errCode codes.Code) (*espb.ExtendedStatus, error) {
+	r := report.New(report.WithSeverityRule(rule))
+	sc, err := runtimegraph.NewSolutionContext(ctx, app.GetResources().GetResourceInstances(), slices.Collect(maps.Values(rts)), runtimegraph.WithPlatformRuntime())
+	if err != nil {
+		// TODO(b/536078799): As a temporary measure, we only log the errors here instead of fatally
+		// returning them. Once we are reasonably confident that this won't cause breakages for
+		// existing users, we should change this to return the error here.
+		log.ErrorContextf(ctx, "failed to create solution context: %v", err)
+		return nil, nil
 	}
-	if len(r.Warnings()) > 0 {
-		extStatus := r.ToExtendedStatus(
-			report.WithTitlePrefix("Validation errors during Solution deployment"),
-		)
-		return extStatus.Proto(), nil
+	if err := graph.ValidateAll(sc, graph.WithReport(r)); err != nil {
+		return nil, status.Errorf(errCode, "dependency validation failed when deploying the Solution: %v", err)
 	}
-	return nil, nil
+	extStatus := r.ToExtendedStatus(
+		report.WithTitlePrefix("Validation errors during Solution deployment"),
+		report.WithGrpcCode(errCode),
+	)
+	if extStatus == nil {
+		return nil, nil
+	}
+	if len(r.Errors()) > 0 {
+		return nil, extStatus.Err()
+	}
+	return extStatus.Proto(), nil
 }

@@ -30,7 +30,6 @@ import (
 	"intrinsic/util/pagination/pagetoken"
 	"intrinsic/util/proto/descriptorcompatibility"
 
-	log "github.com/golang/glog"
 	"github.com/pborman/uuid"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -41,7 +40,6 @@ import (
 	btregistrypb "intrinsic/skills/proto/behavior_tree_registry_go_proto"
 	skillregistryconfigpb "intrinsic/skills/proto/skill_registry_config_go_proto"
 	skillregistrypb "intrinsic/skills/proto/skill_registry_go_proto"
-	skillruntimepb "intrinsic/skills/proto/skill_runtime_go_proto"
 	skillspb "intrinsic/skills/proto/skills_go_proto"
 
 	emptypb "google.golang.org/protobuf/types/known/emptypb"
@@ -91,8 +89,6 @@ type skillDataHandler interface {
 type behaviorTreeDataHandler interface {
 	// The BehaviorTrees registered with the handler.
 	BehaviorTrees(ctx context.Context) ([]*skillregistryconfigpb.BehaviorTreeRegistration, error)
-	// Add a Behavior Tree to the config
-	AddBehaviorTree(ctx context.Context, bt *skillregistryconfigpb.BehaviorTreeRegistration) error
 	// Remove a Behavior Tree from the config
 	RemoveBehaviorTree(context.Context, string) error
 }
@@ -171,16 +167,6 @@ func (handler *behaviorTreesInMemory) BehaviorTrees(context.Context) ([]*skillre
 	handler.mu.RLock()
 	defer handler.mu.RUnlock()
 	return cloneProtoSlice(handler.behaviorTrees), nil
-}
-
-// Adds a behavior tree to the in-memory registry.
-func (handler *behaviorTreesInMemory) AddBehaviorTree(ctx context.Context, btr *skillregistryconfigpb.BehaviorTreeRegistration) error {
-	handler.mu.Lock() // handler.behaviorTrees is modified
-	defer handler.mu.Unlock()
-	id := btr.GetBehaviorTree().GetDescription().GetId()
-	handler.behaviorTrees = slices.DeleteFunc(handler.behaviorTrees, behaviorTreeIDEqualFunc(id))
-	handler.behaviorTrees = append(handler.behaviorTrees, cloneOf(btr))
-	return nil
 }
 
 // Removes a behavior tree from the in-memory registry.
@@ -265,19 +251,6 @@ func (handler *runtimeDBBehaviorTrees) BehaviorTrees(ctx context.Context) ([]*sk
 		behaviorTrees = append(behaviorTrees, sr.GetRegistration())
 	}
 	return behaviorTrees, nil
-}
-
-func (handler *runtimeDBBehaviorTrees) AddBehaviorTree(ctx context.Context, btr *skillregistryconfigpb.BehaviorTreeRegistration) error {
-	id := btr.GetBehaviorTree().GetDescription().GetId()
-	if err := handler.RemoveBehaviorTree(ctx, id); err != nil {
-		return fmt.Errorf("unable to remove behavior trees of id %q prior to adding a new tree: %v", id, err)
-	}
-	return handler.client.Add(ctx, &skillruntimepb.SkillRuntime{
-		IdVersion: btr.GetBehaviorTree().GetDescription().GetIdVersion(),
-		Registration: &skillregistryconfigpb.BehaviorTreeRegistration{
-			BehaviorTree: btr.GetBehaviorTree(),
-		},
-	})
 }
 
 func (handler *runtimeDBBehaviorTrees) RemoveBehaviorTree(ctx context.Context, id string) error {
@@ -470,40 +443,6 @@ func (s *SkillRegistryServer) GetBehaviorTree(ctx context.Context, request *btre
 	}
 
 	return nil, status.Errorf(codes.NotFound, "BehaviorTree %q not found", request.GetId())
-}
-
-// RegisterOrUpdateBehaviorTree adds a parameterizable Behavior Tree to the registry.
-func (s *SkillRegistryServer) RegisterOrUpdateBehaviorTree(ctx context.Context, request *btregistrypb.RegisterOrUpdateBehaviorTreeRequest) (*btregistrypb.RegisterOrUpdateBehaviorTreeResponse, error) {
-	if request.GetRegistration().GetBehaviorTree().Description == nil {
-		return nil, status.Errorf(codes.InvalidArgument, "Behavior tree has no skill description")
-	}
-
-	skillID := request.GetRegistration().GetBehaviorTree().GetDescription().GetId()
-	if len(skillID) == 0 {
-		return nil, status.Errorf(codes.FailedPrecondition, "trying to register a behavior tree with an empty id")
-	}
-	// See b/382250177 for discussion on why we need to reconcile file descriptor sets.
-	if err := reconcileSkill(request.GetRegistration().GetBehaviorTree().GetDescription()); err != nil {
-		return nil, err
-	}
-
-	err := s.behaviorTreeDataHandler.AddBehaviorTree(ctx, request.GetRegistration())
-	if err != nil {
-		return nil, status.Errorf(codes.NotFound, "failed to add behavior tree: %v", err)
-	}
-
-	behaviorTrees, err := s.behaviorTreeDataHandler.BehaviorTrees(ctx)
-	if err != nil {
-		return nil, status.Errorf(codes.NotFound, "could not retrieve behavior tree information: %v", err)
-	}
-
-	var btNames []string
-	for _, bt := range behaviorTrees {
-		btNames = append(btNames, bt.GetBehaviorTree().GetDescription().GetId())
-	}
-
-	log.InfoContextf(ctx, "RegisterOrUpdateBehaviorTree(): registered behavior trees: %s", btNames)
-	return &btregistrypb.RegisterOrUpdateBehaviorTreeResponse{}, nil
 }
 
 // UnregisterBehaviorTree removes a parameterizable Behavior Tree from the skill registry.

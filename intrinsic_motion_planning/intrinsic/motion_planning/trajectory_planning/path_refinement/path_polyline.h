@@ -27,6 +27,9 @@
 #include "intrinsic/kinematics/types/joint_limits.h"
 #include "intrinsic/math/pose3.h"
 #include "intrinsic/motion_planning/path_planning/path_segment.h"
+
+#include "intrinsic/motion_planning/proto/v1/motion_events.pb.h"
+
 #include "intrinsic/motion_planning/trajectory_planning/topp/path_sample.h"
 #include "intrinsic/util/fixed_vector.h"
 
@@ -54,10 +57,15 @@ enum class PathProcessingMode {
   // thus, blending endpoints are only inserted before and after the sequence.
   kAddBlendingEndpoints,
 
-  // Collinear points are filtered out, and then blending endpoints are added.
-  // (Recommended mode for constructing B-spline control polygons). Note that
-  // filtering out a point means that all the information related to that point
-  // is lost.
+  // Collinear points are filtered out, two-point blending segments whose chords
+  // are much longer than the adjacent finely discretized chords are subdivided
+  // at uniform arc length, and then blending endpoints are added. (Recommended
+  // mode for constructing B-spline control polygons). Note that filtering out a
+  // point means that all the information related to that point
+
+  // is lost, including its motion events.
+
+
   kFilterCollinearAndAddBlendingEndpoints,
 };
 
@@ -74,7 +82,10 @@ struct PathPolylineOptions {
 
   // The minimum distance from a corner to add blending endpoints around it.
   // Insertion of the blending endpoints is skipped for those corners whose
-  // distance from both adjacent corners is smaller than this threshold.
+  // distance from both adjacent corners is smaller than this threshold. In
+  // `kFilterCollinearAndAddBlendingEndpoints` mode, a positive value also
+  // serves as the upper step-size threshold for subdividing two-point filtered
+  // blending segments between finely discretized adjacent segments.
   double min_distance_for_blending_endpoint_addition_rad = 0.0;
 };
 
@@ -96,12 +107,22 @@ struct PathPolylinePoint {
   // The transformation from tip to target frame associated with the point.
   Pose3d tip_t_target;
 
+  // Cartesian limits for additional monitored frames (e.g. elbow frame). If
+  // empty, no additional per-frame Cartesian limits are enforced (only
+  // `cartesian_limits` and `joint_limits` apply).
+  std::vector<FrameCartesianPathLimits> frame_cartesian_limits;
+
   // The ID(s) of the path segment(s) the point belongs to. A point might belong
   // to two path segments, e.g., if it is located right at their connection.
   FixedVector<std::string, 2> path_segment_ids;
 
   // Indicates whether the segment the point belongs to is a blending segment.
-  bool is_on_blending_segment;
+  bool is_on_blending_segment = false;
+
+
+  // The list of motion events associated with the point.
+  std::vector<intrinsic_proto::motion_planning::v1::MotionEvent> motion_events;
+
 };
 
 // A joint-space piecewise linear path.
@@ -113,9 +134,10 @@ class PathPolyline {
   // Specifically, it performs the following steps and checks:
   // - Performs sanity checks on each segment and verifies that the segments
   //   are connected.
-  // - Removes duplicated points (at segment connection or within the segment),
-  //   considering the least restrictive blending deviation and the most
-  //   conservative joint/Cartesian limits.
+  // - Removes duplicated points (using `kJointEqualitySegmentMarginRad` at
+  //   segment connections and `kJointEqualityNumericalMarginRad` within a
+  //   segment), considering the least restrictive blending deviation and the
+  //   most conservative joint/Cartesian limits.
   // - Assigns the IDs from both segments to points at the connection between
   //   two segments.
   static absl::StatusOr<std::unique_ptr<PathPolyline>> Create(

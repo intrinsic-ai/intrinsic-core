@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:go_macros.bzl", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 # Artifacts service backend to upload images to remote repository
 package(default_visibility = ["//intrinsic/storage/artifacts:__subpackages__"])
@@ -26,7 +26,7 @@ go_library(
     ],
     importpath = "intrinsic/storage/artifacts/internal/registry/registry",
     deps = [
-        "//intrinsic/storage/artifacts/internal:utils",
+        "//intrinsic_sdk/intrinsic/storage/artifacts/internal:utils",
         "@com_github_containerd_containerd//content:go_default_library",
         "@com_github_golang_glog//:go_default_library",
         "@com_github_google_go_containerregistry//pkg/name:go_default_library",

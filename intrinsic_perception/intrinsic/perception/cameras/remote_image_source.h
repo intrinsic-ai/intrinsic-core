@@ -27,6 +27,7 @@
 #include "absl/strings/string_view.h"
 #include "absl/synchronization/mutex.h"
 #include "absl/time/time.h"
+#include "absl/types/span.h"
 #include "grpcpp/client_context.h"
 #include "grpcpp/support/sync_stream.h"
 #include "intrinsic/assets/services/proto/v1/service_state.grpc.pb.h"
@@ -73,8 +74,22 @@ class RemoteImageSource : public ImageSourceInterface {
 
   absl::Status ClearFaults() final;
 
+  // Registers `callback` to receive the server-published stream; returns
+  // `absl::UnimplementedError` if `options` specifies non-empty
+  // `post_processing_by_sensor_id` or `sensor_ids` (note that `std::nullopt`
+  // observers receive whatever frames the server publishes on the stream
+  // topic).
   absl::StatusOr<CallbackToken> AddCaptureCallback(
-      ImageSourceInterface::CaptureCallback callback) final;
+      ImageSourceInterface::CaptureCallback callback,
+      std::optional<CaptureCallbackOptions> options) final;
+
+  // Returns `absl::UnimplementedError` (unsupported on `RemoteImageSource`).
+  absl::Status UpdateCaptureCallbackOptions(
+      const CallbackToken& token, CaptureCallbackOptions options) final;
+
+  // Returns `absl::UnimplementedError` (unsupported on `RemoteImageSource`).
+  absl::Status CheckStreamSettingsCompatibility(
+      absl::Span<const CameraSetting> settings) const final;
 
   absl::Status RemoveCaptureCallback(CallbackToken token) final;
 
@@ -96,8 +111,11 @@ class RemoteImageSource : public ImageSourceInterface {
   std::optional<std::string> server_instance_;
 
   absl::Mutex callback_mutex_;
-  absl::flat_hash_map<CallbackToken, CaptureCallback> callbacks_
-      ABSL_GUARDED_BY(callback_mutex_);
+  absl::Mutex callback_invocation_mutex_ ABSL_ACQUIRED_BEFORE(callback_mutex_);
+  absl::flat_hash_map<CallbackToken, std::shared_ptr<CaptureCallback>>
+      callbacks_ ABSL_GUARDED_BY(callback_mutex_);
+  absl::flat_hash_map<CallbackToken, std::weak_ptr<CaptureCallback>>
+      in_flight_removed_callbacks_ ABSL_GUARDED_BY(callback_mutex_);
 
 };
 

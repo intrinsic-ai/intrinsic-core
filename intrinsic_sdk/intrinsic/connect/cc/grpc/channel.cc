@@ -29,12 +29,11 @@
 #include "grpc/grpc.h"
 #include "grpcpp/channel.h"
 #include "grpcpp/client_context.h"
-#include "grpcpp/completion_queue.h"
 #include "grpcpp/create_channel.h"
 #include "grpcpp/security/credentials.h"
 #include "grpcpp/support/channel_arguments.h"
 #include "grpcpp/support/status.h"
-#include "intrinsic/icon/release/grpc_time_support.h"
+#include "grpcpp/support/time.h"
 #include "intrinsic/util/grpc/limits.h"
 #include "intrinsic/util/status/status_conversion_grpc.h"
 #include "intrinsic/util/status/status_macros.h"
@@ -62,11 +61,9 @@ absl::Status CheckChannelHealth(
     std::shared_ptr<::grpc::Channel> channel, absl::Duration timeout,
     std::optional<absl::string_view> server_instance_name) {
   // Try an arbitrary RPC (we use the Health service but could use anything that
-  // responds quickly without side-effects). Use the async client because the
-  // sync client doesn't seem to respect the deadline for certain channels.
+  // responds quickly without side-effects).
   auto health_stub = grpc::health::v1::Health::NewStub(channel);
 
-  grpc::CompletionQueue cq;
   absl::Time deadline = absl::Now() + timeout;
   grpc::ClientContext ctx;
   ctx.set_deadline(deadline);
@@ -75,23 +72,7 @@ absl::Status CheckChannelHealth(
                     std::string(*server_instance_name));
   }
   HealthCheckResponse resp;
-  grpc::Status status;
-  std::unique_ptr<grpc::ClientAsyncResponseReader<HealthCheckResponse>> rpc(
-      health_stub->AsyncCheck(&ctx, HealthCheckRequest(), &cq));
-  int tag = 1;
-  rpc->Finish(&resp, &status, &tag);
-
-  // Wait for the response. If it succeeds or returns "unimplemented", then we
-  // know the channel is healthy.
-  void* got_tag;
-  bool ok = false;
-  if (cq.AsyncNext(&got_tag, &ok, deadline) !=
-          grpc::CompletionQueue::GOT_EVENT ||
-      *static_cast<int*>(got_tag) != tag || !ok) {
-    return absl::DeadlineExceededError(
-        "deadline exceeded when checking channel health");
-  }
-
+  grpc::Status status = health_stub->Check(&ctx, HealthCheckRequest(), &resp);
   if (!status.ok() && status.error_code() != grpc::StatusCode::UNIMPLEMENTED) {
     return ToAbslStatus(status);
   }
@@ -152,7 +133,7 @@ absl::Status WaitForChannelReady(std::shared_ptr<::grpc::Channel> channel,
     if (status.ok()) {
       return absl::OkStatus();
     }
-    LOG(ERROR) << "Unhealthy channel: " << status;
+    LOG_EVERY_N_SEC(ERROR, 5) << "Unhealthy channel: " << status;
     // Sleep to prevent busy-looping if CheckChannelHealth returns immediately.
     absl::SleepFor(kCheckChannelHealthRetryPause);
   }
@@ -303,7 +284,8 @@ absl::StatusOr<std::shared_ptr<grpc::Channel>> GrpcChannel::Connect() {
     status = CheckChannelHealth(channel, kCheckChannelHealthTimeout,
                                 check_channel_health_->server_instance_name);
     if (!status.ok()) {
-      LOG(ERROR) << "Unhealthy channel for " << address_ << ": " << status;
+      LOG_EVERY_N_SEC(ERROR, 5)
+          << "Unhealthy channel for " << address_ << ": " << status;
       // Sleep to prevent busy-looping if CheckChannelHealth returns
       // immediately.
       absl::SleepFor(kCheckChannelHealthRetryPause);

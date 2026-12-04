@@ -16,6 +16,7 @@
 #define INTRINSIC_MOTION_PLANNING_TRAJECTORY_PLANNING_TOPP_TOPP_SOLVER_COMMONS_H_
 
 #include <cstddef>
+#include <optional>
 #include <vector>
 
 #include "absl/status/status.h"
@@ -48,11 +49,23 @@ constexpr double kMatrixNumericalValueConsideredZero = 1.0e-13;
 
 // Details about a dynamic limit overshoot at a trajectory index.
 struct Overshoot {
-  // Index of the trajectory sample where the limit is violated.
+  // Index of the trajectory sample where the limit is violated. This is the
+  // first trajectory sample whose timestamp is larger or equal than the time at
+  // which the violation was detected.
   int index = 0;
 
   // Factor by which the limit is exceeded relative to the nominal limit.
   double overshoot_factor = 0.0;
+
+  // Index of the first trajectory sample that influences the violation. Limit
+  // violations are detected via backward finite differences of positions
+  // sampled uniformly in time, i.e. a violation of the k-th derivative detected
+  // at time `t` depends on the positions in the time window
+  // `[t - k * interpolation_step, t]`. This window can span many trajectory
+  // samples when the samples are denser in time than the `interpolation_step`.
+  // All samples in `[window_start_index, index]` contribute to the violation.
+  // If unset, it is assumed to be equal to `index`.
+  std::optional<int> window_start_index = std::nullopt;
 };
 
 // Result of checking trajectory dynamic limit overshoots for velocity,
@@ -70,22 +83,29 @@ struct TrajectoryOvershoot {
 };
 
 // Options controlling the neighborhood window of path sample indices to scale
-// around each overshoot index for each dynamic limit derivative type.
+// around each overshoot index for each dynamic limit derivative type. For an
+// overshoot at index `id`, samples in `[start, id + window]` are scaled, where
+// `start = min(id - window, window_start_index)`. Overshoots are detected via
+// backward finite differences, so the neighborhood is extended backwards to
+// `Overshoot::window_start_index` (if set) when the finite-difference time
+// window spans more than `window` samples.
 struct ScaleOvershootOptions {
   // Neighborhood window (half-width) to scale around velocity limit overshoots.
   // For an overshoot at index `id`, samples in
-  // `[id - vel_neighborhood_window, id + vel_neighborhood_window]` are scaled.
+  // `[min(id - vel_neighborhood_window, window_start_index),
+  //   id + vel_neighborhood_window]` are scaled.
   int vel_neighborhood_window = 1;
 
   // Neighborhood window (half-width) to scale around acceleration limit
   // overshoots. For an overshoot at index `id`, samples in
-  // `[id - acc_neighborhood_window, id + acc_neighborhood_window]` are scaled.
+  // `[min(id - acc_neighborhood_window, window_start_index),
+  //   id + acc_neighborhood_window]` are scaled.
   int acc_neighborhood_window = 2;
 
   // Neighborhood window (half-width) to scale around jerk limit overshoots.
   // For an overshoot at index `id`, samples in
-  // `[id - jerk_neighborhood_window, id + jerk_neighborhood_window]` are
-  // scaled.
+  // `[min(id - jerk_neighborhood_window, window_start_index),
+  //   id + jerk_neighborhood_window]` are scaled.
   int jerk_neighborhood_window = 3;
 
   // If true, also scales acceleration limits when jerk overshoots occur.
@@ -132,6 +152,18 @@ CartesianVelocityLimitsToSquaredPathSpeedLimits(
 absl::Status CwiseMinimumSquaredPathVelocity(
     absl::Span<double> b_joint_limits,
     absl::Span<const double> b_cartesian_limits);
+
+// Converts the Cartesian velocity limits of all constrained frames in
+// `path_samples` into upper bounds on the squared path speed using the
+// precomputed `frame_jacobian_qp` (`J_frame * dq/ds`) and updates
+// `squared_path_speed_limits` in-place via component-wise minimum. If no
+// sample in `path_samples` has `frame_cartesian_limits`, returns immediately
+// with zero overhead.
+absl::Status ApplyFrameCartesianVelocityLimitsToSquaredPathSpeedLimits(
+    absl::Span<const PathSample> path_samples,
+    absl::Span<const std::vector<eigenmath::Vector6d>> frame_jacobian_qp,
+    absl::Span<double> squared_path_speed_limits,
+    double max_bound_value = kMaxBoundSquaredPathVelocity);
 
 // Validates that the input vector of `path_samples` is consistent and has the
 // required minimum number of path samples (which is algorithm dependent) is
@@ -206,6 +238,10 @@ ReconstructPathTimeStepsForEulerQuadraticModel(
 struct CartesianConstraintsDotProducts {
   std::vector<eigenmath::Vector6d> jacobian_qp;
   std::vector<eigenmath::Vector6d> jacobian_qpp_plus_jacobian_derivative_qp;
+  // For each sample `i`, stores `J_frame * qp` for each constrained frame in
+  // `path_samples[i].frame_cartesian_limits`. Left empty when no sample in
+  // `path_samples` has `frame_cartesian_limits`.
+  std::vector<std::vector<eigenmath::Vector6d>> frame_jacobian_qp;
 };
 
 // Pre-computes dot products to impose Cartesian velocity and acceleration
@@ -226,15 +262,19 @@ struct CartesianConstraintsDotProducts {
 // It fills out `jacobian_q_double_prime_plus_jacobian_derivative_q_prime`
 // and `jacobian_qp` based on the input `path_samples` (that provides joint
 // positions, joint velocities with respect to the path variable) for the
-// given model described by `rigid_body_interface`. The
-// `rigid_body_interface` implements derivatives analytically.
+// `rigid_body_interface` implements derivatives analytically. Note that
+// `frame_cartesian_limits` are not supported by this overload (returns
+// `absl::UnimplementedError` if non-empty) because `RigidBodyInterface` does
+// not expose link name lookup; use the `kinematics::Chain` overload instead.
 absl::StatusOr<CartesianConstraintsDotProducts>
 ComputeCartesianConstraintsDotProducts(
     absl::Span<const PathSample> path_samples,
     icon::RigidBodyInterface* rigid_body_interface);
 
 // Same as above, but uses a kinematics chain instead of a rigid body interface,
-// which allows to compute the Jacobian derivative only in a numerical fashion.
+// which allows to compute the Jacobian derivative only in a numerical fashion,
+// and also populates `frame_jacobian_qp` for any `frame_cartesian_limits` in
+// `path_samples`.
 absl::StatusOr<CartesianConstraintsDotProducts>
 ComputeCartesianConstraintsDotProducts(
     absl::Span<const PathSample> path_samples, const kinematics::Chain& chain);
@@ -405,9 +445,26 @@ CreateDynamicJointConstraintSteps(
 absl::Status ValidateKinematicsChain(const kinematics::Chain& chain,
                                      const PathSample& sample);
 
-// Scales all joint and Cartesian limits by a safety margin between 0 and 1,
-// to have a small margin of numerical tolerance for the construction of the
-// motion trajectory. Returns a vector of path samples where only joint and
+// Per-derivative safety margin factors in `(0.0, 1.0]` used to scale dynamic
+// joint and Cartesian limits.
+struct DynamicLimitsSafetyMargins {
+  double velocity = 1.0;
+  double acceleration = 1.0;
+  double jerk = 1.0;
+};
+
+// Scales all joint and Cartesian dynamic limits by the per-derivative safety
+// margins in `margins` (each in `(0.0, 1.0]`). Joint torque limits are scaled
+// by `margins.acceleration`. Joint and Cartesian positional limits are not
+// affected by this function.
+absl::StatusOr<std::vector<PathSample>> ScaleDynamicLimitsBySafetyMargins(
+    const DynamicLimitsSafetyMargins& margins,
+    absl::Span<const PathSample> path_samples);
+
+// Scales all joint and Cartesian limits by a safety margin between 0 and 1
+// (`margin` for velocity, `margin^2` for acceleration/torque, `margin^3` for
+// jerk), to have a small margin of numerical tolerance for the construction of
+// the motion trajectory. Returns a vector of path samples where only joint and
 // Cartesian limits were scaled. Joint and Cartesian positional limits are not
 // affected by this function.
 absl::StatusOr<std::vector<PathSample>> ScaleDynamicLimitsBySafetyMargin(
@@ -472,7 +529,9 @@ absl::StatusOr<std::vector<int>> ComputeIndicesWhereNumericalJerksViolateLimits(
 // `tolerance_factor` should typically be >= 1.0, a reasonable range is
 // `[1.05, 1.10]`. Returns a `TrajectoryOvershoot` containing unique trajectory
 // indices and maximum violation factors (relative to nominal limits) for
-// velocity, acceleration, and jerk overshoots.
+// velocity, acceleration, and jerk overshoots. Each overshoot also reports the
+// `window_start_index`, i.e. the first trajectory sample whose segment
+// intersects the finite-difference time window of the violation.
 absl::StatusOr<TrajectoryOvershoot> ComputeTrajectoryOvershoot(
     const JointTrajectoryPVA& trajectory,
     absl::Span<const PathSample> path_samples,
@@ -481,9 +540,10 @@ absl::StatusOr<TrajectoryOvershoot> ComputeTrajectoryOvershoot(
 // Scales down in place the joint velocity, acceleration, and jerk limits of the
 // input `path_samples` based on the detected `overshoot`. For each limit type
 // and each overshoot index `id`, scales the limits of the path samples in the
-// neighborhood `[id - neighborhood_window, id + neighborhood_window]`
-// (configured via `options`, clamped to valid sample indices) by dividing by
-// the maximum overshoot factor covering each index.
+// neighborhood `[min(id - neighborhood_window, start), id +
+// neighborhood_window]`, where `start` is the overshoot `window_start_index` if
+// set and `id` otherwise (configured via `options`, clamped to valid sample
+// indices) by dividing by the maximum overshoot factor covering each index.
 absl::Status ScalePathSamplesJointLimitsByOvershoot(
     const TrajectoryOvershoot& overshoot, absl::Span<PathSample> path_samples,
     const ScaleOvershootOptions& options = {});
