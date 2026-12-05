@@ -32,6 +32,7 @@
 #include "absl/strings/escaping.h"
 #include "absl/strings/numbers.h"
 #include "absl/strings/str_format.h"
+#include "absl/strings/string_view.h"
 #include "absl/time/time.h"
 #include "intrinsic_sdk/intrinsic/middleware/zenoh/imw_zenoh_data_callback_context.h"
 #include "intrinsic_sdk/intrinsic/middleware/zenoh/imw_zenoh_liveliness_get_context.h"
@@ -405,6 +406,19 @@ void BuildRosServiceAttachment(const z_id_t& zenoh_id,
   ze_serializer_serialize_buf(z_loan_mut(serializer), &zenoh_id.id[0],
                               sizeof(zenoh_id));
   ze_serializer_finish(z_move(serializer), out_attachment);
+}
+
+// Returns an escaped prefix (up to 256 bytes) of the reply error payload.
+std::string ReplyErrorForLog(const z_loaned_reply_t* reply) {
+  const z_loaned_reply_err_t* err = z_reply_err(reply);
+  if (err == nullptr) {
+    return "";
+  }
+  z_bytes_reader_t reader = z_bytes_get_reader(z_reply_err_payload(err));
+  char buf[256];
+  const size_t n = z_bytes_reader_read(&reader, reinterpret_cast<uint8_t*>(buf),
+                                       sizeof(buf));
+  return absl::CHexEscape(absl::string_view(buf, n));
 }
 
 }  // namespace
@@ -1099,7 +1113,8 @@ void IMWZenoh::liveliness_get_callback(z_loaned_reply_t* reply,
                                        imw_liveliness_get_callback_fn* callback,
                                        void* untyped_context) {
   if (!z_reply_is_ok(reply)) {
-    LOG(ERROR) << "IMWZenoh::liveliness_get_callback() received an error";
+    LOG(ERROR) << "IMWZenoh::liveliness_get_callback() received an error: "
+               << ReplyErrorForLog(reply);
     return;
   }
 
@@ -1280,7 +1295,7 @@ void IMWZenoh::query_callback(const char* keyexpr,
                               const imw_query_options_t* options) {
   if (!z_reply_is_ok(reply)) {
     LOG(ERROR) << "IMWZenoh::query_callback() received an error in reply from: "
-               << keyexpr;
+               << keyexpr << ": " << ReplyErrorForLog(reply);
     return;
   }
   const z_loaned_sample_t* sample = z_reply_ok(reply);
