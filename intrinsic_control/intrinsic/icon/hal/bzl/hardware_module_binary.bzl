@@ -54,7 +54,6 @@ def hardware_module_binary(
             Label("//intrinsic_control/intrinsic/icon/release:file_helpers"),
             Label("//intrinsic_control/intrinsic/icon/utils:malloc_guard"),  
             Label("//intrinsic_control/intrinsic/icon/utils:shutdown_signals"),
-            Label("@intrinsic_apis//intrinsic/resources/proto:resource_registry_cc_proto"),
             Label("@intrinsic_apis//intrinsic/resources/proto:runtime_context_cc_proto"),
             Label("//intrinsic_sdk/intrinsic/util/proto:any"),
             Label("//intrinsic_sdk/intrinsic/util/proto:get_text_proto"),
