@@ -49,7 +49,10 @@ service RouterProvisionerService {
 
   // ProvisionRouter provisions the cloud router for the organization. It is a
   // blocking call that waits for the cloud router to be provisioned. If already
-  // provisioned, it returns success immediately.
+  // provisioned, it returns success immediately. If another provisioning or
+  // upgrade operation is already in progress for the same organization, it
+  // returns ABORTED and clients should retry after the in-progress operation
+  // completes.
   rpc ProvisionRouter(RouterProvisionRequest)
       returns (RouterProvisionResponse) {}
 
