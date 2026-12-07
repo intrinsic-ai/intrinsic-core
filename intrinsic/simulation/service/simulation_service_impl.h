@@ -29,8 +29,8 @@
 #include "google/protobuf/empty.pb.h"
 #include "grpcpp/server_context.h"
 #include "grpcpp/support/sync_stream.h"
+#include "intrinsic/assets/proto/v1/asset_instances.grpc.pb.h"
 #include "intrinsic/platform/pubsub/pubsub.h"
-#include "intrinsic/resources/client/resource_registry_client_interface.h"
 #include "intrinsic/simulation/service/proto/first_party/simulation_service.pb.h"
 #include "intrinsic/simulation/service/proto/v1/simulator_world_sync.pb.h"
 #include "intrinsic/simulation/service/simulation_runtime.h"
@@ -57,8 +57,9 @@ class SimulationServiceImpl {
   using WorldUpdaterClientFactory = std::function<absl::StatusOr<
       std::shared_ptr<intrinsic_proto::world::WorldUpdater::StubInterface>>()>;
 
-  using ResourceRegistryClientFactory = absl::AnyInvocable<absl::StatusOr<
-      std::unique_ptr<resources::ResourceRegistryClientInterface>>()>;
+  using AssetInstancesReaderStubFactory =
+      absl::AnyInvocable<absl::StatusOr<std::unique_ptr<
+          intrinsic_proto::assets::v1::AssetInstancesReader::StubInterface>>()>;
 
   // Creates a new instance from the given parameters:
   // `create_simulator_client`: A factory method to create instances of the
@@ -73,12 +74,12 @@ class SimulationServiceImpl {
   //   Application Service. If non-null, this is used to determine if an
   //   application is currently running, and connect to the simulator deployed
   //   as part of the application.
-  // `create_resource_registry_client`: Optional factory method to create a
-  //   resource registry client. If present/non-null, this is used to find
+  // `create_asset_instances_reader_stub`: Optional factory method to create an
+  //   asset instances reader stub. If present/non-null, this is used to find
   //   ICON server endpoints at runtime.
   // `manual_application_layer_targets`: A list of explicit target addresses for
   //   Application Layer connections, used to replace or supplement those
-  //   discovered via the resource registry.
+  //   discovered via the asset instances service.
   // `pubsub`: Optional Intrinsic pubsub client. If present, the service will
   //   store its runtime state in the pubsub KV store and read back from it at
   //   startup.
@@ -91,7 +92,8 @@ class SimulationServiceImpl {
       std::unique_ptr<intrinsic_proto::hot_shared_state::v1::
                           HotSharedStateApplicationService::Stub>
           hss_application_service_stub = nullptr,
-      ResourceRegistryClientFactory create_resource_registry_client = nullptr,
+      AssetInstancesReaderStubFactory create_asset_instances_reader_stub =
+          nullptr,
       WorldUpdaterClientFactory connect_to_world_updater_service = nullptr,
       absl::Span<const ConnectionParams> manual_application_layer_targets = {},
       PubSub* pubsub = nullptr);
@@ -187,7 +189,7 @@ class SimulationServiceImpl {
       SimulationRuntime::IconClientFactory create_icon_client,
       ObjectWorldServiceClientFactory connect_to_object_world_service,
       WorldUpdaterClientFactory connect_to_world_updater_service,
-      ResourceRegistryClientFactory create_resource_registry_client,
+      AssetInstancesReaderStubFactory create_asset_instances_reader_stub,
       absl::Span<const ConnectionParams> manual_application_layer_targets,
       PubSub* pubsub);
 
@@ -205,7 +207,7 @@ class SimulationServiceImpl {
   WorldUpdaterClientFactory connect_to_world_updater_service_;
   std::shared_ptr<intrinsic_proto::world::ObjectWorldService::StubInterface>
       object_world_service_;
-  ResourceRegistryClientFactory create_resource_registry_client_;
+  AssetInstancesReaderStubFactory create_asset_instances_reader_stub_;
   std::vector<ConnectionParams> manual_application_layer_targets_;
 
   absl::Mutex runtime_mutex_;

@@ -35,13 +35,12 @@
 #include "grpcpp/client_context.h"
 #include "grpcpp/security/server_credentials.h"
 #include "grpcpp/support/channel_arguments.h"
+#include "intrinsic/assets/proto/v1/asset_instances.grpc.pb.h"
 #include "intrinsic/connect/cc/grpc/channel.h"
 #include "intrinsic/icon/cc_client/client.h"
 #include "intrinsic/platform/pubsub/pubsub.h"
-#include "intrinsic/resources/client/resource_registry_client.h"
-#include "intrinsic/resources/client/resource_registry_client_interface.h"
+#include "intrinsic/simulation/service/asset_instances_utils.h"
 #include "intrinsic/simulation/service/proto/first_party/simulation_service.grpc.pb.h"
-#include "intrinsic/simulation/service/resource_registry_utils.h"
 #include "intrinsic/simulation/service/simulation_service_collection.h"
 #include "intrinsic/simulation/service/simulator.h"
 #include "intrinsic/simulation/service/simulator_v1.h"
@@ -126,11 +125,15 @@ CreateHSSApplicationServiceStub(
 }
 
 absl::StatusOr<
-    std::unique_ptr<intrinsic::resources::ResourceRegistryClientInterface>>
-CreateResourceRegistryClient(const std::string& resource_registry_address,
-                             absl::Duration grpc_connect_timeout) {
-  return intrinsic::resources::CreateResourceRegistryClient(
-      resource_registry_address, absl::Seconds(60), grpc_connect_timeout);
+    std::unique_ptr<intrinsic_proto::assets::v1::AssetInstancesReader::Stub>>
+CreateAssetInstancesReaderStub(
+    const std::string& asset_instances_service_address,
+    absl::Duration grpc_connect_timeout) {
+  INTR_ASSIGN_OR_RETURN(
+      const std::shared_ptr<grpc::Channel> channel,
+      connect::CreateClientChannel(asset_instances_service_address,
+                                   absl::Now() + grpc_connect_timeout));
+  return intrinsic_proto::assets::v1::AssetInstancesReader::NewStub(channel);
 }
 
 absl::StatusOr<icon::Client> CreateIconClient(const ConnectionParams& params) {
@@ -138,18 +141,18 @@ absl::StatusOr<icon::Client> CreateIconClient(const ConnectionParams& params) {
   return icon::Client(channel);
 }
 
-absl::StatusOr<ResourceConnectionInfo>
-GetSimulatorConnectionParamsFromResourceRegistry(
-    const std::string& resource_registry_address,
+absl::StatusOr<AssetConnectionInfo>
+GetSimulatorConnectionParamsFromAssetInstances(
+    const std::string& asset_instances_service_address,
     absl::Duration grpc_connect_timeout) {
   INTR_ASSIGN_OR_RETURN(
-      std::vector<ResourceConnectionInfo> simulators,
-      GetResourcesFromRegistry(
-          resource_registry_address, grpc_connect_timeout,
-          "intrinsic_proto.simulation.v1.SimulatorControlService"));
+      std::vector<AssetConnectionInfo> simulators,
+      GetAssetInstanceConnections(
+          asset_instances_service_address, grpc_connect_timeout,
+          "grpc://intrinsic_proto.simulation.v1.SimulatorControlService"));
   INTR_RET_CHECK(!simulators.empty());
   LOG(INFO) << "Received " << simulators.size()
-            << " simulator resources back from the resource registry.";
+            << " simulator instances back from the asset instances service.";
 
   if (simulators.size() > 1) {
     auto builder = FailedPreconditionErrorBuilder()
@@ -169,14 +172,14 @@ GetSimulatorConnectionParamsFromResourceRegistry(
 
 absl::StatusOr<std::unique_ptr<Simulator>> CreateSimulator(
     const SimulationServiceStartupOptions& options) {
-  if (options.simulator_from_resource_registry) {
-    CHECK(!options.resource_registry_address.empty())
-        << "Resource registry address cannot be empty if "
-           "--simulator_from_resource_registry is set.";
-    INTR_ASSIGN_OR_RETURN(
-        ResourceConnectionInfo simulator_info,
-        GetSimulatorConnectionParamsFromResourceRegistry(
-            options.resource_registry_address, options.grpc_connect_timeout));
+  if (options.simulator_from_asset_instances) {
+    CHECK(!options.asset_instances_service_address.empty())
+        << "Asset instances service address cannot be empty if "
+           "--simulator_from_asset_instances is set.";
+    INTR_ASSIGN_OR_RETURN(AssetConnectionInfo simulator_info,
+                          GetSimulatorConnectionParamsFromAssetInstances(
+                              options.asset_instances_service_address,
+                              options.grpc_connect_timeout));
     return std::make_unique<SimulatorV1>(SimulatorV1::Config{
         .sim_control_connection_params =
             std::move(simulator_info.connection_params),
@@ -199,12 +202,13 @@ absl::StatusOr<std::unique_ptr<Simulator>> CreateSimulator(
 
 absl::StatusOr<std::unique_ptr<SimulationServiceCollection>>
 RunSimulationService(const SimulationServiceStartupOptions& options) {
-  SimulationServiceImpl::ResourceRegistryClientFactory
-      create_resource_registry_client;
-  if (!options.resource_registry_address.empty()) {
-    create_resource_registry_client = [&options]() {
-      return CreateResourceRegistryClient(options.resource_registry_address,
-                                          options.grpc_connect_timeout);
+  SimulationServiceImpl::AssetInstancesReaderStubFactory
+      create_asset_instances_reader_stub;
+  if (!options.asset_instances_service_address.empty()) {
+    create_asset_instances_reader_stub = [&options]() {
+      return CreateAssetInstancesReaderStub(
+          options.asset_instances_service_address,
+          options.grpc_connect_timeout);
     };
   }
 
@@ -239,7 +243,7 @@ RunSimulationService(const SimulationServiceStartupOptions& options) {
       [&options]() { return CreateSimulator(options); }, &CreateIconClient,
       std::move(connect_to_object_world_service),
       std::move(hss_application_service_stub),
-      std::move(create_resource_registry_client),
+      std::move(create_asset_instances_reader_stub),
       std::move(connect_to_world_updater_service),
       /*manual_application_layer_targets=*/{}, options.pubsub);
 }

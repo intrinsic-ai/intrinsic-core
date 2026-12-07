@@ -35,10 +35,10 @@
 #include "intrinsic/simulation/service/simulation_service_startup.h"
 
 ABSL_FLAG(int, port, 8088, "Port to listen on");
-ABSL_FLAG(std::string, resource_registry_address,
-          "resource-registry.app-intrinsic-base.svc.cluster.local:8080",
-          "gRpc target for the resource registry. Used to query runtime "
-          "resource information.");
+ABSL_FLAG(std::string, asset_instances_service_address,
+          "asset-instances-v1.app-intrinsic-base.svc.cluster.local:8080",
+          "gRpc target for the asset instances service. Used to query runtime "
+          "asset instance information.");
 ABSL_FLAG(std::string, world_service_address,
           "world.app-intrinsic-base.svc.cluster.local:8080",
           "Required gRpc target for the World service.");
@@ -47,15 +47,16 @@ ABSL_FLAG(absl::Duration, grpc_connect_timeout,
           "Time to wait for other grpc services to become available.");
 ABSL_FLAG(std::string, sim_control_address, "",
           "Simulation control server address. Leave unset if you are setting "
-          "`simulator_from_resource_registry` instead.");
+          "`simulator_from_asset_instances` instead.");
 ABSL_FLAG(
     std::string, hss_application_service_address, "",
     "gRPC address of the Hot Shared State Application Service. If non-empty, "
     "this is used to determine if an application is currently running and "
     "connect to the simulator deployed as part of the application.");
 ABSL_FLAG(
-    bool, simulator_from_resource_registry, false,
-    "Whether to query the resource registry for a simulator service asset.");
+    bool, simulator_from_asset_instances, false,
+    "Whether to query the asset instances service for a simulator service "
+    "asset.");
 
 namespace {
 
@@ -99,14 +100,14 @@ int main(int argc, char** argv) {
 
   intrinsic::PubSub pubsub;
   const intrinsic::simulation::SimulationServiceStartupOptions options{
-      .resource_registry_address =
-          absl::GetFlag(FLAGS_resource_registry_address),
+      .asset_instances_service_address =
+          absl::GetFlag(FLAGS_asset_instances_service_address),
       .world_service_address = absl::GetFlag(FLAGS_world_service_address),
       .hss_application_service_address =
           absl::GetFlag(FLAGS_hss_application_service_address),
       .sim_control_address = absl::GetFlag(FLAGS_sim_control_address),
-      .simulator_from_resource_registry =
-          absl::GetFlag(FLAGS_simulator_from_resource_registry),
+      .simulator_from_asset_instances =
+          absl::GetFlag(FLAGS_simulator_from_asset_instances),
       .grpc_connect_timeout = absl::GetFlag(FLAGS_grpc_connect_timeout),
       .pubsub = &pubsub,
   };

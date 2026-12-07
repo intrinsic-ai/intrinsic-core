@@ -86,12 +86,12 @@ spec:
             - --grpc_verbosity=INFO
             - --port=8088
             - --grpc_connect_timeout=5m
-            - --resource_registry_address=resource-registry.app-intrinsic-base.svc.cluster.local:8080
+            - --asset_instances_service_address=asset-instances-v1.app-intrinsic-base.svc.cluster.local:8080
             # The world service runs in this pod, so it is reachable over loopback.
             - --world_service_address=localhost:8080
             - --hss_application_service_address=hot-shared-state.app-intrinsic-base.svc.cluster.local:9777
             {{ if .Values.feature_options.enable_gzserver_asset_service }}
-            - --simulator_from_resource_registry
+            - --simulator_from_asset_instances
             {{ else }}
             # Address at which the SimulationControlService is advertised in gzserver.
             # Note: 50053 is not a declared port of the simulation-server Service. We rely on it

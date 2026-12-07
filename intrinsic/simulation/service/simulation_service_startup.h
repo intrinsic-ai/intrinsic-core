@@ -28,11 +28,11 @@ namespace intrinsic {
 namespace simulation {
 
 struct SimulationServiceStartupOptions {
-  std::string resource_registry_address;
+  std::string asset_instances_service_address;
   std::string world_service_address;
   std::string hss_application_service_address;
   std::string sim_control_address;
-  bool simulator_from_resource_registry = false;
+  bool simulator_from_asset_instances = false;
   absl::Duration grpc_connect_timeout =
       connect::kGrpcClientConnectDefaultTimeout;
   PubSub* pubsub = nullptr;

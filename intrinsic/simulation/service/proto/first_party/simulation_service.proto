@@ -116,7 +116,8 @@ service SimulationService {
   rpc GetSimulatorStatus(GetSimulatorStatusRequest)
       returns (GetSimulatorStatusResponse) {}
 
-  // Refresh the connected simulator info by querying the resource registry.
+  // Refresh the connected simulator info by querying the asset instances
+  // service.
   // Returns info and status for the simulator.
   // Returns empty if no simulator is available (this is a valid state for the
   // platform).

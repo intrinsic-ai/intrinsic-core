@@ -36,12 +36,11 @@
 #include "google/protobuf/wrappers.pb.h"
 #include "grpcpp/client_context.h"
 #include "grpcpp/server_context.h"
+#include "intrinsic/assets/proto/v1/asset_instances.grpc.pb.h"
 #include "intrinsic/icon/cc_client/client.h"
 #include "intrinsic/icon/cc_client/operational_status.h"
-#include "intrinsic/icon/equipment/equipment_utils.h"
-#include "intrinsic/resources/client/resource_registry_client_interface.h"
+#include "intrinsic/simulation/service/asset_instances_utils.h"
 #include "intrinsic/simulation/service/proto/first_party/simulation_service.pb.h"
-#include "intrinsic/simulation/service/resource_registry_utils.h"
 #include "intrinsic/simulation/service/simulator.h"
 #include "intrinsic/simulation/service/world_visualizer.h"
 #include "intrinsic/simulation/world/world_service_updater.h"
@@ -67,6 +66,8 @@ using ::intrinsic_proto::simulation::first_party::VisualizeWorldUpdatesRequest;
 // Default start world and visualized world are the canonical world.
 constexpr std::string_view kDefaultStartWorld = "world";
 constexpr std::string_view kDefaultVisualizedWorld = "world";
+constexpr std::string_view kIconApiGrpcInterface =
+    "grpc://intrinsic_proto.icon.v1.IconApi";
 
 // Maximum duration for retrying simulator requests that fail with UNAVAILABLE
 // if the client did not set a deadline. Clients that expect the simulator to
@@ -166,8 +167,9 @@ absl::StatusOr<std::unique_ptr<SimulationRuntime>> SimulationRuntime::Create(
         world_updater_service,
     std::string_view simulator_world_id, std::string_view start_world_id,
     std::string_view simulator_world_state_updates_topic,
-    std::unique_ptr<resources::ResourceRegistryClientInterface>
-        resource_registry_client,
+    std::unique_ptr<
+        intrinsic_proto::assets::v1::AssetInstancesReader::StubInterface>
+        asset_instances_reader_stub,
     absl::Span<const ConnectionParams> manual_application_layer_targets) {
   if (simulator_world_id.empty()) {
     return absl::InvalidArgumentError(
@@ -212,7 +214,8 @@ absl::StatusOr<std::unique_ptr<SimulationRuntime>> SimulationRuntime::Create(
         /*simulator=*/std::move(simulator), std::move(create_simulator_client),
         std::move(simulator_world_manager), std::move(create_icon_client),
         std::move(object_world_service), simulator_world_state_updates_topic,
-        std::move(resource_registry_client), manual_application_layer_targets));
+        std::move(asset_instances_reader_stub),
+        manual_application_layer_targets));
   }
 
   INTR_RETURN_IF_ERROR(simulator_status);
@@ -226,7 +229,8 @@ absl::StatusOr<std::unique_ptr<SimulationRuntime>> SimulationRuntime::Create(
       std::move(simulator), std::move(create_simulator_client),
       std::move(simulator_world_manager), std::move(create_icon_client),
       std::move(object_world_service), simulator_world_state_updates_topic,
-      std::move(resource_registry_client), manual_application_layer_targets));
+      std::move(asset_instances_reader_stub),
+      manual_application_layer_targets));
 }
 
 SimulationRuntime::SimulationRuntime(
@@ -237,15 +241,16 @@ SimulationRuntime::SimulationRuntime(
     std::shared_ptr<intrinsic_proto::world::ObjectWorldService::StubInterface>
         object_world_service,
     std::string_view simulator_world_state_updates_topic,
-    std::unique_ptr<resources::ResourceRegistryClientInterface>
-        resource_registry_client,
+    std::unique_ptr<
+        intrinsic_proto::assets::v1::AssetInstancesReader::StubInterface>
+        asset_instances_reader_stub,
     absl::Span<const ConnectionParams> manual_application_layer_targets)
     : simulator_(std::move(simulator)),
       create_simulator_client_(std::move(create_simulator_client)),
       simulator_world_state_updates_topic_(simulator_world_state_updates_topic),
       create_icon_client_(std::move(create_icon_client)),
       object_world_service_(std::move(object_world_service)),
-      resource_registry_client_(std::move(resource_registry_client)),
+      asset_instances_reader_stub_(std::move(asset_instances_reader_stub)),
       manual_application_layer_targets_(
           manual_application_layer_targets.begin(),
           manual_application_layer_targets.end()),
@@ -257,20 +262,20 @@ SimulationRuntime::GetIconInstances() const {
       manual_application_layer_targets_.begin(),
       manual_application_layer_targets_.end());
 
-  if (!resource_registry_client_) {
+  if (!asset_instances_reader_stub_) {
     return result;
   }
 
-  absl::StatusOr<std::vector<ResourceConnectionInfo>> icon_instances =
-      GetResourcesFromRegistry(resource_registry_client_.get(),
-                               icon::kIcon2ConnectionKey);
+  absl::StatusOr<std::vector<AssetConnectionInfo>> icon_instances =
+      GetAssetInstanceConnections(asset_instances_reader_stub_.get(),
+                                  kIconApiGrpcInterface);
   if (absl::IsNotFound(icon_instances.status())) {
     return result;
   }
   INTR_RETURN_IF_ERROR(icon_instances.status());
 
   LOG(INFO) << "Received " << icon_instances->size()
-            << " ICON resources back from the resource registry";
+            << " ICON instances back from the asset instances service";
 
   for (const auto& instance : *icon_instances) {
     result.insert(instance.connection_params);

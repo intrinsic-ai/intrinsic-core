@@ -45,8 +45,8 @@ class SimulationServiceCollection {
       std::unique_ptr<intrinsic_proto::hot_shared_state::v1::
                           HotSharedStateApplicationService::Stub>
           hss_application_service_stub = nullptr,
-      SimulationServiceImpl::ResourceRegistryClientFactory
-          create_resource_registry_client = nullptr,
+      SimulationServiceImpl::AssetInstancesReaderStubFactory
+          create_asset_instances_reader_stub = nullptr,
       SimulationServiceImpl::WorldUpdaterClientFactory
           connect_to_world_updater_service = nullptr,
       absl::Span<const ConnectionParams> manual_application_layer_targets = {},

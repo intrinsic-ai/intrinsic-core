@@ -30,9 +30,9 @@
 #include "google/protobuf/empty.pb.h"
 #include "google/protobuf/wrappers.pb.h"
 #include "grpcpp/client_context.h"
+#include "intrinsic/assets/proto/v1/asset_instances.grpc.pb.h"
 #include "intrinsic/config/proto/application.pb.h"
 #include "intrinsic/config/proto/operation_mode.pb.h"
-#include "intrinsic/resources/client/resource_registry_client_interface.h"
 #include "intrinsic/simulation/service/proto/first_party/simulation_service.pb.h"
 #include "intrinsic/simulation/service/runtime_state.pb.h"
 #include "intrinsic/simulation/service/simulation_runtime.h"
@@ -121,7 +121,7 @@ SimulationServiceImpl::Create(
     std::unique_ptr<intrinsic_proto::hot_shared_state::v1::
                         HotSharedStateApplicationService::Stub>
         hss_application_service_stub,
-    ResourceRegistryClientFactory create_resource_registry_client,
+    AssetInstancesReaderStubFactory create_asset_instances_reader_stub,
     WorldUpdaterClientFactory connect_to_world_updater_service,
     absl::Span<const ConnectionParams> manual_application_layer_targets,
     PubSub* pubsub) {
@@ -129,7 +129,7 @@ SimulationServiceImpl::Create(
       std::move(create_simulator_client), std::move(create_icon_client),
       std::move(connect_to_object_world_service),
       std::move(connect_to_world_updater_service),
-      std::move(create_resource_registry_client),
+      std::move(create_asset_instances_reader_stub),
       manual_application_layer_targets, pubsub));
 
   // Query the HSS Application service to check if a solution is already
@@ -186,7 +186,7 @@ SimulationServiceImpl::SimulationServiceImpl(
     SimulationRuntime::IconClientFactory create_icon_client,
     ObjectWorldServiceClientFactory connect_to_object_world_service,
     WorldUpdaterClientFactory connect_to_world_updater_service,
-    ResourceRegistryClientFactory create_resource_registry_client,
+    AssetInstancesReaderStubFactory create_asset_instances_reader_stub,
     absl::Span<const ConnectionParams> manual_application_layer_targets,
     PubSub* pubsub)
     : create_simulator_client_(std::move(create_simulator_client)),
@@ -195,8 +195,8 @@ SimulationServiceImpl::SimulationServiceImpl(
           std::move(connect_to_object_world_service)),
       connect_to_world_updater_service_(
           std::move(connect_to_world_updater_service)),
-      create_resource_registry_client_(
-          std::move(create_resource_registry_client)),
+      create_asset_instances_reader_stub_(
+          std::move(create_asset_instances_reader_stub)),
       manual_application_layer_targets_(
           manual_application_layer_targets.begin(),
           manual_application_layer_targets.end()),
@@ -207,11 +207,12 @@ absl::Status SimulationServiceImpl::InitializeRuntime(
     std::string_view simulator_world_state_updates_topic) {
   runtime_mutex_.AssertHeld();
 
-  std::unique_ptr<resources::ResourceRegistryClientInterface>
-      resource_registry_client;
-  if (create_resource_registry_client_ != nullptr) {
-    INTR_ASSIGN_OR_RETURN(resource_registry_client,
-                          create_resource_registry_client_());
+  std::unique_ptr<
+      intrinsic_proto::assets::v1::AssetInstancesReader::StubInterface>
+      asset_instances_reader_stub;
+  if (create_asset_instances_reader_stub_ != nullptr) {
+    INTR_ASSIGN_OR_RETURN(asset_instances_reader_stub,
+                          create_asset_instances_reader_stub_());
   }
 
   std::shared_ptr<intrinsic_proto::world::ObjectWorldService::StubInterface>
@@ -237,7 +238,7 @@ absl::Status SimulationServiceImpl::InitializeRuntime(
                     std::move(object_world_service),
                     std::move(world_updater_service), simulator_world_id,
                     start_world_id, simulator_world_state_updates_topic,
-                    std::move(resource_registry_client),
+                    std::move(asset_instances_reader_stub),
                     manual_application_layer_targets_));
   return absl::OkStatus();
 }

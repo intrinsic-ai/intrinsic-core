@@ -29,8 +29,8 @@
 #include "google/protobuf/empty.pb.h"
 #include "grpcpp/server_context.h"
 #include "grpcpp/support/sync_stream.h"
+#include "intrinsic/assets/proto/v1/asset_instances.grpc.pb.h"
 #include "intrinsic/icon/cc_client/client.h"
-#include "intrinsic/resources/client/resource_registry_client_interface.h"
 #include "intrinsic/simulation/service/proto/first_party/simulation_service.pb.h"
 #include "intrinsic/simulation/service/proto/v1/simulator_world_sync.pb.h"
 #include "intrinsic/simulation/service/simulator.h"
@@ -71,11 +71,11 @@ class SimulationRuntime {
   // `simulator_world_state_updates_topic`: Optional topic name to subscribe to
   //   simulator pose updates. Forwarded to any connected simulator over the
   //   SyncSimulatorWorld stream initiation.
-  // `resource_registry_client`: Optional resource registry client. If
+  // `asset_instances_reader_stub`: Optional asset instances reader stub. If
   //   present/non-null, this is used to find ICON server endpoints at runtime.
   // `manual_application_layer_targets`: A list of explicit target addresses for
   //   Application Layer connections, used to replace or supplement those
-  //   discovered via the resource registry.
+  //   discovered via the asset instances service.
   static absl::StatusOr<std::unique_ptr<SimulationRuntime>> Create(
       SimulatorClientFactory create_simulator_client,
       IconClientFactory create_icon_client,
@@ -86,8 +86,9 @@ class SimulationRuntime {
       world_updater_service,
       std::string_view simulator_world_id, std::string_view start_world_id,
       std::string_view simulator_world_state_updates_topic,
-      std::unique_ptr<resources::ResourceRegistryClientInterface>
-          resource_registry_client = nullptr,
+      std::unique_ptr<
+          intrinsic_proto::assets::v1::AssetInstancesReader::StubInterface>
+          asset_instances_reader_stub = nullptr,
       absl::Span<const ConnectionParams> manual_application_layer_targets = {});
 
   // Disallow copy and move.
@@ -175,8 +176,9 @@ class SimulationRuntime {
       std::shared_ptr<intrinsic_proto::world::ObjectWorldService::StubInterface>
           object_world_service,
       std::string_view simulator_world_state_updates_topic,
-      std::unique_ptr<resources::ResourceRegistryClientInterface>
-          resource_registry_client,
+      std::unique_ptr<
+          intrinsic_proto::assets::v1::AssetInstancesReader::StubInterface>
+          asset_instances_reader_stub,
       absl::Span<const ConnectionParams> manual_application_layer_targets);
 
   // Returns a set parameters to connect to all running ICON instances in the
@@ -209,8 +211,9 @@ class SimulationRuntime {
   const std::shared_ptr<
       intrinsic_proto::world::ObjectWorldService::StubInterface>
       object_world_service_;
-  const std::unique_ptr<resources::ResourceRegistryClientInterface>
-      resource_registry_client_;
+  const std::unique_ptr<
+      intrinsic_proto::assets::v1::AssetInstancesReader::StubInterface>
+      asset_instances_reader_stub_;
   const std::vector<ConnectionParams> manual_application_layer_targets_;
 
   std::unique_ptr<SimulatorWorldManager> simulator_world_manager_;
