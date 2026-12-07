@@ -40,19 +40,23 @@ func (s printableServiceAccounts) String() string {
 	b := new(bytes.Buffer)
 	w := tabwriter.NewWriter(b,
 		/*minwidth=*/ 1 /*tabwidth=*/, 1 /*padding=*/, 1 /*padchar=*/, ' ' /*flags=*/, 0)
-	fmt.Fprintln(w, "ID\tDisplay name\tEmail\tCreated\tKey ID\tKey created\tKey last used")
+	fmt.Fprintln(w, "ID\tDisplay name\tEmail\tCreated\tKey ID\tKey algorithm\tKey created\tKey last used")
 	for _, sa := range s {
 		saCols := fmt.Sprintf("%s\t%s\t%s\t%s", lastSegment(sa.GetName()), sa.GetDisplayName(), sa.GetEmail(), formatDate(sa.GetCreateTime()))
 		if len(sa.GetKeys()) == 0 {
-			fmt.Fprintf(w, "%s\t-\t-\t-\n", saCols)
+			fmt.Fprintf(w, "%s\t-\t-\t-\t-\n", saCols)
 			continue
 		}
 		for _, k := range sa.GetKeys() {
+			alg := k.GetAlgorithm()
+			if alg == "" {
+				alg = "-"
+			}
 			lastUsed := "never"
 			if k.GetLastUsedTime() != nil {
 				lastUsed = formatDate(k.GetLastUsedTime())
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", saCols, k.GetKeyId(), formatDate(k.GetCreateTime()), lastUsed)
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", saCols, k.GetKeyId(), alg, formatDate(k.GetCreateTime()), lastUsed)
 			saCols = "\t\t\t"
 		}
 	}
@@ -75,9 +79,9 @@ func (s printableServiceAccounts) MarshalJSON() ([]byte, error) {
 var listCmdHelp = `
 List the service accounts of an organization and their keys.
 
-Each key is shown on its own row, with its key ID, when it was created and
-when it was last used to get a token (updated at most once per hour). Use the
-key ID with 'inctl service-account delete-key --key-id'.
+Each key is shown on its own row, with its key ID, algorithm, when it was
+created and when it was last used to get a token (updated at most once per
+hour). Use the key ID with 'inctl service-account delete-key --key-id'.
 
 Example:
 

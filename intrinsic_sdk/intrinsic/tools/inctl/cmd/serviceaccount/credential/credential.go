@@ -252,9 +252,9 @@ func (m *Metadata) validate() error {
 	return nil
 }
 
-// GenerateKey generates a new ECDSA P-256 key, which is used with ES256.
+// GenerateKey generates a new ECDSA P-384 key, which is used with ES384.
 func GenerateKey() (*ecdsa.PrivateKey, error) {
-	return ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	return ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 }
 
 // EncodePrivateKey returns the PEM-encoded PKCS #8 form of a private key.

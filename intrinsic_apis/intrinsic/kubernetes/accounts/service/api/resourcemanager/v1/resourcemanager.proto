@@ -218,15 +218,15 @@ message ServiceAccountKey {
   // service account. If a JWT sets "kid", it must be this ID.
   string key_id = 2 [(google.api.field_behavior) = OUTPUT_ONLY];
 
-  // The PEM-encoded public key. Only ECDSA P-256 keys and RSA keys of at least
-  // 2048 bits are accepted.
+  // The PEM-encoded public key. Only ECDSA P-384/P-521 keys and RSA keys of at
+  // least 3072 bits are accepted.
   string public_key = 3 [
     (google.api.field_behavior) = REQUIRED,
     (google.api.field_behavior) = IMMUTABLE
   ];
 
   // The JWS algorithm that JWTs signed with this key must use, derived from
-  // the public key (e.g. "ES256" or "RS256").
+  // the public key (e.g. "ES384", "ES512", or "RS256").
   string algorithm = 4 [(google.api.field_behavior) = OUTPUT_ONLY];
 
   // The email address of the user who added the key.

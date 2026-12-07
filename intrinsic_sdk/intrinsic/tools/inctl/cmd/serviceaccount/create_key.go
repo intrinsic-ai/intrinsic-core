@@ -38,7 +38,7 @@ Create a key for a service account, and write its credential and metadata
 files. Run this on the machine that will use the service account. It works
 offline and doesn't need you to log in to inctl.
 
-By default, a new ECDSA P-256 key pair is generated, and the private key is
+By default, a new ECDSA P-384 key pair is generated, and the private key is
 written to the credential file, which only the current user can read. The
 private key never needs to leave this machine.
 
