@@ -13,14 +13,12 @@
 # limitations under the License.
 
 # Add requirements you need for bazel py_* rules here.
+# SDK Python requirements live in intrinsic_sdk/requirements.in and are
+# included via -r below.
 #
-# Generate requirements.txt with:
-
-# To update the associated requirements.txt files, run:
-#   bazel run //:requirements.update && bazel run //:requirements_sdk.update && bazel run //:gazelle_python_manifest.update
+# To update the associated requirements.txt file, run:
+#   bazel run //:requirements.update && bazel run //:gazelle_python_manifest.update
 # NOTE: this should be run from an insrc checkout.
-
-
 #
 # Reference the dependencies with:
 #
@@ -31,23 +29,7 @@
 #   ],
 # )
 
-black==25.12.0
-graphviz==0.21
-google-re2==1.1.20240702
-grpcio==1.81.1
-grpcio-status==1.81.1
-hypothesis==6.135.14
-ipywidgets==8.1.7
-matplotlib==3.10.7
-numpy==2.4.6
-opencv-python-headless==5.1.0.95
-pandas==2.3.0
-pillow==11.2.1
-retrying==1.4.2
-typing-extensions==4.15.0
-
-
-
+-r intrinsic_sdk/requirements.in
 
 a2a-sdk[grpc,http-server]==0.3.25
 a2ui-agent-sdk==0.2.4
@@ -239,4 +221,3 @@ types-tensorflow
 types-tqdm
 types-waitress
 pandas-stubs
-

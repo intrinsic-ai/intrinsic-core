@@ -12,6 +12,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+exports_files(
+    srcs = ["requirements.in"],
+    visibility = [
+        "//:__pkg__",
+        "//intrinsic_sdk/intrinsic/production/external:__pkg__",
+        "//incode/ml/services/tools/docker/triton:__pkg__",
+    ],
+)
+
 filegroup(
     name = "export_targets",
     testonly = True,
