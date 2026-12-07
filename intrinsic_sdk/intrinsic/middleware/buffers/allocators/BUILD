@@ -43,3 +43,26 @@ cc_library(
         "@abseil-cpp//absl/status:statusor",
     ],
 )
+
+cc_library(
+    name = "pooled_heap_buffer_allocator",
+    srcs = [
+        "pooled_heap_buffer_allocator.cc",
+    ],
+    hdrs = [
+        "pooled_heap_buffer_allocator.h",
+    ],
+    deps = [
+        ":buffer_allocator",
+        ":heap_buffer_allocator",
+        "//intrinsic_sdk/intrinsic/middleware/buffers:buffer_internal",
+        "//intrinsic_sdk/intrinsic/middleware/buffers:mutable_buffer",
+        "@abseil-cpp//absl/base:config",
+        "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/base:nullability",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/synchronization",
+        "@abseil-cpp//absl/time",
+    ],
+)

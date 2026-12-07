@@ -25,6 +25,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <optional>
@@ -34,16 +35,22 @@
 #include <utility>
 #include <vector>
 
+#include "absl/base/thread_annotations.h"
 #include "absl/cleanup/cleanup.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/flags/parse.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
+#include "absl/synchronization/mutex.h"
 #include "absl/time/time.h"
 #include "google/protobuf/any.pb.h"
 #include "google/protobuf/message.h"
+#include "intrinsic_sdk/intrinsic/middleware/buffers/allocators/buffer_allocator.h"
+#include "intrinsic_sdk/intrinsic/middleware/buffers/allocators/heap_buffer_allocator.h"
+#include "intrinsic_sdk/intrinsic/middleware/buffers/allocators/pooled_heap_buffer_allocator.h"
 #include "intrinsic_sdk/intrinsic/middleware/buffers/buffer_factory.h"
 #include "intrinsic_sdk/intrinsic/middleware/buffers/immutable_buffer.h"
 #include "intrinsic_sdk/intrinsic/middleware/buffers/mutable_buffer.h"
@@ -359,6 +366,248 @@ absl::StatusOr<Subscription> CreateKVStoreSubscription(
       WrapErrorExpandedCallback(err_callback));
 }
 
+template <typename T>
+struct PyReleaseGilDeleter {
+  void operator()(T* p) const {
+    if (IsPythonRuntimeAlive() && PyGILState_Check()) {
+      pybind11::gil_scoped_release release_gil;
+      delete p;
+    } else {
+      delete p;
+    }
+  }
+};
+
+void ResetAllocatorReleasingGil(
+    std::shared_ptr<PooledHeapBufferAllocator> allocator) noexcept {
+  if (allocator == nullptr) {
+    return;
+  }
+  if (IsPythonRuntimeAlive() && PyGILState_Check()) {
+    pybind11::gil_scoped_release release_gil;
+    allocator.reset();
+  } else {
+    allocator.reset();
+  }
+}
+
+size_t ParseNonNegativeSize(pybind11::handle obj, const char* name) {
+  if (PyBool_Check(obj.ptr())) {
+    throw pybind11::type_error(
+        absl::StrFormat("%s must be an int, not bool", name));
+  }
+  PyObject* indexed = PyNumber_Index(obj.ptr());
+  if (indexed == nullptr) {
+    throw pybind11::error_already_set();
+  }
+  pybind11::object owned =
+      pybind11::reinterpret_steal<pybind11::object>(indexed);
+  int overflow = 0;
+  const long long signed_check =
+      PyLong_AsLongLongAndOverflow(indexed, &overflow);
+  if (signed_check == -1 && overflow == 0 && PyErr_Occurred()) {
+    throw pybind11::error_already_set();
+  }
+  if (overflow < 0 || (overflow == 0 && signed_check < 0)) {
+    throw pybind11::value_error(
+        absl::StrFormat("%s must be non-negative", name));
+  }
+  const unsigned long long value = PyLong_AsUnsignedLongLong(indexed);
+  if (value == static_cast<unsigned long long>(-1) && PyErr_Occurred()) {
+    throw pybind11::error_already_set();
+  }
+  if (value >
+      static_cast<unsigned long long>(std::numeric_limits<size_t>::max())) {
+    PyErr_SetString(PyExc_OverflowError,
+                    absl::StrFormat("%s exceeds size_t limit", name).c_str());
+    throw pybind11::error_already_set();
+  }
+  return static_cast<size_t>(value);
+}
+
+absl::Duration ParseIdleTtl(pybind11::handle obj) {
+  if (PyBool_Check(obj.ptr())) {
+    throw pybind11::type_error("idle_ttl must be a float or int, not bool");
+  }
+  const double seconds = PyFloat_AsDouble(obj.ptr());
+  if (seconds == -1.0 && PyErr_Occurred()) {
+    throw pybind11::error_already_set();
+  }
+  if (std::isnan(seconds) || seconds < 0.0) {
+    throw pybind11::value_error(
+        "idle_ttl must be zero, positive, or float('inf')");
+  }
+  if (std::isinf(seconds)) {
+    return absl::InfiniteDuration();
+  }
+  if (seconds == 0.0) {
+    return absl::ZeroDuration();
+  }
+  const absl::Duration ttl = absl::Seconds(seconds);
+  return ttl == absl::ZeroDuration() ? absl::Nanoseconds(1) : ttl;
+}
+
+struct HeapBufferPoolStats {
+  PooledHeapBufferAllocator::Stats stats;
+
+  std::string Repr() const {
+    return absl::StrFormat(
+        "HeapBufferPoolStats(cached_bytes=%zu, cached_blocks=%zu, bypassed=%s, "
+        "cache_hits=%llu, cache_misses=%llu, uncached_allocations=%llu)",
+        stats.cached_bytes, stats.cached_blocks,
+        stats.bypassed ? "True" : "False",
+        static_cast<unsigned long long>(stats.cache_hits),
+        static_cast<unsigned long long>(stats.cache_misses),
+        static_cast<unsigned long long>(stats.uncached_allocations));
+  }
+};
+
+// Anonymous-namespace wrapper keeping `intrinsic::PooledHeapBufferAllocator`
+// out of pybind11's global C++ type registry inside `pubsub.so`.
+class HeapBufferPool {
+ public:
+  HeapBufferPool(std::shared_ptr<PooledHeapBufferAllocator> allocator,
+                 PooledHeapBufferAllocator::Options options) noexcept
+      : allocator_(std::move(allocator)), options_(options) {}
+
+  const std::shared_ptr<PooledHeapBufferAllocator>& allocator() const noexcept {
+    return allocator_;
+  }
+  const PooledHeapBufferAllocator::Options& options() const noexcept {
+    return options_;
+  }
+
+  size_t max_cached_bytes() const noexcept { return options_.max_cached_bytes; }
+  size_t min_pooled_bytes() const noexcept { return options_.min_pooled_bytes; }
+  size_t max_block_bytes() const noexcept { return options_.max_block_bytes; }
+  double idle_ttl() const noexcept {
+    return absl::ToDoubleSeconds(options_.idle_ttl);
+  }
+
+  size_t TrimIdle() const { return allocator_->TrimIdle(); }
+  size_t TrimAll() const { return allocator_->TrimAll(); }
+  HeapBufferPoolStats GetStats() const {
+    return HeapBufferPoolStats{.stats = allocator_->GetStats()};
+  }
+
+  std::string Repr() const {
+    return absl::StrFormat(
+        "HeapBufferPool(max_cached_bytes=%zu, min_pooled_bytes=%zu, "
+        "max_block_bytes=%zu, idle_ttl=%g)",
+        options_.max_cached_bytes, options_.min_pooled_bytes,
+        options_.max_block_bytes, absl::ToDoubleSeconds(options_.idle_ttl));
+  }
+
+ private:
+  std::shared_ptr<PooledHeapBufferAllocator> allocator_;
+  PooledHeapBufferAllocator::Options options_;
+};
+
+using HeapBufferPoolPtr =
+    std::unique_ptr<HeapBufferPool, PyReleaseGilDeleter<HeapBufferPool>>;
+
+HeapBufferPoolPtr CreateHeapBufferPool(pybind11::handle max_cached_bytes,
+                                       pybind11::handle min_pooled_bytes,
+                                       pybind11::handle max_block_bytes,
+                                       pybind11::handle idle_ttl) {
+  PooledHeapBufferAllocator::Options options;
+  options.max_cached_bytes =
+      ParseNonNegativeSize(max_cached_bytes, "max_cached_bytes");
+  options.min_pooled_bytes =
+      ParseNonNegativeSize(min_pooled_bytes, "min_pooled_bytes");
+  options.max_block_bytes =
+      ParseNonNegativeSize(max_block_bytes, "max_block_bytes");
+  options.idle_ttl = ParseIdleTtl(idle_ttl);
+  return HeapBufferPoolPtr(new HeapBufferPool(
+      std::make_shared<PooledHeapBufferAllocator>(options), options));
+}
+
+struct DefaultHeapBufferPoolState {
+  absl::Mutex mutex;
+  bool shutting_down ABSL_GUARDED_BY(mutex) = false;
+  std::shared_ptr<PooledHeapBufferAllocator> allocator ABSL_GUARDED_BY(mutex);
+  PooledHeapBufferAllocator::Options options ABSL_GUARDED_BY(mutex);
+};
+
+// Intentionally leaked singleton so mutex/state stay valid even after C++
+// static destructors run; the underlying pool is drained and its sleeper thread
+// is joined deterministically in `ShutdownDefaultHeapBufferPool()` via
+// `atexit`.
+DefaultHeapBufferPoolState* GetDefaultPoolState() {
+  static auto* const kState = new DefaultHeapBufferPoolState();
+  return kState;
+}
+
+std::shared_ptr<PooledHeapBufferAllocator> AcquireDefaultHeapBufferAllocator() {
+  DefaultHeapBufferPoolState* state = GetDefaultPoolState();
+  absl::MutexLock lock(state->mutex);
+  if (state->shutting_down) {
+    return nullptr;
+  }
+  if (state->allocator == nullptr) {
+    state->options = PooledHeapBufferAllocator::Options{};
+    state->allocator =
+        std::make_shared<PooledHeapBufferAllocator>(state->options);
+  }
+  return state->allocator;
+}
+
+HeapBufferPoolPtr GetDefaultHeapBufferPool() {
+  DefaultHeapBufferPoolState* state = GetDefaultPoolState();
+  std::shared_ptr<PooledHeapBufferAllocator> allocator;
+  PooledHeapBufferAllocator::Options options;
+  {
+    absl::MutexLock lock(state->mutex);
+    if (state->shutting_down) {
+      options.max_cached_bytes = 0;
+      allocator = std::make_shared<PooledHeapBufferAllocator>(options);
+      return HeapBufferPoolPtr(
+          new HeapBufferPool(std::move(allocator), options));
+    }
+    if (state->allocator == nullptr) {
+      state->options = PooledHeapBufferAllocator::Options{};
+      state->allocator =
+          std::make_shared<PooledHeapBufferAllocator>(state->options);
+    }
+    allocator = state->allocator;
+    options = state->options;
+  }
+  return HeapBufferPoolPtr(new HeapBufferPool(std::move(allocator), options));
+}
+
+void SetDefaultHeapBufferPool(const HeapBufferPool& pool) {
+  DefaultHeapBufferPoolState* state = GetDefaultPoolState();
+  std::shared_ptr<PooledHeapBufferAllocator> previous;
+  {
+    absl::MutexLock lock(state->mutex);
+    if (state->shutting_down) {
+      return;
+    }
+    previous = std::exchange(state->allocator, pool.allocator());
+    state->options = pool.options();
+  }
+  ResetAllocatorReleasingGil(std::move(previous));
+}
+
+void ShutdownDefaultHeapBufferPool() {
+  DefaultHeapBufferPoolState* state = GetDefaultPoolState();
+  std::shared_ptr<PooledHeapBufferAllocator> previous;
+  {
+    absl::MutexLock lock(state->mutex);
+    state->shutting_down = true;
+    previous = std::exchange(state->allocator, nullptr);
+  }
+  ResetAllocatorReleasingGil(std::move(previous));
+}
+
+std::shared_ptr<PooledHeapBufferAllocator> ResolveHeapBufferAllocator(
+    const HeapBufferPool* override_pool) {
+  if (override_pool != nullptr) {
+    return override_pool->allocator();
+  }
+  return AcquireDefaultHeapBufferAllocator();
+}
+
 absl::StatusOr<KeyValueStore> CreateKeyValueStore(
     GilAwarePubSub* self, std::optional<std::string> prefix_override) {
   return self->KeyValueStore(prefix_override);
@@ -459,8 +708,16 @@ absl::StatusOr<ImmutableBuffer> AdoptExactPyBytesToImmutableBuffer(
       src, size, [raw_obj]() noexcept { DecrefExactBytesSafe(raw_obj); });
 }
 
+const BufferAllocator& EffectiveAllocator(
+    const BufferAllocator* pool_owner) noexcept {
+  if (pool_owner != nullptr) {
+    return *pool_owner;
+  }
+  return HeapBufferAllocator::Instance();
+}
+
 absl::StatusOr<ImmutableBuffer> PyBufferToImmutableBuffer(
-    const pybind11::buffer& value) {
+    const pybind11::buffer& value, const HeapBufferPool* buffer_pool) {
   PyObject* const raw_obj = value.ptr();
   if (PyBytes_CheckExact(raw_obj)) {
     return AdoptExactPyBytesToImmutableBuffer(raw_obj);
@@ -479,16 +736,31 @@ absl::StatusOr<ImmutableBuffer> PyBufferToImmutableBuffer(
     // Matches CPython's buffer-I/O convention (`socket.send`, `file.write`):
     // `PyObject_GetBuffer` prevents resizing/reallocation while exported, and
     // callers must not mutate the buffer in place concurrently with `set_raw`.
-    // Releasing the GIL across the full copy keeps Linux lazy-mmap page faults
-    // and multi-MB `std::memcpy` off the GIL. Inner scope re-acquires the GIL
-    // before `release_view` calls `PyBuffer_Release(&view)`.
+    // Releasing the GIL across resolution, allocation, and `std::memcpy` keeps
+    // mutex contention, page faults, and any last-ref pool teardown off the
+    // GIL. Inner scope re-acquires the GIL before `release_view` calls
+    // `PyBuffer_Release(&view)`.
     pybind11::gil_scoped_release release_gil;
-    return CopyToImmutableBuffer(view.buf, size);
+    std::shared_ptr<PooledHeapBufferAllocator> pool_owner =
+        ResolveHeapBufferAllocator(buffer_pool);
+    return CopyToImmutableBuffer(view.buf, size,
+                                 EffectiveAllocator(pool_owner.get()));
   }
   absl::StatusOr<MutableBuffer> buffer;
+  absl::Cleanup release_buffer = [&buffer] {
+    if (buffer.ok() && buffer->valid()) {
+      MutableBuffer to_drop = std::move(*buffer);
+      if (IsPythonRuntimeAlive() && PyGILState_Check()) {
+        pybind11::gil_scoped_release release_gil;
+        to_drop = MutableBuffer();
+      }
+    }
+  };
   {
     pybind11::gil_scoped_release release_gil;
-    buffer = AllocateMutableBuffer(size);
+    std::shared_ptr<PooledHeapBufferAllocator> pool_owner =
+        ResolveHeapBufferAllocator(buffer_pool);
+    buffer = AllocateMutableBuffer(size, EffectiveAllocator(pool_owner.get()));
   }
   INTR_RETURN_IF_ERROR(buffer.status());
   if (size > 0 &&
@@ -499,23 +771,25 @@ absl::StatusOr<ImmutableBuffer> PyBufferToImmutableBuffer(
 }
 
 absl::Status SetRaw(KeyValueStore* self, absl::string_view key,
-                    const pybind11::buffer& value) {
+                    const pybind11::buffer& value,
+                    const HeapBufferPool* buffer_pool) {
   INTR_ASSIGN_OR_RETURN(ImmutableBuffer buffer,
-                        PyBufferToImmutableBuffer(value));
+                        PyBufferToImmutableBuffer(value, buffer_pool));
   pybind11::gil_scoped_release release_gil;
   return self->SetRaw(key, std::move(buffer));
 }
 
 absl::Status SetRawWithVerification(
     KeyValueStore* self, absl::string_view key, const pybind11::buffer& value,
-    const KeyValueStore::SetWithVerificationOptions& options) {
+    const KeyValueStore::SetWithVerificationOptions& options,
+    const HeapBufferPool* buffer_pool) {
   if (options.timeout <= absl::ZeroDuration() ||
       options.timeout == absl::InfiniteDuration()) {
     return absl::InvalidArgumentError(
         "SetWithVerificationOptions::timeout must be positive");
   }
   INTR_ASSIGN_OR_RETURN(ImmutableBuffer buffer,
-                        PyBufferToImmutableBuffer(value));
+                        PyBufferToImmutableBuffer(value, buffer_pool));
   pybind11::gil_scoped_release release_gil;
   return self->SetRawWithVerification(key, std::move(buffer), options);
 }
@@ -589,14 +863,27 @@ class RawBuffer {
 };
 
 absl::StatusOr<pybind11::bytes> GetRaw(KeyValueStore* self,
-                                       absl::string_view key, double timeout) {
+                                       absl::string_view key, double timeout,
+                                       const HeapBufferPool* buffer_pool) {
   if (!std::isfinite(timeout) || timeout < 0.0) {
     return absl::InvalidArgumentError("Timeout must be zero or positive");
   }
   absl::StatusOr<ImmutableBuffer> buffer;
+  absl::Cleanup release_buffer = [&buffer] {
+    if (buffer.ok()) {
+      ImmutableBuffer to_drop = std::move(*buffer);
+      if (IsPythonRuntimeAlive() && PyGILState_Check()) {
+        pybind11::gil_scoped_release release_gil;
+        to_drop = ImmutableBuffer();
+      }
+    }
+  };
   {
     pybind11::gil_scoped_release release_gil;
-    buffer = self->GetRaw(key, absl::Seconds(timeout));
+    std::shared_ptr<PooledHeapBufferAllocator> pool_owner =
+        ResolveHeapBufferAllocator(buffer_pool);
+    buffer = self->GetRaw(key, absl::Seconds(timeout),
+                          EffectiveAllocator(pool_owner.get()));
   }
   if (!buffer.ok()) {
     return buffer.status();
@@ -605,12 +892,16 @@ absl::StatusOr<pybind11::bytes> GetRaw(KeyValueStore* self,
 }
 
 absl::StatusOr<RawBuffer> GetRawBuffer(KeyValueStore* self,
-                                       absl::string_view key, double timeout) {
+                                       absl::string_view key, double timeout,
+                                       const HeapBufferPool* buffer_pool) {
   if (!std::isfinite(timeout) || timeout < 0.0) {
     return absl::InvalidArgumentError("Timeout must be zero or positive");
   }
+  std::shared_ptr<PooledHeapBufferAllocator> pool_owner =
+      ResolveHeapBufferAllocator(buffer_pool);
   INTR_ASSIGN_OR_RETURN(ImmutableBuffer buffer,
-                        self->GetRaw(key, absl::Seconds(timeout)));
+                        self->GetRaw(key, absl::Seconds(timeout),
+                                     EffectiveAllocator(pool_owner.get())));
   const size_t size = buffer.size();
   if (size > static_cast<size_t>(std::numeric_limits<Py_ssize_t>::max())) {
     return absl::ResourceExhaustedError(
@@ -621,6 +912,11 @@ absl::StatusOr<RawBuffer> GetRawBuffer(KeyValueStore* self,
         "Non-empty ImmutableBuffer has null data pointer");
   }
   return RawBuffer(std::move(buffer));
+}
+
+void ShutdownPythonRuntime() {
+  BeginBytesDeleterShutdownAndDrain();
+  ShutdownDefaultHeapBufferPool();
 }
 
 absl::StatusOr<std::vector<std::string>> ListAllKeys(KeyValueStore* self,
@@ -750,25 +1046,118 @@ struct PyLivelinessSubscriptionDeleter {
   }
 };
 
-template <typename T>
-struct PyReleaseGilDeleter {
-  void operator()(T* p) const {
-    pybind11::gil_scoped_release release_gil;
-    delete p;
-  }
-};
-
 }  // namespace
 
 PYBIND11_MODULE(pubsub, m) {
   pybind11::google::ImportStatusModule();
   pybind11_protobuf::ImportNativeProtoCasters();
 
-  // Gate background exact-`bytes` deleters before `Py_FinalizeEx()` sets
-  // `_PyRuntime._finalizing` so Zenoh worker threads never enter
-  // `gil_scoped_acquire` during interpreter teardown.
+  // Gate background exact-`bytes` deleters and drain/join the default heap
+  // buffer pool before `Py_FinalizeEx()` sets `_PyRuntime._finalizing`.
   pybind11::module_::import("atexit").attr("register")(
-      pybind11::cpp_function(&BeginBytesDeleterShutdownAndDrain));
+      pybind11::cpp_function(&ShutdownPythonRuntime));
+
+  pybind11::class_<HeapBufferPoolStats>(
+      m, "HeapBufferPoolStats",
+      "Point-in-time snapshot of HeapBufferPool cache usage and counters.")
+      .def_property_readonly(
+          "cached_bytes",
+          [](const HeapBufferPoolStats& s) { return s.stats.cached_bytes; })
+      .def_property_readonly(
+          "cached_blocks",
+          [](const HeapBufferPoolStats& s) { return s.stats.cached_blocks; })
+      .def_property_readonly(
+          "bypassed",
+          [](const HeapBufferPoolStats& s) { return s.stats.bypassed; })
+      .def_property_readonly(
+          "cache_hits",
+          [](const HeapBufferPoolStats& s) { return s.stats.cache_hits; })
+      .def_property_readonly(
+          "cache_misses",
+          [](const HeapBufferPoolStats& s) { return s.stats.cache_misses; })
+      .def_property_readonly("uncached_allocations",
+                             [](const HeapBufferPoolStats& s) {
+                               return s.stats.uncached_allocations;
+                             })
+      .def("__eq__",
+           [](const HeapBufferPoolStats& self,
+              pybind11::handle other) -> pybind11::object {
+             if (!pybind11::isinstance<HeapBufferPoolStats>(other)) {
+               return pybind11::reinterpret_borrow<pybind11::object>(
+                   Py_NotImplemented);
+             }
+             return pybind11::bool_(
+                 self.stats == other.cast<const HeapBufferPoolStats&>().stats);
+           })
+      .def("__repr__", &HeapBufferPoolStats::Repr);
+
+  const PooledHeapBufferAllocator::Options kDefaultPoolOptions{};
+  pybind11::class_<HeapBufferPool, HeapBufferPoolPtr>(
+      m, "HeapBufferPool",
+      "Bounded, thread-safe pool for large 256-byte-aligned host-heap KVStore "
+      "buffers with idle TTL eviction.\n\n"
+      "Allocations outside [min_pooled_bytes, min(max_block_bytes, "
+      "max_cached_bytes)] delegate directly to the host heap. Setting "
+      "max_cached_bytes=0, max_block_bytes=0, idle_ttl=0.0, or "
+      "min_pooled_bytes > min(max_block_bytes, max_cached_bytes) disables "
+      "caching (bypassed=True) with zero background threads. Returned "
+      "RawBuffer views safely outlive the pool. Active pools spawn one lazy "
+      "eviction thread on first pooled allocation when idle_ttl is finite and "
+      "are not fork-safe afterward.")
+      .def(pybind11::init(&CreateHeapBufferPool), pybind11::kw_only(),
+           pybind11::arg("max_cached_bytes") =
+               pybind11::int_(kDefaultPoolOptions.max_cached_bytes),
+           pybind11::arg("min_pooled_bytes") =
+               pybind11::int_(kDefaultPoolOptions.min_pooled_bytes),
+           pybind11::arg("max_block_bytes") =
+               pybind11::int_(kDefaultPoolOptions.max_block_bytes),
+           pybind11::arg("idle_ttl") = pybind11::float_(
+               absl::ToDoubleSeconds(kDefaultPoolOptions.idle_ttl)))
+      .def_property_readonly("max_cached_bytes",
+                             &HeapBufferPool::max_cached_bytes)
+      .def_property_readonly("min_pooled_bytes",
+                             &HeapBufferPool::min_pooled_bytes)
+      .def_property_readonly("max_block_bytes",
+                             &HeapBufferPool::max_block_bytes)
+      .def_property_readonly("idle_ttl", &HeapBufferPool::idle_ttl)
+      .def("trim_idle", &HeapBufferPool::TrimIdle,
+           pybind11::call_guard<pybind11::gil_scoped_release>(),
+           "Evicts idle cached blocks whose age reached idle_ttl; returns "
+           "freed bytes.")
+      .def("trim_all", &HeapBufferPool::TrimAll,
+           pybind11::call_guard<pybind11::gil_scoped_release>(),
+           "Evicts all idle cached blocks immediately; returns freed bytes.")
+      .def("stats", &HeapBufferPool::GetStats,
+           pybind11::call_guard<pybind11::gil_scoped_release>(),
+           "Returns a point-in-time HeapBufferPoolStats snapshot.")
+      .def("__eq__",
+           [](const HeapBufferPool& self,
+              pybind11::handle other) -> pybind11::object {
+             if (!pybind11::isinstance<HeapBufferPool>(other)) {
+               return pybind11::reinterpret_borrow<pybind11::object>(
+                   Py_NotImplemented);
+             }
+             return pybind11::bool_(
+                 self.allocator().get() ==
+                 other.cast<const HeapBufferPool&>().allocator().get());
+           })
+      .def("__hash__",
+           [](const HeapBufferPool& self) -> Py_hash_t {
+             const auto hashed = static_cast<Py_hash_t>(
+                 std::hash<const void*>{}(self.allocator().get()));
+             return hashed == -1 ? -2 : hashed;
+           })
+      .def("__repr__", &HeapBufferPool::Repr);
+
+  m.def("get_default_heap_buffer_pool", &GetDefaultHeapBufferPool,
+        "Returns a handle sharing the process-wide lazy default "
+        "HeapBufferPool used by KeyValueStore raw reads and writes.");
+  m.def("set_default_heap_buffer_pool", &SetDefaultHeapBufferPool,
+        pybind11::arg("pool"),
+        "Replaces the process-wide default HeapBufferPool used by "
+        "KeyValueStore raw reads and writes when no per-call buffer_pool is "
+        "provided. Pass HeapBufferPool(max_cached_bytes=0) to disable default "
+        "pooling.");
 
   pybind11::enum_<TopicConfig::TopicQoS>(m, "TopicQoS")
       .value("HIGH_RELIABILITY", TopicConfig::TopicQoS::HighReliability)
@@ -919,17 +1308,21 @@ PYBIND11_MODULE(pubsub, m) {
            pybind11::arg("options") =
                KeyValueStore::SetWithVerificationOptions(),
            pybind11::call_guard<pybind11::gil_scoped_release>())
-      .def("set_raw", &SetRaw, pybind11::arg("key"), pybind11::arg("value"))
+      .def("set_raw", &SetRaw, pybind11::arg("key"), pybind11::arg("value"),
+           pybind11::kw_only(), pybind11::arg("buffer_pool") = nullptr)
       .def("set_raw_with_verification", &SetRawWithVerification,
            pybind11::arg("key"), pybind11::arg("value"),
            pybind11::arg("options") =
-               KeyValueStore::SetWithVerificationOptions())
+               KeyValueStore::SetWithVerificationOptions(),
+           pybind11::kw_only(), pybind11::arg("buffer_pool") = nullptr)
       .def("get", &Get, pybind11::arg("key"), pybind11::arg("timeout") = 10,
            pybind11::call_guard<pybind11::gil_scoped_release>())
       .def("get_raw", &GetRaw, pybind11::arg("key"),
-           pybind11::arg("timeout") = 10.0)
+           pybind11::arg("timeout") = 10.0, pybind11::kw_only(),
+           pybind11::arg("buffer_pool") = nullptr)
       .def("get_raw_buffer", &GetRawBuffer, pybind11::arg("key"),
-           pybind11::arg("timeout") = 10.0,
+           pybind11::arg("timeout") = 10.0, pybind11::kw_only(),
+           pybind11::arg("buffer_pool") = nullptr,
            pybind11::call_guard<pybind11::gil_scoped_release>())
       .def("get_all", &GetAll)
       .def("get_all_synchronous", &GetAllSynchronous, pybind11::arg("keyexpr"),
