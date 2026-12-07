@@ -15,7 +15,7 @@
 # This package contains infrastructure for Kubernetes in Intrinsic's labs.
 
 load("@rules_python//python/entry_points:py_console_script_binary.bzl", "py_console_script_binary")
-load("//bazel:python.bzl", "py_binary")
+load("//bazel:python.bzl", "py_binary", "py_library")
 load("//intrinsic/util/wrapped_executable:wrapped_executable.bzl", "wrapped_binary")
 load("//intrinsic_sdk/bazel:container.bzl", "container_image")
 load("//intrinsic_sdk/bazel:go_macros.bzl", "go_binary", "go_library")
@@ -83,11 +83,29 @@ py_binary(
     ],
 )
 
+py_library(
+    name = "check_service_account_lib",
+    srcs = ["check_service_account.py"],
+    deps = [
+        "@ai_intrinsic_sdks_pip_deps//pyyaml",
+    ],
+)
+
+py_binary(
+    name = "check_service_account",
+    srcs = ["check_service_account.py"],
+    main = "check_service_account.py",
+    deps = [
+        ":check_service_account_lib",
+    ],
+)
+
 sh_binary(
     name = "lint",
     srcs = ["lint.sh"],
     data = [
         "//intrinsic/kubernetes:check_route_secpolicy",
+        "//intrinsic/kubernetes:check_service_account",
         "//intrinsic/kubernetes:yamllint",
         "//intrinsic/kubernetes:yamllint_config.yaml",
         "//third_party/crd_schemas",
@@ -97,6 +115,7 @@ sh_binary(
     ],
     env = {
         "CHECK_ROUTE_SECPOLICY_BIN": "$(rlocationpath //intrinsic/kubernetes:check_route_secpolicy)",
+        "CHECK_SERVICE_ACCOUNT_BIN": "$(rlocationpath //intrinsic/kubernetes:check_service_account)",
         "CRD_SCHEMAS_FILES": "$(rlocationpaths //third_party/crd_schemas:crd_schemas)",
         "HELM_BIN": "$(rlocationpath @sh_helm_helm_v3//cmd/helm)",
         "KUBECONFORM_BIN": "$(rlocationpath @com_github_yannh_kubeconform//cmd/kubeconform)",

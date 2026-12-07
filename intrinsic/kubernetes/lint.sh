@@ -35,6 +35,10 @@ function check_route_secpolicy {
   "$(rlocation "${CHECK_ROUTE_SECPOLICY_BIN}")" "$@"
 }
 
+function check_service_account {
+  "$(rlocation "${CHECK_SERVICE_ACCOUNT_BIN}")" "$@"
+}
+
 function lint_yaml {
   local -r chart=$1
   shift 1
@@ -93,6 +97,10 @@ function lint_yaml {
   yamllint -c "${yamllint_config}" "${templated_yaml}" >&2
   # Verifies HTTPRoute and GRPCRoute have matching SecurityPolicy targetRefs.
   check_route_secpolicy "${templated_yaml}" >&2
+  # Verifies PodSpecs specify matching serviceAccount and serviceAccountName.
+  if [[ "${SKIP_SERVICE_ACCOUNT_CHECK:-0}" != "1" ]]; then
+    check_service_account "${templated_yaml}" >&2
+  fi
   echo "INFO: Successfully linted ${chart}"
 }
 
