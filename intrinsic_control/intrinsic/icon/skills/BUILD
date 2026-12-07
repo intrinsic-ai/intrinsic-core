@@ -754,6 +754,10 @@ proto_library(
     srcs = ["set_payload.proto"],
     visibility = ["//intrinsic:public_asset_users"],
     deps = [
+        "@intrinsic_apis//intrinsic/assets/proto:field_metadata_proto",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:resolved_dependency_proto",
+        "@intrinsic_apis//intrinsic/icon/proto/v1:field_metadata_proto",
+        "@intrinsic_apis//intrinsic/world/proto:object_world_refs_proto",
         "@intrinsic_apis//intrinsic/world/proto:robot_payload_proto",
     ],
 )
@@ -796,6 +800,10 @@ go_proto_library(
     importpath = "intrinsic/icon/skills/set_payload_go_proto",
     protos = [":set_payload_proto"],
     deps = [
+        "@intrinsic_apis//intrinsic/assets/proto:field_metadata_go_proto",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:resolved_dependency_go_proto",
+        "@intrinsic_apis//intrinsic/icon/proto/v1:field_metadata_go_proto",
+        "@intrinsic_apis//intrinsic/world/proto:object_world_refs_go_proto",
         "@intrinsic_apis//intrinsic/world/proto:robot_payload_go_proto",
     ],
 )
@@ -810,7 +818,6 @@ cc_proto_library(
 skill_manifest(
     name = "set_payload_manifest",
     src = "set_payload_manifest.textproto",
-    incompatible_disallow_manifest_dependencies = False,
     visibility = [
         "//intrinsic:public_asset_users",
         "//intrinsic:release_tooling",
@@ -826,26 +833,19 @@ cc_library(
     hdrs = ["set_payload.h"],
     deps = [
         ":set_payload_cc_proto",
-        "//intrinsic/skills/internal:kinematic_object_for_position_part",
         "//intrinsic_control/intrinsic/icon/cc_client:client",
-        "//intrinsic_control/intrinsic/icon/equipment:channel_factory",
-        "//intrinsic_control/intrinsic/icon/equipment:equipment_utils",
-        "//intrinsic_sdk/intrinsic/skills/cc:equipment_pack",
+        "//intrinsic_control/intrinsic/icon/equipment:resolved_dependency_utils",
         "//intrinsic_sdk/intrinsic/skills/cc:skill_interface",
         "//intrinsic_sdk/intrinsic/skills/cc:skill_utils",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "//intrinsic_sdk/intrinsic/world/objects:kinematic_object",
         "//intrinsic_sdk/intrinsic/world/objects:object_world_client",
         "//intrinsic_sdk/intrinsic/world/robot_payload",
-        "@abseil-cpp//absl/log",
+        "//intrinsic_sdk/intrinsic/world/util:object_reference_utils",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
-        "@com_github_grpc_grpc//:grpc++",
         "@com_google_protobuf//:protobuf",
-        "@intrinsic_apis//intrinsic/math/proto:point_cc_proto",
-        "@intrinsic_apis//intrinsic/resources/proto:resource_handle_cc_proto",
-        "@intrinsic_apis//intrinsic/skills/proto:equipment_cc_proto",
         "@intrinsic_apis//intrinsic/skills/proto:footprint_cc_proto",
         "@intrinsic_apis//intrinsic/skills/proto:skill_service_cc_proto",
     ],
