@@ -202,7 +202,10 @@ absl::StatusOr<Fact> Fact::AssertFact(Environment* env,
   if (EnvAssert(env->GetCPtr(), c_fact) == nullptr) {
     // CLIPS already called ReturnFact in this case, no cleanup needed. See
     // HandleFactDuplication from facthsh.c
-    return absl::AlreadyExistsError("Fact already exists");
+    absl::Status status = absl::AlreadyExistsError(absl::StrFormat(
+        "Fact already exists for template '%s'", fact_template.GetName()));
+    LOG(WARNING) << status;
+    return status;
   }
 
   return Fact(env, c_fact);
