@@ -55,6 +55,9 @@ message ConditionStateChangeEvent {
 }
 
 message BreakpointChangeEvent {
+
+  BehaviorTree.ElementPath element_path = 2;
+
   // The breakpoint that changed. If breakpoint.type is TYPE_UNSPECIFIED, the
   // breakpoint was removed/cleared from the node.
   BehaviorTree.Breakpoint breakpoint = 1;

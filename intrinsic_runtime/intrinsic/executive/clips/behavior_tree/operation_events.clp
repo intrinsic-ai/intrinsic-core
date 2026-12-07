@@ -226,13 +226,21 @@
 )
 
 (deffunction operation-events-add-breakpoint-change-event (?operation-name
-               ?tree-id ?node-id ?breakpoint-type)
+               ?tree-id ?node-id ?breakpoint-type ?run-metadata-proto-path)
 
   (if (debug-experiment-active EXP_LOOP_RESET_SKIP_OPERATION_EVENTS) then
     (return)
   )
   (bind ?event-proto
     (pb-create "intrinsic_proto.executive.OperationEvent"))
+
+  (bind ?element-path
+    (run-metadata-proto-get-element-path ?run-metadata-proto-path
+                                         ?operation-name))
+  (pb-set-repeated-values ?event-proto "breakpoint.element_path.ids"
+                          ?element-path)
+
+
   (pb-set-field ?event-proto "breakpoint.breakpoint.tree_id" ?tree-id)
   (pb-set-field ?event-proto "breakpoint.breakpoint.node_id" ?node-id)
   (if (neq ?breakpoint-type NONE) then

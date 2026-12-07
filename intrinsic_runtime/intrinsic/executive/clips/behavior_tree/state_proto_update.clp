@@ -544,7 +544,8 @@
       (run-metadata-proto-update-field ?path ?type ?op)
   )
   (modify ?node (run-metadata-proto-breakpoint-type ?type))
-  (operation-events-add-breakpoint-change-event ?op ?tree-id ?node-id ?type)
+  (operation-events-add-breakpoint-change-event
+    ?op ?tree-id ?node-id ?type ?run-metadata-proto-path)
 )
 
 (defrule behavior-tree-state-proto-update-execution-settings
