@@ -126,7 +126,6 @@ cc_binary(
         "@abseil-cpp//absl/synchronization",
         "@abseil-cpp//absl/time",
         "@intrinsic_apis//intrinsic/hardware/gripper/service/proto:generic_gripper_cc_grpc_proto",
-        "@intrinsic_apis//intrinsic/resources/proto:resource_registry_cc_proto",
         "@intrinsic_apis//intrinsic/resources/proto:runtime_context_cc_proto",
     ],
 )

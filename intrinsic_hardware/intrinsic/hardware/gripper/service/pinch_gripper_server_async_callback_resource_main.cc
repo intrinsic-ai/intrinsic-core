@@ -39,7 +39,6 @@
 #include "intrinsic/hardware/gripper/service/sim/sim_pinch_gripper_impl.h"
 #include "intrinsic/icon/release/file_helpers.h"
 #include "intrinsic/icon/release/portable/init_intrinsic.h"
-#include "intrinsic/resources/proto/resource_registry.pb.h"
 #include "intrinsic/resources/proto/runtime_context.pb.h"
 #include "intrinsic/stats/opencensus.h"
 #include "intrinsic/util/grpc/grpc.h"
