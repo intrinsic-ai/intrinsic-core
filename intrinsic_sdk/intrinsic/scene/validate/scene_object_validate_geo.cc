@@ -14,32 +14,28 @@
 
 #include "intrinsic/scene/validate/scene_object_validate_geo.h"
 
-#include <string>
-
 #include "absl/status/status.h"
 #include "absl/strings/substitute.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/geometry/api/apply_material_properties.h"
 #include "intrinsic/geometry/api/geometry.h"
-#include "intrinsic/geometry/api/renderable.h"
 #include "intrinsic/geometry/api/validate_mesh.h"
 #include "intrinsic/geometry/proto/v1/geometric_transform.pb.h"
 #include "intrinsic/geometry/proto/v1/geometry.pb.h"
 #include "intrinsic/geometry/proto/v1/transformed_geometry.pb.h"
+#include "intrinsic/geometry/storage/geometry_deserializer.h"
 #include "intrinsic/math/proto_conversion.h"
 #include "intrinsic/scene/proto/v1/entity.pb.h"
 #include "intrinsic/scene/proto/v1/scene_object.pb.h"
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/world/proto/geometry_component.pb.h"
 
-namespace intrinsic {
-namespace scene_object {
+namespace intrinsic::scene_object {
 
 namespace {
 
 using ::intrinsic::geo::ValidateMaterialProperties;
 using DataCase = intrinsic_proto::geometry::v1::Geometry::DataCase;
-using intrinsic_proto::scene_object::v1::Entity;
 using intrinsic_proto::scene_object::v1::SceneObject;
 
 eigenmath::Vector3d GetScale(
@@ -117,5 +113,4 @@ absl::Status ValidateReferencedGeos(const SceneObject& object,
   return absl::OkStatus();
 }
 
-}  // namespace scene_object
-}  // namespace intrinsic
+}  // namespace intrinsic::scene_object

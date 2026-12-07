@@ -14,6 +14,7 @@
 
 #include "intrinsic/scene/sdf/entity_from_sdf.h"
 
+#include <cstddef>
 #include <memory>
 #include <optional>
 #include <string>
@@ -40,8 +41,7 @@
 #include "sdf/Link.hh"
 #include "sdf/World.hh"
 
-namespace intrinsic {
-namespace scene_object {
+namespace intrinsic::scene_object {
 
 namespace {
 
@@ -133,7 +133,7 @@ EntitiesFromSdfLink(const ::sdf::Link& sdf_link,
   entities.emplace_back(std::move(link_entity));
 
   const auto sensor_count = sdf_link.SensorCount();
-  for (auto i = 0; i < sensor_count; ++i) {
+  for (size_t i = 0; i < sensor_count; ++i) {
     const ::sdf::Sensor& sdf_sensor = *sdf_link.SensorByIndex(i);
     INTR_ASSIGN_OR_RETURN(auto sensor_entity, EntityFromSdfSensor(sdf_sensor));
     sensor_entity.set_parent_name(sdf_link.Name());
@@ -153,7 +153,7 @@ absl::StatusOr<CreateJointEntitiesResult> EntitiesFromSdfJoint(
   result.joint_child_name = std::move(parse_joint_result).child_name;
 
   const auto sensor_count = sdf_joint.SensorCount();
-  for (auto i = 0; i < sensor_count; ++i) {
+  for (size_t i = 0; i < sensor_count; ++i) {
     const ::sdf::Sensor& sdf_sensor = *sdf_joint.SensorByIndex(i);
     INTR_ASSIGN_OR_RETURN(auto sensor_entity, EntityFromSdfSensor(sdf_sensor));
     sensor_entity.set_parent_name(sdf_joint.Name());
@@ -177,5 +177,4 @@ absl::StatusOr<intrinsic_proto::scene_object::v1::Entity> EntityFromSdfSensor(
   return entity;
 }
 
-}  // namespace scene_object
-}  // namespace intrinsic
+}  // namespace intrinsic::scene_object

@@ -35,8 +35,7 @@
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/world/proto/kinematics_component.pb.h"
 
-namespace intrinsic {
-namespace scene_object {
+namespace intrinsic::scene_object {
 namespace {
 
 using ::intrinsic_proto::FromProtoNormalized;
@@ -83,11 +82,12 @@ absl::StatusOr<Pose3d> ResolveLocalEntityPose(
     const SceneObjectView& view, const SceneObjectView::Entity& entity,
     const absl::flat_hash_map<absl::string_view, double>& joint_values) {
   if (IsMovableJoint(view, entity.name())) {
-    const auto it = joint_values.find(entity.name());
+    const auto joint_it = joint_values.find(entity.name());
     INTR_ASSIGN_OR_RETURN(
         const Pose3d pose,
-        it != joint_values.end() ? ResolveJointEntityPose(entity, it->second)
-                                 : ResolveJointEntityPose(entity),
+        joint_it != joint_values.end()
+            ? ResolveJointEntityPose(entity, joint_it->second)
+            : ResolveJointEntityPose(entity),
         _ << "Cannot compute the pose of joint '" << entity.name() << "'");
     return pose;
   }
@@ -211,9 +211,10 @@ absl::StatusOr<SceneObjectView> SceneObjectView::Create(
     // Children are pushed in reverse name order so that the child with the
     // smallest name is popped (visited) first. `children_` mirrors the sorted
     // slice of `child_indices` at the same positions.
-    for (int c = node.children_end - 1; c >= node.children_begin; --c) {
-      view.children_[c] = view.nodes_[child_indices[c]].entity;
-      stack.push_back(child_indices[c]);
+    for (int child_idx = node.children_end - 1;
+         child_idx >= node.children_begin; --child_idx) {
+      view.children_[child_idx] = view.nodes_[child_indices[child_idx]].entity;
+      stack.push_back(child_indices[child_idx]);
     }
   }
 
@@ -222,38 +223,39 @@ absl::StatusOr<SceneObjectView> SceneObjectView::Create(
 
 const SceneObjectView::Entity* SceneObjectView::FindEntity(
     absl::string_view name) const {
-  const auto it = index_by_name_.find(name);
-  return it == index_by_name_.end() ? nullptr : nodes_[it->second].entity;
+  const auto entity_it = index_by_name_.find(name);
+  return entity_it == index_by_name_.end() ? nullptr
+                                           : nodes_[entity_it->second].entity;
 }
 
 const SceneObjectView::Entity* SceneObjectView::GetParent(
     absl::string_view name) const {
-  const auto it = index_by_name_.find(name);
-  if (it == index_by_name_.end()) {
+  const auto entity_it = index_by_name_.find(name);
+  if (entity_it == index_by_name_.end()) {
     return nullptr;
   }
-  const int parent_index = nodes_[it->second].parent_index;
+  const int parent_index = nodes_[entity_it->second].parent_index;
   return parent_index < 0 ? nullptr : nodes_[parent_index].entity;
 }
 
 absl::Span<const SceneObjectView::Entity* const> SceneObjectView::GetChildren(
     absl::string_view name) const {
-  const auto it = index_by_name_.find(name);
-  if (it == index_by_name_.end()) {
+  const auto entity_it = index_by_name_.find(name);
+  if (entity_it == index_by_name_.end()) {
     return {};
   }
-  const Node& node = nodes_[it->second];
+  const Node& node = nodes_[entity_it->second];
   return absl::MakeConstSpan(children_).subspan(
       node.children_begin, node.children_end - node.children_begin);
 }
 
 absl::Span<const SceneObjectView::Entity* const>
 SceneObjectView::GetSubtreeInTreeOrder(absl::string_view name) const {
-  const auto it = index_by_name_.find(name);
-  if (it == index_by_name_.end()) {
+  const auto entity_it = index_by_name_.find(name);
+  if (entity_it == index_by_name_.end()) {
     return {};
   }
-  const Node& node = nodes_[it->second];
+  const Node& node = nodes_[entity_it->second];
   return absl::MakeConstSpan(tree_order_)
       .subspan(node.subtree_begin, node.subtree_end - node.subtree_begin);
 }
@@ -275,11 +277,11 @@ bool SceneObjectView::IsInSubtree(absl::string_view name,
 
 std::vector<const SceneObjectView::Entity*> SceneObjectView::GetPathFromRoot(
     absl::string_view name) const {
-  const auto it = index_by_name_.find(name);
-  if (it == index_by_name_.end()) {
+  const auto entity_it = index_by_name_.find(name);
+  if (entity_it == index_by_name_.end()) {
     return {};
   }
-  const Node* node = &nodes_[it->second];
+  const Node* node = &nodes_[entity_it->second];
   std::vector<const Entity*> path(node->depth + 1);
   for (int i = node->depth; i >= 0; --i) {
     path[i] = node->entity;
@@ -321,12 +323,12 @@ absl::StatusOr<bool> SceneObjectView::IsCollisionExcluded(
 
 absl::StatusOr<Pose3d> SceneObjectView::GetPoseInParent(
     absl::string_view entity_name) const {
-  const auto it = index_by_name_.find(entity_name);
-  if (it == index_by_name_.end()) {
+  const auto entity_it = index_by_name_.find(entity_name);
+  if (entity_it == index_by_name_.end()) {
     return absl::NotFoundError(absl::StrCat(
         "Entity '", entity_name, "' does not exist in scene object."));
   }
-  const Node& node = nodes_[it->second];
+  const Node& node = nodes_[entity_it->second];
   if (node.parent_index < 0) {
     return Pose3d::Identity();
   }
@@ -367,5 +369,4 @@ SceneObjectView::GetRootPosesWithJointValues(
   return root_poses;
 }
 
-}  // namespace scene_object
-}  // namespace intrinsic
+}  // namespace intrinsic::scene_object

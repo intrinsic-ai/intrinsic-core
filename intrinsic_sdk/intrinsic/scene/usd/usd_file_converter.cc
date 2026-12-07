@@ -12,28 +12,20 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include <cmath>
 #include <memory>
-#include <optional>
 #include <string>
-#include <utility>
 
 #include "absl/base/log_severity.h"
-#include "absl/container/flat_hash_map.h"
 #include "absl/flags/flag.h"
 #include "absl/log/check.h"
 #include "absl/log/globals.h"
 #include "absl/log/log.h"
-#include "absl/status/status.h"
-#include "absl/strings/str_split.h"
 #include "absl/strings/string_view.h"
 #include "intrinsic/geometry/storage/geometry_library.h"
-#include "intrinsic/geometry/storage/geometry_serializer.h"
 #include "intrinsic/geometry/storage/gzf_storage.h"
 #include "intrinsic/icon/release/portable/init_intrinsic.h"
 #include "intrinsic/scene/usd/scene_object_from_usd.h"
 #include "intrinsic/scene/usd/utils.h"
-#include "intrinsic/scene/util/object_user_data.h"
 #include "intrinsic/scene/util/scene_object_gzf.h"
 #include "intrinsic/scene/validate/scene_object_validate_geo.h"
 #include "intrinsic/scene/validate/scene_object_validation.h"
@@ -41,7 +33,6 @@
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/world/gzfile/gzfile.h"
 #include "ortools/base/helpers.h"
-#include "ortools/base/options.h"
 
 // `usd_file_converter` is an executable for converting a USD file to our
 // SceneObject format. It outputs the contents as pbtxt and gzf files.
@@ -62,8 +53,8 @@ ABSL_FLAG(std::string, output_scene_object_pbtxt_file,
 ABSL_FLAG(std::string, output_scene_object_gzf_file, "/tmp/scene_object.gzf",
           "The output file to write the converted scene object gzf to.");
 
-namespace intrinsic {
-namespace scene_object {
+namespace intrinsic::scene_object {
+namespace {
 
 void MainImpl() {
   const std::string input_usd_file = absl::GetFlag(FLAGS_input_usd_file);
@@ -116,8 +107,8 @@ void MainImpl() {
   }
 }
 
-}  // namespace scene_object
-}  // namespace intrinsic
+}  // namespace
+}  // namespace intrinsic::scene_object
 
 int main(int argc, char** argv) {
   InitIntrinsic(argv[0], argc, argv);

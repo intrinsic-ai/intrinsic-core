@@ -14,35 +14,41 @@
 
 #include "intrinsic/scene/validate/go/scene_object_validation_c.h"
 
-#include <stdlib.h>
-#include <string.h>
+#include <algorithm>
+#include <cstdlib>
 
 #include "absl/status/status.h"
+#include "absl/strings/string_view.h"
+#include "absl/types/span.h"
 #include "intrinsic/scene/proto/v1/scene_object.pb.h"
 #include "intrinsic/scene/validate/scene_object_validation.h"
 
-// `string_view` can be used here but then we have to manually add null
-// termination character.
-static char* CopyString(const std::string& s) {
-  char* res = static_cast<char*>(malloc(s.length() + 1));
+namespace {
+
+char* CopyString(absl::string_view str) {
+  auto* res = static_cast<char*>(std::malloc(str.length() + 1));
   if (res == nullptr) {
     return nullptr;
   }
-  strncpy(res, s.c_str(), s.length() + 1);
+  const absl::Span<char> dest = absl::MakeSpan(res, str.length() + 1);
+  std::ranges::copy(str, dest.begin());
+  dest.back() = '\0';
   return res;
 }
 
+}  // namespace
+
 extern "C" int intrinsic_scene_object_go_ValidateSceneObject(
     const char* proto_data, int proto_len, char** error_message) {
-  auto status_compat = [error_message](const absl::Status& s) {
-    if (s.ok()) {
+  auto status_compat = [error_message](const absl::Status& status) {
+    if (status.ok()) {
       return 0;
     }
 
     if (error_message != nullptr) {
-      *error_message = CopyString(std::string(s.message()));
+      *error_message = CopyString(status.message());
     }
-    return static_cast<int>(s.code());
+    return static_cast<int>(status.code());
   };
 
   if (proto_data == nullptr) {
@@ -59,6 +65,7 @@ extern "C" int intrinsic_scene_object_go_ValidateSceneObject(
         absl::InvalidArgumentError("Failed to parse SceneObject proto"));
   }
 
-  absl::Status status = intrinsic::scene_object::ValidateSceneObject(object);
+  const absl::Status status =
+      intrinsic::scene_object::ValidateSceneObject(object);
   return status_compat(status);
 }

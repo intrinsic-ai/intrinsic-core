@@ -16,7 +16,6 @@
 
 #include <string>
 
-#include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "intrinsic/math/pose3.h"
 #include "intrinsic/scene/processing/util/transform_util.h"
@@ -25,8 +24,7 @@
 #include "intrinsic/scene/scene_object/root_entity.h"
 #include "intrinsic/util/status/status_macros.h"
 
-namespace intrinsic {
-namespace scene_object {
+namespace intrinsic::scene_object {
 
 using ::intrinsic_proto::scene_object::v1::Entity;
 using ::intrinsic_proto::scene_object::v1::SceneObject;
@@ -58,5 +56,4 @@ absl::StatusOr<SceneObject> TransformSceneObject(
   return transformed_scene_object;
 }
 
-}  // namespace scene_object
-}  // namespace intrinsic
+}  // namespace intrinsic::scene_object

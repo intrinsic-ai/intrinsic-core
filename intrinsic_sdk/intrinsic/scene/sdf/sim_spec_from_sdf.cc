@@ -17,10 +17,7 @@
 #include <optional>
 #include <string>
 #include <utility>
-#include <vector>
 
-#include "absl/log/log.h"
-#include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "intrinsic/scene/proto/v1/simulation_spec.pb.h"
 #include "intrinsic/scene/sdf/sdf_util.h"
@@ -29,8 +26,7 @@
 #include "sdf/Element.hh"
 #include "sdf/Model.hh"
 
-namespace intrinsic {
-namespace scene_object {
+namespace intrinsic::scene_object {
 
 namespace {
 
@@ -56,11 +52,10 @@ absl::StatusOr<std::optional<SimulationSpec>> ExtractSimulationSpecFromSdf(
     if (!sim_spec.has_value()) {
       sim_spec = SimulationSpec();
     }
-    sim_spec->add_extra_inlined_plugins(xml);
+    sim_spec->add_extra_inlined_plugins(std::move(xml));
   }
 
   return sim_spec;
 }
 
-}  // namespace scene_object
-}  // namespace intrinsic
+}  // namespace intrinsic::scene_object

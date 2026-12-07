@@ -25,6 +25,8 @@ cc_library(
         "//intrinsic_sdk/intrinsic/scene/validate:scene_object_validation",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/types:span",
         "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_cc_proto",
     ],
 )
