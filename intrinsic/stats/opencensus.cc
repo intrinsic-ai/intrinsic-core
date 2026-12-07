@@ -15,13 +15,17 @@
 #include "intrinsic/stats/opencensus.h"
 
 #include <chrono>
+#include <cstdint>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "absl/flags/flag.h"
 #include "absl/log/log.h"
+#include "absl/status/status.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
@@ -36,20 +40,26 @@
 #include "intrinsic/stats/internal_constants.h"
 #include "intrinsic/stats/metrics_utils.h"
 #include "intrinsic/stats/opencensus-internal.h"
-#include "opencensus/exporters/stats/prometheus/prometheus_exporter.h"
-#include "opencensus/stats/stats.h"
-#include "opencensus/tags/tag_key.h"
+#include "opentelemetry/common/attribute_value.h"
+#include "opentelemetry/common/key_value_iterable.h"
 #include "opentelemetry/context/propagation/composite_propagator.h"
+#include "opentelemetry/context/propagation/text_map_propagator.h"
 #include "opentelemetry/exporters/otlp/otlp_grpc_exporter_factory.h"
 #include "opentelemetry/exporters/otlp/otlp_grpc_exporter_options.h"
 #include "opentelemetry/exporters/prometheus/exporter_factory.h"
 #include "opentelemetry/exporters/prometheus/exporter_options.h"
+#include "opentelemetry/metrics/meter.h"
 #include "opentelemetry/metrics/provider.h"
+#include "opentelemetry/metrics/sync_instruments.h"
 #include "opentelemetry/sdk/metrics/aggregation/aggregation_config.h"
+#include "opentelemetry/sdk/metrics/instruments.h"
 #include "opentelemetry/sdk/metrics/meter_provider.h"
-#include "opentelemetry/sdk/metrics/meter_provider_factory.h"
+#include "opentelemetry/sdk/metrics/metric_reader.h"
+#include "opentelemetry/sdk/metrics/view/instrument_selector.h"
 #include "opentelemetry/sdk/metrics/view/instrument_selector_factory.h"
+#include "opentelemetry/sdk/metrics/view/meter_selector.h"
 #include "opentelemetry/sdk/metrics/view/meter_selector_factory.h"
+#include "opentelemetry/sdk/metrics/view/view.h"
 #include "opentelemetry/sdk/metrics/view/view_factory.h"
 #include "opentelemetry/sdk/resource/resource.h"
 #include "opentelemetry/sdk/trace/batch_span_processor_factory.h"
@@ -61,7 +71,11 @@
 #include "opentelemetry/semconv/service_attributes.h"
 #include "opentelemetry/trace/propagation/http_trace_context.h"
 #include "opentelemetry/trace/provider.h"
-#include "prometheus/exposer.h"
+#include "opentelemetry/trace/span_context.h"
+#include "opentelemetry/trace/span_context_kv_iterable.h"
+#include "opentelemetry/trace/span_metadata.h"
+#include "opentelemetry/trace/trace_id.h"
+#include "opentelemetry/trace/trace_state.h"
 
 ABSL_FLAG(int, opencensus_metrics_port, 0,
           "Which port to expose Prometheus metrics on.");
@@ -74,13 +88,6 @@ ABSL_FLAG(std::string, otlp_tracing_endpoint,
 namespace intrinsic {
 namespace {
 
-using ::opencensus::exporters::stats::PrometheusExporter;
-using ::opencensus::stats::Aggregation;
-using ::opencensus::stats::BucketBoundaries;
-using ::opencensus::stats::MeasureInt64;
-using ::opencensus::stats::ViewDescriptor;
-using ::opencensus::tags::TagKey;
-
 constexpr char kRpcCountName[] = "intrinsic/stats/rpc_count";
 constexpr char kRpcCountDescription[] =
     "Number of completed RPCs, tagged by method and status";
@@ -89,36 +96,23 @@ constexpr char kUnits[] = "1";
 constexpr char kMethodKey[] = "method";
 constexpr char kStatusKey[] = "status";
 
-MeasureInt64 RpcCount() {
-  static const auto measure =
-      MeasureInt64::Register(kRpcCountName, kRpcCountDescription, kUnits);
-  return measure;
-}
-
-TagKey MethodKey() {
-  static const auto key = TagKey::Register(kMethodKey);
-  return key;
-}
-
-TagKey StatusKey() {
-  static const auto key = TagKey::Register(kStatusKey);
-  return key;
-}
-
-opentelemetry::metrics::Counter<uint64_t>& OtelRpcCount() {
-  static opentelemetry::metrics::Counter<uint64_t>* counter =
+// Instruments in this file are intentionally released so they remain alive for
+// the program's lifetime, avoiding global destructor ordering errors on service
+// destruction. Each is a one-time allocation, so this doesn't leak.
+opentelemetry::metrics::Counter<uint64_t>& RpcCount() {
+  static opentelemetry::metrics::Counter<uint64_t>* const counter =
       stats::GetMeter()
           ->CreateUInt64Counter(kRpcCountName, kRpcCountDescription, kUnits)
           .release();
   return *counter;
 }
+
 class OpenCensusInterceptor : public ::grpc::experimental::Interceptor {
  public:
   // Does not take ownership of info, which is owned by the gRPC framework and
   // must outlive the interceptor.
-  explicit OpenCensusInterceptor(::grpc::experimental::ServerRpcInfo* info,
-                                 bool use_otel_metrics)
-      : info_(info), use_otel_metrics_(use_otel_metrics) {}
+  explicit OpenCensusInterceptor(::grpc::experimental::ServerRpcInfo* info)
+      : info_(info) {}
 
   void Intercept(
       ::grpc::experimental::InterceptorBatchMethods* methods) override {
@@ -130,39 +124,18 @@ class OpenCensusInterceptor : public ::grpc::experimental::Interceptor {
           ::google::rpc::Code_Name(static_cast<::google::rpc::Code>(
               methods->GetSendStatus().error_code()));
 
-      if (use_otel_metrics_) {
-        OtelRpcCount().Add(1, {{kMethodKey, method}, {kStatusKey, status}});
-      } else {
-        ::opencensus::stats::Record(
-            {{RpcCount(), 1}}, {{MethodKey(), method}, {StatusKey(), status}});
-      }
+      RpcCount().Add(1, {{kMethodKey, method}, {kStatusKey, status}});
     }
     methods->Proceed();
   }
 
  private:
   const ::grpc::experimental::ServerRpcInfo* info_;
-  bool use_otel_metrics_;
 };
 
 }  // namespace
 
 namespace internal {
-
-// Exposed for testing.
-ViewDescriptor RpcCountViewDescriptor() {
-  // The metric must be registered before the view can be created.
-  RpcCount();
-  // Use Sum() aggregation instead of Count() so that we can initialize it to
-  // zero.
-  return ViewDescriptor()
-      .set_name(kRpcCountName)
-      .set_measure(kRpcCountName)
-      .set_description(kRpcCountDescription)
-      .set_aggregation(Aggregation::Sum())
-      .add_column(MethodKey())
-      .add_column(StatusKey());
-}
 
 InPlaceSampler::InPlaceSampler(
     std::shared_ptr<opentelemetry::sdk::trace::Sampler> default_sampler)
@@ -212,6 +185,27 @@ std::string_view InPlaceSampler::GetDescription() const noexcept {
   return description_;
 }
 
+absl::Status RegisterGrpcOpenTelemetryPlugin() {
+  std::vector<
+      std::unique_ptr<opentelemetry::context::propagation::TextMapPropagator>>
+      propagators;
+  propagators.push_back(
+      grpc::OpenTelemetryPluginBuilder::MakeGrpcTraceBinTextMapPropagator());
+  propagators.push_back(
+      std::make_unique<opentelemetry::trace::propagation::HttpTraceContext>());
+  auto composite_propagator = std::make_unique<
+      opentelemetry::context::propagation::CompositePropagator>(
+      std::move(propagators));
+
+  grpc::OpenTelemetryPluginBuilder plugin_builder;
+  plugin_builder.SetTracerProvider(
+      opentelemetry::trace::Provider::GetTracerProvider());
+  plugin_builder.SetMeterProvider(
+      opentelemetry::metrics::Provider::GetMeterProvider());
+  plugin_builder.SetTextMapPropagator(std::move(composite_propagator));
+  return plugin_builder.BuildAndRegisterGlobal();
+}
+
 }  // namespace internal
 
 // How long to wait for traces to be uploaded. Each binary uploads its own
@@ -229,68 +223,57 @@ GrpcLatencyBucketsConfig() {
   return latency_config;
 }
 
-OpenCensusPlugin::OpenCensusPlugin(absl::string_view service_name,
-                                   bool use_otel_metrics, bool initialize_sdk)
-    : prometheus_exporter_(std::make_shared<PrometheusExporter>()) {
+OpenCensusPlugin::OpenCensusPlugin(absl::string_view service_name) {
   int port = absl::GetFlag(FLAGS_opencensus_metrics_port);
   bool enable_tracing = absl::GetFlag(FLAGS_opencensus_tracing);
   if (port <= 0 && !enable_tracing) {
     return;
   }
 
-  auto resource = opentelemetry::sdk::resource::Resource::Create(
-      {{opentelemetry::semconv::service::kServiceName,
-        std::string(service_name)}});
-
   // If no port is specified, don't create an http server since this will fail
   // on forge.
   if (port > 0) {
-    if (use_otel_metrics) {
-      LOG(INFO) << "Enabling OpenTelemetry metrics exposer on port " << port;
-      opentelemetry::exporter::metrics::PrometheusExporterOptions otel_opts;
-      otel_opts.url = absl::StrCat("0.0.0.0:", port);
-      std::unique_ptr<opentelemetry::sdk::metrics::MetricReader> otel_exporter =
-          opentelemetry::exporter::metrics::PrometheusExporterFactory::Create(
-              otel_opts);
+    LOG(INFO) << "Enabling OpenTelemetry metrics exposer on port " << port;
+    opentelemetry::exporter::metrics::PrometheusExporterOptions otel_opts;
+    otel_opts.url = absl::StrCat("0.0.0.0:", port);
+    std::unique_ptr<opentelemetry::sdk::metrics::MetricReader> otel_exporter =
+        opentelemetry::exporter::metrics::PrometheusExporterFactory::Create(
+            otel_opts);
 
-      auto meter_provider =
-          std::make_shared<opentelemetry::sdk::metrics::MeterProvider>();
+    auto meter_provider =
+        std::make_shared<opentelemetry::sdk::metrics::MeterProvider>();
 
-      std::unique_ptr<opentelemetry::sdk::metrics::InstrumentSelector>
-          latency_selector =
-              opentelemetry::sdk::metrics::InstrumentSelectorFactory::Create(
-                  opentelemetry::sdk::metrics::InstrumentType::kHistogram,
-                  /*name=*/"grpc.*.*.duration", /*unit=*/"");
+    std::unique_ptr<opentelemetry::sdk::metrics::InstrumentSelector>
+        latency_selector =
+            opentelemetry::sdk::metrics::InstrumentSelectorFactory::Create(
+                opentelemetry::sdk::metrics::InstrumentType::kHistogram,
+                /*name=*/"grpc.*.*.duration", /*unit=*/"");
 
-      std::unique_ptr<opentelemetry::sdk::metrics::MeterSelector>
-          meter_selector =
-              opentelemetry::sdk::metrics::MeterSelectorFactory::Create(
-                  /*name=*/"grpc-c++", /*version=*/"", /*schema=*/"");
+    std::unique_ptr<opentelemetry::sdk::metrics::MeterSelector> meter_selector =
+        opentelemetry::sdk::metrics::MeterSelectorFactory::Create(
+            /*name=*/"grpc-c++", /*version=*/"", /*schema=*/"");
 
-      std::unique_ptr<opentelemetry::sdk::metrics::View> latency_view =
-          opentelemetry::sdk::metrics::ViewFactory::Create(
-              /*name=*/"", /*description=*/"",
-              opentelemetry::sdk::metrics::AggregationType::kHistogram,
-              GrpcLatencyBucketsConfig());
+    std::unique_ptr<opentelemetry::sdk::metrics::View> latency_view =
+        opentelemetry::sdk::metrics::ViewFactory::Create(
+            /*name=*/"", /*description=*/"",
+            opentelemetry::sdk::metrics::AggregationType::kHistogram,
+            GrpcLatencyBucketsConfig());
 
-      meter_provider->AddView(std::move(latency_selector),
-                              std::move(meter_selector),
-                              std::move(latency_view));
+    meter_provider->AddView(std::move(latency_selector),
+                            std::move(meter_selector), std::move(latency_view));
 
-      meter_provider->AddMetricReader(std::move(otel_exporter));
-      opentelemetry::metrics::Provider::SetMeterProvider(
-          std::move(meter_provider));
-    } else {
-      LOG(INFO) << "Enabling OpenCensus metrics exposer.";
-      prometheus_exposer_ =
-          std::make_unique<prometheus::Exposer>(absl::StrCat("0.0.0.0:", port));
-
-      prometheus_exposer_->RegisterCollectable(prometheus_exporter_);
-    }
+    meter_provider->AddMetricReader(std::move(otel_exporter));
+    opentelemetry::metrics::Provider::SetMeterProvider(
+        std::move(meter_provider));
   }
 
-  if (initialize_sdk && enable_tracing) {
+  if (enable_tracing) {
     LOG(INFO) << "Enabling OpenTelemetry tracer provider.";
+
+    const opentelemetry::sdk::resource::Resource resource =
+        opentelemetry::sdk::resource::Resource::Create(
+            {{opentelemetry::semconv::service::kServiceName,
+              std::string(service_name)}});
 
     opentelemetry::exporter::otlp::OtlpGrpcExporterOptions exporter_options;
     exporter_options.endpoint = absl::GetFlag(FLAGS_otlp_tracing_endpoint);
@@ -326,43 +309,17 @@ OpenCensusPlugin::OpenCensusPlugin(absl::string_view service_name,
         std::move(tracer_provider));
   }
 
-  if (enable_tracing || (port > 0 && use_otel_metrics)) {
-    std::vector<
-        std::unique_ptr<opentelemetry::context::propagation::TextMapPropagator>>
-        propagators;
-
-    propagators.push_back(
-        grpc::OpenTelemetryPluginBuilder::MakeGrpcTraceBinTextMapPropagator());
-    propagators.push_back(
-        std::make_unique<
-            opentelemetry::trace::propagation::HttpTraceContext>());
-    auto composite_propagator = std::make_unique<
-        opentelemetry::context::propagation::CompositePropagator>(
-        std::move(propagators));
-
-    grpc::OpenTelemetryPluginBuilder plugin_builder;
-    plugin_builder.SetTracerProvider(
-        opentelemetry::trace::Provider::GetTracerProvider());
-    plugin_builder.SetMeterProvider(
-        opentelemetry::metrics::Provider::GetMeterProvider());
-    plugin_builder.SetTextMapPropagator(std::move(composite_propagator));
-
-    absl::Status status = plugin_builder.BuildAndRegisterGlobal();
-    if (!status.ok()) {
-      LOG(ERROR) << "Failed to register gRPC OpenTelemetry Plugin: "
-                 << status.ToString();
-    }
+  absl::Status status = internal::RegisterGrpcOpenTelemetryPlugin();
+  if (!status.ok()) {
+    LOG(ERROR) << "Failed to register gRPC OpenTelemetry Plugin: "
+               << status.ToString();
   }
 }
 
 OpenCensusPlugin::~OpenCensusPlugin() { absl::SleepFor(kTraceUploadTimeout); }
 
 OpenCensusInterceptorFactory::OpenCensusInterceptorFactory(
-    absl::string_view service_full_name, bool use_otel_metrics)
-    : use_otel_metrics_(use_otel_metrics) {
-  if (!use_otel_metrics_) {
-    internal::RpcCountViewDescriptor().RegisterForExport();
-  }
+    absl::string_view service_full_name) {
   const google::protobuf::DescriptorPool* pool =
       google::protobuf::DescriptorPool::generated_pool();
   const google::protobuf::ServiceDescriptor* svc =
@@ -378,14 +335,8 @@ OpenCensusInterceptorFactory::OpenCensusInterceptorFactory(
     std::string method =
         absl::StrFormat("%s/%s", svc->full_name(), svc->method(i)->name());
     for (int code = 0; google::rpc::Code_IsValid(code); code++) {
-      if (use_otel_metrics_) {
-        OtelRpcCount().Add(0, {{kMethodKey, method},
-                               {kStatusKey, google::rpc::Code_Name(code)}});
-      } else {
-        opencensus::stats::Record(
-            {{RpcCount(), 0}}, {{MethodKey(), method},
-                                {StatusKey(), google::rpc::Code_Name(code)}});
-      }
+      RpcCount().Add(0, {{kMethodKey, method},
+                         {kStatusKey, google::rpc::Code_Name(code)}});
     }
   }
 }
@@ -399,7 +350,7 @@ OpenCensusInterceptorFactory::CreateServerInterceptor(
   }
   // The gRPC framework takes ownership of the interceptor and deletes it after
   // the RPC completes.
-  return new OpenCensusInterceptor(info, use_otel_metrics_);
+  return new OpenCensusInterceptor(info);
 }
 
 }  // namespace intrinsic

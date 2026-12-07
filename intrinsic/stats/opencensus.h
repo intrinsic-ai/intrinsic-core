@@ -15,47 +15,47 @@
 #ifndef INTRINSIC_STATS_OPENCENSUS_H_
 #define INTRINSIC_STATS_OPENCENSUS_H_
 
-#include <prometheus/exposer.h>
-
-#include <memory>
-
 #include "absl/strings/string_view.h"
 #include "grpcpp/support/interceptor.h"
 #include "grpcpp/support/server_interceptor.h"
-#include "opencensus/exporters/stats/prometheus/prometheus_exporter.h"
 
 namespace intrinsic {
 
-// A class that initializes telemetry instrumentation for stats and gRPC
-// tracing. The stats are exposed via at an HTTP endpoint that is scraped
-// by Prometheus for monitoring and alerting. This needs to be configured using
-// a ServiceMonitor in the deployment yaml. The traces are pushed to
-// the OpenTelemetry Collector.
-// If your program uses gRPC, a number of metrics are provided
-// out-of-the-box (latency, error count, bytes sent etc). See
-// third_party/grpc/src/cpp/ext/filters/census/grpc_plugin.h for a complete
-// list.
-// For documentation on how to define custom metrics see
-// https://opencensus.io/quickstart/cpp/.
+// Initializes OpenTelemetry metrics and gRPC tracing for a C++ binary.
+//
+// Note: The "OpenCensus" naming in this file, its classes, and its flags is
+// deprecated; this library uses OpenTelemetry under the hood and will be
+// renamed in a follow-up.
+//
+// Metrics are exposed via an HTTP endpoint scraped by Prometheus (configured
+// via a ServiceMonitor/VMServiceScrape in the deployment YAML). Traces are
+// pushed to the OpenTelemetry Collector.
+//
+// If your program uses gRPC, standard OpenTelemetry metrics are provided
+// out-of-the-box (call duration, message sizes, attempt counts, etc.). See
+// https://grpc.io/docs/guides/opentelemetry-metrics/ for the full list.
+//
+// For documentation on defining custom metrics see
+// https://opentelemetry.io/docs/languages/cpp/instrumentation/ and
+// intrinsic/stats/metrics_utils.h (`stats::GetMeter()`,
+// `stats::RegisterHistogramView()`).
 //
 // Sample Usage:
 //
 //   int main(int argc, char** argv) {
-//     InitGoogle(argv[0], &argc, &argv, true);
-//     OpenCensusPlugin opencensus;
+//     InitIntrinsic(argv[0], argc, argv);
+//     intrinsic::OpenCensusPlugin open_census(/*service_name=*/"my_service");
 //
 //     ... Define custom metrics and traces ...
 //   }
 //
 // Then run the binary with --opencensus_metrics_port=9090 and
-// --opencensus_tracing=true. To get prometheus to start
-// scraping the metrics you will also need to add a ServiceMonitor and
-// corresponding Service to your deployment's yaml file.
+// --opencensus_tracing=true. To get Prometheus to start scraping the metrics
+// you will also need to add a ServiceMonitor and corresponding Service to your
+// deployment's YAML file.
 class OpenCensusPlugin {
  public:
-  explicit OpenCensusPlugin(absl::string_view service_name = "",
-                            bool use_otel_metrics = true,
-                            bool initialize_sdk = true);
+  explicit OpenCensusPlugin(absl::string_view service_name);
 
   // Disable copy and move to prevent multiple destructor calls.
   OpenCensusPlugin(const OpenCensusPlugin&) = delete;
@@ -63,12 +63,6 @@ class OpenCensusPlugin {
 
   // Waits for all traces to be uploaded.
   ~OpenCensusPlugin();
-
- private:
-  // Needs to be initialized before the gRPC plugins are registered.
-  std::shared_ptr<opencensus::exporters::stats::PrometheusExporter>
-      prometheus_exporter_;
-  std::unique_ptr<prometheus::Exposer> prometheus_exposer_;
 };
 
 // An interceptor factory that creates a metric that can be used to detect the
@@ -81,14 +75,10 @@ class OpenCensusPlugin {
 class OpenCensusInterceptorFactory
     : public ::grpc::experimental::ServerInterceptorFactoryInterface {
  public:
-  explicit OpenCensusInterceptorFactory(absl::string_view service_full_name,
-                                        bool use_otel_metrics = true);
+  explicit OpenCensusInterceptorFactory(absl::string_view service_full_name);
 
   ::grpc::experimental::Interceptor* CreateServerInterceptor(
       ::grpc::experimental::ServerRpcInfo* info) override;
-
- private:
-  bool use_otel_metrics_;
 };
 
 }  // namespace intrinsic
