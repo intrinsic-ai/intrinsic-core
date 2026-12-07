@@ -22,6 +22,8 @@
 #include "absl/strings/string_view.h"
 #include "intrinsic/geometry/api/affine_transform_of_geometry.h"
 #include "intrinsic/geometry/api/geometry.h"
+#include "intrinsic/geometry/api/io.h"
+#include "intrinsic/geometry/proto/v1/transformed_geometry.pb.h"
 #include "intrinsic/geometry/storage/geometry_serializer.h"
 #include "intrinsic/kinematics/types/joint_limits.h"
 #include "intrinsic/kinematics/types/joint_limits.pb.h"
@@ -48,13 +50,15 @@ absl::StatusOr<SceneObject> SingleLinkSceneObjectFromGeometry(
   link->set_name("link");
   link->mutable_link()->mutable_physics_component();
 
-  std::unique_ptr<GeometryComponent> geo_comp = GeometryComponent::Create();
-  geo_comp->SetGeometry(kKindVisualGeometry,
-                        {{"0", {TransformedGeometry(geo)}}});
-  geo_comp->SetGeometry(kKindCollisionGeometry,
-                        {{"0", {TransformedGeometry(geo)}}});
+  NamedGeometryProtoSet proto_set;
+  INTR_ASSIGN_OR_RETURN(proto_set["0"],
+                        ToProto(TransformedGeometry(geo), geo_serializer));
+  const std::unique_ptr<GeometryComponent> geo_comp =
+      GeometryComponent::Create();
+  geo_comp->SetGeometry(kKindVisualGeometry, proto_set);
+  geo_comp->SetGeometry(kKindCollisionGeometry, proto_set);
   INTR_ASSIGN_OR_RETURN(*link->mutable_link()->mutable_geometry_component(),
-                        geo_comp->ToProto(geo_serializer));
+                        geo_comp->ToProto());
 
   return scene_object;
 }

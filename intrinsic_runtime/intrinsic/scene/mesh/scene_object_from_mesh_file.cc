@@ -14,6 +14,7 @@
 
 #include "intrinsic/scene/mesh/scene_object_from_mesh_file.h"
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -29,11 +30,13 @@
 #include "intrinsic/geometry/api/compute_axis_aligned_bounding_box_3d.h"
 #include "intrinsic/geometry/api/file_io.h"
 #include "intrinsic/geometry/api/geometry.h"
+#include "intrinsic/geometry/api/io.h"
 #include "intrinsic/geometry/processing/pipeline_config.pb.h"
 #include "intrinsic/geometry/proto/geometry_service.pb.h"
 #include "intrinsic/geometry/proto/geometry_storage_refs.pb.h"
 #include "intrinsic/geometry/proto/renderable.pb.h"
 #include "intrinsic/geometry/proto/v1/material.pb.h"
+#include "intrinsic/geometry/proto/v1/transformed_geometry.pb.h"
 #include "intrinsic/geometry/storage/geometry_serializer.h"
 #include "intrinsic/math/pose3.h"
 #include "intrinsic/math/proto/vector3.pb.h"
@@ -98,20 +101,22 @@ SceneObjectFromGeometry(TransformedGeometry geometry, absl::string_view name,
       object_world::GetObjectViewCompatibleName(name);
   scene_object.set_name(ow_compatible_name);
 
-  NamedGeometrySet geometry_set{{"0", std::move(geometry)}};
-  auto geometry_component = GeometryComponent::Create();
-  geometry_component->SetGeometry(kKindCollisionGeometry, geometry_set);
-  geometry_component->SetGeometry(kKindVisualGeometry, geometry_set);
+  NamedGeometryProtoSet proto_set;
+  INTR_ASSIGN_OR_RETURN(proto_set["0"], ToProto(geometry, &geo_serializer));
+  const std::unique_ptr<GeometryComponent> geometry_component =
+      GeometryComponent::Create();
+  geometry_component->SetGeometry(kKindCollisionGeometry, proto_set);
+  geometry_component->SetGeometry(kKindVisualGeometry, proto_set);
 
   intrinsic_proto::scene_object::v1::Entity link_entity;
   link_entity.set_name(absl::StrCat(ow_compatible_name, "_link"));
   INTR_ASSIGN_OR_RETURN(
       *link_entity.mutable_link()->mutable_geometry_component(),
-      geometry_component->ToProto(&geo_serializer));
+      geometry_component->ToProto());
 
   INTR_ASSIGN_OR_RETURN(
       *link_entity.mutable_link()->mutable_physics_component(),
-      PhysicsComponentFromGeometry(geometry_set.begin()->second));
+      PhysicsComponentFromGeometry(geometry));
 
   *scene_object.add_entities() = std::move(link_entity);
   return scene_object;
