@@ -18,10 +18,37 @@
 #include <pybind11/pybind11.h>
 #include <pybind11/pytypes.h>
 
-#include "absl/log/log.h"
-#include "intrinsic/platform/pubsub/zenoh_util/zenoh_handle.h"
+#include <functional>
+#include <memory>
+#include <optional>
+#include <utility>
+
+#include "absl/synchronization/mutex.h"
+#include "intrinsic_sdk/intrinsic/middleware/buffers/allocators/pooled_heap_buffer_allocator.h"
 
 namespace intrinsic::pubsub {
+
+std::optional<HeapBufferPoolBinding> GilAwarePubSub::heap_buffer_pool() const {
+  absl::MutexLock lock(pool_mutex_);
+  return heap_buffer_pool_;
+}
+
+std::shared_ptr<PooledHeapBufferAllocator>
+GilAwarePubSub::heap_buffer_pool_allocator() const {
+  absl::MutexLock lock(pool_mutex_);
+  return heap_buffer_pool_.has_value() ? heap_buffer_pool_->allocator : nullptr;
+}
+
+std::shared_ptr<PooledHeapBufferAllocator> GilAwarePubSub::SwapHeapBufferPool(
+    std::optional<HeapBufferPoolBinding> pool) {
+  std::shared_ptr<PooledHeapBufferAllocator> previous;
+  absl::MutexLock lock(pool_mutex_);
+  if (heap_buffer_pool_.has_value()) {
+    previous = std::move(heap_buffer_pool_->allocator);
+  }
+  heap_buffer_pool_ = std::move(pool);
+  return previous;
+}
 
 void GilAwarePubSub::WaitForLivelinessTokens(std::function<void()> wait_fn) {
   pybind11::gil_scoped_release gil;

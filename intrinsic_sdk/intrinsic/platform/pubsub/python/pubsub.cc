@@ -600,21 +600,132 @@ void ShutdownDefaultHeapBufferPool() {
   ResetAllocatorReleasingGil(std::move(previous));
 }
 
+struct BoundStorePoolState {
+  absl::Mutex mutex;
+  bool shutting_down ABSL_GUARDED_BY(mutex) = false;
+  absl::flat_hash_map<const KeyValueStore*,
+                      std::shared_ptr<PooledHeapBufferAllocator>>
+      pools ABSL_GUARDED_BY(mutex);
+};
+
+std::atomic<size_t> g_bound_store_pool_count{0};
+
+BoundStorePoolState* GetBoundStorePoolState() {
+  static auto* const kState = new BoundStorePoolState();
+  return kState;
+}
+
+void ShutdownBoundStorePools() {
+  BoundStorePoolState* registry = GetBoundStorePoolState();
+  absl::flat_hash_map<const KeyValueStore*,
+                      std::shared_ptr<PooledHeapBufferAllocator>>
+      drained;
+  {
+    absl::MutexLock lock(registry->mutex);
+    registry->shutting_down = true;
+    drained.swap(registry->pools);
+    g_bound_store_pool_count.store(0, std::memory_order_release);
+  }
+  if (!drained.empty()) {
+    if (IsPythonRuntimeAlive() && PyGILState_Check()) {
+      pybind11::gil_scoped_release release_gil;
+      drained.clear();
+    } else {
+      drained.clear();
+    }
+  }
+}
+
+std::shared_ptr<KeyValueStore> WrapKeyValueStoreWithPool(
+    KeyValueStore kv, std::shared_ptr<PooledHeapBufferAllocator> pool) {
+  auto owned_kv = std::make_unique<KeyValueStore>(std::move(kv));
+  if (pool == nullptr) {
+    return std::shared_ptr<KeyValueStore>(std::move(owned_kv));
+  }
+  KeyValueStore* raw_kv = owned_kv.get();
+  BoundStorePoolState* registry = GetBoundStorePoolState();
+  bool registered = false;
+  {
+    absl::MutexLock lock(registry->mutex);
+    if (!registry->shutting_down) {
+      registry->pools.insert_or_assign(raw_kv, std::move(pool));
+      g_bound_store_pool_count.fetch_add(1, std::memory_order_release);
+      registered = true;
+    }
+  }
+  if (!registered) {
+    ResetAllocatorReleasingGil(std::move(pool));
+    return std::shared_ptr<KeyValueStore>(std::move(owned_kv));
+  }
+  return std::shared_ptr<KeyValueStore>(
+      owned_kv.release(), [](KeyValueStore* ptr) {
+        std::shared_ptr<PooledHeapBufferAllocator> detached;
+        BoundStorePoolState* reg = GetBoundStorePoolState();
+        {
+          absl::MutexLock lock(reg->mutex);
+          if (auto it = reg->pools.find(ptr); it != reg->pools.end()) {
+            detached = std::move(it->second);
+            reg->pools.erase(it);
+            g_bound_store_pool_count.fetch_sub(1, std::memory_order_acq_rel);
+          }
+        }
+        delete ptr;
+        ResetAllocatorReleasingGil(std::move(detached));
+      });
+}
+
 std::shared_ptr<PooledHeapBufferAllocator> ResolveHeapBufferAllocator(
-    const HeapBufferPool* override_pool) {
+    const KeyValueStore* self, const HeapBufferPool* override_pool) {
   if (override_pool != nullptr) {
     return override_pool->allocator();
+  }
+  if (g_bound_store_pool_count.load(std::memory_order_acquire) != 0) {
+    BoundStorePoolState* registry = GetBoundStorePoolState();
+    absl::MutexLock lock(registry->mutex);
+    if (auto it = registry->pools.find(self); it != registry->pools.end()) {
+      return it->second;
+    }
   }
   return AcquireDefaultHeapBufferAllocator();
 }
 
-absl::StatusOr<KeyValueStore> CreateKeyValueStore(
-    GilAwarePubSub* self, std::optional<std::string> prefix_override) {
-  return self->KeyValueStore(prefix_override);
+HeapBufferPoolPtr GetPubSubHeapBufferPool(const GilAwarePubSub* self) {
+  std::optional<HeapBufferPoolBinding> binding = self->heap_buffer_pool();
+  if (!binding.has_value() || binding->allocator == nullptr) {
+    return nullptr;
+  }
+  return HeapBufferPoolPtr(
+      new HeapBufferPool(std::move(binding->allocator), binding->options));
 }
 
-absl::StatusOr<KeyValueStore> CreateReplicationKVStore(GilAwarePubSub* self) {
-  return self->KeyValueStore(std::string(intrinsic::kReplicationPrefix));
+void SetPubSubHeapBufferPool(GilAwarePubSub* self, const HeapBufferPool* pool) {
+  std::optional<HeapBufferPoolBinding> binding;
+  if (pool != nullptr) {
+    binding = HeapBufferPoolBinding{
+        .allocator = pool->allocator(),
+        .options = pool->options(),
+    };
+  }
+  std::shared_ptr<PooledHeapBufferAllocator> previous =
+      self->SwapHeapBufferPool(std::move(binding));
+  ResetAllocatorReleasingGil(std::move(previous));
+}
+
+absl::StatusOr<std::shared_ptr<KeyValueStore>> CreateKeyValueStore(
+    GilAwarePubSub* self, std::optional<std::string> prefix_override,
+    const HeapBufferPool* buffer_pool) {
+  INTR_ASSIGN_OR_RETURN(KeyValueStore kv,
+                        self->KeyValueStore(std::move(prefix_override)));
+  std::shared_ptr<PooledHeapBufferAllocator> bound =
+      buffer_pool != nullptr ? buffer_pool->allocator()
+                             : self->heap_buffer_pool_allocator();
+  return WrapKeyValueStoreWithPool(std::move(kv), std::move(bound));
+}
+
+absl::StatusOr<std::shared_ptr<KeyValueStore>> CreateReplicationKVStore(
+    GilAwarePubSub* self, const HeapBufferPool* buffer_pool) {
+  return CreateKeyValueStore(self, std::string(intrinsic::kReplicationPrefix),
+                             buffer_pool);
 }
 
 absl::StatusOr<KVQuery> GetAll(KeyValueStore* self, const std::string& key,
@@ -716,11 +827,19 @@ const BufferAllocator& EffectiveAllocator(
   return HeapBufferAllocator::Instance();
 }
 
+std::optional<ImmutableBuffer> TryShareExactRawBuffer(
+    const pybind11::buffer& value);
+
 absl::StatusOr<ImmutableBuffer> PyBufferToImmutableBuffer(
-    const pybind11::buffer& value, const HeapBufferPool* buffer_pool) {
+    const KeyValueStore* store, const pybind11::buffer& value,
+    const HeapBufferPool* buffer_pool) {
   PyObject* const raw_obj = value.ptr();
   if (PyBytes_CheckExact(raw_obj)) {
     return AdoptExactPyBytesToImmutableBuffer(raw_obj);
+  }
+  if (std::optional<ImmutableBuffer> shared = TryShareExactRawBuffer(value);
+      shared.has_value()) {
+    return std::move(*shared);
   }
 
   Py_buffer view;
@@ -742,7 +861,7 @@ absl::StatusOr<ImmutableBuffer> PyBufferToImmutableBuffer(
     // `PyBuffer_Release(&view)`.
     pybind11::gil_scoped_release release_gil;
     std::shared_ptr<PooledHeapBufferAllocator> pool_owner =
-        ResolveHeapBufferAllocator(buffer_pool);
+        ResolveHeapBufferAllocator(store, buffer_pool);
     return CopyToImmutableBuffer(view.buf, size,
                                  EffectiveAllocator(pool_owner.get()));
   }
@@ -759,7 +878,7 @@ absl::StatusOr<ImmutableBuffer> PyBufferToImmutableBuffer(
   {
     pybind11::gil_scoped_release release_gil;
     std::shared_ptr<PooledHeapBufferAllocator> pool_owner =
-        ResolveHeapBufferAllocator(buffer_pool);
+        ResolveHeapBufferAllocator(store, buffer_pool);
     buffer = AllocateMutableBuffer(size, EffectiveAllocator(pool_owner.get()));
   }
   INTR_RETURN_IF_ERROR(buffer.status());
@@ -774,7 +893,7 @@ absl::Status SetRaw(KeyValueStore* self, absl::string_view key,
                     const pybind11::buffer& value,
                     const HeapBufferPool* buffer_pool) {
   INTR_ASSIGN_OR_RETURN(ImmutableBuffer buffer,
-                        PyBufferToImmutableBuffer(value, buffer_pool));
+                        PyBufferToImmutableBuffer(self, value, buffer_pool));
   pybind11::gil_scoped_release release_gil;
   return self->SetRaw(key, std::move(buffer));
 }
@@ -789,7 +908,7 @@ absl::Status SetRawWithVerification(
         "SetWithVerificationOptions::timeout must be positive");
   }
   INTR_ASSIGN_OR_RETURN(ImmutableBuffer buffer,
-                        PyBufferToImmutableBuffer(value, buffer_pool));
+                        PyBufferToImmutableBuffer(self, value, buffer_pool));
   pybind11::gil_scoped_release release_gil;
   return self->SetRawWithVerification(key, std::move(buffer), options);
 }
@@ -832,6 +951,7 @@ class RawBuffer {
   ~RawBuffer() = default;
 
   size_t size() const noexcept { return buffer_.size(); }
+  const ImmutableBuffer& buffer() const noexcept { return buffer_; }
 
   pybind11::buffer_info BufferInfo() const {
     static const uint8_t kEmpty = 0;
@@ -862,6 +982,14 @@ class RawBuffer {
   ImmutableBuffer buffer_;
 };
 
+std::optional<ImmutableBuffer> TryShareExactRawBuffer(
+    const pybind11::buffer& value) {
+  if (value.get_type().is(pybind11::type::of<RawBuffer>())) {
+    return value.cast<const RawBuffer&>().buffer();
+  }
+  return std::nullopt;
+}
+
 absl::StatusOr<pybind11::bytes> GetRaw(KeyValueStore* self,
                                        absl::string_view key, double timeout,
                                        const HeapBufferPool* buffer_pool) {
@@ -881,7 +1009,7 @@ absl::StatusOr<pybind11::bytes> GetRaw(KeyValueStore* self,
   {
     pybind11::gil_scoped_release release_gil;
     std::shared_ptr<PooledHeapBufferAllocator> pool_owner =
-        ResolveHeapBufferAllocator(buffer_pool);
+        ResolveHeapBufferAllocator(self, buffer_pool);
     buffer = self->GetRaw(key, absl::Seconds(timeout),
                           EffectiveAllocator(pool_owner.get()));
   }
@@ -898,7 +1026,7 @@ absl::StatusOr<RawBuffer> GetRawBuffer(KeyValueStore* self,
     return absl::InvalidArgumentError("Timeout must be zero or positive");
   }
   std::shared_ptr<PooledHeapBufferAllocator> pool_owner =
-      ResolveHeapBufferAllocator(buffer_pool);
+      ResolveHeapBufferAllocator(self, buffer_pool);
   INTR_ASSIGN_OR_RETURN(ImmutableBuffer buffer,
                         self->GetRaw(key, absl::Seconds(timeout),
                                      EffectiveAllocator(pool_owner.get())));
@@ -916,6 +1044,7 @@ absl::StatusOr<RawBuffer> GetRawBuffer(KeyValueStore* self,
 
 void ShutdownPythonRuntime() {
   BeginBytesDeleterShutdownAndDrain();
+  ShutdownBoundStorePools();
   ShutdownDefaultHeapBufferPool();
 }
 
@@ -1052,8 +1181,9 @@ PYBIND11_MODULE(pubsub, m) {
   pybind11::google::ImportStatusModule();
   pybind11_protobuf::ImportNativeProtoCasters();
 
-  // Gate background exact-`bytes` deleters and drain/join the default heap
-  // buffer pool before `Py_FinalizeEx()` sets `_PyRuntime._finalizing`.
+  // Gate background exact-`bytes` deleters and drain/join default and
+  // store-bound heap buffer pools before `Py_FinalizeEx()` sets
+  // `_PyRuntime._finalizing`.
   pybind11::module_::import("atexit").attr("register")(
       pybind11::cpp_function(&ShutdownPythonRuntime));
 
@@ -1155,9 +1285,9 @@ PYBIND11_MODULE(pubsub, m) {
   m.def("set_default_heap_buffer_pool", &SetDefaultHeapBufferPool,
         pybind11::arg("pool"),
         "Replaces the process-wide default HeapBufferPool used by "
-        "KeyValueStore raw reads and writes when no per-call buffer_pool is "
-        "provided. Pass HeapBufferPool(max_cached_bytes=0) to disable default "
-        "pooling.");
+        "KeyValueStore raw reads and writes when no per-store or per-call "
+        "buffer_pool is provided. Pass HeapBufferPool(max_cached_bytes=0) to "
+        "disable default pooling.");
 
   pybind11::enum_<TopicConfig::TopicQoS>(m, "TopicQoS")
       .value("HIGH_RELIABILITY", TopicConfig::TopicQoS::HighReliability)
@@ -1200,9 +1330,17 @@ PYBIND11_MODULE(pubsub, m) {
       .def("create_subscription", &CreateSubscription, pybind11::arg("topic"),
            pybind11::arg("exemplar"), pybind11::arg("msg_callback") = nullptr,
            pybind11::arg("error_callback") = nullptr)
+      .def_property(
+          "heap_buffer_pool", &GetPubSubHeapBufferPool,
+          &SetPubSubHeapBufferPool,
+          "Optional HeapBufferPool inherited by key_value_store() and "
+          "replication_key_value_store() handles created from this PubSub "
+          "instance (None falls back to the process-wide default pool).")
       .def("key_value_store", &CreateKeyValueStore,
-           pybind11::arg("prefix_override") = std::nullopt)
-      .def("replication_key_value_store", &CreateReplicationKVStore)
+           pybind11::arg("prefix_override") = std::nullopt, pybind11::kw_only(),
+           pybind11::arg("buffer_pool") = nullptr)
+      .def("replication_key_value_store", &CreateReplicationKVStore,
+           pybind11::kw_only(), pybind11::arg("buffer_pool") = nullptr)
       .def("declare_liveliness_token", &DeclareLivelinessToken)
       .def("drop_liveliness_token", &DropLivelinessToken)
       .def("create_liveliness_subscription", &CreateLivelinessSubscription)

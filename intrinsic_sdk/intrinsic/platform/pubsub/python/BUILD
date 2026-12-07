@@ -60,8 +60,11 @@ cc_library(
     srcs = ["gil_aware_pubsub.cc"],
     hdrs = ["gil_aware_pubsub.h"],
     deps = PYBIND_DEPS + [
+        "//intrinsic_sdk/intrinsic/middleware/buffers/allocators:pooled_heap_buffer_allocator",
         "//intrinsic_sdk/intrinsic/platform/pubsub",
         "//intrinsic_sdk/intrinsic/platform/pubsub/zenoh_util:zenoh_handle",
+        "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/synchronization",
     ],
 )
