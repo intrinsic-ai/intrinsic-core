@@ -771,10 +771,11 @@ class ProtoBuilder:
 
     if used_types:
       self._load_well_known_types()
+      type_files = self._well_known_types_imports
 
       for used_type in used_types:
-        if used_type in self._well_known_types_imports:
-          imports_to_add.add(self._well_known_types_imports[used_type])
+        if used_type in type_files:
+          imports_to_add.add(type_files[used_type])
 
     return [f'import "{imp}";' for imp in sorted(imports_to_add)]
 
@@ -887,8 +888,9 @@ class ProtoBuilder:
       A Signature object containing the compiled descriptors and message names.
 
     Raises:
-      ValueError: If the field specs contained in the given message specs
-        do specify any args.
+      ValueError: If any field specs contained in the given message specs have
+        'arg' set, or if any field specs use types which are classified as
+        unsupported (see list_types()).
     """
 
     # Check that the passed specs do not define any args
@@ -964,8 +966,9 @@ class ProtoBuilder:
       corresponding parameter assignments.
 
     Raises:
-      ValueError: If the field specs contained in the return_value message spec
-        do specify any args.
+      ValueError: If any field specs contained in the 'return_value' message
+        spec have 'arg' set, or if any field specs use types which are
+        classified as unsupported (see list_types()).
     """
     # Create a copy of 'parameters' without args, create_signature() does not
     # accept any field specs with args.
