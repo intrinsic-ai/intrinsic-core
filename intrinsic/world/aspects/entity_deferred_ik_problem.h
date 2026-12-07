@@ -43,9 +43,8 @@ class EntityDeferredIKProblem : public IkSolutions {
   // Since more than one robot is involved in the IK problem, the solver key
   // need to be passed directly.
   EntityDeferredIKProblem(const entity_aspect_world_details::EntityWorld& world,
-                          const std::string& solver_key,
-                          AttachmentEntityId base, AttachmentEntityId tip,
-                          const Pose3d& base_t_tip,
+                          std::string solver_key, AttachmentEntityId base,
+                          AttachmentEntityId tip, const Pose3d& base_t_tip,
                           const eigenmath::VectorXd* q_init = nullptr);
 
   std::optional<eigenmath::VectorXd> GetSingleSolution() const override;

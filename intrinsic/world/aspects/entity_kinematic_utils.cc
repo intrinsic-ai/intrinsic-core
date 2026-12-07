@@ -18,15 +18,13 @@
 
 #include "absl/log/check.h"
 #include "absl/status/statusor.h"
-#include "intrinsic/util/status/status_builder.h"
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/world/aspects/entity_world_interface.h"
 #include "intrinsic/world/component/robot_component.h"
 #include "intrinsic/world/entity.h"
 #include "intrinsic/world/entity_id.h"
 
-namespace intrinsic {
-namespace entity_kinematic_world_details {
+namespace intrinsic::entity_kinematic_world_details {
 
 absl::StatusOr<std::string> GetIKSolverKey(
     const entity_aspect_world_details::EntityWorld& world,
@@ -37,12 +35,12 @@ absl::StatusOr<std::string> GetIKSolverKey(
                         robot_ent->GetComponent<RobotComponent>());
 
   // Find the IDs of the robot's tip and base.
-  INTR_ASSIGN_OR_RETURN(AttachmentEntityId tip_id,
+  INTR_ASSIGN_OR_RETURN(const AttachmentEntityId tip_id,
                         world.GetFinalEntityOfRobotKinematicChain(robot_id));
   CHECK_NE(tip_id, kInvalidEntityId)
       << "cannot solve IK for non-linear chain robot with ID "
       << robot_id.value();
-  INTR_ASSIGN_OR_RETURN(AttachmentEntityId base_id,
+  INTR_ASSIGN_OR_RETURN(const AttachmentEntityId base_id,
                         world.GetBaseLink(robot_id));
 
   // Look for an IK solver key in the following order:
@@ -55,24 +53,21 @@ absl::StatusOr<std::string> GetIKSolverKey(
       robot_component->GetSolverKeyForFrames(base_id, tip_id);
   if (specific_solver_key_or.ok()) {
     return specific_solver_key_or.value();
-  } else {
-    std::string solver_key;
-    for (const auto& [frame_base_id, frame_tip_id] :
-         robot_component->GetSolvableFrames()) {
-      if (frame_base_id != kInvalidEntityId) {
-        continue;
-      }
-      CHECK(solver_key.empty())
-          << "Robot \"" << robot_ent->GetLocalName() << "\" (ID "
-          << robot_id.value() << ") has multiple legacy solver keys";
-      INTR_ASSIGN_OR_RETURN(solver_key, robot_component->GetSolverKeyForFrames(
-                                            frame_base_id, frame_tip_id));
-    }
-    return solver_key;
   }
-  return intrinsic::NotFoundErrorBuilder()
-         << "could not find a solver key for robot_id=" << robot_id;
+
+  std::string solver_key;
+  for (const auto& [frame_base_id, frame_tip_id] :
+       robot_component->GetSolvableFrames()) {
+    if (frame_base_id != kInvalidEntityId) {
+      continue;
+    }
+    CHECK(solver_key.empty())
+        << "Robot \"" << robot_ent->GetLocalName() << "\" (ID "
+        << robot_id.value() << ") has multiple legacy solver keys";
+    INTR_ASSIGN_OR_RETURN(solver_key, robot_component->GetSolverKeyForFrames(
+                                          frame_base_id, frame_tip_id));
+  }
+  return solver_key;
 }
 
-}  // namespace entity_kinematic_world_details
-}  // namespace intrinsic
+}  // namespace intrinsic::entity_kinematic_world_details

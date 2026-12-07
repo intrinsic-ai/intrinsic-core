@@ -45,19 +45,18 @@ class AttachmentComponentImpl : public AttachmentComponent {
 
   absl::StatusOr<intrinsic_proto::world::AttachmentComponent> ToProto()
       const override;
-  std::unique_ptr<AttachmentComponent> Clone() const override;
+  [[nodiscard]] std::unique_ptr<AttachmentComponent> Clone() const override;
 
-  AttachmentEntityId GetParentId() const override;
+  [[nodiscard]] AttachmentEntityId GetParentId() const override;
   void SetParentId(AttachmentEntityId handle) override;
 
-  Pose3d GetParentTThis() const override;
-  std::optional<absl::Time> GetTimestamp() const override;
-  void SetParentTThis(
-      const Pose3d& parent_t_this,
-      std::optional<absl::Time> timestamp = std::nullopt) override;
-  bool IsInaccurate() const override;
+  [[nodiscard]] Pose3d GetParentTThis() const override;
+  [[nodiscard]] std::optional<absl::Time> GetTimestamp() const override;
+  void SetParentTThis(const Pose3d& parent_t_this,
+                      std::optional<absl::Time> timestamp) override;
+  [[nodiscard]] bool IsInaccurate() const override;
   void MarkInaccurate(bool inaccurate) override;
-  bool IsFixedInRoot() const override;
+  [[nodiscard]] bool IsFixedInRoot() const override;
   void MarkFixedInRoot(bool fixed_in_root) override;
 
   absl::Status UpdateFromProto(

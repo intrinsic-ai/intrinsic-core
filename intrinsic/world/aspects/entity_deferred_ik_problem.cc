@@ -18,6 +18,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "absl/log/check.h"
@@ -36,8 +37,7 @@
 #include "intrinsic/world/entity_id.h"
 #include "intrinsic/world/kinematics_builder.h"
 
-namespace intrinsic {
-namespace entity_kinematic_world_details {
+namespace intrinsic::entity_kinematic_world_details {
 
 EntityDeferredIKProblem::EntityDeferredIKProblem(
     const entity_aspect_world_details::EntityWorld& world,
@@ -62,10 +62,9 @@ EntityDeferredIKProblem::EntityDeferredIKProblem(
 
 EntityDeferredIKProblem::EntityDeferredIKProblem(
     const entity_aspect_world_details::EntityWorld& world,
-    const std::string& solver_key, AttachmentEntityId base,
-    AttachmentEntityId tip, const Pose3d& base_t_tip,
-    const eigenmath::VectorXd* q_init)
-    : solver_key_(solver_key), base_t_tip_(base_t_tip) {
+    std::string solver_key, AttachmentEntityId base, AttachmentEntityId tip,
+    const Pose3d& base_t_tip, const eigenmath::VectorXd* q_init)
+    : solver_key_(std::move(solver_key)), base_t_tip_(base_t_tip) {
   CHECK(!solver_key_.empty());
 
   // TODO(b/153489923): Once the IK solvers have been switched over to use
@@ -133,12 +132,11 @@ std::vector<eigenmath::VectorXd> EntityDeferredIKProblem::GetSampledSolutions(
   results.reserve(max_num_solutions);
   for (const auto& solution : *solutions) {
     if (!filter || ABSL_DIE_IF_NULL(*filter)->IsValid(solution.position)) {
-      results.push_back(solution.position);
+      results.emplace_back(solution.position);
     }
   }
 
   return results;
 }
 
-}  // namespace entity_kinematic_world_details
-}  // namespace intrinsic
+}  // namespace intrinsic::entity_kinematic_world_details

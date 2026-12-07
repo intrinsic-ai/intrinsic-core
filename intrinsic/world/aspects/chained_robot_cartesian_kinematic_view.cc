@@ -38,8 +38,7 @@
 #include "intrinsic/world/dof_kinematic_view.h"
 #include "intrinsic/world/entity_id.h"
 
-namespace intrinsic {
-namespace entity_robots_details {
+namespace intrinsic::entity_robots_details {
 
 namespace {
 
@@ -48,9 +47,9 @@ std::string RobotNamesString(
     const std::vector<RobotCollectionsEntityId>& robot_ids) {
   return absl::StrJoin(
       robot_ids, ",",
-      [&world](std::string* str, const RobotCollectionsEntityId& id) {
-        absl::StrAppend(str, world.GetLocalNameForEntityById(id),
-                        " id=", id.value());
+      [&world](std::string* str, const RobotCollectionsEntityId& robot_id) {
+        absl::StrAppend(str, world.GetLocalNameForEntityById(robot_id),
+                        " id=", robot_id.value());
       });
 }
 
@@ -86,7 +85,7 @@ absl::Status ConstChainedRobotCartesianKinematicView::Initialize() {
   chain_tip_ = AttachmentEntityId(kInvalidEntityId);
   for (const auto& tip_candidate : tip_candidates) {
     INTR_ASSIGN_OR_RETURN(
-        AttachmentEntityId common_ancestor,
+        const AttachmentEntityId common_ancestor,
         world_->FindCommonAncestor(control_points_.second, tip_candidate));
     if (common_ancestor == tip_candidate) {
       chain_tip_ = tip_candidate;
@@ -137,7 +136,7 @@ std::unique_ptr<IkSolutions>
 ConstChainedRobotCartesianKinematicView::GetIkSolutions(
     const Pose3d& obj1_t_obj2) const {
   CHECK_NE(const_dof_view_, nullptr) << "Initialize should have been called";
-  eigenmath::VectorXd dof_values = const_dof_view_->GetDofValues();
+  const eigenmath::VectorXd dof_values = const_dof_view_->GetDofValues();
   return GetIkSolutionsImpl(obj1_t_obj2, &dof_values);
 }
 
@@ -150,9 +149,9 @@ ConstChainedRobotCartesianKinematicView::GetIkSolutions(
 std::unique_ptr<IkSolutions>
 ConstChainedRobotCartesianKinematicView::GetIkSolutionsImpl(
     const Pose3d& obj1_t_obj2, const eigenmath::VectorXd* dof_values) const {
-  Pose3d control_point_t_robot_base =
+  const Pose3d control_point_t_robot_base =
       world_->GetTransform(control_points_.first, chain_base_);
-  Pose3d robot_tip_t_control_point =
+  const Pose3d robot_tip_t_control_point =
       world_->GetTransform(chain_tip_, control_points_.second);
   const auto robot_base_t_robot_tip = control_point_t_robot_base.inverse() *
                                       obj1_t_obj2 *
@@ -190,5 +189,4 @@ ChainedRobotCartesianKinematicView::GetDofView() {
   return dof_view_;
 }
 
-}  // namespace entity_robots_details
-}  // namespace intrinsic
+}  // namespace intrinsic::entity_robots_details

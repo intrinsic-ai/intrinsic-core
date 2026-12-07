@@ -19,7 +19,6 @@
 
 #include "absl/functional/any_invocable.h"
 #include "absl/log/check.h"
-#include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
@@ -149,7 +148,7 @@ GetCollisionEntityIDsFromObjectReference(
       } break;
       case intrinsic_proto::world::ObjectOrEntityReference::kEntity: {
         INTR_ASSIGN_OR_RETURN(
-            EntityId entity_id,
+            const EntityId entity_id,
             object_world::ObjectWorldResourceIdToEntityId(
                 ObjectWorldResourceId(object_ref.entity().id())));
         if (absl::StatusOr<CollisionEntityId> collision_id =
@@ -178,7 +177,7 @@ GetCollisionEntityIDsFromObjectReference(
 intrinsic_proto::RuleSet MakeRuleSetFromMargin(double margin) {
   intrinsic_proto::RuleSet rule_set;
   auto* margins = rule_set.add_rules()->mutable_action()->mutable_margin();
-  margins->set_hard_margin(margin);
+  margins->set_hard_margin(static_cast<float>(margin));
   return rule_set;
 }
 
@@ -199,8 +198,8 @@ absl::StatusOr<intrinsic_proto::RuleSet> MakeRuleSet(
     // disabled. Not handling this condition elsewhere is therefore reported as
     // an error here.
     return absl::InvalidArgumentError(
-        absl::StrFormat("Attempted to create a RuleSet but collision_checking "
-                        "was set as disabled."));
+        "Attempted to create a RuleSet but collision_checking was set as "
+        "disabled.");
   }
 
   intrinsic_proto::RuleSet rule_set;
@@ -228,7 +227,7 @@ absl::StatusOr<intrinsic_proto::RuleSet> MakeRuleSet(
     intrinsic_proto::Rule* rule = rule_set.add_rules();
     intrinsic_proto::world::CollisionMarginPair* margins =
         rule->mutable_action()->mutable_margin();
-    margins->set_hard_margin(minimum_margin);
+    margins->set_hard_margin(static_cast<float>(minimum_margin));
   }
 
   if (!collision_settings.collision_rules().empty()) {

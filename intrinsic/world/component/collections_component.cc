@@ -57,12 +57,14 @@ class CollectionsComponentImpl : public CollectionsComponent {
           std::vector<CollectionsMemberEntityId>>& collections);
   absl::StatusOr<intrinsic_proto::world::CollectionsComponent> ToProto()
       const override;
-  std::unique_ptr<CollectionsComponent> Clone() const override;
+  [[nodiscard]] std::unique_ptr<CollectionsComponent> Clone() const override;
 
-  const std::vector<CollectionsMemberEntityId>& GetCollectionMembers(
+  [[nodiscard]] const std::vector<CollectionsMemberEntityId>&
+  GetCollectionMembers(
       intrinsic_proto::world::CollectionsComponent::CollectionType type)
       const override;
-  std::set<CollectionsMemberEntityId> GetAllCollectionMembers() const override;
+  [[nodiscard]] std::set<CollectionsMemberEntityId> GetAllCollectionMembers()
+      const override;
 
   absl::Status SetCollectionMembers(
       intrinsic_proto::world::CollectionsComponent::CollectionType type,
@@ -94,7 +96,7 @@ CollectionsComponentImpl::ToProto() const {
   intrinsic_proto::world::CollectionsComponent proto;
   for (const auto& [type, members] : collections_) {
     auto& members_proto = (*proto.mutable_collections())[type];
-    for (CollectionsMemberEntityId member : members) {
+    for (const CollectionsMemberEntityId member : members) {
       members_proto.add_uid(member.value());
     }
   }
@@ -167,8 +169,8 @@ ParseCollectionsMap(const intrinsic_proto::world::CollectionsComponent& proto) {
     }
     auto& collection = collections
         [intrinsic_proto::world::CollectionsComponent::CollectionType(type)];
-    for (const auto& id : members.uid()) {
-      collection.emplace_back(id);
+    for (const auto& member_id : members.uid()) {
+      collection.emplace_back(member_id);
     }
   }
 

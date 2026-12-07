@@ -154,6 +154,7 @@ cc_library(
         ":collision_context_cc_proto",
         "//intrinsic_sdk/intrinsic/world:entity_id",
         "//intrinsic_sdk/intrinsic/world/hashing",
+        "@abseil-cpp//absl/types:span",
         "@intrinsic_apis//intrinsic/world/proto:collision_action_cc_proto",
     ],
 )

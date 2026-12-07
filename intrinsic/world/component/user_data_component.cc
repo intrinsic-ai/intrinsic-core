@@ -39,15 +39,16 @@ class UserDataComponentImpl : public UserDataComponent {
 
   absl::StatusOr<intrinsic_proto::world::UserDataComponent> ToProto()
       const override;
-  std::unique_ptr<UserDataComponent> Clone() const override;
+  [[nodiscard]] std::unique_ptr<UserDataComponent> Clone() const override;
   WorldHashMap<std::string, std::string>& MutableUserDataMap() override;
-  const WorldHashMap<std::string, std::string>& UserDataMap() const override;
+  [[nodiscard]] const WorldHashMap<std::string, std::string>& UserDataMap()
+      const override;
 
   WorldHashMap<std::string, google::protobuf::Any>& MutableUserDataProtos()
       override;
 
-  const WorldHashMap<std::string, google::protobuf::Any>& UserDataProtos()
-      const override;
+  [[nodiscard]] const WorldHashMap<std::string, google::protobuf::Any>&
+  UserDataProtos() const override;
 
   absl::Status UpdateFromProto(
       const intrinsic_proto::world::UserDataComponent& proto) override;
@@ -97,8 +98,8 @@ absl::StatusOr<WorldHashMap<std::string, std::string>> ParseUserData(
     const intrinsic_proto::world::UserDataComponent& proto) {
   WorldHashMap<std::string, std::string> user_data;
   user_data.reserve(proto.user_data_map_size());
-  for (const auto& kv : proto.user_data_map()) {
-    user_data.emplace(kv.first, kv.second);
+  for (const auto& [key, value] : proto.user_data_map()) {
+    user_data.emplace(key, value);
   }
 
   return std::move(user_data);
@@ -108,8 +109,8 @@ absl::StatusOr<WorldHashMap<std::string, google::protobuf::Any>>
 ParseUserDataProtos(const intrinsic_proto::world::UserDataComponent& proto) {
   WorldHashMap<std::string, google::protobuf::Any> user_data_protos;
   user_data_protos.reserve(proto.user_data_protos_size());
-  for (const auto& kv : proto.user_data_protos()) {
-    user_data_protos.emplace(kv.first, kv.second);
+  for (const auto& [key, value] : proto.user_data_protos()) {
+    user_data_protos.emplace(key, value);
   }
   return user_data_protos;
 }
