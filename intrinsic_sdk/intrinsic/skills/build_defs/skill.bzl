@@ -20,7 +20,6 @@ load("@rules_python//python:py_binary.bzl", "py_binary")
 load("@rules_python//python:py_info.bzl", "PyInfo")
 load("//bazel:cc_macros.bzl", "cc_binary")
 load("//intrinsic_sdk/bazel:cc_oci_image.bzl", "cc_oci_image")
-load("//intrinsic_sdk/bazel:container.bzl", "container_image")
 load("//intrinsic_sdk/bazel:python_oci_image.bzl", "python_oci_image")
 load("//intrinsic_sdk/intrinsic/assets/build_defs:asset.bzl", "AssetInfo", "AssetLocalInfo")
 load(
@@ -402,35 +401,17 @@ _intrinsic_skill_rule = rule(
     provides = [SkillInfo, AssetInfo, AssetLocalInfo],
 )
 
-def _intrinsic_skill(name, image, manifest, **kwargs):
-    """Creates a skill bundle.
-
-    Generates the following targets:
-    * a skill container image target named 'name'.
-
-    Args:
-      name: The name of the skill to build
-      image: Skill service image.
-      manifest: A target that provides a SkillManifestInfo provider for the skill. This is normally
-                a skill_manifest() target.
-      **kwargs: additional arguments passed to the container_image rule, such as visibility.
-    """
-
-    # TODO(b/399032827): Remove this once all consumers have been removed.
-    image_name = "%s_image" % name
-    container_image(
-        name = image_name,
-        base = image,
-        **kwargs
-    )
-
-    _intrinsic_skill_rule(
-        name = name,
-        image = image_name + ".tar",
-        manifest = manifest,
-        visibility = kwargs.get("visibility"),
-        testonly = kwargs.get("testonly"),
-    )
+def _merge_image_kwargs(name, image_rule_name, image_kwargs, extra_kwargs):
+    """Merges caller kwargs into image_kwargs, failing if reserved keys are overridden."""
+    merged = dict(image_kwargs)
+    for k, v in extra_kwargs.items():
+        # `layers` is set internally by cc_oci_image/python_oci_image, and `tars` would
+        # silently unpack under _SKILL_USER_DIR due to directory/data_path in image_kwargs.
+        if k in merged or k in ("layers", "tars"):
+            fail(("%s: '%s' cannot be overridden for %s. To add files or layers to the " +
+                  "skill image, build a container_image and pass it as base_image.") % (name, k, image_rule_name))
+        merged[k] = v
+    return merged
 
 def cc_skill(
         name,
@@ -442,7 +423,7 @@ def cc_skill(
     """Creates cpp skill targets.
 
     Generates the following targets:
-    * a skill container image target named 'name'.
+    * a skill bundle target named 'name' and a skill container image target named '<name>_image'.
 
     Args:
       name: The name of the skill to build
@@ -452,10 +433,15 @@ def cc_skill(
             which is specified in the skill's manifest.
       manifest: A target that provides a SkillManifestInfo provider for the skill. This is normally
                 a skill_manifest() target.
-      base_image: The base container_image target to use for the skill service image.
+      base_image: The base container_image target to use for the skill service image. Use this to add
+                  extra files or layers to the skill image.
       malloc: Override the default dependency on malloc. Optional. Refer to the cc_binary docs for
               more information.
-      **kwargs: additional arguments passed to the container_image rule, such as visibility.
+      **kwargs: additional arguments passed to the cc_oci_image rule, such as visibility, tags, env or
+                target_compatible_with. tags, testonly, compatible_with and target_compatible_with
+                also apply to the generated image structure test. Only visibility and testonly
+                apply to the skill bundle target. Image contents such as files, tars, layers or
+                symlinks are not supported; use base_image instead.
     """
     binary_name = "_%s_binary" % name
     _cc_skill_service(
@@ -480,31 +466,32 @@ def cc_skill(
         tags = ["manual", "avoid_dep"],
     )
 
-    service_image_name = "_%s_service_image" % name
-    cc_oci_image(
-        name = service_image_name,
-        base = base_image,
-        binary = binary_name,
-        directory = _SKILL_USER_DIR,
-        data_path = "/",
-        files = [
+    image_name = "%s_image" % name
+    cc_oci_image_kwargs = {
+        "base": base_image,
+        "binary": binary_name,
+        "data_path": "/",
+        "directory": _SKILL_USER_DIR,
+        "files": [
             skill_service_config_name,
         ],
-        symlinks = {
+        "symlinks": {
             "/skills/skill_service": paths.join(_SKILL_USER_DIR, native.package_name(), binary_name),
             "/skills/skill_service_config.proto.bin": paths.join(_SKILL_USER_DIR, native.package_name(), skill_service_config_name + ".pbbin"),
         },
-        workdir = "/",
-        compatible_with = kwargs.get("compatible_with"),
-        visibility = ["//visibility:private"],
-        testonly = kwargs.get("testonly"),
+        "workdir": "/",
+    }
+    cc_oci_image(
+        name = image_name,
+        **_merge_image_kwargs(name, "cc_oci_image", cc_oci_image_kwargs, kwargs)
     )
 
-    _intrinsic_skill(
+    _intrinsic_skill_rule(
         name = name,
-        image = service_image_name,
+        image = image_name + ".tar",
         manifest = augmented_manifest_provider_target,
-        **kwargs
+        visibility = kwargs.get("visibility"),
+        testonly = kwargs.get("testonly"),
     )
 
 def py_skill(
@@ -516,7 +503,7 @@ def py_skill(
     """Creates python skill targets.
 
     Generates the following targets:
-    * a skill container image target named 'name'.
+    * a skill bundle target named 'name' and a skill container image target named '<name>_image'.
 
     Args:
       name: The name of the skill to build
@@ -524,8 +511,13 @@ def py_skill(
                 a skill_manifest() target.
       deps: The Python library dependencies of the skill. This is normally at least the python
             proto library for the skill and the skill implementation.
-      base_image: The base container_image target to use for the skill service image.
-      **kwargs: additional arguments passed to the container_image rule, such as visibility.
+      base_image: The base container_image target to use for the skill service image. Use this to add
+                  extra files or layers to the skill image.
+      **kwargs: additional arguments passed to the python_oci_image rule, such as visibility, tags,
+                env or target_compatible_with. tags, testonly, compatible_with and
+                target_compatible_with also apply to the generated image structure test. Only
+                visibility and testonly apply to the skill bundle target. Image contents such as
+                files, tars, layers or symlinks are not supported; use base_image instead.
     """
     binary_name = "_%s_binary" % name
     _py_skill_service(
@@ -550,31 +542,32 @@ def py_skill(
         tags = ["manual", "avoid_dep"],
     )
 
-    service_image_name = "_%s_service_image" % name
-    python_oci_image(
-        name = service_image_name,
-        base = base_image,
-        binary = binary_name,
-        directory = _SKILL_USER_DIR,
-        data_path = "/",
-        files = [
+    image_name = "%s_image" % name
+    python_oci_image_kwargs = {
+        "base": base_image,
+        "binary": binary_name,
+        "data_path": "/",
+        "directory": _SKILL_USER_DIR,
+        "files": [
             skill_service_config_name,
         ],
-        symlinks = {
+        "symlinks": {
             "/skills/skill_service": paths.join(_SKILL_USER_DIR, native.package_name(), binary_name),
             # TODO(b/379017440): Support this in a nicer way, presumably directly in python_oci_image.
             "/skills/skill_service.runfiles": paths.join(_SKILL_USER_DIR, native.repo_name(), native.package_name(), binary_name + ".runfiles"),
             "/skills/skill_service_config.proto.bin": paths.join(_SKILL_USER_DIR, native.package_name(), skill_service_config_name + ".pbbin"),
         },
-        workdir = "/",
-        compatible_with = kwargs.get("compatible_with"),
-        visibility = ["//visibility:private"],
-        testonly = kwargs.get("testonly"),
+        "workdir": "/",
+    }
+    python_oci_image(
+        name = image_name,
+        **_merge_image_kwargs(name, "python_oci_image", python_oci_image_kwargs, kwargs)
     )
 
-    _intrinsic_skill(
+    _intrinsic_skill_rule(
         name = name,
-        image = service_image_name,
+        image = image_name + ".tar",
         manifest = augmented_manifest_provider_target,
-        **kwargs
+        visibility = kwargs.get("visibility"),
+        testonly = kwargs.get("testonly"),
     )
