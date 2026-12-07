@@ -22,6 +22,8 @@ import math
 import threading
 import time
 from typing import Protocol
+from typing import TYPE_CHECKING
+from typing import TypeAlias
 from typing import TypeVar
 
 from google.protobuf import any_pb2
@@ -43,6 +45,14 @@ _RESERVED_STORE_ROOTS = frozenset({"in", "@"})
 _T = TypeVar("_T")
 _default_pubsub_lock = threading.Lock()
 _default_pubsub_instance: PubSubLike | None = None
+
+
+if TYPE_CHECKING:
+  import _typeshed  # pylint: disable=g-import-not-at-top
+
+  ByteBuffer: TypeAlias = _typeshed.ReadableBuffer
+else:
+  ByteBuffer: TypeAlias = bytes | memoryview
 
 
 class KeyValueStoreLike(Protocol):
@@ -71,6 +81,18 @@ class KeyValueStoreLike(Protocol):
 
     Returns:
       The stored raw byte payload.
+    """
+    ...
+
+  def get_raw_buffer(self, key: str, timeout: float) -> ByteBuffer:
+    """Reads a read-only PEP 3118 raw byte buffer stored at `key`.
+
+    Args:
+      key: Literal key inside the store namespace.
+      timeout: Finite, non-negative query timeout in seconds.
+
+    Returns:
+      The stored raw byte payload as a read-only PEP 3118 buffer.
     """
     ...
 
@@ -320,6 +342,43 @@ def kvstore_get_raw(
   validate_literal_key(key, field_name="key")
   return read_with_transient_not_found_retry(
       lambda remaining: bytes(kv_store.get_raw(key, remaining)),
+      description=description,
+      key=key,
+      timeout=timeout,
+  )
+
+
+def kvstore_get_raw_buffer(
+    kv_store: KeyValueStoreLike,
+    key: str,
+    timeout: float,
+    *,
+    description: str,
+) -> ByteBuffer:
+  """Reads a raw byte buffer from `kv_store` with transient NOT_FOUND retry.
+
+  Calls `kv_store.get_raw_buffer(key=key, timeout=...)` so callers can consume
+  zero-copy PEP 3118 buffers (such as `pubsub.RawBuffer` or a read-only
+  `memoryview`).
+
+  Args:
+    kv_store: Store handle to query.
+    key: Literal KVStore key to read.
+    timeout: Finite, non-negative total timeout budget in seconds.
+    description: Human-readable resource label used in retry warning logs.
+
+  Returns:
+    The stored raw byte payload as a read-only PEP 3118 buffer.
+
+  Raises:
+    ValueError: If `key` or `timeout` fails validation.
+    Exception: Propagates underlying store errors once retries stop.
+  """
+  validate_literal_key(value=key, field_name="key")
+  return read_with_transient_not_found_retry(
+      fetch_fn=lambda remaining: kv_store.get_raw_buffer(
+          key=key, timeout=remaining
+      ),
       description=description,
       key=key,
       timeout=timeout,
