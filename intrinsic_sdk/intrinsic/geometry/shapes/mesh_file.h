@@ -43,6 +43,11 @@ class MeshFile : public ShapeBase {
         scale_(scale) {
     CHECK_GT(scale.minCoeff(), 0) << "Mesh scale elements must be all positive";
   }
+
+  MeshFile(const MeshFile&) = default;
+  MeshFile& operator=(const MeshFile&) = default;
+  MeshFile(MeshFile&&) noexcept = default;
+  MeshFile& operator=(MeshFile&&) noexcept = default;
   ~MeshFile() override = default;
 
   std::unique_ptr<ShapeBase> clone() const override {

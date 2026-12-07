@@ -34,6 +34,11 @@ class ConvexHull : public ShapeBase {
    */
   explicit ConvexHull(std::vector<eigenmath::Vector3d> vertices)
       : ShapeBase(type), vertices_(std::move(vertices)) {}
+
+  ConvexHull(const ConvexHull&) = default;
+  ConvexHull& operator=(const ConvexHull&) = default;
+  ConvexHull(ConvexHull&&) noexcept = default;
+  ConvexHull& operator=(ConvexHull&&) noexcept = default;
   ~ConvexHull() override = default;
 
   std::unique_ptr<ShapeBase> clone() const override {

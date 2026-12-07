@@ -49,6 +49,11 @@ class TriangleMesh : public ShapeBase {
         << "The triangles vector must contain valid indices to the vertices "
            "vector";
   }
+
+  TriangleMesh(const TriangleMesh&) = default;
+  TriangleMesh& operator=(const TriangleMesh&) = default;
+  TriangleMesh(TriangleMesh&&) noexcept = default;
+  TriangleMesh& operator=(TriangleMesh&&) noexcept = default;
   ~TriangleMesh() override = default;
 
   std::unique_ptr<ShapeBase> clone() const override {

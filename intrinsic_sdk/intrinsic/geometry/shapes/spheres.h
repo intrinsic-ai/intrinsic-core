@@ -34,6 +34,11 @@ class Spheres : public ShapeBase {
    */
   explicit Spheres(const std::vector<Sphere>& spheres)
       : ShapeBase(type), spheres_(spheres) {}
+
+  Spheres(const Spheres&) = default;
+  Spheres& operator=(const Spheres&) = default;
+  Spheres(Spheres&&) noexcept = default;
+  Spheres& operator=(Spheres&&) noexcept = default;
   ~Spheres() override = default;
 
   std::unique_ptr<ShapeBase> clone() const override {
