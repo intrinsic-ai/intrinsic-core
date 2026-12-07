@@ -25,7 +25,6 @@
 
 #include "absl/flags/flag.h"
 #include "absl/log/check.h"
-#include "absl/log/flags.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/strings/str_cat.h"
@@ -33,7 +32,6 @@
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
 #include "google/longrunning/operations.grpc.pb.h"
-#include "google/longrunning/operations.pb.h"
 #include "grpc/grpc.h"
 #include "grpcpp/security/server_credentials.h"
 #include "grpcpp/server_builder.h"
@@ -48,8 +46,6 @@
 #include "intrinsic/util/thread/thread.h"
 #include "intrinsic/world/proto/object_world_service.grpc.pb.h"
 #include "intrinsic/world/service/robot_calibration/robot_kinematics_updater.h"
-#include "intrinsic/world/service/updater/world_updater.h"
-#include "intrinsic/world/service/updater/world_updater_config.pb.h"
 #include "intrinsic/world/service/world_service.grpc.pb.h"
 
 ABSL_FLAG(int32_t, port, 10002, "port to listen on");
@@ -72,7 +68,6 @@ namespace {
 // std::atomic is safe, as long as it is lock-free
 std::atomic<bool> g_shutdown_requested = false;
 static_assert(std::atomic<bool>::is_always_lock_free);
-}  // namespace
 
 absl::StatusOr<std::unique_ptr<
     intrinsic_proto::world::internal::WorldService::StubInterface>>
@@ -175,7 +170,7 @@ absl::Status MainImpl() {
   const std::string server_address =
       absl::StrCat("[::]:", absl::GetFlag(FLAGS_port));
 
-  std::shared_ptr<grpc::ServerCredentials> creds =
+  const std::shared_ptr<grpc::ServerCredentials> creds =
       grpc::InsecureServerCredentials();  // NOLINT
   grpc::ServerBuilder builder;
   builder.AddListeningPort(server_address, creds);
@@ -216,11 +211,13 @@ absl::Status MainImpl() {
   return absl::OkStatus();
 }
 
+}  // namespace
 }  // namespace intrinsic
 
 int main(int argc, char** argv) {
   InitIntrinsic(argv[0], argc, argv);
-  intrinsic::OpenCensusPlugin open_census(/*service_name=*/"world_updater");
+  const intrinsic::OpenCensusPlugin open_census(
+      /*service_name=*/"world_updater");
 
   QCHECK_OK(intrinsic::MainImpl());
 

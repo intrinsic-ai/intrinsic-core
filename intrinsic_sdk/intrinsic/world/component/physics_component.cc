@@ -35,15 +35,14 @@ class PhysicsComponentImpl : public PhysicsComponent {
  public:
   PhysicsComponentImpl() = default;
   PhysicsComponentImpl(
-      double mass_kg, Pose3d this_t_center_of_mass,
-      const eigenmath::Matrix3d& inertia,
-      const std::optional<intrinsic_proto::world::Friction> friction,
-      const std::optional<intrinsic_proto::world::Torsional> torsional,
+      double mass_kg, Pose3d this_t_center_of_mass, eigenmath::Matrix3d inertia,
+      const std::optional<intrinsic_proto::world::Friction>& friction,
+      const std::optional<intrinsic_proto::world::Torsional>& torsional,
       std::optional<double> contact_kp, std::optional<double> contact_kd,
       std::optional<bool> kinematic)
       : mass_kg_(mass_kg),
         this_t_center_of_mass_(std::move(this_t_center_of_mass)),
-        inertia_(inertia),
+        inertia_(std::move(inertia)),
         friction_(friction.value_or(DefaultSurfaceFriction())),
         torsional_(torsional.value_or(DefaultTorsional())),
         contact_kp_(contact_kp),

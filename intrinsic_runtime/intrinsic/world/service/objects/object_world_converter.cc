@@ -56,6 +56,7 @@
 #include "intrinsic/world/objects/root_object.h"
 #include "intrinsic/world/objects/simple_world_object_visitor.h"
 #include "intrinsic/world/objects/world_object_internal.h"
+#include "intrinsic/world/proto/object_world_refs.pb.h"
 #include "intrinsic/world/proto/object_world_service.pb.h"
 #include "intrinsic/world/proto/object_world_updates.pb.h"
 #include "intrinsic/world/proto/ppr_component.pb.h"
@@ -63,15 +64,14 @@
 #include "intrinsic/world/service/world_mutex.h"
 #include "intrinsic/world/world.h"
 
-namespace intrinsic {
-namespace object_world {
+namespace intrinsic::object_world {
 
 namespace {
 
 intrinsic_proto::world::ObjectFullPath ToProto(
     const std::vector<WorldObjectName>& full_path) {
   intrinsic_proto::world::ObjectFullPath result;
-  result.mutable_object_names()->Reserve(full_path.size());
+  result.mutable_object_names()->Reserve(static_cast<int>(full_path.size()));
   for (const WorldObjectName& object_name : full_path) {
     result.add_object_names(object_name.value());
   }
@@ -89,7 +89,7 @@ absl::StatusOr<intrinsic_proto::world::Frame> ToProto(
   result.mutable_object()->set_name(frame.GetParent()->GetName().value());
   result.set_is_attachment_frame(frame.IsAttachmentFrame());
 
-  if (frame.GetParentFrame()) {
+  if (frame.GetParentFrame() != nullptr) {
     result.mutable_parent_frame()->set_id(
         frame.GetParentFrame()->GetId().value());
     result.mutable_parent_frame()->set_name(
@@ -104,7 +104,7 @@ absl::StatusOr<intrinsic_proto::world::Frame> ToProto(
     id_and_name->set_name(child_frame->GetName().value());
   }
   if (view == intrinsic_proto::world::ObjectView::FULL) {
-    INTR_ASSIGN_OR_RETURN(Pose parent_t_this, frame.GetParentTThis());
+    INTR_ASSIGN_OR_RETURN(const Pose parent_t_this, frame.GetParentTThis());
     *result.mutable_parent_t_this() = ToProto(parent_t_this);
   }
   return result;
@@ -117,20 +117,20 @@ class KinematicObjectComponentSettingVisitor
       intrinsic_proto::world::Object* object)
       : object_(object) {}
 
-  absl::Status DefaultVisit(const WorldObject& object) override {
+  absl::Status DefaultVisit(const WorldObject& /*object*/) override {
     return absl::OkStatus();
   }
 
   absl::Status Visit(const KinematicObject& kinematic_object) override {
-    INTR_ASSIGN_OR_RETURN(eigenmath::VectorXd joint_positions,
+    INTR_ASSIGN_OR_RETURN(const eigenmath::VectorXd joint_positions,
                           kinematic_object.GetJointPositions());
-    INTR_ASSIGN_OR_RETURN(JointLimitsXd joint_system_limits,
+    INTR_ASSIGN_OR_RETURN(const JointLimitsXd joint_system_limits,
                           kinematic_object.GetJointSystemLimits());
-    INTR_ASSIGN_OR_RETURN(JointLimitsXd joint_application_limits,
+    INTR_ASSIGN_OR_RETURN(const JointLimitsXd joint_application_limits,
                           kinematic_object.GetJointApplicationLimits());
-    INTR_ASSIGN_OR_RETURN(std::vector<JointEntityId> joint_ids,
+    INTR_ASSIGN_OR_RETURN(const std::vector<JointEntityId> joint_ids,
                           kinematic_object.GetJointEntityIds());
-    INTR_ASSIGN_OR_RETURN(bool are_kinematics_updated,
+    INTR_ASSIGN_OR_RETURN(const bool are_kinematics_updated,
                           kinematic_object.AreRobotKinematicsUpdated());
 
     intrinsic_proto::world::KinematicObjectComponent* component =
@@ -142,10 +142,11 @@ class KinematicObjectComponentSettingVisitor
         ToProto(joint_application_limits);
     component->set_are_kinematics_updated(are_kinematics_updated);
 
-    component->mutable_joint_entity_ids()->Reserve(joint_ids.size());
+    component->mutable_joint_entity_ids()->Reserve(
+        static_cast<int>(joint_ids.size()));
     for (const auto& joint_id : joint_ids) {
       INTR_ASSIGN_OR_RETURN(
-          AttachmentEntityId joint_attachment_id,
+          const AttachmentEntityId joint_attachment_id,
           kinematic_object.GetEntityWorld().ValidateEntity<AttachmentEntityId>(
               joint_id));
       *component->mutable_joint_entity_ids()->Add() =
@@ -164,11 +165,12 @@ class KinematicObjectComponentSettingVisitor
                           kinematic_object.GetNamedJointConfigurations());
     std::vector<std::pair<std::string, eigenmath::VectorXd>> stored_configs(
         stored_configs_map.begin(), stored_configs_map.end());
-    std::sort(stored_configs.begin(), stored_configs.end(),
-              [](const std::pair<std::string, eigenmath::VectorXd>& config_a,
-                 const std::pair<std::string, eigenmath::VectorXd>& config_b) {
-                return config_a.first < config_b.first;
-              });
+    std::ranges::sort(
+        stored_configs,
+        [](const std::pair<std::string, eigenmath::VectorXd>& config_a,
+           const std::pair<std::string, eigenmath::VectorXd>& config_b) {
+          return config_a.first < config_b.first;
+        });
     for (const auto& [name, config_positions] : stored_configs) {
       intrinsic_proto::world::NamedJointConfiguration* config =
           component->add_named_joint_configurations();
@@ -213,7 +215,7 @@ class KinematicObjectComponentSettingVisitor
 
 absl::StatusOr<intrinsic_proto::world::WorldMetadata> ToProto(
     const WorldAndMutex& world, absl::string_view world_id) {
-  absl::ReaderMutexLock lock(*world.mtx);
+  const absl::ReaderMutexLock lock(*world.mtx);
   return ToProtoLocked(world, world_id);
 }
 
@@ -301,19 +303,20 @@ absl::StatusOr<intrinsic_proto::world::Object> ToProto(
   result.set_world_id(world_id);
   result.set_id(object.GetId().value());
   result.set_name(object.GetName().value());
-  INTR_ASSIGN_OR_RETURN(bool name_is_global_alias, object.NameIsGlobalAlias());
+  INTR_ASSIGN_OR_RETURN(const bool name_is_global_alias,
+                        object.NameIsGlobalAlias());
   result.set_name_is_global_alias(name_is_global_alias);
 
   SimpleWorldObjectConstVisitor type_setting_visitor(
-      [&](const RootObject& root_object) {
+      [&](const RootObject& /*root_object*/) {
         result.set_type(intrinsic_proto::world::ROOT);
         return absl::OkStatus();
       },
-      [&](const PhysicalObject& physical_object) {
+      [&](const PhysicalObject& /*physical_object*/) {
         result.set_type(intrinsic_proto::world::PHYSICAL_OBJECT);
         return absl::OkStatus();
       },
-      [&](const KinematicObject& kinematic_object) {
+      [&](const KinematicObject& /*kinematic_object*/) {
         result.set_type(intrinsic_proto::world::KINEMATIC_OBJECT);
         return absl::OkStatus();
       });
@@ -350,7 +353,7 @@ absl::StatusOr<intrinsic_proto::world::Object> ToProto(
       view != intrinsic_proto::world::ObjectView::OBJECT_VIEW_UNSPECIFIED) {
     intrinsic_proto::world::ObjectComponent& object_component =
         *result.mutable_object_component();
-    INTR_ASSIGN_OR_RETURN(Pose parent_t_this, object.GetParentTThis());
+    INTR_ASSIGN_OR_RETURN(const Pose parent_t_this, object.GetParentTThis());
     *object_component.mutable_parent_t_this() = ToProto(parent_t_this);
   }
 
@@ -364,11 +367,12 @@ absl::StatusOr<intrinsic_proto::world::Object> ToProto(
   KinematicObjectComponentSettingVisitor visitor(&result);
   INTR_RETURN_IF_ERROR(object.Accept(visitor));
 
-  INTR_ASSIGN_OR_RETURN(AttachmentEntityId root_id, object.GetRootEntityId());
+  INTR_ASSIGN_OR_RETURN(const AttachmentEntityId root_id,
+                        object.GetRootEntityId());
   result.set_root_entity_id(ObjectWorldResourceIdForEntity(root_id).value());
 
-  for (AttachmentEntityId entity_id : object.GetEntityIds()) {
-    INTR_ASSIGN_OR_RETURN(intrinsic_proto::world::Entity entity_proto,
+  for (const AttachmentEntityId entity_id : object.GetEntityIds()) {
+    INTR_ASSIGN_OR_RETURN(const intrinsic_proto::world::Entity entity_proto,
                           ToProto(entity_id, world_id, object));
     result.mutable_entities()->insert({entity_proto.id(), entity_proto});
   }
@@ -434,5 +438,4 @@ world::ObjectEntityFilter FromProto(
   return world::ObjectEntityFilter::FromProto(entity_filter);
 }
 
-}  // namespace object_world
-}  // namespace intrinsic
+}  // namespace intrinsic::object_world

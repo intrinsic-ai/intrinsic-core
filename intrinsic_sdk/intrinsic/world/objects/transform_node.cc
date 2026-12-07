@@ -21,8 +21,7 @@
 #include "intrinsic/world/objects/object_world_ids.h"
 #include "intrinsic/world/proto/object_world_refs.pb.h"
 
-namespace intrinsic {
-namespace world {
+namespace intrinsic::world {
 
 TransformNode::TransformNode(std::shared_ptr<const Data> data)
     : data_(std::move(data)) {}
@@ -40,5 +39,4 @@ TransformNode::TransformNodeReference() const {
 
 const TransformNode::Data& TransformNode::GetData() const { return *data_; }
 
-}  // namespace world
-}  // namespace intrinsic
+}  // namespace intrinsic::world

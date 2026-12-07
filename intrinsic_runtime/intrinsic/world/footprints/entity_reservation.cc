@@ -27,6 +27,7 @@
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/world/entity_id.h"
 #include "intrinsic/world/labels.h"
+#include "intrinsic/world/proto/entity_search.pb.h"
 #include "intrinsic/world/util/entity_search_util.h"
 #include "intrinsic/world/world.h"
 #include "ortools/base/stl_util.h"
@@ -83,9 +84,9 @@ absl::StatusOr<EntityReservationConflict> EntityReservation::HasConflict(
   }
 
   // Convert entity resource to a set of entity ids.
-  INTR_ASSIGN_OR_RETURN(absl::btree_set<EntityId> entities,
+  INTR_ASSIGN_OR_RETURN(const absl::btree_set<EntityId> entities,
                         ExtractSortedEntityIds(world));
-  INTR_ASSIGN_OR_RETURN(absl::btree_set<EntityId> other_entities,
+  INTR_ASSIGN_OR_RETURN(const absl::btree_set<EntityId> other_entities,
                         other.ExtractSortedEntityIds(world));
 
   // If the entity id sets overlap, then there is a conflict.
