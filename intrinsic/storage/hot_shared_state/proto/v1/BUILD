@@ -31,14 +31,12 @@ proto_library(
 
 py_proto_library(
     name = "cluster_service_py_pb2",
-    visibility = ["//intrinsic/storage/hot_shared_state:__subpackages__"],
     deps = [":cluster_service_proto"],
 )
 
 py_grpc_library(
     name = "cluster_service_py_pb2_grpc",
     srcs = [":cluster_service_proto"],
-    visibility = ["//intrinsic/storage/hot_shared_state:__subpackages__"],
     deps = [":cluster_service_py_pb2"],
 )
 
@@ -51,10 +49,7 @@ go_proto_library(
     importpath = "intrinsic/storage/hot_shared_state/proto/v1/cluster_service_go_proto",
     protos = [":cluster_service_proto"],
     visibility = [
-        "//intrinsic/assets/deploy:__subpackages__",
-        "//intrinsic/kubernetes/data_store:__subpackages__",
         "//intrinsic/kubernetes/workcell_spec:__pkg__",
-        "//intrinsic/resources/service:__pkg__",
         "//intrinsic/storage/hot_shared_state:__subpackages__",
     ],
     deps = ["//intrinsic/config/proto:cluster_go_proto"],
@@ -62,7 +57,6 @@ go_proto_library(
 
 cc_proto_library(
     name = "cluster_service_cc_proto",
-    visibility = ["//intrinsic/storage/hot_shared_state:__subpackages__"],
     deps = [":cluster_service_proto"],
 )
 
@@ -71,7 +65,6 @@ cc_grpc_library(
     srcs = [":cluster_service_proto"],
     generate_mocks = False,  # Please use FakeHSS instead.
     grpc_only = True,
-    visibility = ["//intrinsic/storage/hot_shared_state:__subpackages__"],
     deps = [":cluster_service_cc_proto"],
 )
 
