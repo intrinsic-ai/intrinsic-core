@@ -252,6 +252,13 @@ py_library(
 )
 
 py_library(
+    name = "status_matcher",
+    testonly = True,
+    srcs = ["status_matcher.py"],
+    deps = [":status_exception"],
+)
+
+py_library(
     name = "status_specs_py",
     srcs = ["status_specs.py"],
     deps = [

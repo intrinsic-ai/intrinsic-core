@@ -15,7 +15,7 @@
 load("@com_google_protobuf//bazel:cc_proto_library.bzl", "cc_proto_library")
 load("@com_google_protobuf//bazel:py_proto_library.bzl", "py_proto_library")
 load("//bazel:protos.bzl", "proto_library")
-load("//bazel:python.bzl", "py_library")
+load("//bazel:python.bzl", "py_library", "py_test")
 load("//intrinsic_sdk/intrinsic/skills/build_defs:skill.bzl", "py_skill", "skill_manifest")
 load("//intrinsic_sdk/bazel:go_macros.bzl", "go_proto_library")
 
@@ -104,6 +104,60 @@ py_library(
         "//intrinsic_sdk/intrinsic/world/python:object_world_resources",
         "@ai_intrinsic_sdks_pip_deps//numpy",
         "@intrinsic_apis//intrinsic/skills/proto:footprint_py_pb2",
+    ],
+)
+
+py_test(
+    name = "move_to_contact_test",
+    timeout = "moderate",
+    srcs = ["move_to_contact_test.py"],
+    data = [
+        ":move_to_contact_manifest",
+        "//intrinsic/skills/apps/test_data:ur5e_world",
+    ],
+    flaky = True,  # TODO: b/506851417 - Remove once the test is fixed.
+    shard_count = 5,
+    deps = [
+        ":move_to_contact",
+        ":move_to_contact_proto_py_pb2",
+        "//intrinsic/world/python/testing:fake_world_service",
+        "//intrinsic_control/intrinsic/icon/actions:force_primitive_py_pb2",
+        "//intrinsic_control/intrinsic/icon/actions:stop_utils",
+        "//intrinsic_control/intrinsic/icon/control/primitives/force_control/proto:controller_params_py_pb2",
+        "//intrinsic_control/intrinsic/icon/python:icon",
+        "//intrinsic_control/intrinsic/icon/python:icon_logging",
+        "//intrinsic_control/intrinsic/icon/python/testing:icon_fake",
+        "//intrinsic_sdk/intrinsic/logging/proto:log_item_py_pb2",
+        "//intrinsic_sdk/intrinsic/math/python:data_types",
+        "//intrinsic_sdk/intrinsic/math/python:proto_conversion",
+        "//intrinsic_sdk/intrinsic/motion_planning:motion_planner_client_py",
+        "//intrinsic_sdk/intrinsic/skills/python:skill_canceller",
+        "//intrinsic_sdk/intrinsic/skills/python:skill_interface",
+        "//intrinsic_sdk/intrinsic/skills/testing:skill_test_utils",
+        "//intrinsic_sdk/intrinsic/solutions/testing:compare",
+        "//intrinsic_sdk/intrinsic/util/grpc:connection",
+        "//intrinsic_sdk/intrinsic/util/status:status_exception",
+        "//intrinsic_sdk/intrinsic/util/status:status_matcher",
+        "//intrinsic_sdk/intrinsic/world/proto:object_world_service_py_pb2_grpc",
+        "//intrinsic_sdk/intrinsic/world/python:object_world_client",
+        "//intrinsic_sdk/intrinsic/world/python:object_world_ids",
+        "@ai_intrinsic_sdks_pip_deps//numpy",
+        "@com_github_grpc_grpc//src/python/grpcio/grpc:grpcio",
+        "@com_google_absl_py//absl/testing:absltest",
+        "@com_google_absl_py//absl/testing:parameterized",
+        "@com_google_protobuf//:protobuf_python",
+        "@intrinsic_apis//intrinsic/icon/actions:tare_force_torque_sensor_py_pb2",
+        "@intrinsic_apis//intrinsic/icon/equipment:force_control_settings_py_pb2",
+        "@intrinsic_apis//intrinsic/icon/equipment:icon_equipment_py_pb2",
+        "@intrinsic_apis//intrinsic/icon/proto:cart_space_py_pb2",
+        "@intrinsic_apis//intrinsic/icon/proto:part_status_py_pb2",
+        "@intrinsic_apis//intrinsic/icon/proto:streaming_output_py_pb2",
+        "@intrinsic_apis//intrinsic/icon/proto/v1:service_py_pb2",
+        "@intrinsic_apis//intrinsic/kinematics/types:joint_limits_py_pb2",
+        "@intrinsic_apis//intrinsic/math/proto:vector3_py_pb2",
+        "@intrinsic_apis//intrinsic/resources/proto:resource_handle_py_pb2",
+        "@intrinsic_apis//intrinsic/skills/proto:footprint_py_pb2",
+        "@rules_python//python/runfiles",
     ],
 )
 
