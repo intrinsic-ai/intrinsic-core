@@ -104,3 +104,47 @@ cc_library(
         "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_updates_cc_proto",
     ],
 )
+
+cc_library(
+    name = "reserialize_geometries",
+    srcs = ["reserialize_geometries.cc"],
+    hdrs = ["reserialize_geometries.h"],
+    deps = [
+        "//intrinsic_sdk/intrinsic/geometry/storage:geometry_deserializer",
+        "//intrinsic_sdk/intrinsic/geometry/storage:geometry_serializer",
+        "//intrinsic_sdk/intrinsic/geometry/storage:reserialize_geometry",
+        "//intrinsic_sdk/intrinsic/util/status:status_builder",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "@abseil-cpp//absl/status",
+        "@intrinsic_apis//intrinsic/scene/proto/v1:entity_cc_proto",
+        "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_cc_proto",
+        "@intrinsic_apis//intrinsic/world/proto:geometry_component_cc_proto",
+    ],
+)
+
+cc_library(
+    name = "scene_object_directory",
+    srcs = ["scene_object_directory.cc"],
+    hdrs = ["scene_object_directory.h"],
+    deps = [
+        ":reserialize_geometries",
+        "//intrinsic_sdk/intrinsic/geometry/storage:file_system_storage",
+        "//intrinsic_sdk/intrinsic/geometry/storage:geometry_deserializer",
+        "//intrinsic_sdk/intrinsic/geometry/storage:geometry_library",
+        "//intrinsic_sdk/intrinsic/scene/conversion:user_data",
+        "//intrinsic_sdk/intrinsic/scene/scene_object:scene_object_pbtxt",
+        "//intrinsic_sdk/intrinsic/util/status:ret_check",
+        "//intrinsic_sdk/intrinsic/util/status:status_builder",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "@abseil-cpp//absl/base:nullability",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings:string_view",
+        "@com_google_protobuf//:protobuf",
+        "@intrinsic_apis//intrinsic/geometry/proto/v1:geometry_cc_proto",
+        "@intrinsic_apis//intrinsic/geometry/proto/v1:transformed_geometry_cc_proto",
+        "@intrinsic_apis//intrinsic/scene/proto/v1:entity_cc_proto",
+        "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_cc_proto",
+        "@intrinsic_apis//intrinsic/world/proto:geometry_component_cc_proto",
+    ],
+)

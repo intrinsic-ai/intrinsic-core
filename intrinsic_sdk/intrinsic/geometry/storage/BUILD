@@ -40,6 +40,38 @@ cc_library(
 )
 
 cc_library(
+    name = "file_system_storage",
+    srcs = ["file_system_storage.cc"],
+    hdrs = ["file_system_storage.h"],
+    copts = ["-fexceptions"] + select({
+        "@platforms//cpu:x86_32": ["-frounding-math"],
+        "@platforms//cpu:x86_64": ["-frounding-math"],
+        "//conditions:default": [],
+    }),
+    deps = [
+        ":geometry_deserializer",
+        ":geometry_library",
+        ":geometry_serializer",
+        "//intrinsic_sdk/intrinsic/geometry/api:exact_geometry",
+        "//intrinsic_sdk/intrinsic/geometry/api:geometry",
+        "//intrinsic_sdk/intrinsic/geometry/api:geometry_fingerprint",
+        "//intrinsic_sdk/intrinsic/geometry/api:io",
+        "//intrinsic_sdk/intrinsic/geometry/api:renderable",
+        "//intrinsic_sdk/intrinsic/geometry/api:renderable_generation",
+        "//intrinsic_sdk/intrinsic/util/status:status_builder",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "@abseil-cpp//absl/functional:function_ref",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/strings:string_view",
+        "@intrinsic_apis//intrinsic/geometry/proto/v1:exact_geometry_cc_proto",
+        "@intrinsic_apis//intrinsic/geometry/proto/v1:geometry_storage_refs_cc_proto",
+        "@intrinsic_apis//intrinsic/geometry/proto/v1:material_cc_proto",
+    ],
+)
+
+cc_library(
     name = "geometry_deserializer",
     hdrs = ["geometry_deserializer.h"],
     deps = [
@@ -168,5 +200,21 @@ cc_library(
         "@abseil-cpp//absl/strings:string_view",
         "@abseil-cpp//absl/time",
         "@com_google_protobuf//:protobuf",
+    ],
+)
+
+cc_library(
+    name = "reserialize_geometry",
+    srcs = ["reserialize_geometry.cc"],
+    hdrs = ["reserialize_geometry.h"],
+    deps = [
+        ":geometry_deserializer",
+        ":geometry_serializer",
+        "//intrinsic_sdk/intrinsic/geometry/api:geometry",
+        "//intrinsic_sdk/intrinsic/geometry/api:io",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "@abseil-cpp//absl/status",
+        "@intrinsic_apis//intrinsic/geometry/proto/v1:geometry_cc_proto",
+        "@intrinsic_apis//intrinsic/geometry/proto/v1:transformed_geometry_cc_proto",
     ],
 )

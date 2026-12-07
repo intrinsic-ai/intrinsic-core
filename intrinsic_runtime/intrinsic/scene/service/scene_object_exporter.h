@@ -22,7 +22,8 @@
 namespace intrinsic {
 
 // Exports a SceneObject according to the specified format in ExportRequest.
-// Supports SDF export, optionally bundling mesh geometries into a zip archive.
+// Supports SDF (optionally zipped with mesh geometries), GLB, and TEXTPROTO
+// formats.
 absl::StatusOr<intrinsic_proto::scene_object::v1::ExportResponse>
 ExportSceneObject(
     const intrinsic_proto::scene_object::v1::ExportRequest& request,

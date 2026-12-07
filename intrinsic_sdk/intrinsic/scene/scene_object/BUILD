@@ -57,3 +57,25 @@ cc_library(
         "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_cc_proto",
     ],
 )
+
+cc_library(
+    name = "scene_object_pbtxt",
+    srcs = ["scene_object_pbtxt.cc"],
+    hdrs = ["scene_object_pbtxt.h"],
+    visibility = [
+        "//intrinsic:intrinsic_internal",
+    ],
+    deps = [
+        "//intrinsic_sdk/intrinsic/scene/conversion:user_data",
+        "//intrinsic_sdk/intrinsic/util/proto:descriptors",
+        "//intrinsic_sdk/intrinsic/util/proto:dynamic_message_parser",
+        "//intrinsic_sdk/intrinsic/util/proto:parse_text_proto",
+        "//intrinsic_sdk/intrinsic/util/status:ret_check",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "@abseil-cpp//absl/base:nullability",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings:string_view",
+        "@com_google_protobuf//:protobuf",
+        "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_cc_proto",
+    ],
+)

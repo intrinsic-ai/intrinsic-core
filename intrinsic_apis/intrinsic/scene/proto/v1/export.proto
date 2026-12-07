@@ -40,6 +40,11 @@ message ExportRequest {
     // other options such as `include_geometries`, `include_user_data`, and
     // `fds` are ignored.
     EXPORT_FORMAT_GLB = 2;
+    // Export to textproto (`SceneObject`). If `include_geometries` is set to
+    // true, the response is a zip archive (`ExportResponse.zip_archive`)
+    // containing `scene_object.pbtxt` and `geometries/*`. Otherwise, it is
+    // plain textproto (`ExportResponse.textproto`).
+    EXPORT_FORMAT_TEXTPROTO = 3;
   }
   // The format to export the SceneObject to.
   ExportFormat format = 2;
@@ -58,7 +63,8 @@ message ExportRequest {
 // Response containing the exported SceneObject.
 message ExportResponse {
   oneof data {
-    // Zip archive with `include_geometries=true`.
+    // Zip archive for `EXPORT_FORMAT_SDF` or `EXPORT_FORMAT_TEXTPROTO` when
+    // `include_geometries=true`.
     bytes zip_archive = 1;
 
     // Plain text SDF for `EXPORT_FORMAT_SDF` and `include_geometries=false`.
@@ -66,5 +72,9 @@ message ExportResponse {
 
     // Binary glTF (GLB) for `EXPORT_FORMAT_GLB`.
     bytes glb = 3;
+
+    // Plain deterministic textproto `SceneObject` for `EXPORT_FORMAT_TEXTPROTO`
+    // when `include_geometries=false`.
+    string textproto = 4;
   }
 }
