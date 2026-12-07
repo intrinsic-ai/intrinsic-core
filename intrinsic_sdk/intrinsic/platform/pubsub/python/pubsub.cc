@@ -20,6 +20,7 @@
 #include <pybind11/pytypes.h>
 #include <pybind11/stl.h>
 
+#include <atomic>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -381,24 +382,92 @@ absl::StatusOr<google::protobuf::Any> Get(KeyValueStore* self,
   return self->Get<google::protobuf::Any>(key, absl::Seconds(timeout));
 }
 
-absl::StatusOr<ImmutableBuffer> CopyPyBufferToImmutableBuffer(
-    const pybind11::buffer& value) {
-  if (PyBytes_CheckExact(value.ptr())) {
-    char* src = nullptr;
-    Py_ssize_t len = 0;
-    if (PyBytes_AsStringAndSize(value.ptr(), &src, &len) != 0) {
-      throw pybind11::error_already_set();
+constexpr uint32_t kGilShutdownBit = uint32_t{1} << 31;
+// Packs `kGilShutdownBit` (bit 31) with the count of active exact-`bytes`
+// deleters (bits 0..30). Constant-initialized and trivially destructible so it
+// stays valid even after C++ static destructors run while Zenoh's
+// `NoDestructor` singleton threads are still alive.
+constinit std::atomic<uint32_t> g_bytes_deleter_state{0};
+
+void BeginBytesDeleterShutdownAndDrain() {
+  uint32_t state = g_bytes_deleter_state.fetch_or(kGilShutdownBit,
+                                                  std::memory_order_acq_rel) |
+                   kGilShutdownBit;
+  if (state == kGilShutdownBit) {
+    return;
+  }
+  pybind11::gil_scoped_release release_gil;
+  while (state != kGilShutdownBit) {
+    g_bytes_deleter_state.wait(state, std::memory_order_acquire);
+    state = g_bytes_deleter_state.load(std::memory_order_acquire);
+  }
+}
+
+void DecrefExactBytesSafe(PyObject* raw_obj) noexcept {
+  uint32_t state = g_bytes_deleter_state.load(std::memory_order_acquire);
+  while ((state & kGilShutdownBit) == 0) {
+    if (g_bytes_deleter_state.compare_exchange_weak(
+            state, state + 1, std::memory_order_acq_rel,
+            std::memory_order_acquire)) {
+      absl::Cleanup release = []() noexcept {
+        if (g_bytes_deleter_state.fetch_sub(1, std::memory_order_acq_rel) ==
+            (kGilShutdownBit | 1)) {
+          g_bytes_deleter_state.notify_all();
+        }
+      };
+      if (IsPythonRuntimeAlive()) {
+        pybind11::gil_scoped_acquire gil;
+        Py_DECREF(raw_obj);
+      }
+      return;
     }
-    if (len < 0) {
-      return absl::InvalidArgumentError("Negative Py_buffer byte length");
-    }
-    const size_t size = static_cast<size_t>(len);
-    pybind11::gil_scoped_release release_gil;
+  }
+  // Interpreter shutdown has already started; leak the Python reference rather
+  // than acquiring the GIL or calling Py_DECREF during finalization.
+}
+
+// Payloads smaller than 4 KiB are cheaper to copy under the GIL than to manage
+// with a cross-thread GIL-acquiring deleter and transient PyThreadState on
+// Zenoh worker threads.
+constexpr size_t kZeroCopyBytesThreshold = 4096;
+
+absl::StatusOr<ImmutableBuffer> AdoptExactPyBytesToImmutableBuffer(
+    PyObject* raw_obj) {
+  char* src = nullptr;
+  Py_ssize_t len = 0;
+  if (PyBytes_AsStringAndSize(raw_obj, &src, &len) != 0) {
+    throw pybind11::error_already_set();
+  }
+  if (len < 0) {
+    return absl::InvalidArgumentError("Negative Py_buffer byte length");
+  }
+  const size_t size = static_cast<size_t>(len);
+  if (size == 0) {
+    return AdoptImmutableBuffer(/*data=*/nullptr, /*size=*/0,
+                                /*deleter=*/nullptr);
+  }
+  if (size < kZeroCopyBytesThreshold) {
     return CopyToImmutableBuffer(src, size);
+  }
+  // Exact Python `bytes` are immutable and have move-stable storage, so retain
+  // a reference and adopt zero-copy. `AdoptImmutableBuffer` invokes the deleter
+  // immediately on validation or control-block allocation failure, and
+  // `DecrefExactBytesSafe` is safe both re-entrantly under the GIL and from
+  // Zenoh worker threads racing with interpreter shutdown.
+  Py_INCREF(raw_obj);
+  return AdoptImmutableBuffer(
+      src, size, [raw_obj]() noexcept { DecrefExactBytesSafe(raw_obj); });
+}
+
+absl::StatusOr<ImmutableBuffer> PyBufferToImmutableBuffer(
+    const pybind11::buffer& value) {
+  PyObject* const raw_obj = value.ptr();
+  if (PyBytes_CheckExact(raw_obj)) {
+    return AdoptExactPyBytesToImmutableBuffer(raw_obj);
   }
 
   Py_buffer view;
-  if (PyObject_GetBuffer(value.ptr(), &view, PyBUF_FULL_RO) != 0) {
+  if (PyObject_GetBuffer(raw_obj, &view, PyBUF_FULL_RO) != 0) {
     throw pybind11::error_already_set();
   }
   absl::Cleanup release_view = [&view] { PyBuffer_Release(&view); };
@@ -406,18 +475,33 @@ absl::StatusOr<ImmutableBuffer> CopyPyBufferToImmutableBuffer(
     return absl::InvalidArgumentError("Negative Py_buffer byte length");
   }
   const size_t size = static_cast<size_t>(view.len);
-  INTR_ASSIGN_OR_RETURN(MutableBuffer buffer, AllocateMutableBuffer(size));
+  if (PyBuffer_IsContiguous(&view, 'C')) {
+    // Matches CPython's buffer-I/O convention (`socket.send`, `file.write`):
+    // `PyObject_GetBuffer` prevents resizing/reallocation while exported, and
+    // callers must not mutate the buffer in place concurrently with `set_raw`.
+    // Releasing the GIL across the full copy keeps Linux lazy-mmap page faults
+    // and multi-MB `std::memcpy` off the GIL. Inner scope re-acquires the GIL
+    // before `release_view` calls `PyBuffer_Release(&view)`.
+    pybind11::gil_scoped_release release_gil;
+    return CopyToImmutableBuffer(view.buf, size);
+  }
+  absl::StatusOr<MutableBuffer> buffer;
+  {
+    pybind11::gil_scoped_release release_gil;
+    buffer = AllocateMutableBuffer(size);
+  }
+  INTR_RETURN_IF_ERROR(buffer.status());
   if (size > 0 &&
-      PyBuffer_ToContiguous(buffer.data(), &view, view.len, 'C') != 0) {
+      PyBuffer_ToContiguous(buffer->data(), &view, view.len, 'C') != 0) {
     throw pybind11::error_already_set();
   }
-  return FreezeMutableBuffer(std::move(buffer));
+  return FreezeMutableBuffer(std::move(*buffer));
 }
 
 absl::Status SetRaw(KeyValueStore* self, absl::string_view key,
                     const pybind11::buffer& value) {
   INTR_ASSIGN_OR_RETURN(ImmutableBuffer buffer,
-                        CopyPyBufferToImmutableBuffer(value));
+                        PyBufferToImmutableBuffer(value));
   pybind11::gil_scoped_release release_gil;
   return self->SetRaw(key, std::move(buffer));
 }
@@ -431,7 +515,7 @@ absl::Status SetRawWithVerification(
         "SetWithVerificationOptions::timeout must be positive");
   }
   INTR_ASSIGN_OR_RETURN(ImmutableBuffer buffer,
-                        CopyPyBufferToImmutableBuffer(value));
+                        PyBufferToImmutableBuffer(value));
   pybind11::gil_scoped_release release_gil;
   return self->SetRawWithVerification(key, std::move(buffer), options);
 }
@@ -679,6 +763,12 @@ struct PyReleaseGilDeleter {
 PYBIND11_MODULE(pubsub, m) {
   pybind11::google::ImportStatusModule();
   pybind11_protobuf::ImportNativeProtoCasters();
+
+  // Gate background exact-`bytes` deleters before `Py_FinalizeEx()` sets
+  // `_PyRuntime._finalizing` so Zenoh worker threads never enter
+  // `gil_scoped_acquire` during interpreter teardown.
+  pybind11::module_::import("atexit").attr("register")(
+      pybind11::cpp_function(&BeginBytesDeleterShutdownAndDrain));
 
   pybind11::enum_<TopicConfig::TopicQoS>(m, "TopicQoS")
       .value("HIGH_RELIABILITY", TopicConfig::TopicQoS::HighReliability)
