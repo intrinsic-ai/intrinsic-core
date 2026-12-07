@@ -14,7 +14,13 @@
 
 #include "intrinsic/geometry/internal/util/timeout_predicate.h"
 
+#include <utility>
+
 #include "absl/status/status.h"
+#include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
+#include "absl/time/clock.h"
+#include "absl/time/time.h"
 
 namespace intrinsic::geo {
 TimeoutState::TimeoutState(absl::Duration timeout)
@@ -30,7 +36,9 @@ absl::StatusOr<TimeoutPredicate> TimeoutPredicate::Create(
 }
 
 bool TimeoutPredicate::HasTimedOut() const {
-  if (!IsActive()) return false;
+  if (!state_.has_value()) {
+    return false;
+  }
   return (absl::Now() - state_->start) > state_->timeout;
 }
 

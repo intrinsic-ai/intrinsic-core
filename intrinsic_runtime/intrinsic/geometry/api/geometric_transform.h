@@ -31,12 +31,12 @@ namespace intrinsic::geo {
  * scale vector. For TRS, it directly constructs the pose from translation and
  * rotation, and extracts the scale vector.
  *
- * @param gt The GeometricTransform proto to extract from.
+ * @param transform The GeometricTransform proto to extract from.
  * @return A pair containing the Pose3d and the eigenmath::Vector3d scale, or
  * an error status if decomposition fails (e.g., reflection or skew).
  */
 absl::StatusOr<std::pair<Pose3d, eigenmath::Vector3d>> GetPoseAndScale(
-    const intrinsic_proto::geometry::v1::GeometricTransform& gt);
+    const intrinsic_proto::geometry::v1::GeometricTransform& transform);
 
 }  // namespace intrinsic::geo
 #endif  // GEOMETRY_API_GEOMETRIC_TRANSFORM_H_

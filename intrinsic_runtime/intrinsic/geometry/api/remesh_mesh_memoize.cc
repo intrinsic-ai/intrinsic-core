@@ -39,7 +39,7 @@ class RemeshMeshMemoizeFunctor {
       : options_(options) {}
 
   template <typename Geo>
-  absl::StatusOr<ObjectRef<Mesh>> operator()(const Geo&) const {
+  absl::StatusOr<ObjectRef<Mesh>> operator()(const Geo& /*geo*/) const {
     LOG(WARNING) << "intrinsic::RemeshMeshMemoizeFunctor does not support\n"
                  << "operator()(const Geo&) const, with \n"
                  << "Geo = " << Demangle<Geo>();
@@ -50,7 +50,7 @@ class RemeshMeshMemoizeFunctor {
   absl::StatusOr<ObjectRef<Mesh>> operator()(const ObjectRef<Mesh>& geo) const {
     return Memoize(
         MemoizeOptions("RemeshMeshMemoizeFunctor-v1"),
-        [](ObjectRef<Mesh> mesh_ref, int resolution, bool solve,
+        [](const ObjectRef<Mesh>& mesh_ref, int resolution, bool solve,
            bool shell) -> absl::StatusOr<Mesh> {
           INTR_ASSIGN_OR_RETURN(
               RemeshMeshResult remeshed,

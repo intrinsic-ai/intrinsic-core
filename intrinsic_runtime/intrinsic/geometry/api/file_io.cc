@@ -35,9 +35,11 @@
 #include "absl/strings/str_join.h"
 #include "absl/strings/string_view.h"
 #include "absl/strings/substitute.h"
+#include "absl/types/span.h"
 #include "assimp/cexport.h"
 #include "assimp/color4.h"
 #include "assimp/config.h"
+#include "assimp/defs.h"
 #include "assimp/material.h"
 #include "assimp/mesh.h"
 #include "assimp/scene.h"
@@ -58,7 +60,6 @@
 #include "intrinsic/util/status/status_builder.h"
 #include "intrinsic/util/status/status_macros.h"
 #include "ortools/base/helpers.h"
-#include "ortools/base/options.h"
 #include "ortools/base/path.h"
 
 namespace intrinsic::geo {
@@ -78,18 +79,20 @@ absl::StatusOr<std::string> ExportAsGltfFromMesh(
   if (scene_copy == nullptr) {
     return absl::InternalError("Failed to copy aiScene!");
   }
-  std::unique_ptr<aiScene, void (*)(const aiScene*)> scene_guard(
-      scene_copy, [](const aiScene* s) { aiFreeScene(s); });
+  const std::unique_ptr<aiScene, void (*)(const aiScene*)> scene_guard(
+      scene_copy,
+      [](const aiScene* copied_scene) { aiFreeScene(copied_scene); });
 
   if (extension == "stl" && scene_copy->HasMaterials()) {
     // Override any material in the scene to be opaque white. Assimp parses
     // non standard materialise materials for STL files. These materials are
     // not recognised by other softwares causing confusion when loading the
     // same model.
-    for (int i = 0; i < scene_copy->mNumMaterials; ++i) {
-      aiColor4D opaque_white(ai_real(1.0), ai_real(1.0), ai_real(1.0),
-                             ai_real(1.0));
-      aiMaterial* original_mat = scene_copy->mMaterials[i];
+    const aiColor4D opaque_white(
+        static_cast<ai_real>(1.0), static_cast<ai_real>(1.0),
+        static_cast<ai_real>(1.0), static_cast<ai_real>(1.0));
+    for (aiMaterial* original_mat :
+         absl::MakeSpan(scene_copy->mMaterials, scene_copy->mNumMaterials)) {
       original_mat->AddProperty(&opaque_white, 1, AI_MATKEY_COLOR_DIFFUSE);
       original_mat->AddProperty(&opaque_white, 1, AI_MATKEY_COLOR_SPECULAR);
     }
@@ -104,15 +107,7 @@ absl::StatusOr<std::string> ExportAsGltfFromMesh(
 
 absl::StatusOr<std::string> ExportAsGltfFromPoints(
     absl::string_view content, const eigenmath::Vector3d& scale) {
-  // The importer must have the same lifetime as the scene. Otherwise we will
-  // get into trouble when trying to access the scene later.
-  Assimp::Importer importer;
-
-  // When we create the scene from scratch we must manage the memory ourselves,
-  // but when we create it using the importer we defer the management to the
-  // importer as we don't own the resulting aiScene*. This complicated duality
-  // is why we have both a unique_ptr and a regular raw pointer.
-  INTR_ASSIGN_OR_RETURN(std::unique_ptr<const aiScene> scene_ptr,
+  INTR_ASSIGN_OR_RETURN(const std::unique_ptr<const aiScene> scene_ptr,
                         PtsFileToAiScene(content));
   const aiScene* scene = scene_ptr.get();
 
@@ -124,7 +119,7 @@ absl::StatusOr<std::string> ExportAsGltfFromPoints(
   Eigen::Affine3d scaleTransform(Eigen::Scaling(scale));
 
   // Post apply the scaling matrix.
-  eigenmath::Matrix4d rend_trans = scaleTransform.matrix();
+  const eigenmath::Matrix4d rend_trans = scaleTransform.matrix();
 
   // Finally export the scene with the scale transform.
   return ExportAiSceneAsGltf(*scene, rend_trans);
@@ -176,7 +171,8 @@ absl::StatusOr<Geometry> LoadPointsBufferToGeometry(
     auto renderable = std::make_shared<const Renderable>(std::move(glb_string));
     return Geometry(ExactGeometry(std::move(points)), std::move(renderable),
                     /*provenance=*/std::nullopt);
-  } else if (extension == "ply") {
+  }
+  if (extension == "ply") {
     INTR_ASSIGN_OR_RETURN(auto scene,
                           LoadAiSceneFromBuffer(file_content, extension));
     INTR_ASSIGN_OR_RETURN(
@@ -190,11 +186,9 @@ absl::StatusOr<Geometry> LoadPointsBufferToGeometry(
     return Geometry(ExactGeometry(std::move(point_cloud)),
                     std::move(renderable),
                     /*provenance=*/std::nullopt);
-
-  } else {
-    return absl::UnimplementedError(
-        absl::StrCat("Unsupported extension: ", extension));
   }
+  return absl::UnimplementedError(
+      absl::StrCat("Unsupported extension: ", extension));
 }
 
 absl::StatusOr<Geometry> LoadMeshFileToGeometry(
@@ -229,10 +223,11 @@ absl::StatusOr<Geometry> LoadMeshBufferToGeometry(
 
   RestrictImporterToExtension(importer, extension);
 
-  unsigned int pFlags = aiProcess_CalcTangentSpace | aiProcess_Triangulate |
-                        aiProcess_JoinIdenticalVertices |
-                        aiProcess_SortByPType | aiProcess_PreTransformVertices |
-                        aiProcess_FindDegenerates | aiProcess_EmbedTextures;
+  const unsigned int pFlags =
+      aiProcess_CalcTangentSpace | aiProcess_Triangulate |
+      aiProcess_JoinIdenticalVertices | aiProcess_SortByPType |
+      aiProcess_PreTransformVertices | aiProcess_FindDegenerates |
+      aiProcess_EmbedTextures;
 
   const aiScene* scene =
       importer.ReadFileFromMemory(file_content.data(), file_content.size(),

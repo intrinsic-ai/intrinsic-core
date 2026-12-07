@@ -27,13 +27,14 @@
 #include "intrinsic/geometry/api/geometry_options.h"
 #include "intrinsic/geometry/internal/mesh/concatenate_meshes.h"
 #include "intrinsic/geometry/internal/mesh/mesh.h"
+#include "intrinsic/geometry/shapes/shape_ptrs.h"
 #include "intrinsic/util/object_store/object_ref.h"
 #include "intrinsic/util/object_store/object_store.h"
 #include "intrinsic/util/status/status_macros.h"
 
 namespace intrinsic::geo {
 namespace {
-static absl::Status* kPointCloudFuseError =
+absl::Status* kPointCloudFuseError =
     new absl::Status(absl::StatusCode::kInvalidArgument,
                      "Cannot fuse a point cloud with other geometry types.");
 }  // namespace
@@ -42,7 +43,8 @@ absl::StatusOr<TransformedGeometry> FuseGeometries(
     const std::vector<TransformedGeometry>& transformed_geos) {
   if (transformed_geos.empty()) {
     return TransformedGeometry{Geometry{}};
-  } else if (transformed_geos.size() == 1) {
+  }
+  if (transformed_geos.size() == 1) {
     // This is here as a way to ensure we have consistent errors even though
     // fusing a single point cloud with nothing is a no-op in general.
     if (transformed_geos.front().shape().GetExactGeometry().HasPointCloud()) {
@@ -89,17 +91,17 @@ absl::StatusOr<TransformedGeometry> FuseGeometries(
   auto mesh = ConcatenateMeshes(meshes);
   ExactGeometry fused_geo = ExactGeometry::CreateEmpty();
   if (are_primitive_shapes_valid) {
-    INTR_ASSIGN_OR_RETURN(fused_geo,
-                          ExactGeometry::Create(std::move(primitive_shapes),
-                                                DeDuplicate(std::move(mesh)),
-                                                std::move(fused_options)));
+    INTR_ASSIGN_OR_RETURN(
+        fused_geo,
+        ExactGeometry::Create(std::move(primitive_shapes),
+                              DeDuplicate(std::move(mesh)), fused_options));
   } else {
-    fused_geo = ExactGeometry(std::move(mesh), std::move(fused_options));
+    fused_geo = ExactGeometry(std::move(mesh), fused_options);
   }
 
   // We lose the idea of provenance and material properties here, because we do
   // not have a single source of geometry but a collection of them.
-  return TransformedGeometry(Geometry(std::move(fused_geo),
+  return TransformedGeometry(Geometry(fused_geo,
                                       /*renderable=*/nullptr,
                                       /*keep_renderable=*/false,
                                       /*material_properties=*/std::nullopt,

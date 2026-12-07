@@ -62,7 +62,9 @@ class CasAndKvStoreGeometryStorage final : public GeometryLibrary,
       : cas_library_(ABSL_DIE_IF_NULL(std::move(cas_library))),
         kvstore_library_(ABSL_DIE_IF_NULL(std::move(kvstore_library))) {}
 
-  const GeometryDeserializer& Deserializer() const override { return *this; }
+  [[nodiscard]] const GeometryDeserializer& Deserializer() const override {
+    return *this;
+  }
   GeometrySerializer& Serializer() override { return *this; }
 
   absl::StatusOr<Geometry> GetGeometry(

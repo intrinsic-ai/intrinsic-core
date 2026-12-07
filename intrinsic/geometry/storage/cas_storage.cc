@@ -21,7 +21,6 @@
 #include <string>
 #include <utility>
 
-#include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/time/time.h"
@@ -40,7 +39,6 @@
 #include "intrinsic/geometry/proto/geometry.pb.h"
 #include "intrinsic/geometry/proto/geometry_storage_refs.pb.h"
 #include "intrinsic/geometry/proto/v1/exact_geometry.pb.h"
-#include "intrinsic/geometry/proto/v1/geometry.pb.h"
 #include "intrinsic/geometry/proto/v1/geometry_storage_refs.pb.h"
 #include "intrinsic/geometry/proto/v1/material.pb.h"
 #include "intrinsic/geometry/storage/geo_cache.h"
@@ -68,7 +66,7 @@ absl::StatusOr<CasRefsV1> UploadToCASV1(
     intrinsic_proto::content_addressable_storage::v1::
         ContentAddressableStorageService::StubInterface* cas_stub) {
   INTR_ASSIGN_OR_RETURN(
-      intrinsic_proto::geometry::v1::ExactGeometry exact_geo_proto,
+      const intrinsic_proto::geometry::v1::ExactGeometry exact_geo_proto,
       ToProto(geometry.GetExactGeometry()));
 
   CasRefsV1 refs;
@@ -113,12 +111,14 @@ class CasGeometryLibrary : public GeometryLibrary,
       GeometryFingerprintCacheInterface& geometry_cache,
       std::function<std::unique_ptr<grpc::ClientContext>()> make_client_context)
       : cache_(&geometry_cache),
-        cas_stub_(cas_stub),
+        cas_stub_(std::move(cas_stub)),
         make_client_context_(std::move(make_client_context)) {}
 
   ~CasGeometryLibrary() override = default;
 
-  const GeometryDeserializer& Deserializer() const override { return *this; }
+  [[nodiscard]] const GeometryDeserializer& Deserializer() const override {
+    return *this;
+  }
   GeometrySerializer& Serializer() override { return *this; }
 
   absl::StatusOr<Geometry> GetGeometry(
@@ -131,7 +131,7 @@ class CasGeometryLibrary : public GeometryLibrary,
       if (material_properties.has_value()) {
         return Geometry(geo->GetExactGeometry(), geo->GetRenderable(),
                         geo->KeepRenderableForSerialization(),
-                        material_properties.value());
+                        material_properties);
       }
       return geo.value();
     }
@@ -152,7 +152,7 @@ class CasGeometryLibrary : public GeometryLibrary,
     if (!geo_proto.ParseFromString(geo_bytes)) {
       return absl::InternalError("Failed to parse ExactGeometry proto");
     }
-    INTR_ASSIGN_OR_RETURN(ExactGeometry exact_geo, ToGeometry(geo_proto));
+    INTR_ASSIGN_OR_RETURN(const ExactGeometry exact_geo, ToGeometry(geo_proto));
 
     std::shared_ptr<const Renderable> renderable = nullptr;
     // Optionally get the renderable from CAS.
@@ -167,7 +167,7 @@ class CasGeometryLibrary : public GeometryLibrary,
       renderable = std::make_shared<Renderable>(gltf_contents);
     }
 
-    Geometry geo(std::move(exact_geo), std::move(renderable),
+    Geometry geo(exact_geo, std::move(renderable),
                  geo_storage_refs.keep_renderable(), material_properties);
     cache_->InsertGeometry(geo_storage_refs, geo);
     return std::move(geo);

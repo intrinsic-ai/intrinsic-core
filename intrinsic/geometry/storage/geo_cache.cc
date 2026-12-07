@@ -21,13 +21,15 @@
 #include "absl/synchronization/mutex.h"
 #include "intrinsic/geometry/api/geometry.h"
 #include "intrinsic/geometry/api/geometry_fingerprint.h"
+#include "intrinsic/geometry/proto/geometry_storage_refs.pb.h"
+#include "intrinsic/geometry/proto/v1/geometry_storage_refs.pb.h"
 
 namespace intrinsic::geo {
 GeometryFingerprintCache::GeometryFingerprintCache(int cache_size)
     : geometry_cache_(cache_size), geometry_cache_v1_(cache_size) {}
 
 GeometryFingerprintCache::~GeometryFingerprintCache() {
-  absl::MutexLock lock(geometry_cache_mutex_);
+  const absl::MutexLock lock(geometry_cache_mutex_);
   geometry_cache_.removeAll();
   geometry_cache_.clear();
   geometry_cache_v1_.removeAll();
@@ -37,7 +39,7 @@ GeometryFingerprintCache::~GeometryFingerprintCache() {
 std::optional<Geometry> GeometryFingerprintCache::GetGeometry(
     const intrinsic_proto::geometry::GeometryStorageRefs& geo_storage_refs)
     const {
-  absl::MutexLock lock(geometry_cache_mutex_);
+  const absl::MutexLock lock(geometry_cache_mutex_);
   if (auto* geo_from_map = geometry_cache_.lookup(geo_storage_refs);
       geo_from_map != nullptr) {
     Geometry geo = *geo_from_map;
@@ -50,7 +52,7 @@ std::optional<Geometry> GeometryFingerprintCache::GetGeometry(
 std::optional<Geometry> GeometryFingerprintCache::GetGeometry(
     const intrinsic_proto::geometry::v1::GeometryStorageRefs& geo_storage_refs)
     const {
-  absl::MutexLock lock(geometry_cache_mutex_);
+  const absl::MutexLock lock(geometry_cache_mutex_);
   if (auto* geo_from_map = geometry_cache_v1_.lookup(geo_storage_refs);
       geo_from_map != nullptr) {
     Geometry geo = *geo_from_map;
@@ -63,7 +65,7 @@ std::optional<Geometry> GeometryFingerprintCache::GetGeometry(
 std::optional<intrinsic_proto::geometry::v1::GeometryStorageRefs>
 GeometryFingerprintCache::GetGeometryStorageRefsV1(
     absl::string_view fingerprint) const {
-  absl::MutexLock lock(fingerprint_to_geo_storage_refs_mutex_);
+  const absl::MutexLock lock(fingerprint_to_geo_storage_refs_mutex_);
   if (fingerprint_to_geo_storage_refs_v1_.contains(fingerprint)) {
     return fingerprint_to_geo_storage_refs_v1_.at(fingerprint);
   }
@@ -73,7 +75,7 @@ GeometryFingerprintCache::GetGeometryStorageRefsV1(
 void GeometryFingerprintCache::InsertGeometry(
     const intrinsic_proto::geometry::GeometryStorageRefs& geo_storage_refs,
     const Geometry& geometry) {
-  absl::MutexLock lock(geometry_cache_mutex_);
+  const absl::MutexLock lock(geometry_cache_mutex_);
   geometry_cache_.insert(geo_storage_refs, new Geometry(geometry), 1);
 }
 
@@ -81,12 +83,13 @@ void GeometryFingerprintCache::InsertGeometry(
     const intrinsic_proto::geometry::v1::GeometryStorageRefs& geo_storage_refs,
     const Geometry& geometry) {
   {
-    absl::MutexLock lg(geometry_cache_mutex_);
+    const absl::MutexLock geo_lock(geometry_cache_mutex_);
     geometry_cache_v1_.insert(geo_storage_refs, new Geometry(geometry), 1);
   }
 
   {
-    absl::MutexLock lf(fingerprint_to_geo_storage_refs_mutex_);
+    const absl::MutexLock fingerprint_lock(
+        fingerprint_to_geo_storage_refs_mutex_);
     fingerprint_to_geo_storage_refs_v1_[GenerateFingerprintOrDie(geometry)] =
         geo_storage_refs;
   }

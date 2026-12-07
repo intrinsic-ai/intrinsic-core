@@ -27,31 +27,36 @@
 
 namespace intrinsic::geo {
 absl::StatusOr<std::pair<Pose3d, eigenmath::Vector3d>> GetPoseAndScale(
-    const intrinsic_proto::geometry::v1::GeometricTransform& gt) {
-  if (gt.has_matrix4d()) {
-    INTR_ASSIGN_OR_RETURN(eigenmath::MatrixXd m_any,
-                          intrinsic_proto::FromProto(gt.matrix4d()));
-    INTR_ASSIGN_OR_RETURN(eigenmath::Matrix4d m, toAffineMatrix4d(m_any));
-    return matrixToPoseAndScale(m);
-  } else if (gt.has_trs()) {
-    eigenmath::Vector3d t = eigenmath::Vector3d::Zero();
-    if (gt.trs().has_translation()) {
-      t = intrinsic_proto::FromProto(gt.trs().translation());
+    const intrinsic_proto::geometry::v1::GeometricTransform& transform) {
+  if (transform.has_matrix4d()) {
+    INTR_ASSIGN_OR_RETURN(const eigenmath::MatrixXd m_any,
+                          intrinsic_proto::FromProto(transform.matrix4d()));
+    INTR_ASSIGN_OR_RETURN(const eigenmath::Matrix4d matrix,
+                          toAffineMatrix4d(m_any));
+    return matrixToPoseAndScale(matrix);
+  }
+  if (transform.has_trs()) {
+    eigenmath::Vector3d translation = eigenmath::Vector3d::Zero();
+    if (transform.trs().has_translation()) {
+      translation = intrinsic_proto::FromProto(transform.trs().translation());
     }
-    double r = 0, p = 0, y = 0;
-    if (gt.trs().has_rotation_rpy()) {
-      r = gt.trs().rotation_rpy().r();
-      p = gt.trs().rotation_rpy().p();
-      y = gt.trs().rotation_rpy().y();
+    double roll = 0;
+    double pitch = 0;
+    double yaw = 0;
+    if (transform.trs().has_rotation_rpy()) {
+      roll = transform.trs().rotation_rpy().r();
+      pitch = transform.trs().rotation_rpy().p();
+      yaw = transform.trs().rotation_rpy().y();
     }
-    auto q = eigenmath::RotationFromRPY<eigenmath::Quaterniond>(r, p, y);
+    const auto rotation =
+        eigenmath::RotationFromRPY<eigenmath::Quaterniond>(roll, pitch, yaw);
 
     eigenmath::Vector3d scale = eigenmath::Vector3d::Ones();
-    if (gt.trs().has_scale()) {
-      scale = intrinsic_proto::FromProto(gt.trs().scale());
+    if (transform.trs().has_scale()) {
+      scale = intrinsic_proto::FromProto(transform.trs().scale());
     }
 
-    return std::make_pair(Pose3d(q, t), scale);
+    return std::make_pair(Pose3d(rotation, translation), scale);
   }
   return std::make_pair(Pose3d::Identity(), eigenmath::Vector3d::Ones());
 }

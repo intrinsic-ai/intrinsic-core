@@ -46,6 +46,7 @@ cc_library(
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/time",
         "@com_google_riegeli//riegeli/records:record_reader",
         "@com_google_riegeli//riegeli/records:record_writer",
     ],
