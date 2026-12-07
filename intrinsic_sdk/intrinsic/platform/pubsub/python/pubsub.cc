@@ -22,10 +22,12 @@
 
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <limits>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -434,6 +436,74 @@ absl::Status SetRawWithVerification(
   return self->SetRawWithVerification(key, std::move(buffer), options);
 }
 
+absl::StatusOr<pybind11::bytes> ImmutableBufferToPyBytes(
+    const ImmutableBuffer& buffer) {
+  const size_t size = buffer.size();
+  if (size > static_cast<size_t>(std::numeric_limits<Py_ssize_t>::max())) {
+    return absl::ResourceExhaustedError(
+        "Raw payload exceeds Python bytes size limit");
+  }
+  PyObject* py_bytes =
+      PyBytes_FromStringAndSize(nullptr, static_cast<Py_ssize_t>(size));
+  if (py_bytes == nullptr) {
+    throw pybind11::error_already_set();
+  }
+  pybind11::bytes result =
+      pybind11::reinterpret_steal<pybind11::bytes>(py_bytes);
+  if (size > 0) {
+    const void* src = buffer.data();
+    if (src == nullptr) {
+      return absl::InternalError(
+          "Non-empty ImmutableBuffer has null data pointer");
+    }
+    char* dst = PyBytes_AS_STRING(py_bytes);
+    pybind11::gil_scoped_release release_gil;
+    std::memcpy(dst, src, size);
+  }
+  return result;
+}
+
+class RawBuffer {
+ public:
+  explicit RawBuffer(ImmutableBuffer buffer) noexcept
+      : buffer_(std::move(buffer)) {}
+  RawBuffer(const RawBuffer&) = delete;
+  RawBuffer& operator=(const RawBuffer&) = delete;
+  RawBuffer(RawBuffer&&) noexcept = default;
+  RawBuffer& operator=(RawBuffer&&) noexcept = default;
+  ~RawBuffer() = default;
+
+  size_t size() const noexcept { return buffer_.size(); }
+
+  pybind11::buffer_info BufferInfo() const {
+    static const uint8_t kEmpty = 0;
+    const size_t size = buffer_.size();
+    if (size > static_cast<size_t>(std::numeric_limits<Py_ssize_t>::max())) {
+      throw std::overflow_error("Raw payload exceeds Python buffer size limit");
+    }
+    const uint8_t* ptr = size > 0 ? buffer_.data() : &kEmpty;
+    if (ptr == nullptr) {
+      throw std::runtime_error(
+          "Non-empty ImmutableBuffer has null data pointer");
+    }
+    return pybind11::buffer_info(
+        const_cast<uint8_t*>(ptr),
+        /*itemsize=*/sizeof(uint8_t),
+        pybind11::format_descriptor<uint8_t>::format(),
+        /*ndim=*/1,
+        /*shape=*/{static_cast<pybind11::ssize_t>(size)},
+        /*strides=*/{static_cast<pybind11::ssize_t>(sizeof(uint8_t))},
+        /*readonly=*/true);
+  }
+
+  absl::StatusOr<pybind11::bytes> ToBytes() const {
+    return ImmutableBufferToPyBytes(buffer_);
+  }
+
+ private:
+  ImmutableBuffer buffer_;
+};
+
 absl::StatusOr<pybind11::bytes> GetRaw(KeyValueStore* self,
                                        absl::string_view key, double timeout) {
   if (!std::isfinite(timeout) || timeout < 0.0) {
@@ -447,29 +517,26 @@ absl::StatusOr<pybind11::bytes> GetRaw(KeyValueStore* self,
   if (!buffer.ok()) {
     return buffer.status();
   }
-  const size_t size = buffer->size();
+  return ImmutableBufferToPyBytes(*buffer);
+}
+
+absl::StatusOr<RawBuffer> GetRawBuffer(KeyValueStore* self,
+                                       absl::string_view key, double timeout) {
+  if (!std::isfinite(timeout) || timeout < 0.0) {
+    return absl::InvalidArgumentError("Timeout must be zero or positive");
+  }
+  INTR_ASSIGN_OR_RETURN(ImmutableBuffer buffer,
+                        self->GetRaw(key, absl::Seconds(timeout)));
+  const size_t size = buffer.size();
   if (size > static_cast<size_t>(std::numeric_limits<Py_ssize_t>::max())) {
     return absl::ResourceExhaustedError(
-        "Raw payload exceeds Python bytes size limit");
+        "Raw payload exceeds Python buffer size limit");
   }
-  PyObject* py_bytes =
-      PyBytes_FromStringAndSize(nullptr, static_cast<Py_ssize_t>(size));
-  if (py_bytes == nullptr) {
-    throw pybind11::error_already_set();
+  if (size > 0 && buffer.data() == nullptr) {
+    return absl::InternalError(
+        "Non-empty ImmutableBuffer has null data pointer");
   }
-  pybind11::bytes result =
-      pybind11::reinterpret_steal<pybind11::bytes>(py_bytes);
-  if (size > 0) {
-    const void* src = buffer->data();
-    if (src == nullptr) {
-      return absl::InternalError(
-          "Non-empty ImmutableBuffer has null data pointer");
-    }
-    char* dst = PyBytes_AS_STRING(py_bytes);
-    pybind11::gil_scoped_release release_gil;
-    std::memcpy(dst, src, size);
-  }
-  return result;
+  return RawBuffer(std::move(buffer));
 }
 
 absl::StatusOr<std::vector<std::string>> ListAllKeys(KeyValueStore* self,
@@ -701,6 +768,18 @@ PYBIND11_MODULE(pubsub, m) {
             opt.timeout = absl::Seconds(s);
           });
 
+  // Release the GIL when destroying RawBuffer from Python so releasing large
+  // ImmutableBuffer allocations (e.g., munmap or shared-memory teardown) does
+  // not stall other Python threads.
+  pybind11::class_<RawBuffer,
+                   std::unique_ptr<RawBuffer, PyReleaseGilDeleter<RawBuffer>>>(
+      m, "RawBuffer", pybind11::buffer_protocol(),
+      "Read-only zero-copy PEP 3118 buffer backed by an ImmutableBuffer.")
+      .def_buffer(&RawBuffer::BufferInfo)
+      .def("__len__", &RawBuffer::size)
+      .def("__bytes__", &RawBuffer::ToBytes)
+      .def("tobytes", &RawBuffer::ToBytes);
+
   pybind11::class_<KeyValueStore, std::shared_ptr<KeyValueStore>> kvstore_class(
       m, "KeyValueStore");
   kvstore_class
@@ -759,6 +838,9 @@ PYBIND11_MODULE(pubsub, m) {
            pybind11::call_guard<pybind11::gil_scoped_release>())
       .def("get_raw", &GetRaw, pybind11::arg("key"),
            pybind11::arg("timeout") = 10.0)
+      .def("get_raw_buffer", &GetRawBuffer, pybind11::arg("key"),
+           pybind11::arg("timeout") = 10.0,
+           pybind11::call_guard<pybind11::gil_scoped_release>())
       .def("get_all", &GetAll)
       .def("get_all_synchronous", &GetAllSynchronous, pybind11::arg("keyexpr"),
            pybind11::arg("timeout") = 10,
