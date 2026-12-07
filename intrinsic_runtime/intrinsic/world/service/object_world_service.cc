@@ -2513,12 +2513,6 @@ grpc::Status ObjectWorldService::UpdateWorldResources(
     intrinsic_proto::world::UpdateWorldResourcesResponse* response) {
   const stats::ScopedSpan span("ObjectWorldService/UpdateWorldResources",
                                context);
-  if (!request->world_updates().entity_updates().empty()) {
-    return grpc::Status(
-        grpc::StatusCode::INVALID_ARGUMENT,
-        "Entity updates (ObjectWorldUpdates.entity_updates) are not supported "
-        "by the object world service. Use ObjectWorldUpdates.updates instead.");
-  }
 
   INTR_ASSIGN_OR_RETURN_GRPC(std::shared_ptr<WorldAndMutex> world_ptr,
                              WorldStore().GetWorld(request->world_id()));

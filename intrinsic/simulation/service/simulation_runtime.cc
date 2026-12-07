@@ -628,11 +628,6 @@ absl::Status SimulationRuntime::RunVisualization(
         "VisualizeWorldUpdatesRequest.");
   }
 
-  if (!request->world_updates().entity_updates().empty()) {
-    return absl::InvalidArgumentError(
-        "Visualize request with entity_updates is deprecated");
-  }
-
   std::string start_world = request->start_world_id();
   if (start_world.empty()) {
     LOG(WARNING) << "Starting world not set for visualization. Defaulting to "

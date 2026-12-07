@@ -237,11 +237,6 @@ absl::StatusOr<ObjectWorldUpdates> InterpolateObjectWorldUpdates(
     const world::ObjectWorldClient& world,
     const ObjectWorldUpdates& world_updates, double t) {
   ObjectWorldUpdates result;
-  if (!world_updates.entity_updates().empty()) {
-    return absl::InvalidArgumentError(
-        "Interpolation of ObjectWorldUpdates only accepts object updates, not "
-        "entity updates. The entity_updates field must be empty.");
-  }
 
   for (const auto& update : world_updates.updates()) {
     INTR_ASSIGN_OR_RETURN(auto interpolated_update,

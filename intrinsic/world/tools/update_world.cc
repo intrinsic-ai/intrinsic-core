@@ -12,8 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "intrinsic/world/update_world.h"
-
 #include <iostream>
 #include <memory>
 #include <string>
@@ -22,16 +20,19 @@
 #include "absl/log/check.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "absl/strings/str_split.h"
 #include "absl/strings/string_view.h"
 #include "intrinsic/geometry/storage/dummy_storage.h"
 #include "intrinsic/icon/release/portable/init_intrinsic.h"
+#include "intrinsic/motion_planning/path_planning/kinematics_system_proxy_util.h"
+#include "intrinsic/util/status/status_builder.h"
 #include "intrinsic/util/status/status_macros.h"
+#include "intrinsic/world/entity_id.h"
 #include "intrinsic/world/gzfile/gzfile.h"
 #include "intrinsic/world/objects/object_world.h"
 #include "intrinsic/world/print_world.h"
-#include "intrinsic/world/proto/object_world_service.pb.h"
-#include "intrinsic/world/proto/world_updates.pb.h"
+#include "intrinsic/world/proto/object_world_updates.pb.h"
 #include "intrinsic/world/service/objects/object_world_updates_utils.h"
 #include "intrinsic/world/world.h"
 #include "ortools/base/helpers.h"
@@ -40,9 +41,9 @@
 ABSL_FLAG(std::string, world_gzf_filename, "",
           "Path from which to read the world. In intrinsic process format");
 ABSL_FLAG(std::string, input_updates_proto_filenames, "",
-          "Paths to (comma separated) WorldUpdates proto files describing how "
-          "this world needs to be updated. The updates are applied in the "
-          "order specified.");
+          "Paths to (comma separated) ObjectWorldUpdates proto files "
+          "describing how this world needs to be updated. The updates are "
+          "applied in the order specified.");
 ABSL_FLAG(std::string, output_world_filename, "",
           "Saves the serialized world to this file.");
 ABSL_FLAG(bool, skip_kinematic_checks, false,
@@ -51,43 +52,55 @@ ABSL_FLAG(bool, skip_kinematic_checks, false,
 namespace intrinsic {
 namespace {
 
+absl::Status CheckKinematics(const World& world) {
+  LOG(INFO) << "Checking the world for kinematic views";
+  for (auto robot_id : world.GetTypedEntityIds<RobotCollectionsEntityId>()) {
+    auto dof_view = world.GetDofKinematicView(robot_id);
+    if (!dof_view.ok() || !dof_view.value()) {
+      return intrinsic::InternalErrorBuilder()
+             << "Robot " << world.GetLocalNameForEntityById(robot_id)
+             << " has null DofKinematicView";
+    }
+  }
+
+  LOG(INFO) << "Checking the world for cartesian views";
+  for (auto robot_id : world.GetTypedEntityIds<RobotCollectionsEntityId>()) {
+    LOG(INFO) << "Checking the world for "
+              << world.GetLocalNameForEntityById(robot_id);
+    auto cartesian_view = world.GetCartesianKinematicView(robot_id);
+    if (!cartesian_view.ok() || cartesian_view.value() == nullptr) {
+      LOG(WARNING) << "Robot " << world.GetLocalNameForEntityById(robot_id)
+                   << " has no CartesianKinematicView. Skipping..";
+      continue;
+    }
+    auto status_or_proxy = CreateKinematicsProxy(world, robot_id);
+    if (!status_or_proxy.ok()) {
+      return intrinsic::InternalErrorBuilder()
+             << "CreateKinematicsProxy fails with robot "
+             << world.GetLocalNameForEntityById(robot_id) << ": "
+             << status_or_proxy.status();
+    }
+  }
+  return absl::OkStatus();
+}
+
 absl::Status ApplyUpdatesProtoFile(
     absl::string_view input_updates_proto_filename, World& world) {
-  const auto world_updates =
-      file::GetTextProto<intrinsic_proto::world::WorldUpdates>(
-          input_updates_proto_filename, file::Defaults());
-  if (world_updates.ok()) {
-    return UpdateWorld(*world_updates, &world);
-  }
-
-  const auto object_world_updates =
+  INTR_ASSIGN_OR_RETURN(
+      const auto object_world_updates,
       file::GetTextProto<intrinsic_proto::world::ObjectWorldUpdates>(
-          input_updates_proto_filename, file::Defaults());
-  if (object_world_updates.ok()) {
-    for (const auto& entity_update : object_world_updates->entity_updates()) {
-      INTR_RETURN_IF_ERROR(UpdateWorld(entity_update, &world));
-    }
+          input_updates_proto_filename, file::Defaults()),
+      _ << "The file contents could not be parsed as a text proto of type "
+           "intrinsic_proto.world.ObjectWorldUpdates");
 
-    if (!object_world_updates->updates().empty()) {
-      INTR_ASSIGN_OR_RETURN(
-          std::unique_ptr<object_world::ObjectWorld> object_world,
-          object_world::ObjectWorld::CreateView(world),
-          _ << "\n\nIf you have specified multiple updates proto files also "
-               "check the order of updates. Files are processed in the given "
-               "order and, for each file, WorldUpdate's are applied before "
-               "ObjectWorldUpdate's. WorldUpdate's for making the world "
-               "object-view compatible need to be applied before the first "
-               "ObjectWorldUpdate.");
-      INTR_RETURN_IF_ERROR(object_world::HandleObjectWorldUpdates(
-          *object_world, *object_world_updates));
-    }
-    return absl::OkStatus();
+  if (!object_world_updates.updates().empty()) {
+    INTR_ASSIGN_OR_RETURN(
+        std::unique_ptr<object_world::ObjectWorld> object_world,
+        object_world::ObjectWorld::CreateView(world));
+    INTR_RETURN_IF_ERROR(object_world::HandleObjectWorldUpdates(
+        *object_world, object_world_updates));
   }
-
-  return absl::InvalidArgumentError(
-      "The file contents could neither be parsed as a text proto of type "
-      "intrinsic_proto.world.WorldUpdates nor "
-      "intrinsic_proto.world.ObjectWorldUpdates");
+  return absl::OkStatus();
 }
 
 absl::Status MainImpl() {

@@ -316,32 +316,6 @@ py_proto_library(
 )
 
 proto_library(
-    name = "world_updates_proto",
-    srcs = ["world_updates.proto"],
-    deps = [
-        ":entity_search_proto",
-        "@intrinsic_apis//intrinsic/math/proto:pose_proto",
-    ],
-)
-
-cc_proto_library(
-    name = "world_updates_cc_proto",
-    deps = [":world_updates_proto"],
-)
-
-go_proto_library(
-    name = "world_updates_go_proto",
-    importpath = "intrinsic/world/proto/world_updates_go_proto",
-    protos = [":world_updates_proto"],
-    deps = [
-        ":collision_settings_go_proto",
-        ":entity_search_go_proto",
-        "@intrinsic_apis//intrinsic/math/proto:pose_go_proto",
-        "@intrinsic_apis//intrinsic/messages:messages_go_proto",
-    ],
-)
-
-proto_library(
     name = "object_world_updates_proto",
     srcs = ["object_world_updates.proto"],
     deps = [
@@ -353,7 +327,6 @@ proto_library(
         ":robot_payload_proto",
         ":simulation_component_proto",
         ":user_data_proto",
-        ":world_updates_proto",
         "@com_google_protobuf//:any_proto",
         "@com_google_protobuf//:wrappers_proto",
         "@intrinsic_apis//intrinsic/icon/proto:cart_space_proto",
@@ -386,7 +359,6 @@ go_proto_library(
         ":robot_payload_go_proto",
         ":simulation_component_go_proto",
         ":user_data_go_proto",
-        ":world_updates_go_proto",
         "@intrinsic_apis//intrinsic/geometry/proto:geometry_service_types_go_proto",
         "@intrinsic_apis//intrinsic/icon/proto:cart_space_go_proto",
         "@intrinsic_apis//intrinsic/kinematics/types:joint_limits_go_proto",

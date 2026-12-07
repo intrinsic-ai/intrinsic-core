@@ -574,9 +574,6 @@ absl::Status RemoveFootprintVolumesOrReportError(
 bool OverwritesSameWorldUpdates(
     const intrinsic_proto::world::ObjectWorldUpdates& previous,
     const intrinsic_proto::world::ObjectWorldUpdates& next) {
-  if (!previous.entity_updates().empty() || !next.entity_updates().empty()) {
-    return false;
-  }
   if (previous.updates_size() != 1 || next.updates_size() != 1) {
     return false;
   }

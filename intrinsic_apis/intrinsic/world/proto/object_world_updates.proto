@@ -22,7 +22,6 @@ import "intrinsic/icon/proto/cart_space.proto";
 import "intrinsic/kinematics/types/joint_limits.proto";
 import "intrinsic/math/proto/pose.proto";
 import "intrinsic/scene/proto/v1/scene_object.proto";
-import "intrinsic/world/proto/world_updates.proto"; 
 import "intrinsic/world/proto/collision_action.proto";
 import "intrinsic/world/proto/collision_settings.proto";
 import "intrinsic/world/proto/geometry_component.proto";
@@ -69,21 +68,10 @@ message ObjectWorldUpdate {
 // A sequence of ObjectWorldUpdate's that can, e.g., be included in a
 // batch-update operation (see UpdateWorldResources()) or be stored somewhere.
 message ObjectWorldUpdates {
-
-  // An additional sequence of entity-level world updates to apply before
-  // applying 'updates'.
-  //
-  // This field is here to ease the migration from 'WorldUpdates' to
-  // 'ObjectWorldUpdates' in the 'sdf_world' macro. It is *not supported by
-  // all consumers* of 'ObjectWorldUpdates'. In particular, this field will be
-  // ignored in any UpdateWorldResourcesRequest sent to the object world
-  // service.
-  // TODO(b/243124435): Remove this field once ObjectWorldUpdates have fully
-  // replaced WorldUpdates.
-  repeated intrinsic_proto.world.WorldUpdate entity_updates = 2;
-
-
   repeated ObjectWorldUpdate updates = 1;
+
+  reserved 2;
+  reserved "entity_updates";
 }
 
 // Indicates at which level-of-detail to return objects when querying them. See

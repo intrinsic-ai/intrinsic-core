@@ -107,6 +107,7 @@ cc_library(
         "@intrinsic_apis//intrinsic/math/proto:pose_cc_proto",
         "@intrinsic_apis//intrinsic/messages:messages_cc_proto",
         "@intrinsic_apis//intrinsic/skills/proto:footprint_cc_proto",
+        "@intrinsic_apis//intrinsic/world/proto:entity_search_cc_proto",
     ],
 )
 

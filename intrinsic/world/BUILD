@@ -222,45 +222,6 @@ cc_proto_library(
 )
 
 cc_library(
-    name = "update_world",
-    srcs = ["update_world.cc"],
-    hdrs = ["update_world.h"],
-    deps = [
-        ":entity",
-        ":grouping",
-        ":kinematic_world_views",
-        ":world",
-        "//intrinsic/world/collision:coal_collision_checker",
-        "//intrinsic/world/component:attachment_component",
-        "//intrinsic/world/component:collections_component",
-        "//intrinsic/world/component:robot_component",
-        "//intrinsic/world/util:entity_search_util",
-        "//intrinsic_motion_planning/intrinsic/motion_planning/path_planning:kinematics_system_proxy_util",
-        "//intrinsic_runtime/intrinsic/geometry/compatibility:io",
-        "//intrinsic_sdk/intrinsic/eigenmath",
-        "//intrinsic_sdk/intrinsic/geometry/api:affine_transform_of_geometry",
-        "//intrinsic_sdk/intrinsic/math:pose3",
-        "//intrinsic_sdk/intrinsic/math:proto_conversion",
-        "//intrinsic_sdk/intrinsic/util:aggregate_type",
-        "//intrinsic_sdk/intrinsic/util:eigen",
-        "//intrinsic_sdk/intrinsic/util/status:status_builder",
-        "//intrinsic_sdk/intrinsic/util/status:status_macros",
-        "//intrinsic_sdk/intrinsic/world:entity_id",
-        "//intrinsic_sdk/intrinsic/world:geometry_types",
-        "//intrinsic_sdk/intrinsic/world:labels",
-        "//intrinsic_sdk/intrinsic/world/component:geometry_component",
-        "//intrinsic_sdk/intrinsic/world/hashing",
-        "@abseil-cpp//absl/base:core_headers",
-        "@abseil-cpp//absl/log",
-        "@abseil-cpp//absl/status",
-        "@abseil-cpp//absl/status:statusor",
-        "@abseil-cpp//absl/strings",
-        "@intrinsic_apis//intrinsic/world/proto:entity_search_cc_proto",
-        "@intrinsic_apis//intrinsic/world/proto:world_updates_cc_proto",
-    ],
-)
-
-cc_library(
     name = "configuration_validation",
     hdrs = ["configuration_validation.h"],
     deps = [

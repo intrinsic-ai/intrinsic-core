@@ -52,7 +52,6 @@
 #include "intrinsic/world/objects/world_object_internal.h"
 #include "intrinsic/world/proto/collections_component.pb.h"
 #include "intrinsic/world/proto/kinematics_component.pb.h"
-#include "intrinsic/world/proto/world_updates.pb.h"
 #include "intrinsic/world/util/walk_attachment_tree.h"
 #include "intrinsic/world/world.h"
 
@@ -145,19 +144,12 @@ class ObjectWorldCreationProcess {
       absl::StrAppend(&msg, " No local name for collection entity");
     }
     if (absl::GetFlag(FLAGS_sdf_to_object_world_authoring_hints)) {
-      intrinsic_proto::world::WorldUpdates updates;
-      auto* model_to_object = updates.add_updates()
-                                  ->mutable_set_object_names()
-                                  ->add_models_to_objects();
-      // Collection entities created by world_from_sdf have exactly one label
-      // which is equal to the corresponding SDF model name.
-      model_to_object->set_sdf_model_name(
-          collection_entity->GetLabels().begin()->value());
-      model_to_object->set_object_name("my_object");
-      absl::StrAppend(&msg,
-                      "\nSDF authoring hint: Add a world update setting the "
-                      "alias for the collections entity. Example:\n",
-                      updates);
+      absl::StrAppend(
+          &msg,
+          "\nSDF authoring hint: Set `set_default_model_aliases = True` on "
+          "`sdf_world` and ensure the SDF model has a unique name (or build "
+          "it with `sdf_scene_object` and add it to ObjectWorld with an "
+          "explicit object name).");
     }
     // Proceed with a random, unique name so that we can collect more
     // potential errors.

@@ -29,6 +29,7 @@
 #include "intrinsic/geometry/storage/geometry_library.h"
 #include "intrinsic/world/entity.h"
 #include "intrinsic/world/entity_id.h"
+#include "intrinsic/world/proto/entity_search.pb.h"
 #include "intrinsic/world/service/world_service.grpc.pb.h"
 #include "intrinsic/world/service/world_service.pb.h"
 #include "intrinsic/world/service/world_storage.h"

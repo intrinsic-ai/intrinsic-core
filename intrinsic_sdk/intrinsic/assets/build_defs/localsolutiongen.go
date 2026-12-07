@@ -119,12 +119,6 @@ func main() {
 		if err := protoio.ReadTextProto(p, owu); err != nil {
 			log.Exitf("Failed to read object world updates: %v", err)
 		}
-
-		// TODO(b/243124435): Remove this field once ObjectWorldUpdates have fully replaced WorldUpdates.
-		if len(owu.GetEntityUpdates()) != 0 {
-			log.Exitf("Entity world updates found in %q, but are not supported", p)
-		}
-
 		objectWorldUpdates = append(objectWorldUpdates, owu.GetUpdates()...)
 	}
 

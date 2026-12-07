@@ -150,14 +150,13 @@ def sdf_world(
         target_compatible_with = [],
         testonly = False,
         visibility = None):
-    """Creates World from SDF file and optionally WorldUpdates proto file.
+    """Creates World from SDF file and optionally ObjectWorldUpdates proto files.
 
     Args:
       name: The name of the World to be created.
       src: Source SDF world file, may contain xacro macros.
       sdf_assets: Optional. Additional assets needed to convert the SDF.
-      updates_pbtxts: list of labels, Optional. Text proto files (supported
-        types: intrinsic_proto.world.WorldUpdates,
+      updates_pbtxts: list of labels, Optional. Text proto files (type:
         intrinsic_proto.world.ObjectWorldUpdates) that specify
         post-processings of the SDF converted World.
       xacro_data: include files for xacro processing
