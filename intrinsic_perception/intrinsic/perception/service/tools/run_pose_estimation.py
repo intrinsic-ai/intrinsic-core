@@ -37,12 +37,10 @@ from intrinsic.solutions import provided
 
 # Global default configuration values
 _DEFAULT_POSE_ESTIMATOR_ID: str = "ai.intrinsic.review_validation"
-_DEFAULT_CAMERA_NAME: str = "orbbec_gemini_335le"
 _POSE_ESTIMATOR_SERVICES: Sequence[str] = (
     "ioc_pose_estimator_service",
     "nvidia_pose_estimator_service",
 )
-_DEFAULT_SENSOR_IDS: Sequence[int] = (1, 4)
 _DEFAULT_MIN_NUM_INSTANCES: int = 1
 
 _ADDRESS = flags.DEFINE_string(
@@ -71,11 +69,10 @@ _POSE_ESTIMATOR_ID = flags.DEFINE_string(
 )
 _CAMERAS = flags.DEFINE_multi_string(
     "cameras",
-    [f"{_DEFAULT_CAMERA_NAME}:{','.join(str(s) for s in _DEFAULT_SENSOR_IDS)}"],
+    None,
     help=(
         "Camera resource name and comma-separated sensor IDs in the format "
-        "'<camera_name>:<sensor_id1>[,<sensor_id2>,...]' (defaults to "
-        "'orbbec_gemini_335le:1,4' for RGB and Depth on Orbbec Gemini 335LE). "
+        "'<camera_name>:<sensor_id1>[,<sensor_id2>,...]'. "
         "Can be specified multiple times for multi-view capture (e.g. "
         "--cameras='cam_1:1,4' --cameras='cam_2:2')."
     ),
@@ -107,8 +104,6 @@ _TIMEOUT_SEC = flags.DEFINE_integer(
     None,
     help="Optional inference timeout in seconds.",
 )
-
-FLAGS = flags.FLAGS
 
 
 def _has_resource(solution: deployments.Solution, name: str) -> bool:
@@ -434,6 +429,8 @@ def main(argv: Sequence[str]) -> None:
         " 'ai.intrinsic.my_pose_estimator')"
     )
 
+  camera_sensor_ids = parse_cameras(_CAMERAS.value)
+
   if address:
     if org_name or cluster_name:
       raise ValueError(
@@ -451,7 +448,6 @@ def main(argv: Sequence[str]) -> None:
   print("Successfully connected to solutions SDK!")
 
   try:
-    camera_sensor_ids = parse_cameras(_CAMERAS.value)
     cameras = [
         (get_camera_resource(solution, name), sids)
         for name, sids in camera_sensor_ids.items()
@@ -501,4 +497,5 @@ def main(argv: Sequence[str]) -> None:
 
 
 if __name__ == "__main__":
+  flags.mark_flag_as_required("cameras")
   app.run(main)

@@ -15,7 +15,6 @@
 """IOC Pose Estimator Service."""
 
 import logging
-from typing import Any
 from typing import Protocol
 
 from google.longrunning import operations_pb2
@@ -111,56 +110,17 @@ def _abort_on_rpc_error(
   context.abort(code, error_msg)
 
 
-def _select_intensity_sensor(
-    capture_result: Any, view_idx: int
-) -> tuple[Any, np.ndarray]:
-  """Selects one intensity sensor per view, preferring 3/4-ch RGB over 1-ch IR."""
-  color_candidates = []
-  mono_candidates = []
-
-  for v in capture_result.sensor_images.values():
-    if v.proto.buffer.pixel_type != image_buffer_pb2.PixelType.PIXEL_INTENSITY:
-      continue
-    if v.array.ndim not in (2, 3):
-      raise ValueError(
-          f"Got invalid image shape in view {view_idx}: {v.array.shape}"
-      )
-    arr = v.array[:, :, np.newaxis] if v.array.ndim == 2 else v.array
-    if arr.shape[2] in (3, 4):
-      color_candidates.append((v, arr))
-    elif arr.shape[2] == 1:
-      mono_candidates.append((v, arr))
-    else:
-      raise ValueError(
-          f"Got image input of incompatible shape {arr.shape} in view"
-          f" {view_idx}."
-      )
-
-  if len(color_candidates) > 1:
-    raise ValueError(
-        f"Multiple color intensity images found in view {view_idx}; expected"
-        " at most one RGB image per view."
-    )
-  if len(color_candidates) == 1:
-    return color_candidates[0]
-  if len(mono_candidates) > 1:
-    raise ValueError(
-        f"Multiple monochrome intensity images found in view {view_idx};"
-        " expected a single intensity image per view."
-    )
-  if len(mono_candidates) == 1:
-    return mono_candidates[0]
-
-  raise ValueError(
-      f"Could not find a valid intensity image in view {view_idx}."
-  )
-
-
 def _extract_multi_view_rgb_intrinsics_and_extrinsics(
     request: v1_pose_estimation_service_pb2.RunPoseEstimationRequest,
     pubsub_instance: pubsub.PubSub,
 ) -> tuple[list[np.ndarray], list[np.ndarray], list[np.ndarray]]:
-  """Extracts multi-view RGB images, intrinsics, and extrinsics (sensor_t_world).
+  """Extracts all intensity images, intrinsics, and extrinsics across captures.
+
+  Iterates over every CaptureResult in `request.capture_data_list` and flattens
+  all `PIXEL_INTENSITY` sensor images (1-channel monochrome or 3/4-channel
+  color) into a single multi-view sequence, skipping non-intensity sensors such
+  as depth maps. Callers control which sensors are included via `sensor_ids` in
+  `capture_images`.
 
   Args:
     request: The incoming RunPoseEstimationRequest.
@@ -171,86 +131,111 @@ def _extract_multi_view_rgb_intrinsics_and_extrinsics(
     A tuple of (rgb_images, intrinsics, extrinsics).
 
   Raises:
-    ValueError: If capture_data_list is not provided, has fewer than 2 views,
-      has inconsistent image dimensions across views, or if any view is missing
-      valid RGB, intrinsics, or extrinsics.
+    ValueError: If capture_data_list is not provided, fewer than 2 intensity
+      images are extracted across all captures, image dimensions are
+      inconsistent across views, or any intensity view is missing valid image
+      data, intrinsics, or extrinsics.
   """
   if not request.HasField("capture_data_list"):
     raise ValueError(
         "Multi-view pose estimation requires 'capture_data_list' with more"
-        " than 1 view."
+        " than 1 intensity view."
     )
 
   capture_results = multi_view_pose_utils.load_capture_results(
       request.capture_data_list.capture_data, pubsub_instance
   )
-  if len(capture_results) <= 1:
-    raise ValueError(
-        "Multi-view pose estimation requires more than 1 capture result"
-        f" in capture_data_list, but got {len(capture_results)}."
-    )
 
   rgb_images: list[np.ndarray] = []
   intrinsics: list[np.ndarray] = []
   extrinsics: list[np.ndarray] = []
   expected_hw: tuple[int, int] | None = None
+  expected_view_desc: str | None = None
 
-  for view_idx, capture_result in enumerate(capture_results):
-    v, arr = _select_intensity_sensor(capture_result, view_idx)
-    if arr.dtype != np.uint8:
-      raise ValueError(
-          f"Expected uint8 intensity image in view {view_idx}, got {arr.dtype}."
-      )
-    if arr.shape[0] == 0 or arr.shape[1] == 0:
-      raise ValueError(
-          f"Got empty image dimensions {arr.shape[:2]} in view {view_idx}."
-      )
-    if arr.shape[2] == 1:
-      rgb_img = np.repeat(arr, 3, axis=-1)
-    elif arr.shape[2] == 3:
-      rgb_img = arr
-    else:
-      rgb_img = arr[:, :, :3]
+  for capture_idx, capture_result in enumerate(capture_results):
+    for sensor_key, v in capture_result.sensor_images.items():
+      if (
+          v.proto.buffer.pixel_type
+          != image_buffer_pb2.PixelType.PIXEL_INTENSITY
+      ):
+        continue
 
-    if expected_hw is None:
-      expected_hw = rgb_img.shape[:2]
-    elif rgb_img.shape[:2] != expected_hw:
-      raise ValueError(
-          "Inconsistent image dimensions across views: view 0 has"
-          f" (H, W)={expected_hw}, but view {view_idx} has"
-          f" {rgb_img.shape[:2]}."
+      view_idx = len(rgb_images)
+      sensor_name = getattr(v, "sensor_name", None) or sensor_key
+      view_desc = (
+          f"view {view_idx} (capture {capture_idx}, sensor '{sensor_name}')"
       )
 
-    if v.intrinsic_matrix is None:
-      raise ValueError(
-          f"Missing camera intrinsic matrix for RGB image in view {view_idx}."
-      )
-    intrinsic_matrix = np.asarray(v.intrinsic_matrix, dtype=np.float32)
-    if (
-        intrinsic_matrix.shape != (3, 3)
-        or not np.all(np.isfinite(intrinsic_matrix))
-        or intrinsic_matrix[0, 0] <= 0
-        or intrinsic_matrix[1, 1] <= 0
-    ):
-      raise ValueError(
-          f"Invalid camera intrinsic matrix in view {view_idx}: expected finite"
-          " (3, 3) matrix with positive focal lengths, got"
-          f" {intrinsic_matrix}."
-      )
+      if v.array.ndim not in (2, 3):
+        raise ValueError(
+            f"Got invalid image shape in {view_desc}: {v.array.shape}."
+        )
+      arr = v.array[:, :, np.newaxis] if v.array.ndim == 2 else v.array
+      if arr.shape[2] not in (1, 3, 4):
+        raise ValueError(
+            f"Got image input of incompatible shape {arr.shape} in {view_desc}."
+        )
+      if arr.dtype != np.uint8:
+        raise ValueError(
+            f"Expected uint8 intensity image in {view_desc}, got {arr.dtype}."
+        )
+      if arr.shape[0] == 0 or arr.shape[1] == 0:
+        raise ValueError(
+            f"Got empty image dimensions {arr.shape[:2]} in {view_desc}."
+        )
+      if arr.shape[2] == 1:
+        rgb_img = np.repeat(arr, 3, axis=-1)
+      elif arr.shape[2] == 3:
+        rgb_img = arr
+      else:
+        rgb_img = arr[:, :, :3]
 
-    if getattr(v, "world_t_sensor", None) is None:
-      raise ValueError(
-          f"Missing world_t_sensor camera pose in view {view_idx}."
-      )
-    extrinsic_matrix = v.world_t_sensor.inverse().matrix4x4().astype(np.float32)
-    if not np.all(np.isfinite(extrinsic_matrix)):
-      raise ValueError(
-          f"Non-finite camera extrinsic matrix in view {view_idx}."
-      )
+      if expected_hw is None:
+        expected_hw = rgb_img.shape[:2]
+        expected_view_desc = view_desc
+      elif rgb_img.shape[:2] != expected_hw:
+        raise ValueError(
+            f"Inconsistent image dimensions across views: {expected_view_desc}"
+            f" has (H, W)={expected_hw}, but {view_desc} has"
+            f" {rgb_img.shape[:2]}. Specify `sensor_ids` in `capture_images`"
+            " if a camera outputs multiple sensors with different resolutions."
+        )
 
-    rgb_images.append(rgb_img)
-    intrinsics.append(intrinsic_matrix)
-    extrinsics.append(extrinsic_matrix)
+      if v.intrinsic_matrix is None:
+        raise ValueError(
+            "Missing camera intrinsic matrix for intensity image in"
+            f" {view_desc}."
+        )
+      intrinsic_matrix = np.asarray(v.intrinsic_matrix, dtype=np.float32)
+      if (
+          intrinsic_matrix.shape != (3, 3)
+          or not np.all(np.isfinite(intrinsic_matrix))
+          or intrinsic_matrix[0, 0] <= 0
+          or intrinsic_matrix[1, 1] <= 0
+      ):
+        raise ValueError(
+            f"Invalid camera intrinsic matrix in {view_desc}: expected finite"
+            " (3, 3) matrix with positive focal lengths, got"
+            f" {intrinsic_matrix}."
+        )
+
+      if getattr(v, "world_t_sensor", None) is None:
+        raise ValueError(f"Missing world_t_sensor camera pose in {view_desc}.")
+      extrinsic_matrix = (
+          v.world_t_sensor.inverse().matrix4x4().astype(np.float32)
+      )
+      if not np.all(np.isfinite(extrinsic_matrix)):
+        raise ValueError(f"Non-finite camera extrinsic matrix in {view_desc}.")
+
+      rgb_images.append(rgb_img)
+      intrinsics.append(intrinsic_matrix)
+      extrinsics.append(extrinsic_matrix)
+
+  if len(rgb_images) <= 1:
+    raise ValueError(
+        "Multi-view pose estimation requires more than 1 intensity image across"
+        f" capture_data_list, but got {len(rgb_images)}."
+    )
 
   return rgb_images, intrinsics, extrinsics
 
