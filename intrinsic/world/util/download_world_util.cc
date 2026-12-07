@@ -32,9 +32,11 @@
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/world/component/geometry_component.h"
 #include "intrinsic/world/conversion/world_from_object_proto.h"
+#include "intrinsic/world/entity_id.h"
 #include "intrinsic/world/proto/collision_settings.pb.h"
 #include "intrinsic/world/proto/object_world_service.grpc.pb.h"
 #include "intrinsic/world/proto/object_world_service.pb.h"
+#include "intrinsic/world/proto/object_world_updates.pb.h"
 #include "intrinsic/world/world.h"
 
 namespace intrinsic {

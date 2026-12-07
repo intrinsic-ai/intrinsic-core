@@ -65,10 +65,10 @@ absl::Status WalkAttachmentTree(
     const AttachmentEntityId& start = kRootEntityId);
 
 // Walks the tree upward from each entity and returns a vector with the parents.
-// The vector is ordered such that the first entry is the parent of `id`, and
-// the last entity should be the root entity.
+// The vector is ordered such that the first entry is the parent of `entity_id`,
+// and the last entity should be the root entity.
 absl::StatusOr<std::vector<AttachmentEntityId>> GetAllParentsOrdered(
-    const World& world, AttachmentEntityId id);
+    const World& world, AttachmentEntityId entity_id);
 
 // Walks the tree upward from each entity and returns a set with the parents.
 // The set includes the specified entities themselves.

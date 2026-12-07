@@ -25,16 +25,13 @@
 
 #include "absl/flags/flag.h"
 #include "absl/log/check.h"
-#include "absl/log/flags.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/strings/string_view.h"
-#include "intrinsic/config/proto/resource_set.pb.h"
 #include "intrinsic/geometry/storage/dummy_storage.h"
 #include "intrinsic/icon/release/file_helpers.h"
 #include "intrinsic/icon/release/portable/init_intrinsic.h"
 #include "intrinsic/resources/proto/geometric_resource_data.pb.h"
-#include "intrinsic/resources/proto/resource_instance.pb.h"
 #include "intrinsic/simulation/world/world_to_sdf.h"
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/world/util/compose_world_util.h"
@@ -42,6 +39,7 @@
 ABSL_FLAG(std::string, geometric_data, "", "Path to resource set pbtxt file.");
 
 namespace intrinsic {
+namespace {
 
 absl::Status MainImpl() {
   if (absl::GetFlag(FLAGS_geometric_data).empty()) {
@@ -53,7 +51,7 @@ absl::Status MainImpl() {
           intrinsic_proto::resources::GeometricResourceSetData>(
           absl::GetFlag(FLAGS_geometric_data)));
 
-  INTR_ASSIGN_OR_RETURN(ComposeWorldResult compose_result,
+  INTR_ASSIGN_OR_RETURN(const ComposeWorldResult compose_result,
                         ComposeResourceSetIntoWorld(
                             resource_set_data, *GetDummyGeometryLibrary()));
   LOG(INFO) << "World successfully composed";
@@ -67,6 +65,7 @@ absl::Status MainImpl() {
   return absl::OkStatus();
 }
 
+}  // namespace
 }  // namespace intrinsic
 
 int main(int argc, char** argv) {

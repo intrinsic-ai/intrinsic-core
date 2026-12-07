@@ -34,8 +34,7 @@
 #include "intrinsic/world/proto/entity_search.pb.h"
 #include "intrinsic/world/proto/object_world_refs.pb.h"
 
-namespace intrinsic {
-namespace object_world {
+namespace intrinsic::object_world {
 namespace {
 
 absl::StatusOr<intrinsic_proto::skills::EntityReservation::SharingType>
@@ -65,7 +64,7 @@ absl::StatusOr<WorldHashSet<EntityId>> GetEntityIds(
                             object_world.GetObject(WorldObjectName(
                                 object_reservation.object().object_name())));
       WorldHashSet<EntityId> result;
-      // TODO: b/326692169 -- We are ignoring frames here to preserve backwards
+      // TODO(b/326692169): We are ignoring frames here to preserve backwards
       // compatibility, but it's not clear that we should. Also, some frames are
       // special, like the sensor and flange frames. Should these be included?
       for (const AttachmentEntityId& member_entity_id :
@@ -210,13 +209,13 @@ ConvertObjectFootprintToEntityFootprint(
   for (const intrinsic_proto::skills::ObjectWorldReservation&
            object_reservation : footprint.object_reservation()) {
     INTR_ASSIGN_OR_RETURN(
-        intrinsic_proto::skills::EntityReservation::SharingType
+        const intrinsic_proto::skills::EntityReservation::SharingType
             entity_sharing_type,
         ToEntitySharingType(object_reservation.type()));
-    INTR_ASSIGN_OR_RETURN(WorldHashSet<EntityId> entity_ids,
+    INTR_ASSIGN_OR_RETURN(const WorldHashSet<EntityId> entity_ids,
                           GetEntityIds(object_reservation, *object_world));
 
-    for (EntityId entity_id : entity_ids) {
+    for (const EntityId entity_id : entity_ids) {
       intrinsic_proto::skills::EntityReservation* entity_reservation =
           result.add_entity();
       entity_reservation->set_type(entity_sharing_type);
@@ -291,5 +290,4 @@ absl::StatusOr<intrinsic_proto::skills::Footprint> AddMissingPermissions(
   return new_footprint;
 }
 
-}  // namespace object_world
-}  // namespace intrinsic
+}  // namespace intrinsic::object_world

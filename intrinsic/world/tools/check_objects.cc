@@ -24,7 +24,6 @@
 
 #include <iostream>
 #include <memory>
-#include <ostream>
 #include <string>
 
 #include "absl/flags/flag.h"
@@ -48,8 +47,8 @@ ABSL_FLAG(bool, print_debug_info, false,
 ABSL_FLAG(std::string, world_gzf_filename, "",
           "Path from which to read the world. In intrinsic process format");
 
-namespace intrinsic {
-namespace object_world {
+namespace intrinsic::object_world {
+namespace {
 
 absl::Status MainImpl() {
   const std::string world_gzf_filename =
@@ -62,30 +61,30 @@ absl::Status MainImpl() {
   INTR_ASSIGN_OR_RETURN(auto gz_file, GZFile::Open(world_gzf_filename));
   INTR_ASSIGN_OR_RETURN(World entity_world, World::FromFile(*gz_file));
 
-  INTR_ASSIGN_OR_RETURN(std::unique_ptr<ObjectWorld> world,
+  INTR_ASSIGN_OR_RETURN(const std::unique_ptr<ObjectWorld> world,
                         ObjectWorld::CreateView(entity_world));
 
   LOG(INFO) << "Check successful - given world is compatible with the "
                "object-world view!";
 
   INTR_ASSIGN_OR_RETURN(
-      std::string summary,
+      const std::string summary,
       PrintObjectWorldSummary(*world, absl::GetFlag(FLAGS_color)));
   std::cout << "\nSummary of objects in the object-view of the given world:\n\n"
             << summary;
 
   if (absl::GetFlag(FLAGS_print_debug_info)) {
     INTR_ASSIGN_OR_RETURN(
-        std::string mapping,
+        const std::string mapping,
         PrintEntityToObjectMapping(*world, absl::GetFlag(FLAGS_color)));
-    std::cout << "\n" << mapping << std::endl;
+    std::cout << "\n" << mapping << '\n';
   }
 
   return absl::OkStatus();
 }
 
-}  // namespace object_world
-}  // namespace intrinsic
+}  // namespace
+}  // namespace intrinsic::object_world
 
 int main(int argc, char** argv) {
   InitIntrinsic(argv[0], argc, argv);

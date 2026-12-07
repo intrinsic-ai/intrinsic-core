@@ -80,7 +80,7 @@ absl::Status WalkAttachmentTree(const World& world,
   WorldHashSet<AttachmentEntityId> visited;
   std::vector<AttachmentEntityId> stack = {start};
   while (!stack.empty()) {
-    AttachmentEntityId attachment_id = stack.back();
+    const AttachmentEntityId attachment_id = stack.back();
     INTR_ASSIGN_OR_RETURN(const auto* entity,
                           world.GetEntityById(attachment_id));
     stack.pop_back();
@@ -101,14 +101,14 @@ absl::Status WalkAttachmentTree(const World& world,
 }
 
 absl::StatusOr<std::vector<AttachmentEntityId>> GetAllParentsOrdered(
-    const World& world, AttachmentEntityId id) {
+    const World& world, AttachmentEntityId entity_id) {
   std::vector<AttachmentEntityId> output;
-  while (id != kRootEntityId) {
+  while (entity_id != kRootEntityId) {
     INTR_ASSIGN_OR_RETURN(
         const auto* attachment,
-        world.GetComponentByEntityId<AttachmentComponent>(id));
+        world.GetComponentByEntityId<AttachmentComponent>(entity_id));
     output.push_back(attachment->GetParentId());
-    id = attachment->GetParentId();
+    entity_id = attachment->GetParentId();
   }
 
   return output;
@@ -119,7 +119,7 @@ absl::StatusOr<WorldHashSet<AttachmentEntityId>> GetAllParents(
   std::deque<AttachmentEntityId> queue(ids.begin(), ids.end());
   WorldHashSet<AttachmentEntityId> output;
   while (!queue.empty()) {
-    AttachmentEntityId current = queue.front();
+    const AttachmentEntityId current = queue.front();
     queue.pop_front();
 
     output.insert(current);
@@ -145,7 +145,7 @@ absl::StatusOr<WorldHashSet<AttachmentEntityId>> GetAllAttachments(
   WorldHashSet<AttachmentEntityId> output;
   // Now walk attachments.
   while (!queue.empty()) {
-    AttachmentEntityId current = queue.front();
+    const AttachmentEntityId current = queue.front();
     queue.pop_front();
 
     if (!output.insert(current).second) {
@@ -172,7 +172,7 @@ absl::StatusOr<std::vector<AttachmentEntityId>> WalkParentsUntilFound(
     INTR_ASSIGN_OR_RETURN(const auto* entity, world.GetEntityById(current));
     INTR_ASSIGN_OR_RETURN(const auto* attachment,
                           entity->GetComponent<AttachmentComponent>());
-    AttachmentEntityId parent = attachment->GetParentId();
+    const AttachmentEntityId parent = attachment->GetParentId();
     out.push_back(parent);
     current = parent;
   }
@@ -187,7 +187,7 @@ absl::StatusOr<WorldHashSet<AttachmentEntityId>> GetRigidlyAttachedEntities(
     INTR_ASSIGN_OR_RETURN(const auto* entity, world.GetEntityById(current));
     INTR_ASSIGN_OR_RETURN(const auto* attachment,
                           entity->GetComponent<AttachmentComponent>());
-    AttachmentEntityId parent = attachment->GetParentId();
+    const AttachmentEntityId parent = attachment->GetParentId();
     current = parent;
   }
 
@@ -210,7 +210,7 @@ GetRigidlyAttachedChildrenEntitiesImpl(
   // specified entity, and have already added to the attached_entities list.
   std::deque<AttachmentEntityId> queue{entity_id};
   while (!queue.empty()) {
-    AttachmentEntityId current = queue.front();
+    const AttachmentEntityId current = queue.front();
     queue.pop_front();
 
     for (const auto& child : attachment_graph.at(current)) {
@@ -229,7 +229,7 @@ GetRigidlyAttachedChildrenEntitiesImpl(
 // a nested fashion without inefficiently creating the map each time.
 absl::StatusOr<WorldHashSet<AttachmentEntityId>>
 GetRigidlyAttachedEntitiesMapImpl(
-    const World& world, const AttachmentEntityId& entity_id,
+    const AttachmentEntityId& entity_id,
     const WorldHashSet<AttachmentEntityId>& break_ids,
     const AttachmentGraph& attachment_graph) {
   WorldHashSet<AttachmentEntityId> attached_entities;
@@ -240,7 +240,7 @@ GetRigidlyAttachedEntitiesMapImpl(
   // specified entity, and have already added to the attached_entities list.
   std::deque<AttachmentEntityId> queue{entity_id};
   while (!queue.empty()) {
-    AttachmentEntityId current = queue.front();
+    const AttachmentEntityId current = queue.front();
     queue.pop_front();
 
     for (const auto& child : attachment_graph.at(current)) {
@@ -270,8 +270,8 @@ absl::StatusOr<WorldHashSet<AttachmentEntityId>> GetRigidAttachmentsOfChildren(
     const World& world, const WorldHashSet<AttachmentEntityId>& ids) {
   INTR_ASSIGN_OR_RETURN(auto attachment_graph, MakeAttachmentGraph(world));
   WorldHashSet<AttachmentEntityId> out;
-  for (const auto& id : ids) {
-    auto children = attachment_graph.find(id);
+  for (const auto& entity_id : ids) {
+    auto children = attachment_graph.find(entity_id);
     CHECK(children != attachment_graph.end());
     for (const auto& child : children->second) {
       INTR_ASSIGN_OR_RETURN(auto rigid_children,
@@ -289,18 +289,18 @@ GetRigidlyAttachedEntitiesMap(const World& world,
                               const WorldHashSet<AttachmentEntityId>& ids) {
   INTR_ASSIGN_OR_RETURN(auto attachment_graph, MakeAttachmentGraph(world));
   WorldHashMap<AttachmentEntityId, WorldHashSet<AttachmentEntityId>> out;
-  for (const auto& id : ids) {
-    auto children = attachment_graph.find(id);
+  for (const auto& entity_id : ids) {
+    auto children = attachment_graph.find(entity_id);
     CHECK(children != attachment_graph.end());
     for (const auto& child : children->second) {
-      INTR_ASSIGN_OR_RETURN(auto rigid_children,
-                            GetRigidlyAttachedEntitiesMapImpl(
-                                world, child, ids, attachment_graph));
+      INTR_ASSIGN_OR_RETURN(
+          auto rigid_children,
+          GetRigidlyAttachedEntitiesMapImpl(child, ids, attachment_graph));
       if (!ids.contains(child)) {
-        out[id].insert(child);
+        out[entity_id].insert(child);
       }
 
-      out[id].insert(rigid_children.begin(), rigid_children.end());
+      out[entity_id].insert(rigid_children.begin(), rigid_children.end());
     }
   }
   return out;

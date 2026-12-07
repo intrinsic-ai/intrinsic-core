@@ -14,20 +14,22 @@
 
 #include "intrinsic/world/util/ros_joint_state_util.h"
 
+#include <cstddef>
 #include <string>
 #include <vector>
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/status/status.h"
 #include "absl/strings/str_cat.h"
-#include "absl/strings/str_split.h"
+#include "absl/time/time.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/util/proto_time.h"
 #include "intrinsic/util/status/status_macros.h"
+#include "intrinsic/world/entity_id.h"
 #include "intrinsic/world/objects/kinematic_object_internal.h"
+#include "third_party/ros2/ros_interfaces/jazzy/sensor_msgs/msg/joint_state.pb.h"
 
-namespace intrinsic {
-namespace object_world {
+namespace intrinsic::object_world {
 
 absl::Status SetJointPositionsFromRos(
     KinematicObject& object,
@@ -56,14 +58,14 @@ absl::Status SetJointPositionsFromRos(
   for (size_t i = 0; i < joint_ids.size(); ++i) {
     const std::string joint_name =
         entity_world.GetLocalNameForEntityById(joint_ids[i]);
-    auto it = name_to_pos.find(joint_name);
+    auto iter = name_to_pos.find(joint_name);
 
-    if (it == name_to_pos.end()) {
+    if (iter == name_to_pos.end()) {
       return absl::NotFoundError(absl::StrCat(
           "Joint '", joint_name, "' for object '", object.GetName().value(),
           "' not found in ROS JointState."));
     }
-    joint_positions[i] = it->second;
+    joint_positions[static_cast<eigenmath::VectorXd::Index>(i)] = iter->second;
   }
 
   INTR_ASSIGN_OR_RETURN(absl::Time stamp,
@@ -72,5 +74,4 @@ absl::Status SetJointPositionsFromRos(
                                   /*enforce_monotonic_time=*/true);
 }
 
-}  // namespace object_world
-}  // namespace intrinsic
+}  // namespace intrinsic::object_world

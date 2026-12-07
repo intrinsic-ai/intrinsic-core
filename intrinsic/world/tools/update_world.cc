@@ -36,7 +36,6 @@
 #include "intrinsic/world/service/objects/object_world_updates_utils.h"
 #include "intrinsic/world/world.h"
 #include "ortools/base/helpers.h"
-#include "ortools/base/options.h"
 
 ABSL_FLAG(std::string, world_gzf_filename, "",
           "Path from which to read the world. In intrinsic process format");

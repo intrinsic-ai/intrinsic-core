@@ -199,6 +199,7 @@ cc_library(
         "//intrinsic_sdk/intrinsic/util/grpc",
         "//intrinsic_sdk/intrinsic/util/status:status_conversion_grpc",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "//intrinsic_sdk/intrinsic/world:entity_id",
         "//intrinsic_sdk/intrinsic/world/component:geometry_component",
         "//intrinsic_sdk/intrinsic/world/proto:object_world_service_cc_grpc_proto",
         "//intrinsic_sdk/intrinsic/world/proto:object_world_service_cc_proto",
@@ -209,5 +210,6 @@ cc_library(
         "@abseil-cpp//absl/synchronization",
         "@com_github_grpc_grpc//:grpc++",
         "@intrinsic_apis//intrinsic/world/proto:collision_settings_cc_proto",
+        "@intrinsic_apis//intrinsic/world/proto:object_world_updates_cc_proto",
     ],
 )

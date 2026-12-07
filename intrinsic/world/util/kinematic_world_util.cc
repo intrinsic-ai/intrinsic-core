@@ -14,9 +14,6 @@
 
 #include "intrinsic/world/util/kinematic_world_util.h"
 
-#include <cstddef>
-
-#include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
@@ -36,7 +33,7 @@ absl::StatusOr<bool> IsWithinDofLimits(const DofKinematicView& view,
         " dofs, but kinematic view expects ", upper_limits.size(), ")"));
   }
 
-  for (size_t i = 0; i < dof_values.size(); ++i) {
+  for (eigenmath::VectorXd::Index i = 0; i < dof_values.size(); ++i) {
     if (lower_limits[i] > dof_values[i]) {
       return false;
     }

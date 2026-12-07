@@ -37,6 +37,7 @@ cc_library(
     hdrs = ["user_data_conversion.h"],
     deps = [
         "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
         "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_updates_cc_proto",
         "@intrinsic_apis//intrinsic/world/proto:user_data_cc_proto",
