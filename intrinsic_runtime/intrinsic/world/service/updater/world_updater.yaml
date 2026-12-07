@@ -34,7 +34,7 @@ spec:
             - --port=8080
             - --grpc_client_connect_timeout=5m
             - --world_address=world.app-intrinsic-base.svc.cluster.local:8080
-            - --resource_registry_address=resource-registry.app-intrinsic-base.svc.cluster.local:8080
+            - --asset_instances_service_address=asset-instances-v1.app-intrinsic-base.svc.cluster.local:8080
             - --asset_deployment_address=asset-deployment.app-intrinsic-base.svc.cluster.local:8080
             - --opencensus_tracing
             - --opencensus_metrics_port=9101

@@ -37,10 +37,10 @@
 #include "grpcpp/server_builder.h"
 #include "grpcpp/support/channel_arguments.h"
 #include "intrinsic/assets/proto/asset_deployment.grpc.pb.h"
+#include "intrinsic/assets/proto/v1/asset_instances.grpc.pb.h"
 #include "intrinsic/connect/cc/grpc/channel.h"
 #include "intrinsic/icon/equipment/channel_factory.h"
 #include "intrinsic/icon/release/portable/init_intrinsic.h"
-#include "intrinsic/resources/client/resource_registry_client.h"
 #include "intrinsic/stats/opencensus.h"
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/util/thread/thread.h"
@@ -57,8 +57,8 @@ ABSL_FLAG(absl::Duration, grpc_client_connect_timeout,
           "Time to wait for the grpc server to become available.");
 ABSL_FLAG(std::string, config_filename, "",
           "Filename to read the configurations from.");
-ABSL_FLAG(std::string, resource_registry_address, "",
-          "address for the resource registry service");
+ABSL_FLAG(std::string, asset_instances_service_address, "",
+          "address for the asset instances service");
 ABSL_FLAG(absl::Duration, shutdown_grace_period, absl::Seconds(10),
           "Time to wait for graceful cancellation on shutdown");
 
@@ -119,6 +119,16 @@ GetObjectWorldStub(absl::string_view object_world_service_address,
   return intrinsic_proto::world::ObjectWorldService::NewStub(channel);
 }
 
+absl::StatusOr<
+    std::unique_ptr<intrinsic_proto::assets::v1::AssetInstancesReader::Stub>>
+GetAssetInstancesReaderStub(absl::string_view asset_instances_service_address,
+                            absl::Duration timeout) {
+  INTR_ASSIGN_OR_RETURN(auto channel, connect::CreateClientChannel(
+                                          asset_instances_service_address,
+                                          /*deadline=*/absl::Now() + timeout));
+  return intrinsic_proto::assets::v1::AssetInstancesReader::NewStub(channel);
+}
+
 absl::Status MainImpl() {
   const std::string config_filename = absl::GetFlag(FLAGS_config_filename);
   if (!config_filename.empty()) {
@@ -137,10 +147,16 @@ absl::Status MainImpl() {
   INTR_ASSIGN_OR_RETURN(auto world_stub,
                         GetWorldStub(world_grpc_target, timeout));
 
+  const std::string asset_instances_grpc_target =
+      absl::GetFlag(FLAGS_asset_instances_service_address);
+  if (asset_instances_grpc_target.empty()) {
+    return absl::InvalidArgumentError(
+        "Missing --asset_instances_service_address");
+  }
+
   INTR_ASSIGN_OR_RETURN(
-      auto resource_registry_client,
-      intrinsic::resources::CreateResourceRegistryClient(
-          absl::GetFlag(FLAGS_resource_registry_address), absl::Seconds(60)));
+      auto asset_instances_reader_stub,
+      GetAssetInstancesReaderStub(asset_instances_grpc_target, timeout));
 
   INTR_ASSIGN_OR_RETURN(auto object_world_stub,
                         GetObjectWorldStub(world_grpc_target, timeout));
@@ -164,7 +180,7 @@ absl::Status MainImpl() {
   // more appropriate existing binary.
   auto kinematics_updater = std::make_unique<icon::RobotKinematicsUpdater>(
       object_world_stub.get(), asset_deployment_stub.get(),
-      asset_deployment_operations_stub.get(), resource_registry_client.get(),
+      asset_deployment_operations_stub.get(), asset_instances_reader_stub.get(),
       &icon_channel_factory);
 
   const std::string server_address =

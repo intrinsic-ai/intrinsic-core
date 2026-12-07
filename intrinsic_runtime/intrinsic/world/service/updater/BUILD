@@ -139,7 +139,6 @@ cc_binary(
         "//intrinsic_runtime/intrinsic/world/service:world_service_cc_grpc_proto",
         "//intrinsic_runtime/intrinsic/world/service/robot_calibration:robot_kinematics_updater",
         "//intrinsic_sdk/intrinsic/connect/cc/grpc:channel",
-        "//intrinsic_sdk/intrinsic/resources/client:resource_registry_client_cc",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "//intrinsic_sdk/intrinsic/util/thread",
         "//intrinsic_sdk/intrinsic/world/proto:object_world_service_cc_grpc_proto",
@@ -155,6 +154,7 @@ cc_binary(
         "@com_google_googleapis//google/longrunning:longrunning_cc_grpc",
         "@com_google_googleapis//google/longrunning:longrunning_cc_proto",
         "@intrinsic_apis//intrinsic/assets/proto:asset_deployment_cc_grpc_proto",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:asset_instances_cc_grpc",
     ],
 )
 

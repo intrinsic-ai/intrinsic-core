@@ -24,9 +24,9 @@
 #include "grpcpp/server.h"
 #include "grpcpp/support/status.h"
 #include "intrinsic/assets/proto/asset_deployment.grpc.pb.h"
+#include "intrinsic/assets/proto/v1/asset_instances.grpc.pb.h"
+#include "intrinsic/assets/proto/v1/asset_instances.pb.h"
 #include "intrinsic/icon/equipment/channel_factory.h"
-#include "intrinsic/resources/client/resource_registry_client_interface.h"
-#include "intrinsic/resources/proto/resource_registry.pb.h"
 #include "intrinsic/util/grpc/channel.h"
 #include "intrinsic/world/proto/object_world_service.grpc.pb.h"
 #include "intrinsic/world/service/robot_calibration/robot_update_service.grpc.pb.h"
@@ -44,7 +44,8 @@ class RobotKinematicsUpdater
           asset_deployment_service_stub,
       google::longrunning::Operations::StubInterface*
           asset_deployment_operations_stub,
-      resources::ResourceRegistryClientInterface* resource_registry_client,
+      intrinsic_proto::assets::v1::AssetInstancesReader::StubInterface*
+          asset_instances_reader_stub,
       icon::ChannelFactory* icon_channel_factory);
 
   ::grpc::Status UpdateRobotKinematics(
@@ -65,17 +66,19 @@ class RobotKinematicsUpdater
       ::intrinsic_proto::world::UpdateRobotLimitsResponse* response) override;
 
  private:
+  absl::StatusOr<intrinsic_proto::assets::v1::AssetInstance> GetAssetInstance(
+      absl::string_view name) const;
   absl::Status RestartICON(absl::string_view resource_id);
   absl::StatusOr<std::shared_ptr<intrinsic::Channel>> CreateChannel(
-      const ::intrinsic_proto::resources::ResourceHandle& resource_handle)
-      const;
+      const ::intrinsic_proto::assets::v1::AssetInstance& asset_instance) const;
 
   intrinsic_proto::world::ObjectWorldService::StubInterface* object_world_stub_;
   intrinsic_proto::assets::AssetDeploymentService::StubInterface*
       asset_deployment_service_stub_;
   google::longrunning::Operations::StubInterface*
       asset_deployment_operations_stub_;
-  resources::ResourceRegistryClientInterface* resource_registry_client_;
+  intrinsic_proto::assets::v1::AssetInstancesReader::StubInterface*
+      asset_instances_reader_stub_;
   icon::ChannelFactory* icon_channel_factory_;
 };
 

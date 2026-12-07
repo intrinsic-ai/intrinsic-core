@@ -18,26 +18,31 @@
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
+#include "absl/time/clock.h"
 #include "absl/time/time.h"
 #include "google/longrunning/operations.grpc.pb.h"
 #include "google/longrunning/operations.pb.h"
+#include "google/protobuf/any.pb.h"
 #include "google/protobuf/empty.pb.h"
 #include "grpcpp/client_context.h"
 #include "grpcpp/server.h"
 #include "grpcpp/support/status.h"
 #include "intrinsic/assets/proto/asset_deployment.grpc.pb.h"
 #include "intrinsic/assets/proto/asset_deployment.pb.h"
+#include "intrinsic/assets/proto/v1/asset_instances.grpc.pb.h"
+#include "intrinsic/assets/proto/v1/asset_instances.pb.h"
+#include "intrinsic/assets/proto/v1/grpc_connection.pb.h"
 #include "intrinsic/connect/cc/grpc/channel.h"
 #include "intrinsic/icon/cc_client/client.h"
 #include "intrinsic/icon/control/parts/proto/v1/realtime_part_config.pb.h"
 #include "intrinsic/icon/equipment/channel_factory.h"
-#include "intrinsic/icon/equipment/equipment_utils.h"
 #include "intrinsic/icon/proto/limit_provider_service.grpc.pb.h"
 #include "intrinsic/icon/proto/limit_provider_service.pb.h"
 #include "intrinsic/icon/server/config/icon_main_config.pb.h"
@@ -47,16 +52,13 @@
 #include "intrinsic/kinematics/types/joint_limits_xd.h"
 #include "intrinsic/math/pose3.h"
 #include "intrinsic/math/proto_conversion.h"
-#include "intrinsic/resources/client/resource_registry_client_interface.h"
-#include "intrinsic/resources/proto/resource_registry.pb.h"
-#include "intrinsic/resources/proto/runtime_context.pb.h"
 #include "intrinsic/scene/config/scene_object_config_updater.h"
 #include "intrinsic/scene/proto/v1/object_properties.pb.h"
 #include "intrinsic/scene/proto/v1/scene_object_config.pb.h"
 #include "intrinsic/scene/proto/v1/scene_object_updates.pb.h"
 #include "intrinsic/scene/util/scene_object_creation.h"
-#include "intrinsic/skills/cc/skill_utils.h"
 #include "intrinsic/util/grpc/channel.h"
+#include "intrinsic/util/grpc/connection_params.h"
 #include "intrinsic/util/status/status_conversion_grpc.h"
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/util/status/status_macros_grpc.h"
@@ -81,6 +83,60 @@ using ::intrinsic_proto::scene_object::v1::SceneObjectInstanceUpdates;
 using ::intrinsic_proto::world::ObjectWorldService;
 
 constexpr int kDefaultAssetDeploymentTimeoutSeconds = 60;
+constexpr absl::Duration kAssetInstancesRpcTimeout = absl::Seconds(60);
+constexpr absl::string_view kIconApiGrpcInterface =
+    "grpc://intrinsic_proto.icon.v1.IconApi";
+constexpr absl::string_view kResourceInstanceHeader =
+    "x-resource-instance-name";
+
+absl::StatusOr<intrinsic::ConnectionParams> GetConnectionParams(
+    const intrinsic_proto::assets::v1::AssetInstance& instance) {
+  if (!instance.details().has_service() ||
+      !instance.details().service().has_grpc_connection()) {
+    return absl::NotFoundError(
+        "No gRPC connection information was found for the resource.");
+  }
+  const auto& grpc_conn = instance.details().service().grpc_connection();
+  intrinsic::ConnectionParams params{.address = grpc_conn.address()};
+  for (const auto& md : grpc_conn.metadata()) {
+    if (md.key() == kResourceInstanceHeader) {
+      params.header = md.key();
+      params.instance_name = md.value();
+      return params;
+    }
+  }
+  if (!grpc_conn.metadata().empty()) {
+    params.header = grpc_conn.metadata(0).key();
+    params.instance_name = grpc_conn.metadata(0).value();
+  }
+  return params;
+}
+
+const google::protobuf::Any* GetServiceConfig(
+    const intrinsic_proto::assets::v1::AssetInstance& instance) {
+  if (instance.config().has_service()) {
+    return &instance.config().service().service_config();
+  }
+  if (instance.config().has_hardware_device() &&
+      instance.config().hardware_device().has_service()) {
+    return &instance.config().hardware_device().service().service_config();
+  }
+  return nullptr;
+}
+
+intrinsic_proto::scene_object::v1::SceneObjectConfig GetSceneObjectConfig(
+    const intrinsic_proto::assets::v1::AssetInstance& instance) {
+  if (instance.config().has_hardware_device()) {
+    return instance.config()
+        .hardware_device()
+        .scene_object()
+        .scene_object_config();
+  }
+  if (instance.config().has_scene_object()) {
+    return instance.config().scene_object().scene_object_config();
+  }
+  return intrinsic_proto::scene_object::v1::SceneObjectConfig();
+}
 
 bool IconUsesHardwareResource(
     const intrinsic_proto::icon::IconMainConfig& icon_config,
@@ -187,40 +243,74 @@ RobotKinematicsUpdater::RobotKinematicsUpdater(
         asset_deployment_service_stub,
     google::longrunning::Operations::StubInterface*
         asset_deployment_operations_stub,
-    resources::ResourceRegistryClientInterface* resource_registry_client,
+    intrinsic_proto::assets::v1::AssetInstancesReader::StubInterface*
+        asset_instances_reader_stub,
     icon::ChannelFactory* icon_channel_factory)
     : object_world_stub_(object_world_stub),
       asset_deployment_service_stub_(asset_deployment_service_stub),
       asset_deployment_operations_stub_(asset_deployment_operations_stub),
-      resource_registry_client_(resource_registry_client),
+      asset_instances_reader_stub_(asset_instances_reader_stub),
       icon_channel_factory_(icon_channel_factory) {}
+
+absl::StatusOr<intrinsic_proto::assets::v1::AssetInstance>
+RobotKinematicsUpdater::GetAssetInstance(absl::string_view name) const {
+  grpc::ClientContext context;
+  context.set_deadline(
+      absl::ToChronoTime(absl::Now() + kAssetInstancesRpcTimeout));
+  intrinsic_proto::assets::v1::GetAssetInstanceRequest request;
+  request.set_name(std::string(name));
+  request.set_view(intrinsic_proto::assets::v1::ASSET_INSTANCE_VIEW_DETAIL);
+  intrinsic_proto::assets::v1::AssetInstance response;
+  INTR_RETURN_IF_ERROR(
+      ToAbslStatus(asset_instances_reader_stub_->GetAssetInstance(
+          &context, request, &response)));
+  return response;
+}
 
 absl::Status RobotKinematicsUpdater::RestartICON(
     absl::string_view resource_id) {
-  // Find all ICON resources.
-  intrinsic_proto::resources::ListResourceInstanceRequest::StrictFilter
-      icon_resource_filter;
-  icon_resource_filter.add_capability_names(icon::kIcon2ConnectionKey);
-  INTR_ASSIGN_OR_RETURN(
-      auto icon_resources,
-      resource_registry_client_->ListResources(icon_resource_filter));
+  // Find all ICON instances.
+  std::vector<intrinsic_proto::assets::v1::AssetInstance> icon_instances;
+  std::string next_page_token;
+  do {
+    grpc::ClientContext context;
+    context.set_deadline(
+        absl::ToChronoTime(absl::Now() + kAssetInstancesRpcTimeout));
+    intrinsic_proto::assets::v1::ListAssetInstancesRequest request;
+    request.set_view(intrinsic_proto::assets::v1::ASSET_INSTANCE_VIEW_DETAIL);
+    request.add_strict_filters()->mutable_fulfills()->add_requires_(
+        std::string(kIconApiGrpcInterface));
+    if (!next_page_token.empty()) {
+      request.set_page_token(next_page_token);
+    }
+    intrinsic_proto::assets::v1::ListAssetInstancesResponse response;
+    INTR_RETURN_IF_ERROR(
+        ToAbslStatus(asset_instances_reader_stub_->ListAssetInstances(
+            &context, request, &response)));
+    for (const auto& instance : response.asset_instances()) {
+      icon_instances.push_back(instance);
+    }
+    next_page_token = response.next_page_token();
+  } while (!next_page_token.empty());
 
-  // Trigger a restart on any ICON resource which includes a part which uses the
+  // Trigger a restart on any ICON instance which includes a part which uses the
   // robot resource.
   //
   // TODO(b/336756834): Eventually we would like to remove all ICON restarts.
   // Remove this when ICON can reload its kinematics without restarting.
-  for (const auto& icon_instance : icon_resources) {
+  for (const auto& icon_instance : icon_instances) {
+    const google::protobuf::Any* service_config =
+        GetServiceConfig(icon_instance);
     intrinsic_proto::icon::IconMainConfig icon_main_config;
-    if (!icon_instance.configuration().UnpackTo(&icon_main_config)) {
+    if (service_config == nullptr ||
+        !service_config->UnpackTo(&icon_main_config)) {
       return absl::InternalError("Failed to unpack ICON main config.");
     }
     if (!IconUsesHardwareResource(icon_main_config, resource_id)) {
       continue;
     }
-    const auto& icon_handle = icon_instance.resource_handle();
     INTR_ASSIGN_OR_RETURN(auto connection_config,
-                          skills::GetConnectionParamsFromHandle(icon_handle));
+                          GetConnectionParams(icon_instance));
     INTR_ASSIGN_OR_RETURN(
         auto channel,
         icon_channel_factory_->MakeChannel(
@@ -234,16 +324,13 @@ absl::Status RobotKinematicsUpdater::RestartICON(
 
 absl::StatusOr<std::shared_ptr<intrinsic::Channel>>
 RobotKinematicsUpdater::CreateChannel(
-    const ::intrinsic_proto::resources::ResourceHandle& resource_handle) const {
-  if (!resource_handle.has_connection_info() ||
-      !resource_handle.connection_info().has_grpc()) {
-    return absl::NotFoundError(
-        "No gRPC connection information was found for the resource.");
-  }
-  LOG(INFO) << "Resource has connection info: "
-            << resource_handle.connection_info();
+    const ::intrinsic_proto::assets::v1::AssetInstance& asset_instance) const {
+  INTR_ASSIGN_OR_RETURN(const intrinsic::ConnectionParams connection_params,
+                        GetConnectionParams(asset_instance));
+  LOG(INFO) << "Asset instance has connection info: "
+            << asset_instance.details().service().grpc_connection();
 
-  return skills::CreateChannelFromHandle(resource_handle);
+  return intrinsic::Channel::MakeFromAddress(connection_params);
 }
 
 grpc::Status RobotKinematicsUpdater::UpdateRobotKinematics(
@@ -260,18 +347,16 @@ grpc::Status RobotKinematicsUpdater::UpdateRobotKinematics(
         absl::InvalidArgumentError("A world_id must be provided."));
   }
 
-  INTR_ASSIGN_OR_RETURN_GRPC(
-      auto hardware_module_resource,
-      resource_registry_client_->GetResource(request->resource_id()));
+  INTR_ASSIGN_OR_RETURN_GRPC(auto hardware_module_asset,
+                             GetAssetInstance(request->resource_id()));
 
   intrinsic_proto::world::SceneObjectKinematicsUpdate
       scene_object_kinematics_update;
   if (request->has_user_specified_update()) {
     scene_object_kinematics_update = request->user_specified_update();
   } else {
-    INTR_ASSIGN_OR_RETURN_GRPC(
-        auto kinematics_channel,
-        CreateChannel(hardware_module_resource.resource_handle()));
+    INTR_ASSIGN_OR_RETURN_GRPC(auto kinematics_channel,
+                               CreateChannel(hardware_module_asset));
     auto kinematics_context = kinematics_channel->GetClientContextFactory()();
     kinematics_context->set_deadline(context->deadline());
     intrinsic_proto::world::RobotCalibrationDataService::Stub kinematics_stub(
@@ -291,7 +376,7 @@ grpc::Status RobotKinematicsUpdater::UpdateRobotKinematics(
   }
 
   intrinsic_proto::scene_object::v1::SceneObjectConfig scene_object_config =
-      hardware_module_resource.scene_object_config();
+      GetSceneObjectConfig(hardware_module_asset);
 
   std::optional<SceneObjectInstanceUpdate> update_joints_update;
   if (scene_object_config.has_initial_joint_settings()) {
@@ -381,8 +466,8 @@ grpc::Status RobotKinematicsUpdater::UpdateRobotKinematics(
        ->mutable_scene_object_config() = std::move(scene_object_config);
 
   google::longrunning::Operation operation;
-  INTR_ASSIGN_OR_RETURN_GRPC(
-      auto channel, CreateChannel(hardware_module_resource.resource_handle()));
+  INTR_ASSIGN_OR_RETURN_GRPC(auto channel,
+                             CreateChannel(hardware_module_asset));
   {
     grpc::ClientContext update_resource_context;
     update_resource_context.set_deadline(context->deadline());
@@ -450,21 +535,10 @@ grpc::Status RobotKinematicsUpdater::CheckWorldMatchesHardwareKinematics(
   }
   // 1) First we get the calibrated kinematics from which should implement the
   //  `RobotCalibrationDataService`.
-  INTR_ASSIGN_OR_RETURN_GRPC(
-      auto hardware_module_resource,
-      resource_registry_client_->GetResource(request->resource_id()));
-  if (!hardware_module_resource.resource_handle().has_connection_info() ||
-      !hardware_module_resource.resource_handle()
-           .connection_info()
-           .has_grpc()) {
-    return intrinsic::ToGrpcStatus(absl::NotFoundError(
-        "No gRPC connection information was found for the resource."));
-  }
-  LOG(INFO) << "Resource has connection info: "
-            << hardware_module_resource.resource_handle().connection_info();
+  INTR_ASSIGN_OR_RETURN_GRPC(auto hardware_module_asset,
+                             GetAssetInstance(request->resource_id()));
   INTR_ASSIGN_OR_RETURN_GRPC(auto kinematics_channel,
-                             skills::CreateChannelFromHandle(
-                                 hardware_module_resource.resource_handle()));
+                             CreateChannel(hardware_module_asset));
   auto kinematics_context = kinematics_channel->GetClientContextFactory()();
   kinematics_context->set_deadline(context->deadline());
   intrinsic_proto::world::RobotCalibrationDataService::Stub kinematics_stub(
@@ -564,11 +638,10 @@ ReadlimitsFromHwm(
     return intrinsic::ToGrpcStatus(
         absl::InvalidArgumentError("A world_id must be provided."));
   }
-  INTR_ASSIGN_OR_RETURN_GRPC(
-      auto hardware_module_resource,
-      resource_registry_client_->GetResource(request->resource_id()));
-  INTR_ASSIGN_OR_RETURN_GRPC(
-      auto channel, CreateChannel(hardware_module_resource.resource_handle()));
+  INTR_ASSIGN_OR_RETURN_GRPC(auto hardware_module_asset,
+                             GetAssetInstance(request->resource_id()));
+  INTR_ASSIGN_OR_RETURN_GRPC(auto channel,
+                             CreateChannel(hardware_module_asset));
 
   intrinsic_proto::icon::LimitProviderService::Stub limit_provider_stub(
       channel->GetChannel());
@@ -619,7 +692,7 @@ ReadlimitsFromHwm(
 
   // Overwrite the limits in the scene object config with the new limits.
   intrinsic_proto::scene_object::v1::SceneObjectConfig scene_object_config =
-      hardware_module_resource.scene_object_config();
+      GetSceneObjectConfig(hardware_module_asset);
   intrinsic_proto::scene_object::v1::SceneObjectInstanceUpdate*
       update_joints_update = nullptr;
   for (auto& update :
