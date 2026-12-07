@@ -17,21 +17,39 @@ syntax = "proto3";
 package intrinsic_proto.skills;
 
 import "google/protobuf/duration.proto";
-import "intrinsic/skills/proto/skill_parameter_metadata.proto";
+import "intrinsic/assets/proto/field_metadata.proto";
+import "intrinsic/assets/proto/v1/resolved_dependency.proto";
+import "intrinsic/icon/proto/v1/field_metadata.proto";
 import "intrinsic/world/proto/object_world_refs.proto";
 
 option go_package = "intrinsic/skills/apps/icon2/homing_go_proto";
 
 message HomingParams {
+  // The robot ICON service to use.
+  intrinsic_proto.assets.v1.ResolvedDependency robot = 10
+      [(intrinsic_proto.assets.field_metadata).dependency = {
+        requires: "grpc://intrinsic_proto.icon.v1.IconApi",
+        skill_annotations: {
+          // Needed because `GetFootprint` connects to ICON to find the robot's
+          // kinematic object when `icon_part` is not set. This is safe because
+          // `GetFootprint` only reads the ICON config and never commands the
+          // robot.
+          always_provide_connection_info: true
+          fallback_manifest_dependency_key: "robot"
+        }
+      }];
+
+  // Name of the ICON arm part to home. Auto filled if the selected robot
+  // only has a single arm_part.
+  optional intrinsic_proto.world.ObjectReference icon_part = 3 [
+    (intrinsic_proto.assets.field_metadata) = { is_icon2_position_part: true },
+    (intrinsic_proto.icon.v1.field_metadata) = { resolved_at_runtime: "robot" }
+  ];
+
   string drive_name = 1;
   // Duration after which the skill will create a timeout error if homing could
   // not be attained.
   google.protobuf.Duration timeout = 2;
-
-  intrinsic_proto.world.ObjectReference icon_part = 3
-      [(intrinsic_proto.skills.skill_parameter_metadata) = {
-        is_icon2_position_part: true
-      }];
 
   // LINT.IfChange
   // The homing method (0x6098) to use.

@@ -15,35 +15,23 @@
 #include "intrinsic/skills/apps/icon2/homing.h"
 
 #include <memory>
-#include <optional>
 #include <string>
 #include <utility>
-#include <vector>
 
 #include "absl/cleanup/cleanup.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
-#include "absl/strings/str_cat.h"
-#include "absl/strings/str_join.h"
-#include "absl/strings/string_view.h"
 #include "absl/time/clock.h"
-#include "grpcpp/support/time.h"
-#include "intrinsic/connect/cc/grpc/channel.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/icon/actions/homing_info.h"
 #include "intrinsic/icon/cc_client/client.h"
 #include "intrinsic/icon/cc_client/client_utils.h"
 #include "intrinsic/icon/cc_client/session.h"
 #include "intrinsic/icon/common/id_types.h"
-#include "intrinsic/icon/equipment/channel_factory.h"
-#include "intrinsic/icon/equipment/equipment_utils.h"
-#include "intrinsic/icon/equipment/icon_equipment.pb.h"
+#include "intrinsic/icon/equipment/resolved_dependency_utils.h"
 #include "intrinsic/icon/utils/arm_utils.h"
-#include "intrinsic/math/proto/point.pb.h"
-#include "intrinsic/resources/proto/resource_handle.pb.h"
 #include "intrinsic/skills/apps/icon2/homing.pb.h"
-#include "intrinsic/skills/cc/equipment_pack.h"
 #include "intrinsic/skills/cc/skill_interface.h"
 #include "intrinsic/skills/cc/skill_utils.h"
 #include "intrinsic/skills/proto/footprint.pb.h"
@@ -53,107 +41,14 @@
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/world/objects/kinematic_object.h"
 #include "intrinsic/world/objects/object_world_client.h"
+#include "intrinsic/world/util/object_reference_utils.h"
 
 namespace intrinsic::skills {
 
 using ::intrinsic_proto::skills::HomingParams;
 
-// Gets the object and ICON part name for the arm being controlled.
-//
-// The user may provide this directly, but if they do not, we attempt to deduce
-// it from the equipment. An error will be returned if the part is not provided
-// directly and the information in the equipment does not specify a single arm
-// position part.
-absl::StatusOr<std::pair<intrinsic_proto::world::ObjectReference, std::string>>
-GetIconObjectAndPositionPart(
-    const intrinsic_proto::skills::HomingParams& parameters,
-    const EquipmentPack& equipment, const world::ObjectWorldClient& world) {
-  // We look into the resource data to find the part to control. If multiple
-  // parts are specified, we error unless the user has provided us with a part
-  // name to disambiguate.
-  std::optional<intrinsic_proto::world::ObjectReference> icon_part_object;
-  std::optional<std::string> icon_part_name;
-  if (parameters.has_icon_part()) {
-    icon_part_object = parameters.icon_part();
-  }
-  INTR_ASSIGN_OR_RETURN(
-      auto position_part,
-      equipment.Unpack<intrinsic_proto::icon::Icon2PositionPart>(
-          Homing::kEquipmentSlot, icon::kIcon2PositionPartKey),
-      _ << "Failed to find Icon2PositionPart in equipment data.");
-
-  // If the icon part name was not given, then get it from the map if it is
-  // unambiguous, i.e., only one icon part is provided.
-  if (!icon_part_object.has_value()) {
-    if (position_part.object_names().size() > 1) {
-      return absl::InvalidArgumentError(
-          "No icon_part was given, and the given ICON instance has "
-          "multiple. Please specify 'icon_part' to select one part to "
-          "use.");
-    }
-    if (position_part.object_names().empty()) {
-      return absl::InvalidArgumentError(
-          "No icon_part was given, and none were provided in the map.");
-    }
-    icon_part_object.emplace();
-    icon_part_object->mutable_by_name()->set_object_name(
-        position_part.object_names().begin()->second);
-    icon_part_name = position_part.object_names().begin()->first;
-  }
-  if (!icon_part_object.has_value()) {
-    // This shouldn't happen unless a coding mistake leaves icon_part unset.
-    return absl::InternalError("Failed to deduce icon part name.");
-  }
-
-  // If we don't have the icon_part_name yet (because the user provided the
-  // part as an object reference), try do the lookup.
-  if (!icon_part_name) {
-    // First, we turn the ObjectReference into a name in case it was somehow
-    // provided as an id.
-    INTR_ASSIGN_OR_RETURN(auto world_object,
-                          world.GetObject(*icon_part_object));
-    std::string object_name = world_object.Name().value();
-    std::vector<absl::string_view> object_names;
-    object_names.reserve(position_part.object_names().size());
-
-    // Now do a look up against the position parts.
-    for (const auto& [current_part_name, current_object_name] :
-         position_part.object_names()) {
-      object_names.push_back(current_object_name);
-      if (current_object_name == object_name) {
-        icon_part_name = current_part_name;
-        break;
-      }
-    }
-
-    // If we didn't find a match, the object the user provided is not a position
-    // part and we error.
-    if (!icon_part_name) {
-      return absl::InvalidArgumentError(absl::StrCat(
-          "Could not find a position part corresponding to object with name '",
-          object_name, "'. Please check you have the right object and ICON ",
-          "instance selected. Objects corresponding to position parts for the ",
-          "selected ICON instance are: ", absl::StrJoin(object_names, ", "),
-          "."));
-    }
-  }
-
-  // Both of these will be set at this point.
-  if (!icon_part_name || !icon_part_object) {
-    return absl::InternalError(
-        "Internal error: could not deduce icon_part_name or icon_part_object. "
-        "Please report this!");
-  }
-
-  return std::make_pair(*icon_part_object, *icon_part_name);
-}
-
-Homing::Homing(std::unique_ptr<icon::ChannelFactory> icon_channel_factory)
-    : icon_channel_factory_(std::move(icon_channel_factory)) {}
-
 std::unique_ptr<SkillInterface> Homing::CreateSkill() {
-  return std::make_unique<Homing>(
-      std::make_unique<icon::DefaultChannelFactory>());
+  return std::make_unique<Homing>();
 }
 
 absl::StatusOr<intrinsic_proto::skills::Footprint> Homing::GetFootprint(
@@ -162,20 +57,28 @@ absl::StatusOr<intrinsic_proto::skills::Footprint> Homing::GetFootprint(
       const intrinsic_proto::skills::HomingParams params,
       request.params<intrinsic_proto::skills::HomingParams>());
 
-  // If there is a part selected, we will use this one. Otherwise, we will
-  // use the robot from the equipment slot. In execute, it is checked that there
-  // is only one robot in the world in this case.
-  if (params.has_icon_part()) {
+  world::ObjectWorldClient& world = context.object_world();
+  if (!IsEmptyObjectReference(params.icon_part())) {
+    // Avoid connecting to ICON if `icon_part` already refers to the robot's
+    // object, so that footprinting works even if ICON is not running. Unlike
+    // `Execute`, this does not verify that `icon_part` is an arm part of
+    // `robot`.
+    INTR_ASSIGN_OR_RETURN(const world::KinematicObject robot,
+                          world.GetKinematicObject(params.icon_part()));
     return ::intrinsic::skills::CreateObjectReservationFootprint(
-        params.icon_part().by_name(),
+        robot.Name().value(),
         intrinsic_proto::skills::ObjectWorldReservation::WRITE);
   }
 
+  // Without `icon_part`, use the single arm part of the ICON instance. In
+  // `Execute`, it is checked that there is only one arm part in this case.
+  INTR_ASSIGN_OR_RETURN(icon::IconResolvedDependency icon_resolved_dependency,
+                        icon::ConnectToIconResolvedDependency(params.robot()));
   INTR_ASSIGN_OR_RETURN(
-      const world::KinematicObject robot,
-      context.GetKinematicObjectForEquipment(Homing::kEquipmentSlot));
+      icon::PositionPartWithObject part_with_object,
+      icon_resolved_dependency.GetPositionPartAndKinematicObject(world));
   return ::intrinsic::skills::CreateObjectReservationFootprint(
-      robot.Name().value(),
+      part_with_object.kinematic_object.Name().value(),
       intrinsic_proto::skills::ObjectWorldReservation::WRITE);
 }
 
@@ -201,32 +104,21 @@ absl::StatusOr<std::unique_ptr<google::protobuf::Message>> Homing::Execute(
         "Parameter `timeout` must be less than the skill execution timeout of "
         "3 minutes.");
   }
-  INTR_ASSIGN_OR_RETURN(auto handle,
-                        context.equipment().GetHandle(kEquipmentSlot));
-  INTR_ASSIGN_OR_RETURN(const auto connection_config,
-                        skills::GetConnectionParamsFromHandle(handle));
-  INTR_ASSIGN_OR_RETURN(
-      std::shared_ptr<ChannelInterface> icon_channel,
-      icon_channel_factory_->MakeChannel(
-          connection_config, connect::kGrpcClientConnectDefaultTimeout));
-  if (icon_channel == nullptr) {
-    return absl::InternalError("Failed to create ICON channel.");
-  }
+  INTR_ASSIGN_OR_RETURN(icon::IconResolvedDependency icon_resolved_dependency,
+                        icon::ConnectToIconResolvedDependency(params.robot()));
+  std::shared_ptr<ChannelInterface> icon_channel =
+      icon_resolved_dependency.channel;
   icon::Client icon_client(icon_channel);
 
-  // We look into the resource data to find the parts to control. If multiple
-  // parts are specified, we error unless the user has provided us with a part
-  // name to disambiguate.
-  //
-  // Long term we would replace this with talking to icon directly to reduce the
-  // amount of skill specific information carried by the assets framework.
+  // If `icon_part` is not set, the single arm part of the ICON instance is
+  // used. Otherwise, `icon_part` must correspond to an arm part of `robot`.
   INTR_ASSIGN_OR_RETURN(
-      (auto [icon_part_object, icon_part_name]),
-      GetIconObjectAndPositionPart(params, context.equipment(), world));
-
-  // Find the right object in the world.
-  INTR_ASSIGN_OR_RETURN(world::KinematicObject kinematic_object,
-                        world.GetKinematicObject(icon_part_object));
+      icon::PositionPartWithObject part_with_object,
+      icon_resolved_dependency.GetPositionPartAndKinematicObject(
+          world, params.icon_part()));
+  const std::string icon_part_name = part_with_object.part_name;
+  world::KinematicObject kinematic_object =
+      std::move(part_with_object.kinematic_object);
 
   // This Cleanup will ensure the joint position of the robot is updated in the
   // world no matter how we exit.

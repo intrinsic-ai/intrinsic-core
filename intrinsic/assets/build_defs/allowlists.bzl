@@ -26,7 +26,6 @@ _LISTS = {
     "skill_manifest_deps": [
         # keep-sorted start
         "//intrinsic/manipulation/skills/force:move_to_contact_manifest",
-        "//intrinsic/skills/apps/icon2:homing_manifest",
         "//intrinsic_control/intrinsic/icon/skills:enable_realtime_control_manifest",
         "//intrinsic_control/intrinsic/icon/skills:update_robot_joint_positions_manifest",
         "//intrinsic_motion_planning/intrinsic/motion_planning/skills:move_robot_manifest",

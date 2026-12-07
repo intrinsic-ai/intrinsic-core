@@ -19,9 +19,7 @@
 
 #include "absl/status/statusor.h"
 #include "google/protobuf/message.h"
-#include "intrinsic/icon/equipment/channel_factory.h"
 #include "intrinsic/skills/cc/skill_interface.h"
-#include "intrinsic/skills/proto/equipment.pb.h"
 #include "intrinsic/skills/proto/skill_service.pb.h"
 
 namespace intrinsic::skills {
@@ -29,13 +27,8 @@ namespace intrinsic::skills {
 // A skill that initiates the homing of a robot drive.
 class Homing final : public SkillInterface {
  public:
-  static constexpr char kEquipmentSlot[] = "robot";
-
   // Creates a Homing skill.
   static std::unique_ptr<SkillInterface> CreateSkill();
-
-  // Constructs a Homing skill using the provided ICON channel factory.
-  explicit Homing(std::unique_ptr<icon::ChannelFactory> icon_channel_factory);
 
   // Returns the skill's footprint.
   absl::StatusOr<intrinsic_proto::skills::Footprint> GetFootprint(
@@ -49,11 +42,6 @@ class Homing final : public SkillInterface {
   // Previews the skill.
   absl::StatusOr<std::unique_ptr<::google::protobuf::Message>> Preview(
       const PreviewRequest& request, PreviewContext& context) override;
-
- private:
-  // Factory used to instantiate the connection to ICON. This is injected so
-  // that tests can use FakeChannelFactory.
-  std::unique_ptr<icon::ChannelFactory> icon_channel_factory_;
 };
 
 }  // namespace intrinsic::skills
