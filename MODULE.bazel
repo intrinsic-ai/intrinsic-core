@@ -776,10 +776,10 @@ oci.pull(
 )
 oci.pull(
     name = "nginx_base",
-    digest = "sha256:84f7876d21d154885f99554d7ae325d8c2213f9169726ea7ab60642f2573a787",
+    digest = "sha256:a786635fd3c7b9a57ea089ab1c0713e510f3b548b65fe699ce3d59e4a926b37e",
     image = "us-central1-docker.pkg.dev/intrinsic-mirror/intrinsic-mirror-dockerhub/library/nginx",
     platforms = ["linux/amd64"],
-    tag = "1.31.9",  # tag needs to be specified for renovatebot to sync the digest
+    tag = "1.31.10",  # tag needs to be specified for renovatebot to sync the digest
 )
 oci.pull(
     name = "distroless_static",
