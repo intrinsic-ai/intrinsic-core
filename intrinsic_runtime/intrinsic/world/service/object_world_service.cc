@@ -1807,7 +1807,7 @@ grpc::Status ObjectWorldService::CloneWorld(
     {  // Create a new world from the base world.
       absl::ReaderMutexLock lock(*base_world_ptr->mtx);
       world_ptr =
-          std::make_shared<WorldAndMutex>(base_world_ptr->world.Clone());
+          std::make_shared<WorldAndMutex>(base_world_ptr->world().Clone());
       base_world_last_update = base_world_ptr->LastUpdate();
       base_world_user_tag = base_world_ptr->user_tag;
     }
@@ -1829,7 +1829,7 @@ grpc::Status ObjectWorldService::CloneWorld(
     // base world.
     INTR_ASSIGN_OR_RETURN_GRPC(
         world_ptr, WorldStore().AddWorldLocked(updated_world_id,
-                                               base_world_ptr->world.Clone(),
+                                               base_world_ptr->world().Clone(),
                                                /*skip_compat_check=*/true));
     base_world_last_update = base_world_ptr->LastUpdate();
     base_world_user_tag = base_world_ptr->user_tag;
@@ -2573,7 +2573,7 @@ grpc::Status ObjectWorldService::AreFootprintsCompatible(
     absl::ReaderMutexLock lock(*world_ptr->mtx);
     // TODO(stoyang): Cache the ObjectWorld view to improve performance.
     absl::AnyInvocable<absl::StatusOr<const ObjectWorld*>()>
-        world_view_provider = LazyObjectView(world_ptr->world);
+        world_view_provider = LazyObjectView(world_ptr->world());
 
     left_entity_footprints.reserve(request->left_set_size());
     for (const intrinsic_proto::skills::Footprint& left_footprint :
@@ -2590,7 +2590,7 @@ grpc::Status ObjectWorldService::AreFootprintsCompatible(
                                      right_footprint, world_view_provider));
     }
 
-    const World& world = world_ptr->world;
+    const World& world = world_ptr->world();
     for (int left_index = 0; left_index < left_entity_footprints.size();
          ++left_index) {
       for (int right_index = 0; right_index < right_entity_footprints.size();
@@ -2625,7 +2625,7 @@ GetCollisionSettingsInternal(WorldAndMutex& world_ptr)
     ABSL_EXCLUSIVE_LOCKS_REQUIRED(world_ptr.mtx) {
   INTR_ASSIGN_OR_RETURN(const auto world, world_ptr.GetObjectWorld());
   std::multiset<intrinsic_proto::Rule> rules =
-      FillRuleSet(world_ptr.world, world_ptr.world.GetDefaultRuleSet());
+      FillRuleSet(world_ptr.world(), world_ptr.world().GetDefaultRuleSet());
   intrinsic_proto::RuleSet filled_rule_set;
   *filled_rule_set.mutable_rules() = {rules.begin(), rules.end()};
   return MakeCollisionSettings(*world, filled_rule_set);
@@ -2809,7 +2809,7 @@ grpc::Status ObjectWorldService::ExtractResourceInstances(
     INTR_ASSIGN_OR_RETURN_GRPC(std::shared_ptr<WorldAndMutex> world_ptr,
                                WorldStore().GetWorld(request->world_id()));
     absl::MutexLock lock(*world_ptr->mtx);
-    cloned_world = std::make_unique<World>(world_ptr->world.Clone());
+    cloned_world = std::make_unique<World>(world_ptr->world().Clone());
   }
 
   // Create an object world view of the cloned world.
@@ -3435,7 +3435,7 @@ grpc::Status ObjectWorldService::SyncObject(
                                  to_world_ptr->mtx) -> absl::Status {
     INTR_ASSIGN_OR_RETURN(const auto from_world,
                           from_world_ptr->GetObjectWorld());
-    World cloned_entity_to_world = to_world_ptr->world.Clone();
+    World cloned_entity_to_world = to_world_ptr->world().Clone();
     INTR_ASSIGN_OR_RETURN(std::unique_ptr<ObjectWorld> cloned_to_world,
                           ObjectWorld::CreateView(cloned_entity_to_world));
 
@@ -3537,7 +3537,7 @@ absl::Status ObjectWorldService::PublishWorldStateOnce(
 
   intrinsic_proto::world::WorldStateUpdate msg;
   INTR_RETURN_IF_ERROR(
-      PopulateWorldStateUpdateExceptMetadata(world_ptr->world, &msg));
+      PopulateWorldStateUpdateExceptMetadata(world_ptr->world(), &msg));
 
   INTR_ASSIGN_OR_RETURN(*msg.mutable_world_metadata(),
                         ToProtoLocked(*world_ptr, world_id));

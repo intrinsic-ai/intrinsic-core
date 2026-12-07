@@ -145,7 +145,7 @@ absl::Status WorldTfPublisher::ComputeAssociationsIfChanged() {
     if (world_ptr->world_structure_hash != world_structure_hash_ ||
         !cached_associations_.has_value()) {
       world_structure_hash_ = world_ptr->world_structure_hash;
-      const World& world = world_ptr->world;
+      const World& world = world_ptr->world();
       INTR_ASSIGN_OR_RETURN(cached_associations_,
                             world.ConstructTfAssociations());
       associations_changed = true;
@@ -188,7 +188,7 @@ absl::Status WorldTfPublisher::UpdateAndPublishTf() {
     // the TF buffer, because required work is identical in both steps.
     std::shared_ptr<WorldAndMutex> world_ptr = world_and_mutex.value();
     absl::ReaderMutexLock lock(*world_ptr->mtx);
-    const World& world = world_ptr->world;
+    const World& world = world_ptr->world();
     // In order to release the lock as quickly as possible, the tf_message
     // returned by World::PopulateTfMessage() is copied into the outer scope,
     // to allow the Publish() call to happen after the lock is released.

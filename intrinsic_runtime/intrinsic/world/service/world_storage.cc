@@ -136,7 +136,7 @@ WorldStorage::ExchangeWorldLocked(absl::string_view world_id,
 
   if (!skip_compat_check && compat_func_.has_value()) {
     absl::MutexLock l(*world->mtx);
-    INTR_RETURN_IF_ERROR((*compat_func_)(world->world));
+    INTR_RETURN_IF_ERROR((*compat_func_)(world->world()));
   }
 
   return std::exchange(itr->second, world);
