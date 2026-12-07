@@ -24,7 +24,6 @@ import (
 
 	iapb "intrinsic/assets/proto/installed_assets_go_proto"
 	aipb "intrinsic/assets/proto/v1/asset_instances_go_proto"
-	resourcepb "intrinsic/resources/proto/resource_registry_go_proto"
 )
 
 //go:embed runtime_installed_asset.pbtxt
@@ -33,18 +32,12 @@ var runtimeInstalledAssetPbtxt []byte
 //go:embed runtime_asset_instance.pbtxt
 var runtimeAssetInstancePbtxt []byte
 
-//go:embed runtime_resource_instance.pbtxt
-var runtimeResourceInstancePbtxt []byte
-
 var (
 	runtimeInstalledAssetOnce sync.Once
 	runtimeInstalledAsset     *iapb.InstalledAsset
 
 	runtimeAssetInstanceOnce sync.Once
 	runtimeAssetInstance     *aipb.AssetInstance
-
-	runtimeResourceInstanceOnce sync.Once
-	runtimeResourceInstance     *resourcepb.ResourceInstance
 )
 
 // InstalledAsset returns the runtime asset as an InstalledAsset.
@@ -69,16 +62,4 @@ func AssetInstance() *aipb.AssetInstance {
 		runtimeAssetInstance = ai
 	})
 	return runtimeAssetInstance
-}
-
-// ResourceInstance returns the platform as a ResourceInstance.
-func ResourceInstance() *resourcepb.ResourceInstance {
-	runtimeResourceInstanceOnce.Do(func() {
-		ri := &resourcepb.ResourceInstance{}
-		if err := prototext.Unmarshal(runtimeResourceInstancePbtxt, ri); err != nil {
-			log.Fatalf("failed to unmarshal runtime resource instance pbtxt: %v", err)
-		}
-		runtimeResourceInstance = ri
-	})
-	return runtimeResourceInstance
 }

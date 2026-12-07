@@ -74,16 +74,3 @@ go_binary(
         "@com_github_golang_glog//:go_default_library",
     ],
 )
-
-go_binary(
-    name = "runtimeresourceinstancegen_main",
-    srcs = ["runtimeresourceinstancegen_main.go"],
-    importpath = "intrinsic/assets/dependencies/build_defs/runtimeresourceinstancegen_main",
-    visibility = ["//intrinsic/assets/dependencies:__pkg__"],
-    deps = [
-        ":runtimeasset",
-        "//intrinsic_sdk/intrinsic/production:intrinsic",
-        "//intrinsic_sdk/intrinsic/util/proto:protoio",
-        "@com_github_golang_glog//:go_default_library",
-    ],
-)

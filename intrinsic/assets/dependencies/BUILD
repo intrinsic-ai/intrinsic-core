@@ -17,7 +17,6 @@ load(
     "//intrinsic/assets/dependencies/build_defs:runtime_asset.bzl",
     "intrinsic_runtime_asset_instance",
     "intrinsic_runtime_installed_asset",
-    "intrinsic_runtime_resource_instance",
 )
 load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
@@ -96,17 +95,12 @@ intrinsic_runtime_asset_instance(
     name = "runtime_asset_instance",
 )
 
-intrinsic_runtime_resource_instance(
-    name = "runtime_resource_instance",
-)
-
 go_library(
     name = "runtimeasset",
     srcs = ["runtimeasset.go"],
     embedsrcs = [
         ":runtime_asset_instance.pbtxt",
         ":runtime_installed_asset.pbtxt",
-        ":runtime_resource_instance.pbtxt",
     ],
     importpath = "intrinsic/assets/dependencies/runtimeasset",
     deps = [
@@ -114,7 +108,6 @@ go_library(
         "@com_github_golang_glog//:go_default_library",
         "@intrinsic_apis//intrinsic/assets/proto:installed_assets_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto/v1:asset_instances_go_proto",
-        "@intrinsic_apis//intrinsic/resources/proto:resource_registry_go_proto",
         "@org_golang_google_protobuf//encoding/prototext",
     ],
 )
