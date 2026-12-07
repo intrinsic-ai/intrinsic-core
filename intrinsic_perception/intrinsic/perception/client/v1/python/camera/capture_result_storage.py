@@ -171,8 +171,8 @@ def _fetch_one_external_buffer(
     *,
     pub_sub: PubSubLike | None,
     deadline: float | None,
-) -> bytes:
-  """Fetches raw KVStore bytes for one validated external `ImageBuffer`."""
+) -> _kvstore_utils.ByteBuffer:
+  """Fetches a raw KVStore buffer for one validated external `ImageBuffer`."""
   loc = buf.buffer_storage_location
   remaining = _remaining_timeout_or_raise(
       deadline,
@@ -181,8 +181,8 @@ def _fetch_one_external_buffer(
           f" (store={loc.store!r}, key={loc.key!r})"
       ),
   )
-  return image_utils.resolve_image_buffer_bytes(
-      buf, pub_sub=pub_sub, timeout=remaining
+  return image_utils.resolve_image_buffer_view(
+      image=buf, pub_sub=pub_sub, timeout=remaining
   )
 
 
@@ -192,7 +192,7 @@ def _fetch_external_buffers(
     pub_sub: PubSubLike | None,
     deadline: float | None,
     executor: futures.Executor | None,
-) -> dict[int, bytes]:
+) -> dict[int, _kvstore_utils.ByteBuffer]:
   """Validates and fetches raw payloads for `(idx, ImageBuffer)` pairs."""
   if not external:
     return {}
@@ -200,7 +200,7 @@ def _fetch_external_buffers(
 
   def _fetch_one(
       item: tuple[int, image_buffer_pb2.ImageBuffer],
-  ) -> tuple[int, bytes]:
+  ) -> tuple[int, _kvstore_utils.ByteBuffer]:
     sensor_idx, buf = item
     return (
         sensor_idx,
@@ -245,12 +245,12 @@ def _read_capture_result_metadata(
 
 def _build_capture_result(
     capture_result_proto: capture_result_pb2.CaptureResult,
-    resolved_by_index: Mapping[int, bytes],
+    resolved_by_index: Mapping[int, _kvstore_utils.ByteBuffer],
     *,
     sensor_names: Mapping[int, str] | None = None,
     world_t_camera: pose3.Pose3 | None = None,
 ) -> data_classes.CaptureResult:
-  """Builds a `data_classes.CaptureResult` from resolved sensor bytes."""
+  """Builds a `data_classes.CaptureResult` from resolved sensor buffers."""
   resolved_bytes_by_index = (
       [
           resolved_by_index.get(idx)
@@ -332,8 +332,18 @@ def materialize_capture_result_buffers(
       deadline=deadline,
       executor=executor,
   )
-  for idx, raw_bytes in resolved_by_index.items():
-    sensor_images[idx].buffer.data = raw_bytes
+  saved_locations: dict[int, storage_location_pb2.StorageLocation] = {}
+  try:
+    for idx in list(resolved_by_index):
+      loc = storage_location_pb2.StorageLocation()
+      loc.CopyFrom(sensor_images[idx].buffer.buffer_storage_location)
+      saved_locations[idx] = loc
+      sensor_images[idx].buffer.data = bytes(resolved_by_index.pop(idx))
+  except BaseException:
+    for idx, loc in saved_locations.items():
+      if not sensor_images[idx].buffer.HasField("buffer_storage_location"):
+        sensor_images[idx].buffer.buffer_storage_location.CopyFrom(loc)
+    raise
   return capture_result_proto
 
 
@@ -354,20 +364,24 @@ def _fetch_captures_pipelined(
     pub_sub: PubSubLike | None,
     deadline: float,
     executor: futures.Executor | None,
-) -> tuple[list[capture_result_pb2.CaptureResult], list[dict[int, bytes]]]:
+) -> tuple[
+    list[capture_result_pb2.CaptureResult],
+    list[dict[int, _kvstore_utils.ByteBuffer]],
+]:
   """Pipelines metadata and external buffer reads on the caller thread."""
   _remaining_timeout_or_raise(
       deadline, context="reading CaptureResult metadata"
   )
   pool = _get_fetch_executor() if executor is None else executor
   protos: dict[int, capture_result_pb2.CaptureResult] = {}
-  resolved: list[dict[int, bytes]] = [{} for _ in entries]
+  resolved: list[dict[int, _kvstore_utils.ByteBuffer]] = [{} for _ in entries]
   done_queue: queue.SimpleQueue[
       tuple[int, None, futures.Future[capture_result_pb2.CaptureResult]]
-      | tuple[int, int, futures.Future[bytes]]
+      | tuple[int, int, futures.Future[_kvstore_utils.ByteBuffer]]
   ] = queue.SimpleQueue()
   submitted: list[
-      futures.Future[capture_result_pb2.CaptureResult] | futures.Future[bytes]
+      futures.Future[capture_result_pb2.CaptureResult]
+      | futures.Future[_kvstore_utils.ByteBuffer]
   ] = []
   in_flight = 0
   try:
@@ -560,9 +574,10 @@ def load_capture_result(
 ) -> data_classes.CaptureResult:
   """Loads a `CaptureResult` and its external raw buffers from `KeyValueStore`.
 
-  Raw sensor buffers are decoded directly from Python `bytes` without copying
-  multi-megabyte payloads into `ImageBuffer.data`. Call
-  `result.to_materialized_proto()` when a self-contained inline protobuf is
+  Raw sensor buffers are decoded zero-copy from PEP 3118 buffers returned by
+  `KeyValueStore.get_raw_buffer` without copying multi-megabyte payloads into
+  `bytes` or `ImageBuffer.data`.
+  Call `result.to_materialized_proto()` when a self-contained inline protobuf is
   needed for offline serialization or debug logging.
 
   Args:

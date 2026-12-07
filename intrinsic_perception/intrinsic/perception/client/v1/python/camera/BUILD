@@ -37,6 +37,7 @@ py_library(
     srcs = ["data_classes.py"],
     deps = [
         ":_camera_utils",
+        "//intrinsic_perception/intrinsic/perception/client/v1/python:_kvstore_utils",
         "//intrinsic_perception/intrinsic/perception/client/v1/python:image_utils",
         "//intrinsic_sdk/intrinsic/math/python:pose3",
         "//intrinsic_sdk/intrinsic/math/python:proto_conversion",

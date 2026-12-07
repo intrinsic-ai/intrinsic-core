@@ -19,12 +19,15 @@ from __future__ import annotations
 from collections.abc import Mapping
 from collections.abc import Sequence
 import datetime
+import mmap
+import pickle
 from typing import Optional
 
 import numpy as np
 
 from intrinsic.math.python import pose3
 from intrinsic.math.python import proto_conversion as math_proto_conversion
+from intrinsic.perception.client.v1.python import _kvstore_utils
 from intrinsic.perception.client.v1.python import image_utils
 from intrinsic.perception.client.v1.python.camera import _camera_utils
 from intrinsic.perception.proto.v1 import camera_config_pb2
@@ -238,7 +241,7 @@ class SensorImage:
       sensor_name: str,
       world_t_camera: Optional[pose3.Pose3] = None,
       *,
-      resolved_bytes: Optional[bytes] = None,
+      resolved_bytes: Optional[_kvstore_utils.ByteBuffer] = None,
   ):
     """Creates a pure in-memory SensorImage wrapper.
 
@@ -246,11 +249,14 @@ class SensorImage:
       sensor_image: The `SensorImage` protobuf message to wrap.
       sensor_name: Display name or stringified ID for this sensor.
       world_t_camera: Optional camera pose in the world frame.
-      resolved_bytes: Optional pre-fetched raw or encoded payload bytes. When
-        provided, bypasses inline `buffer.data` reads; required when
+      resolved_bytes: Optional pre-fetched read-only raw or encoded PEP 3118
+        byte buffer (`bytes`, read-only `memoryview`, or `pubsub.RawBuffer`).
+        When provided, bypasses inline `buffer.data` reads; required when
         `sensor_image.buffer.buffer_storage_location` is set.
 
     Raises:
+      TypeError: If `resolved_bytes` is `str`, mutable, or not a read-only
+        PEP 3118 buffer.
       ValueError: If `sensor_image` or `sensor_image.buffer` is missing, if
         `buffer_storage_location` is set without `resolved_bytes`, or if the
         image buffer cannot be deserialized.
@@ -358,7 +364,7 @@ class CaptureResult:
   _proto: capture_result_pb2.CaptureResult
   _sensor_names: Optional[Mapping[int, str]]
   _sensor_images: dict[str, SensorImage]
-  _resolved_bytes_by_index: tuple[Optional[bytes], ...]
+  _resolved_bytes_by_index: tuple[Optional[_kvstore_utils.ByteBuffer], ...]
 
   def __init__(
       self,
@@ -366,7 +372,9 @@ class CaptureResult:
       sensor_names: Optional[Mapping[int, str]] = None,
       world_t_camera: Optional[pose3.Pose3] = None,
       *,
-      resolved_bytes_by_index: Optional[Sequence[Optional[bytes]]] = None,
+      resolved_bytes_by_index: Optional[
+          Sequence[Optional[_kvstore_utils.ByteBuffer]]
+      ] = None,
   ):
     """Creates a pure in-memory CaptureResult wrapper.
 
@@ -375,11 +383,14 @@ class CaptureResult:
       sensor_names: Optional mapping from `sensor_id` to display name.
       world_t_camera: Optional camera pose in the world frame.
       resolved_bytes_by_index: Optional sequence aligned with
-        `capture_result.sensor_images` providing pre-fetched payload bytes for
-        sensors backed by `buffer_storage_location` (use `None` for inline
+        `capture_result.sensor_images` providing pre-fetched read-only PEP 3118
+        byte buffers (`bytes`, read-only `memoryview`, or `pubsub.RawBuffer`)
+        for sensors backed by `buffer_storage_location` (use `None` for inline
         sensors). Required when any sensor uses `buffer_storage_location`.
 
     Raises:
+      TypeError: If any non-`None` entry in `resolved_bytes_by_index` is `str`,
+        mutable, or not a read-only PEP 3118 buffer.
       ValueError: If `capture_result` is `None` or has no sensor images, if
         `resolved_bytes_by_index` is not a sequence matching `sensor_images`
         length, or if any sensor image fails validation or deserialization.
@@ -394,7 +405,8 @@ class CaptureResult:
           resolved_bytes_by_index, (bytes, bytearray, memoryview, str)
       ):
         raise ValueError(
-            "resolved_bytes_by_index must be a sequence of Optional[bytes]."
+            "resolved_bytes_by_index must be a sequence of"
+            " Optional[ByteBuffer]."
         )
       resolved_tuple = tuple(resolved_bytes_by_index)
       if len(resolved_tuple) != len(capture_result.sensor_images):
@@ -408,7 +420,6 @@ class CaptureResult:
     self._proto = capture_result
     self._sensor_names = sensor_names
     self._sensor_images = {}
-    self._resolved_bytes_by_index = resolved_tuple
 
     # Insert items ordered by sensor_id, since dictionaries preserve insertion
     # order.
@@ -423,17 +434,19 @@ class CaptureResult:
           if self._sensor_names is not None and sensor_id in self._sensor_names
           else str(sensor_id)
       )
-      resolved_bytes = (
-          self._resolved_bytes_by_index[orig_idx]
-          if self._resolved_bytes_by_index
-          else None
-      )
+      resolved_bytes = resolved_tuple[orig_idx] if resolved_tuple else None
       self._sensor_images[sensor_name_or_id] = SensorImage(
           sensor_image,
           sensor_name_or_id,
           world_t_camera,
           resolved_bytes=resolved_bytes,
       )
+    self._resolved_bytes_by_index = tuple(
+        memoryview(raw_buffer)
+        if isinstance(raw_buffer, (memoryview, mmap.mmap, pickle.PickleBuffer))
+        else raw_buffer
+        for raw_buffer in resolved_tuple
+    )
 
   def to_materialized_proto(
       self,
@@ -462,7 +475,7 @@ class CaptureResult:
     materialized.CopyFrom(self._proto)
     for orig_idx, raw_bytes in enumerate(self._resolved_bytes_by_index):
       if raw_bytes is not None and orig_idx < len(materialized.sensor_images):
-        materialized.sensor_images[orig_idx].buffer.data = raw_bytes
+        materialized.sensor_images[orig_idx].buffer.data = bytes(raw_bytes)
     return materialized
 
   @property
