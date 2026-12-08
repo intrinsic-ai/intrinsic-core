@@ -529,9 +529,13 @@ func GetAsProto[T proto.Message](ctx context.Context, casClient casgrpcpb.Conten
 func Create(ctx context.Context, casClient casgrpcpb.ContentAddressableStorageServiceClient, r io.Reader, chunkSize int64) (string, error) {
 	ctx, span := trace.StartSpan(ctx, "clienthelpers.Create")
 	defer span.End()
+
+	if chunkSize <= 0 {
+		return "", status.Errorf(codes.InvalidArgument, "chunkSize must be > 0, got %d", chunkSize)
+	}
 	var err error
 	ctx, cancel := context.WithCancelCause(ctx)
-	defer cancel(err)
+	defer func() { cancel(err) }()
 
 	stream, err := casClient.Create(ctx)
 	if err != nil {
