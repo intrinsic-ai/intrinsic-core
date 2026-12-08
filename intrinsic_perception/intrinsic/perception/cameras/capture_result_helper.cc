@@ -20,12 +20,15 @@
 #include <cstdint>
 #include <optional>
 #include <tuple>
+#include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "absl/base/nullability.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "absl/functional/overload.h"
 #include "absl/log/check.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
@@ -97,8 +100,6 @@ absl::StatusOr<CaptureResult> PostProcessCaptureResult(
 absl::StatusOr<SensorImage> CropAndResize(const SensorImage& sensor_image,
                                           const PostProcessing& post_processing,
                                           std::optional<double> fill_value) {
-  if (sensor_image.IsEmpty()) return sensor_image;
-
   const std::optional<Rectangle>& crop_region = post_processing.crop_region;
   const std::optional<int32_t>& cols = post_processing.cols;
   const std::optional<int32_t>& rows = post_processing.rows;
@@ -118,57 +119,23 @@ absl::StatusOr<SensorImage> CropAndResize(const SensorImage& sensor_image,
         Resize(camera_params->intrinsic_params, resized_dimensions);
   }
 
-  if (sensor_image.rgb8u().has_value()) {
-    INTR_ASSIGN_OR_RETURN(
-        Image<Rgb8u> image,
-        CropAndResize(sensor_image.rgb8u().value(), post_processing,
-                      cv::INTER_AREA, ConvertPadding<Rgb8u>(fill_value)));
-    return SensorImage(sensor_image.sensor_id(),
-                       sensor_image.acquisition_time(), camera_params,
-                       sensor_image.camera_t_sensor(), std::move(image));
-  } else if (sensor_image.gray8u().has_value()) {
-    INTR_ASSIGN_OR_RETURN(
-        Image<Gray8u> image,
-        CropAndResize(sensor_image.gray8u().value(), post_processing,
-                      cv::INTER_AREA, ConvertPadding<Gray8u>(fill_value)));
-    return SensorImage(sensor_image.sensor_id(),
-                       sensor_image.acquisition_time(), camera_params,
-                       sensor_image.camera_t_sensor(), std::move(image));
-  } else if (sensor_image.gray32f().has_value()) {
-    INTR_ASSIGN_OR_RETURN(
-        Image<Gray32f> image,
-        CropAndResize(sensor_image.gray32f().value(), post_processing,
-                      cv::INTER_AREA, ConvertPadding<Gray32f>(fill_value)));
-    return SensorImage(sensor_image.sensor_id(),
-                       sensor_image.acquisition_time(), camera_params,
-                       sensor_image.camera_t_sensor(), std::move(image));
-  } else if (sensor_image.depth32f().has_value()) {
-    INTR_ASSIGN_OR_RETURN(
-        Image<Depth32f> image,
-        CropAndResize(sensor_image.depth32f().value(), post_processing,
-                      cv::INTER_NEAREST, ConvertPadding<Depth32f>(fill_value)));
-    return SensorImage(sensor_image.sensor_id(),
-                       sensor_image.acquisition_time(), camera_params,
-                       sensor_image.camera_t_sensor(), std::move(image));
-  } else if (sensor_image.point32f().has_value()) {
-    INTR_ASSIGN_OR_RETURN(
-        Image<Point32f> image,
-        CropAndResize(sensor_image.point32f().value(), post_processing,
-                      cv::INTER_NEAREST, ConvertPadding<Point32f>(fill_value)));
-    return SensorImage(sensor_image.sensor_id(),
-                       sensor_image.acquisition_time(), camera_params,
-                       sensor_image.camera_t_sensor(), std::move(image));
-  } else if (sensor_image.normal32f().has_value()) {
-    INTR_ASSIGN_OR_RETURN(Image<Normal32f> image,
-                          CropAndResize(sensor_image.normal32f().value(),
-                                        post_processing, cv::INTER_NEAREST,
-                                        ConvertPadding<Normal32f>(fill_value)));
-    return SensorImage(sensor_image.sensor_id(),
-                       sensor_image.acquisition_time(), camera_params,
-                       sensor_image.camera_t_sensor(), std::move(image));
-  } else {
-    return absl::InvalidArgumentError("No image to export!");
-  }
+  return std::visit(
+      [&]<typename Traits>(
+          const Image<Traits>& src_image) -> absl::StatusOr<SensorImage> {
+        constexpr int kInterpolation =
+            (std::is_same_v<Traits, Rgb8u> || std::is_same_v<Traits, Gray8u> ||
+             std::is_same_v<Traits, Gray32f>)
+                ? cv::INTER_AREA
+                : cv::INTER_NEAREST;
+        INTR_ASSIGN_OR_RETURN(
+            Image<Traits> image,
+            CropAndResize(src_image, post_processing, kInterpolation,
+                          ConvertPadding<Traits>(fill_value)));
+        return SensorImage(sensor_image.sensor_id(),
+                           sensor_image.acquisition_time(), camera_params,
+                           sensor_image.camera_t_sensor(), std::move(image));
+      },
+      sensor_image.image());
 }
 
 absl::StatusOr<CaptureResult> CropAndResize(
@@ -209,10 +176,10 @@ absl::StatusOr<SensorImage> UndistortImpl(SensorImageT&& sensor_image,
   }
 
   // TODO b/380194970 - Add support for point cloud undistortion.
-  if (sensor_image.point32f().has_value()) {
+  if (sensor_image.template Holds<Point32f>()) {
     LOG(WARNING) << "Point sensor image undistortion unimplemented";
     return std::forward<SensorImageT>(sensor_image);
-  } else if (sensor_image.normal32f().has_value()) {
+  } else if (sensor_image.template Holds<Normal32f>()) {
     LOG(WARNING) << "Normal sensor image undistortion unimplemented";
     return std::forward<SensorImageT>(sensor_image);
   }
@@ -226,30 +193,20 @@ absl::StatusOr<SensorImage> UndistortImpl(SensorImageT&& sensor_image,
         CameraParams(sensor_image.camera_params()->intrinsic_params);
   }
 
-  // We only undistort images for RGB/gray cameras.
-  if (sensor_image.rgb8u().has_value()) {
-    Image<Rgb8u> image =
-        undistortion(std::forward<SensorImageT>(sensor_image).rgb8u().value());
-    return SensorImage(sensor_id, acquisition_time, camera_params,
-                       camera_t_sensor, std::move(image));
-  } else if (sensor_image.gray8u().has_value()) {
-    Image<Gray8u> image =
-        undistortion(std::forward<SensorImageT>(sensor_image).gray8u().value());
-    return SensorImage(sensor_id, acquisition_time, camera_params,
-                       camera_t_sensor, std::move(image));
-  } else if (sensor_image.gray32f().has_value()) {
-    Image<Gray32f> image = undistortion(
-        std::forward<SensorImageT>(sensor_image).gray32f().value());
-    return SensorImage(sensor_id, acquisition_time, camera_params,
-                       camera_t_sensor, std::move(image));
-  } else if (sensor_image.depth32f().has_value()) {
-    Image<Depth32f> image = undistortion(
-        std::forward<SensorImageT>(sensor_image).depth32f().value());
-    return SensorImage(sensor_id, acquisition_time, camera_params,
-                       camera_t_sensor, std::move(image));
-  } else {
-    return absl::InvalidArgumentError("No image to export!");
-  }
+  return std::visit(
+      [&]<typename ImageT>(ImageT&& img) -> absl::StatusOr<SensorImage> {
+        using Decayed = std::decay_t<ImageT>;
+        if constexpr (std::is_same_v<Decayed, Image<Point32f>> ||
+                      std::is_same_v<Decayed, Image<Normal32f>>) {
+          return absl::UnimplementedError(
+              "Point/Normal undistortion unimplemented");
+        } else {
+          return SensorImage(sensor_id, acquisition_time, camera_params,
+                             camera_t_sensor,
+                             undistortion(std::forward<ImageT>(img)));
+        }
+      },
+      std::forward<SensorImageT>(sensor_image).image());
 }
 
 template <typename SensorImageT>
@@ -351,8 +308,8 @@ bool CanBeUndistorted(const CaptureResult& capture_result) {
       [](const SensorImage& sensor_image) {
         // TODO b/380194970 - Remove point cloud check, once point cloud
         // undistortion is implemented.
-        return !sensor_image.point32f().has_value() &&
-               !sensor_image.normal32f().has_value() &&
+        return !sensor_image.Holds<Point32f>() &&
+               !sensor_image.Holds<Normal32f>() &&
                sensor_image.camera_params().has_value() &&
                sensor_image.camera_params()->distortion_params.has_value() &&
                !DistortionParamsNear(
@@ -401,14 +358,23 @@ absl::StatusOr<CaptureResult> ApplyCameraTsSensor(
 }
 
 absl::StatusOr<Image<Rgb8u>> GetImageAsRgb8u(const SensorImage& sensor_image) {
-  if (sensor_image.rgb8u().has_value()) {
-    return sensor_image.rgb8u().value();
-  } else if (sensor_image.gray8u().has_value()) {
-    return ConvertGray8uToRgb8uImage(sensor_image.gray8u().value());
-  } else if (sensor_image.gray32f().has_value()) {
-    return ConvertGray32fToRgb8uImage(sensor_image.gray32f().value());
-  }
-  return absl::InvalidArgumentError("Image type cannot be converted to Rgb8u!");
+  return std::visit(
+      absl::Overload{
+          [](const Image<Rgb8u>& img) -> absl::StatusOr<Image<Rgb8u>> {
+            return img;
+          },
+          [](const Image<Gray8u>& img) -> absl::StatusOr<Image<Rgb8u>> {
+            return ConvertGray8uToRgb8uImage(img);
+          },
+          [](const Image<Gray32f>& img) -> absl::StatusOr<Image<Rgb8u>> {
+            return ConvertGray32fToRgb8uImage(img);
+          },
+          [](const auto&) -> absl::StatusOr<Image<Rgb8u>> {
+            return absl::InvalidArgumentError(
+                "Image type cannot be converted to Rgb8u!");
+          },
+      },
+      sensor_image.image());
 }
 
 absl::StatusOr<const Image<Rgb8u>* absl_nonnull> GetImageAsRgb8u(
@@ -422,15 +388,23 @@ absl::StatusOr<const Image<Rgb8u>* absl_nonnull> GetImageAsRgb8u(
 
 absl::StatusOr<Image<Gray8u>> GetImageAsGray8u(
     const SensorImage& sensor_image) {
-  if (sensor_image.gray8u().has_value()) {
-    return sensor_image.gray8u().value();
-  } else if (sensor_image.rgb8u().has_value()) {
-    return ConvertRgb8uToGray8u(sensor_image.rgb8u().value());
-  } else if (sensor_image.gray32f().has_value()) {
-    return ConvertGray32fToGray8uImage(sensor_image.gray32f().value());
-  }
-  return absl::InvalidArgumentError(
-      "Image type cannot be converted to Gray8u!");
+  return std::visit(
+      absl::Overload{
+          [](const Image<Gray8u>& img) -> absl::StatusOr<Image<Gray8u>> {
+            return img;
+          },
+          [](const Image<Rgb8u>& img) -> absl::StatusOr<Image<Gray8u>> {
+            return ConvertRgb8uToGray8u(img);
+          },
+          [](const Image<Gray32f>& img) -> absl::StatusOr<Image<Gray8u>> {
+            return ConvertGray32fToGray8uImage(img);
+          },
+          [](const auto&) -> absl::StatusOr<Image<Gray8u>> {
+            return absl::InvalidArgumentError(
+                "Image type cannot be converted to Gray8u!");
+          },
+      },
+      sensor_image.image());
 }
 
 absl::StatusOr<CaptureResult> AdjustCaptureForROI(
@@ -490,25 +464,14 @@ absl::Status SensorImagesHaveSameTypeAndSize(
   for (const SensorImage* image : images) {
     INTR_RET_CHECK_NE(image, nullptr);
   }
-  const bool gray_scale = images[0]->gray8u().has_value();
-  const bool rgb = images[0]->rgb8u().has_value();
-  const bool normal = images[0]->normal32f().has_value();
-  const bool depth = images[0]->depth32f().has_value();
-  const bool points = images[0]->point32f().has_value();
-  const Dimensions dimensions = Visit(
-      [](const auto& image) { return image.dimensions(); }, *images.front());
+  const size_t expected_type_index = images[0]->image().index();
+  const Dimensions dimensions = images[0]->Dimensions();
   for (const SensorImage* image : images) {
-    if (image->gray8u().has_value() != gray_scale ||
-        image->rgb8u().has_value() != rgb ||
-        image->normal32f().has_value() != normal ||
-        image->depth32f().has_value() != depth ||
-        image->point32f().has_value() != points) {
+    if (image->image().index() != expected_type_index) {
       return absl::InvalidArgumentError(
           "Unsupported combination of images passed.");
     }
-    if (const Dimensions current_dimensions =
-            Visit([](const auto& image) { return image.dimensions(); }, *image);
-        current_dimensions != dimensions) {
+    if (image->Dimensions() != dimensions) {
       return absl::InvalidArgumentError("Image size mismatch.");
     }
   }

@@ -25,6 +25,7 @@
 #include <system_error>  // NOLINT
 #include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "absl/container/flat_hash_map.h"
@@ -632,23 +633,18 @@ absl::Status WriteSensorImage(absl::string_view filename,
   // compression times.
   // TODO(mbokeloh): Test effect of compression level 1 to other channels.
   constexpr int kPngCompressionLevel = 1;
-  if (sensor_image.gray32f().has_value()) {
-    INTR_RETURN_IF_ERROR(
-        WriteImage(filename, *sensor_image.gray32f(), kPngCompressionLevel));
-  } else if (sensor_image.gray8u().has_value()) {
-    INTR_RETURN_IF_ERROR(
-        WriteImage(filename, *sensor_image.gray8u(), kPngCompressionLevel));
-  } else if (sensor_image.rgb8u().has_value()) {
-    INTR_RETURN_IF_ERROR(
-        WriteImage(filename, *sensor_image.rgb8u(), kPngCompressionLevel));
-  } else if (sensor_image.depth32f().has_value()) {
-    INTR_RETURN_IF_ERROR(WriteImage(filename, *sensor_image.depth32f()));
-  } else if (sensor_image.point32f().has_value()) {
-    INTR_RETURN_IF_ERROR(WriteImage(filename, *sensor_image.point32f()));
-  } else if (sensor_image.normal32f().has_value()) {
-    INTR_RETURN_IF_ERROR(WriteImage(filename, *sensor_image.normal32f()));
-  }
-  return absl::OkStatus();
+  return std::visit(
+      [&](const auto& img) -> absl::Status {
+        using ImgT = std::decay_t<decltype(img)>;
+        if constexpr (std::is_same_v<ImgT, Image<Gray32f>> ||
+                      std::is_same_v<ImgT, Image<Gray8u>> ||
+                      std::is_same_v<ImgT, Image<Rgb8u>>) {
+          return WriteImage(filename, img, kPngCompressionLevel);
+        } else {
+          return WriteImage(filename, img);
+        }
+      },
+      sensor_image.image());
 }
 
 std::string SensorIdFilenameSuffix(int64_t sensor_id) {

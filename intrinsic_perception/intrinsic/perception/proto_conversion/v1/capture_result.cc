@@ -179,7 +179,7 @@ absl::StatusOr<std::vector<SensorImage>> ConvertSensorImagesToProto(
                 .value_or(intrinsic::perception::Encoding::kUnspecified);
 
         intrinsic::perception::KeyValueStoreWriteOptions sensor_options;
-        if (resolved_kvstore != nullptr && !sensor_image.IsEmpty()) {
+        if (resolved_kvstore != nullptr) {
           sensor_options = kvstore_options;
           sensor_options.kvstore_factory = single_store_factory;
           sensor_options.storage_location->set_key(

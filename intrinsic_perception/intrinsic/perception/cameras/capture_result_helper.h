@@ -15,11 +15,10 @@
 #ifndef INTRINSIC_PERCEPTION_PUBLIC_CAPTURE_RESULT_HELPER_H_
 #define INTRINSIC_PERCEPTION_PUBLIC_CAPTURE_RESULT_HELPER_H_
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
-#include <functional>
 #include <optional>
-#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -108,55 +107,6 @@ absl::StatusOr<CaptureResult> ApplyCameraTsSensor(
     CaptureResult&& capture_result,
     const absl::flat_hash_map<int64_t, Pose3d>& camera_t_sensor_by_sensor_id);
 
-// Calls the provided functor with the Image<T> held by SensorImage. Motivated
-// by std::visit.
-template <typename Visitor, typename SensorImageProxy>
-auto Visit(Visitor&& visitor, SensorImageProxy&& sensor_image)
-    -> decltype(visitor(
-        std::forward<SensorImageProxy>(sensor_image).rgb8u().value()))
-  requires(std::is_same_v<std::remove_cvref_t<SensorImageProxy>, SensorImage>)
-{
-  if (sensor_image.rgb8u().has_value())
-    return visitor(
-        std::forward<SensorImageProxy>(sensor_image).rgb8u().value());
-  if (sensor_image.gray8u().has_value())
-    return visitor(
-        std::forward<SensorImageProxy>(sensor_image).gray8u().value());
-  if (sensor_image.depth32f().has_value())
-    return visitor(
-        std::forward<SensorImageProxy>(sensor_image).depth32f().value());
-  if (sensor_image.gray32f().has_value())
-    return visitor(
-        std::forward<SensorImageProxy>(sensor_image).gray32f().value());
-  if (sensor_image.point32f().has_value())
-    return visitor(
-        std::forward<SensorImageProxy>(sensor_image).point32f().value());
-  return visitor(
-      std::forward<SensorImageProxy>(sensor_image).normal32f().value());
-}
-
-// Returns a reference to the image getter of SensorImage corresponding to they
-// image type ImageTrait.
-template <typename ImageTrait>
-const std::optional<Image<ImageTrait>>& (
-    SensorImage::* absl_nonnull(ImageGetterOfType()))() const& {
-  if constexpr (std::is_same_v<Gray8u, ImageTrait>) {
-    return &SensorImage::gray8u;
-  } else if constexpr (std::is_same_v<Rgb8u, ImageTrait>) {
-    return &SensorImage::rgb8u;
-  } else if constexpr (std::is_same_v<Gray32f, ImageTrait>) {
-    return &SensorImage::gray32f;
-  } else if constexpr (std::is_same_v<Depth32f, ImageTrait>) {
-    return &SensorImage::depth32f;
-  } else if constexpr (std::is_same_v<Point32f, ImageTrait>) {
-    return &SensorImage::point32f;
-  } else if constexpr (std::is_same_v<Normal32f, ImageTrait>) {
-    return &SensorImage::normal32f;
-  } else {
-    static_assert(false, "Unsupported image trait.");
-  }
-}
-
 // Returns the index of the first sensor image in the capture result that
 // contains an image of types ImageTraits, queried in the order of the types.
 template <typename... ImageTraits>
@@ -166,12 +116,10 @@ absl::StatusOr<size_t> GetFirstSensorImageIndexOfType(
   absl::StatusOr<size_t> result;
   const auto GetIndex = [&sensor_images, &result]<typename ImageTrait>() {
     if (result.ok()) return;
-    const auto fn = ImageGetterOfType<ImageTrait>();
-    const auto it =
-        std::find_if(sensor_images.begin(), sensor_images.end(),
-                     [fn](const SensorImage& sensor_image) {
-                       return std::invoke(fn, sensor_image).has_value();
-                     });
+    const auto it = std::find_if(sensor_images.begin(), sensor_images.end(),
+                                 [](const SensorImage& sensor_image) {
+                                   return sensor_image.Holds<ImageTrait>();
+                                 });
     if (it != sensor_images.end()) {
       result = std::distance(sensor_images.begin(), it);
     }
@@ -199,10 +147,10 @@ absl::StatusOr<Image<ImageTrait>> GetFirstImageOfType(
   INTR_ASSIGN_OR_RETURN(
       const size_t index,
       GetFirstSensorImageIndexOfType<ImageTrait>(capture_result));
-  const std::optional<Image<ImageTrait>>& image = std::invoke(
-      ImageGetterOfType<ImageTrait>(), capture_result.sensor_images[index]);
-  INTR_RET_CHECK(image.has_value());
-  return image.value();
+  const Image<ImageTrait>* image =
+      capture_result.sensor_images[index].GetIf<ImageTrait>();
+  INTR_RET_CHECK(image != nullptr);
+  return *image;
 }
 
 // Extracts or converts the image to type Rgb8u from the sensor image.

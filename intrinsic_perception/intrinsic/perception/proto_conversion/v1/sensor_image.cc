@@ -16,6 +16,7 @@
 
 #include <optional>
 #include <utility>
+#include <variant>
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -150,31 +151,8 @@ absl::StatusOr<SensorImage> CreateSensorImageMetadataProto(
 template <typename SensorImageRef, typename ExportImageFn>
 absl::StatusOr<ImageBuffer> ExportSensorImageBuffer(
     SensorImageRef&& sensor_image, ExportImageFn&& export_fn) {
-  if (sensor_image.rgb8u().has_value()) {
-    return export_fn(
-        std::forward<SensorImageRef>(sensor_image).rgb8u().value());
-  }
-  if (sensor_image.gray8u().has_value()) {
-    return export_fn(
-        std::forward<SensorImageRef>(sensor_image).gray8u().value());
-  }
-  if (sensor_image.gray32f().has_value()) {
-    return export_fn(
-        std::forward<SensorImageRef>(sensor_image).gray32f().value());
-  }
-  if (sensor_image.depth32f().has_value()) {
-    return export_fn(
-        std::forward<SensorImageRef>(sensor_image).depth32f().value());
-  }
-  if (sensor_image.point32f().has_value()) {
-    return export_fn(
-        std::forward<SensorImageRef>(sensor_image).point32f().value());
-  }
-  if (sensor_image.normal32f().has_value()) {
-    return export_fn(
-        std::forward<SensorImageRef>(sensor_image).normal32f().value());
-  }
-  return absl::InvalidArgumentError("No image to export!");
+  return std::visit(std::forward<ExportImageFn>(export_fn),
+                    std::forward<SensorImageRef>(sensor_image).image());
 }
 
 template <typename SensorImageRef>
@@ -189,9 +167,6 @@ absl::StatusOr<SensorImage> ToProtoImpl(
 
   INTR_ASSIGN_OR_RETURN(SensorImage sensor_image_proto,
                         CreateSensorImageMetadataProto(sensor_image));
-  if (sensor_image.IsEmpty()) {
-    return sensor_image_proto;
-  }
 
   INTR_ASSIGN_OR_RETURN(
       ImageBuffer buffer,

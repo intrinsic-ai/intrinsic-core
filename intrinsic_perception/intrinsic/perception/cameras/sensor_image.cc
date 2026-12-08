@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <optional>
 #include <utility>
+#include <variant>
 
 #include "absl/log/check.h"
 #include "absl/time/time.h"
@@ -29,23 +30,27 @@
 namespace intrinsic {
 namespace perception {
 
+SensorImage::SensorImage(int64_t sensor_id, absl::Time acquisition_time,
+                         std::optional<CameraParams> camera_params,
+                         std::optional<Pose> camera_t_sensor,
+                         ImageVariant&& image)
+    : sensor_id_(sensor_id),
+      acquisition_time_(acquisition_time),
+      camera_params_(std::move(camera_params)),
+      camera_t_sensor_(std::move(camera_t_sensor)),
+      image_(std::move(image)) {}
+
 SensorImage::SensorImage(SensorImage&& image, const Pose& camera_t_sensor)
     : sensor_id_(image.sensor_id()),
       acquisition_time_(std::move(image.acquisition_time_)),
       camera_params_(std::move(image.camera_params_)),
       camera_t_sensor_(camera_t_sensor),
-      rgb8u_(std::move(image.rgb8u_)),
-      gray8u_(std::move(image.gray8u_)),
-      gray32f_(std::move(image.gray32f_)),
-      depth32f_(std::move(image.depth32f_)),
-      point32f_(std::move(image.point32f_)),
-      normal32f_(std::move(image.normal32f_)) {}
+      image_(std::move(image.image_)) {}
 
-bool SensorImage::IsEmpty() const {
-  return !gray8u().has_value() && !rgb8u().has_value() &&
-         !gray32f().has_value() && !depth32f().has_value() &&
-         !point32f().has_value() && !normal32f().has_value();
-}
+SensorImage::SensorImage(const SensorImage& image, ImageVariant&& image_variant)
+    : SensorImage(image.sensor_id(), image.acquisition_time(),
+                  image.camera_params(), image.camera_t_sensor(),
+                  std::move(image_variant)) {}
 
 int64_t SensorImage::sensor_id() const { return sensor_id_; }
 
@@ -61,69 +66,8 @@ const std::optional<CameraParams>& SensorImage::camera_params() const {
   return camera_params_;
 }
 
-const std::optional<Image<Gray8u>>& SensorImage::gray8u() const& {
-  return gray8u_;
-}
-
-const std::optional<Image<Rgb8u>>& SensorImage::rgb8u() const& {
-  return rgb8u_;
-}
-
-const std::optional<Image<Gray32f>>& SensorImage::gray32f() const& {
-  return gray32f_;
-}
-
-const std::optional<Image<Depth32f>>& SensorImage::depth32f() const& {
-  return depth32f_;
-}
-
-const std::optional<Image<Point32f>>& SensorImage::point32f() const& {
-  return point32f_;
-}
-
-const std::optional<Image<Normal32f>>& SensorImage::normal32f() const& {
-  return normal32f_;
-}
-
-std::optional<Image<Gray8u>> SensorImage::gray8u() && {
-  return std::move(gray8u_);
-}
-
-std::optional<Image<Rgb8u>> SensorImage::rgb8u() && {
-  return std::move(rgb8u_);
-}
-
-std::optional<Image<Gray32f>> SensorImage::gray32f() && {
-  return std::move(gray32f_);
-}
-
-std::optional<Image<Depth32f>> SensorImage::depth32f() && {
-  return std::move(depth32f_);
-}
-
-std::optional<Image<Point32f>> SensorImage::point32f() && {
-  return std::move(point32f_);
-}
-
-std::optional<Image<Normal32f>> SensorImage::normal32f() && {
-  return std::move(normal32f_);
-}
-
 Dimensions SensorImage::Dimensions() const {
-  if (gray8u_.has_value()) {
-    return gray8u_->dimensions();
-  } else if (rgb8u_.has_value()) {
-    return rgb8u_->dimensions();
-  } else if (gray32f_.has_value()) {
-    return gray32f_->dimensions();
-  } else if (depth32f_.has_value()) {
-    return depth32f_->dimensions();
-  } else if (point32f_.has_value()) {
-    return point32f_->dimensions();
-  } else if (normal32f_.has_value()) {
-    return normal32f_->dimensions();
-  }
-  return Dimensions();
+  return std::visit([](const auto& img) { return img.dimensions(); }, image_);
 }
 
 SensorImageBuilder::SensorImageBuilder()
@@ -148,33 +92,21 @@ SensorImageBuilder& SensorImageBuilder::SetAcquisitionTime(
 
 SensorImageBuilder& SensorImageBuilder::SetCameraParams(
     std::optional<CameraParams> camera_params) {
-  image_.camera_params_ = camera_params;
+  image_.camera_params_ = std::move(camera_params);
   return *this;
 }
 
 SensorImageBuilder& SensorImageBuilder::SetCameraTSensor(
     std::optional<Pose> camera_t_sensor) {
-  image_.camera_t_sensor_ = camera_t_sensor;
+  image_.camera_t_sensor_ = std::move(camera_t_sensor);
   return *this;
 }
 
-template <class Traits>
-SensorImageBuilder& SensorImageBuilder::SetImage(Image<Traits>&& image) {
-  image_ = SensorImage(image_, std::move(image));
+SensorImageBuilder& SensorImageBuilder::SetImage(
+    SensorImage::ImageVariant&& image) {
+  image_.image_ = std::move(image);
   return *this;
 }
-
-template SensorImageBuilder& SensorImageBuilder::SetImage(Image<Rgb8u>&& image);
-template SensorImageBuilder& SensorImageBuilder::SetImage(
-    Image<Gray8u>&& image);
-template SensorImageBuilder& SensorImageBuilder::SetImage(
-    Image<Gray32f>&& image);
-template SensorImageBuilder& SensorImageBuilder::SetImage(
-    Image<Depth32f>&& image);
-template SensorImageBuilder& SensorImageBuilder::SetImage(
-    Image<Point32f>&& image);
-template SensorImageBuilder& SensorImageBuilder::SetImage(
-    Image<Normal32f>&& image);
 
 SensorImage SensorImageBuilder::Build() {
   CHECK(!is_built_) << "SensorImageBuilder can only be built once.";
