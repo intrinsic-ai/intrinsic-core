@@ -23,6 +23,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/log/check.h"
@@ -408,6 +409,15 @@ absl::StatusOr<Image<Rgb8u>> GetImageAsRgb8u(const SensorImage& sensor_image) {
     return ConvertGray32fToRgb8uImage(sensor_image.gray32f().value());
   }
   return absl::InvalidArgumentError("Image type cannot be converted to Rgb8u!");
+}
+
+absl::StatusOr<const Image<Rgb8u>* absl_nonnull> GetImageAsRgb8u(
+    const SensorImage& sensor_image, Image<Rgb8u>& storage) {
+  if (const Image<Rgb8u>* rgb = sensor_image.GetIf<Rgb8u>()) {
+    return rgb;
+  }
+  INTR_ASSIGN_OR_RETURN(storage, GetImageAsRgb8u(sensor_image));
+  return &storage;
 }
 
 absl::StatusOr<Image<Gray8u>> GetImageAsGray8u(

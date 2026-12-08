@@ -23,6 +23,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/base/attributes.h"
 #include "absl/base/nullability.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/status/status.h"
@@ -206,6 +207,18 @@ absl::StatusOr<Image<ImageTrait>> GetFirstImageOfType(
 
 // Extracts or converts the image to type Rgb8u from the sensor image.
 absl::StatusOr<Image<Rgb8u>> GetImageAsRgb8u(const SensorImage& sensor_image);
+
+// Borrows the Rgb8u image without copying if `sensor_image` already holds
+// Rgb8u, or converts Gray8u/Gray32f into `storage` and returns `&storage`.
+// `storage` is left untouched when `sensor_image` already holds Rgb8u or on
+// error. The returned pointer must not outlive `sensor_image` or `storage`, and
+// overwriting or reusing `storage` in a subsequent call invalidates any pointer
+// previously returned into `&storage`.
+absl::StatusOr<const Image<Rgb8u>* absl_nonnull> GetImageAsRgb8u(
+    const SensorImage& sensor_image ABSL_ATTRIBUTE_LIFETIME_BOUND,
+    Image<Rgb8u>& storage ABSL_ATTRIBUTE_LIFETIME_BOUND);
+absl::StatusOr<const Image<Rgb8u>* absl_nonnull> GetImageAsRgb8u(
+    const SensorImage&&, Image<Rgb8u>&) = delete;
 
 // Extracts or converts the image to type Gray8u from the sensor image.
 absl::StatusOr<Image<Gray8u>> GetImageAsGray8u(const SensorImage& sensor_image);
