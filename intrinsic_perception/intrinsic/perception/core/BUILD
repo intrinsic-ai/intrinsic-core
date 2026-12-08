@@ -475,6 +475,7 @@ cc_library(
         ":coordinate",
         ":dimensions",
         ":eigen_types",
+        "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/log:absl_check",
     ],
 )
