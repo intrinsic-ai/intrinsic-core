@@ -66,7 +66,6 @@ go_binary(
         "@intrinsic_apis//intrinsic/assets/proto:installed_assets_go_proto",
         "@intrinsic_apis//intrinsic/frontend/solution_service/proto:solution_service_go_proto",
         "@intrinsic_apis//intrinsic/skills/proto:skill_registry_go_proto",
-        "@io_opencensus_go//plugin/ocgrpc:go_default_library",
         "@org_golang_google_grpc//:go_default_library",
         "@org_golang_google_grpc//credentials/insecure:go_default_library",
         "@org_golang_google_grpc//reflection:go_default_library",

@@ -28,7 +28,6 @@ import (
 
 	log "github.com/golang/glog"
 	"github.com/pkg/errors"
-	"go.opencensus.io/plugin/ocgrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/reflection"
@@ -90,10 +89,9 @@ func (s *modifiedSolutionSaver) Save(ctx context.Context) error {
 }
 
 func createOptions() (*solutionservice.Options, error) {
-	baseOpts := []grpc.DialOption{
+	baseOpts := append(telemetry.NewOtelGRPCClientOptions(),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithStatsHandler(&ocgrpc.ClientHandler{}),
-	}
+	)
 	largeRecvOpts := append(baseOpts,
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(1024*1024*1024)), // 1 GiB
 	)
@@ -161,11 +159,10 @@ func startServer(ctx context.Context) error {
 	if err != nil {
 		return errors.Wrapf(err, "failed to listen on %d", *port)
 	}
-	srvOpts := []grpc.ServerOption{
-		grpc.StatsHandler(&ocgrpc.ServerHandler{}),
+	srvOpts := append(telemetry.NewOtelGRPCServerOptions(),
 		// Allow receiving large behavior trees for creation or updates.
-		grpc.MaxRecvMsgSize(1024 * 1024 * 1024), // 1 GiB
-	}
+		grpc.MaxRecvMsgSize(1024*1024*1024), // 1 GiB
+	)
 	srv := grpc.NewServer(srvOpts...)
 	grpcpb.RegisterSolutionServiceServer(srv, svc)
 	reflection.Register(srv)
@@ -189,7 +186,6 @@ func main() {
 		telemetry.WithTracing(*opencensusTracing), // on-prem!
 		telemetry.WithProbability(*traceProbability),
 		telemetry.EnableMetrics(*prometheusPort),
-		telemetry.WithViews(append(ocgrpc.DefaultClientViews, ocgrpc.DefaultServerViews...)),
 	)
 
 	if err := startServer(ctx); err != nil {
