@@ -20,12 +20,10 @@
 #include <utility>
 
 #include "absl/log/die_if_null.h"
-#include "absl/strings/str_cat.h"
 #include "absl/synchronization/mutex.h"
 #include "intrinsic/geometry/api/exact_geometry.h"
 #include "intrinsic/geometry/api/renderable.h"
 #include "intrinsic/geometry/proto/v1/material.pb.h"
-#include "intrinsic/util/object_store/object_ref.h"
 
 namespace intrinsic::geo {
 namespace {
@@ -54,27 +52,27 @@ Geometry::Geometry(const Geometry& other)
       provenance_(other.provenance_) {
   std::string fingerprint;
   {
-    absl::MutexLock lock(other.fingerprint_mutex_);
+    const absl::MutexLock lock(other.fingerprint_mutex_);
     fingerprint = other.fingerprint_;
   }
 
-  absl::MutexLock lock(fingerprint_mutex_);
+  const absl::MutexLock lock(fingerprint_mutex_);
   fingerprint_ = std::move(fingerprint);
 }
 
 Geometry::Geometry(Geometry&& other) noexcept
     : exact_geometry_(std::move(other.exact_geometry_)),
       renderable_(std::move(other.renderable_)),
-      keep_renderable_(std::move(other.keep_renderable_)),
+      keep_renderable_(other.keep_renderable_),
       material_properties_(std::move(other.material_properties_)),
       provenance_(std::move(other.provenance_)) {
   std::string fingerprint;
   {
-    absl::MutexLock lock(other.fingerprint_mutex_);
+    const absl::MutexLock lock(other.fingerprint_mutex_);
     fingerprint = std::move(other.fingerprint_);
   }
 
-  absl::MutexLock lock(fingerprint_mutex_);
+  const absl::MutexLock lock(fingerprint_mutex_);
   fingerprint_ = std::move(fingerprint);
 }
 
@@ -104,6 +102,9 @@ Geometry::Geometry(
       provenance_(std::move(provenance)) {}
 
 Geometry& Geometry::operator=(const Geometry& other) {
+  if (this == &other) {
+    return *this;
+  }
   exact_geometry_ = other.exact_geometry_;
   renderable_ = other.renderable_;
   keep_renderable_ = other.keep_renderable_;
@@ -111,11 +112,11 @@ Geometry& Geometry::operator=(const Geometry& other) {
   provenance_ = other.provenance_;
   std::string fingerprint;
   {
-    absl::MutexLock lock(other.fingerprint_mutex_);
+    const absl::MutexLock lock(other.fingerprint_mutex_);
     fingerprint = other.fingerprint_;
   }
 
-  absl::MutexLock lock(fingerprint_mutex_);
+  const absl::MutexLock lock(fingerprint_mutex_);
   fingerprint_ = std::move(fingerprint);
   return *this;
 }
@@ -123,17 +124,17 @@ Geometry& Geometry::operator=(const Geometry& other) {
 Geometry& Geometry::operator=(Geometry&& other) noexcept {
   exact_geometry_ = std::move(other.exact_geometry_);
   renderable_ = std::move(other.renderable_);
-  keep_renderable_ = std::move(other.keep_renderable_);
+  keep_renderable_ = other.keep_renderable_;
   material_properties_ = std::move(other.material_properties_);
   provenance_ = std::move(other.provenance_);
 
   std::string fingerprint;
   {
-    absl::MutexLock lock(other.fingerprint_mutex_);
+    const absl::MutexLock lock(other.fingerprint_mutex_);
     fingerprint = std::move(other.fingerprint_);
   }
 
-  absl::MutexLock lock(fingerprint_mutex_);
+  const absl::MutexLock lock(fingerprint_mutex_);
   fingerprint_ = std::move(fingerprint);
   return *this;
 }

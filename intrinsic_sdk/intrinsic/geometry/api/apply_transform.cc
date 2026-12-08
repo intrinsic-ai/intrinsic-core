@@ -30,6 +30,7 @@
 #include "intrinsic/geometry/api/renderable.h"
 #include "intrinsic/geometry/internal/mesh/mesh.h"
 #include "intrinsic/geometry/internal/util/export_as_gltf.h"
+#include "intrinsic/geometry/shapes/shape_ptrs.h"
 #include "intrinsic/math/pose3.h"
 #include "intrinsic/util/object_store/object_ref.h"
 #include "intrinsic/util/object_store/object_store.h"
@@ -47,7 +48,7 @@ class ApplyTransformFunctor {
       : ref_t_geo_(ref_t_geo) {}
 
   template <typename Geo>
-  absl::StatusOr<ObjectRef<Mesh>> operator()(const Geo& geo) const {
+  absl::StatusOr<ObjectRef<Mesh>> operator()(const Geo& /*geo*/) const {
     LOG(WARNING)
         << "WARNING: intrinsic::ApplyTransformFunctor does not support\n"
         << "operator()(const Geo&)) const, with \n"
@@ -63,6 +64,7 @@ class ApplyTransformFunctor {
     return DeDuplicate(std::move(mesh));
   }
 
+ private:
   eigenmath::AffineTransform3d ref_t_geo_;
 };
 

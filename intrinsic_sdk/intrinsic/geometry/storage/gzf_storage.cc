@@ -32,6 +32,7 @@
 #include "intrinsic/geometry/api/io.h"
 #include "intrinsic/geometry/api/renderable.h"
 #include "intrinsic/geometry/api/renderable_generation.h"
+#include "intrinsic/geometry/proto/v1/exact_geometry.pb.h"
 #include "intrinsic/geometry/proto/v1/geometry_storage_refs.pb.h"
 #include "intrinsic/geometry/proto/v1/material.pb.h"
 #include "intrinsic/geometry/storage/geometry_deserializer.h"
@@ -53,9 +54,9 @@ const uint32_t kRenderableVersionNumber = 0;
 // Version 1 == The geometry saved as binary v1::ExactGeometry proto
 const uint32_t kGeometryVersionNumberV1 = 1;
 
-absl::StatusOr<ChunkKey> ObjectIdToKeyOld(absl::string_view id) {
+absl::StatusOr<ChunkKey> ObjectIdToKeyOld(absl::string_view object_id) {
   uint64_t chunk_key;
-  CHECK(absl::SimpleHexAtoi(id, &chunk_key));
+  CHECK(absl::SimpleHexAtoi(object_id, &chunk_key));
   return absl::StrCat(chunk_key);
 }
 
@@ -68,7 +69,7 @@ absl::StatusOr<Geometry> ReadGeometryFromGzfV1(
     const intrinsic_proto::geometry::v1::GeometryStorageRefs&
         geo_storage_refs) {
   const std::string& exact_geo_id = geo_storage_refs.exact_geometry_ref();
-  INTR_ASSIGN_OR_RETURN(ChunkKey exact_geo_chunk_key,
+  INTR_ASSIGN_OR_RETURN(const ChunkKey exact_geo_chunk_key,
                         ObjectIdToKeyOld(exact_geo_id),
                         _ << "geo ref " << geo_storage_refs.DebugString());
   std::optional<ChunkEntry> exact_geo_chunk_entry =
@@ -91,13 +92,13 @@ absl::StatusOr<Geometry> ReadGeometryFromGzfV1(
     return DataLossErrorBuilder() << "Could not parse the exact geo data";
   }
 
-  INTR_ASSIGN_OR_RETURN(ExactGeometry shape, ToGeometry(exact_geo_proto));
+  INTR_ASSIGN_OR_RETURN(const ExactGeometry shape, ToGeometry(exact_geo_proto));
 
-  absl::string_view renderable_id = geo_storage_refs.renderable_ref();
+  const absl::string_view renderable_id = geo_storage_refs.renderable_ref();
   std::shared_ptr<const Renderable> renderable;
 
   if (!renderable_id.empty()) {
-    INTR_ASSIGN_OR_RETURN(ChunkKey renderable_chunk_key,
+    INTR_ASSIGN_OR_RETURN(const ChunkKey renderable_chunk_key,
                           ObjectIdToKeyOld(renderable_id));
     const auto glb_chunk_entry =
         gzfile.GetChunk(ChunkId(kGLBChunkId), renderable_chunk_key);
@@ -114,8 +115,9 @@ absl::StatusOr<Geometry> ReadGeometryFromGzfV1(
     }
   }
 
-  return Geometry(std::move(shape), std::move(renderable),
-                  geo_storage_refs.keep_renderable(), material_properties);
+  return Geometry(shape, std::move(renderable),
+                  geo_storage_refs.keep_renderable(),
+                  std::move(material_properties));
 }
 
 class GzfGeometryLibrary : public GeometryLibrary,
@@ -125,14 +127,16 @@ class GzfGeometryLibrary : public GeometryLibrary,
   explicit GzfGeometryLibrary(GZFile& gzfile) : gzfile_(gzfile) {}
 
   GeometrySerializer& Serializer() override { return *this; }
-  const GeometryDeserializer& Deserializer() const override { return *this; }
+  [[nodiscard]] const GeometryDeserializer& Deserializer() const override {
+    return *this;
+  }
 
   absl::StatusOr<Geometry> GetGeometry(
       const intrinsic_proto::geometry::v1::GeometryStorageRefs&
           geo_storage_refs,
       std::optional<intrinsic_proto::geometry::v1::MaterialProperties>
           material_properties) const override {
-    return ReadGeometryFromGzfV1(gzfile_, material_properties,
+    return ReadGeometryFromGzfV1(gzfile_, std::move(material_properties),
                                  geo_storage_refs);
   }
 
@@ -146,7 +150,7 @@ class GzfGeometryLibrary : public GeometryLibrary,
     }
     INTR_ASSIGN_OR_RETURN(const std::string exact_geo_id,
                           GenerateFingerprint(geometry.GetExactGeometry()));
-    INTR_ASSIGN_OR_RETURN(ChunkKey exact_geo_chunk_key,
+    INTR_ASSIGN_OR_RETURN(const ChunkKey exact_geo_chunk_key,
                           ObjectIdToKeyOld(exact_geo_id));
 
     intrinsic_proto::geometry::v1::GeometryStorageRefs geo_storage_refs;
@@ -157,8 +161,8 @@ class GzfGeometryLibrary : public GeometryLibrary,
         const intrinsic_proto::geometry::v1::ExactGeometry proto,
         ToProto(geometry.GetExactGeometry()));
 
-    ChunkEntry exact_geo_chunk(kGeometryVersionNumberV1,
-                               proto.SerializeAsString());
+    const ChunkEntry exact_geo_chunk(kGeometryVersionNumberV1,
+                                     proto.SerializeAsString());
     INTR_RETURN_IF_ERROR(gzfile_.SetChunk(
         ChunkId(kGeometryChunkId), exact_geo_chunk_key, exact_geo_chunk));
 
@@ -168,7 +172,7 @@ class GzfGeometryLibrary : public GeometryLibrary,
       std::string glb_string = renderbale->GetGLBString();
       std::string renderable_id = GenerateFingerprint(*renderbale);
 
-      INTR_ASSIGN_OR_RETURN(ChunkKey renderable_chunk_key,
+      INTR_ASSIGN_OR_RETURN(const ChunkKey renderable_chunk_key,
                             ObjectIdToKeyOld(renderable_id));
 
       INTR_RETURN_IF_ERROR(gzfile_.SetChunk(
@@ -193,14 +197,16 @@ class ReadOnlyGzfGeometryLibrary : public GeometryLibrary,
   explicit ReadOnlyGzfGeometryLibrary(const GZFile& gzfile) : gzfile_(gzfile) {}
 
   GeometrySerializer& Serializer() override { return *this; }
-  const GeometryDeserializer& Deserializer() const override { return *this; }
+  [[nodiscard]] const GeometryDeserializer& Deserializer() const override {
+    return *this;
+  }
 
   absl::StatusOr<Geometry> GetGeometry(
       const intrinsic_proto::geometry::v1::GeometryStorageRefs&
           geo_storage_refs,
       std::optional<intrinsic_proto::geometry::v1::MaterialProperties>
           material_properties) const override {
-    return ReadGeometryFromGzfV1(gzfile_, material_properties,
+    return ReadGeometryFromGzfV1(gzfile_, std::move(material_properties),
                                  geo_storage_refs);
   }
 

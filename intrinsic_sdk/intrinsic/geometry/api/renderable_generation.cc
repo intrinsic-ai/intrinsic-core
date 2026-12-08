@@ -14,20 +14,29 @@
 
 #include "intrinsic/geometry/api/renderable_generation.h"
 
+#include <cstddef>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 
+#include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/types/span.h"
 #include "assimp/color4.h"
 #include "assimp/material.h"
 #include "assimp/mesh.h"
 #include "assimp/scene.h"
+#include "assimp/types.h"
 #include "assimp/vector3.h"
 #include "intrinsic/geometry/api/apply_material_properties.h"
+#include "intrinsic/geometry/api/exact_geometry.h"
 #include "intrinsic/geometry/api/geometry.h"
+#include "intrinsic/geometry/api/material_properties.h"
 #include "intrinsic/geometry/api/renderable.h"
+#include "intrinsic/geometry/internal/mesh/mesh.h"
 #include "intrinsic/geometry/internal/util/export_as_gltf.h"
+#include "intrinsic/geometry/proto/v1/material.pb.h"
 #include "intrinsic/util/status/ret_check.h"
 #include "intrinsic/util/status/status_macros.h"
 
@@ -113,21 +122,29 @@ void RenderableGenerator::AddMesh(
   new_ai_mesh->mPrimitiveTypes = aiPrimitiveType_TRIANGLE;
   new_ai_mesh->mNumVertices = mesh.vertex_count();
   new_ai_mesh->mVertices = new aiVector3D[new_ai_mesh->mNumVertices];
+  const absl::Span<aiVector3D> ai_vertices =
+      absl::MakeSpan(new_ai_mesh->mVertices, new_ai_mesh->mNumVertices);
   for (size_t vdx = 0; vdx < mesh.vertex_count(); ++vdx) {
-    const auto& v = mesh.vertices()[vdx];
-    new_ai_mesh->mVertices[vdx].Set(v[0], v[1], v[2]);
+    const auto& vertex = mesh.vertices()[vdx];
+    ai_vertices[vdx].Set(static_cast<float>(vertex[0]),
+                         static_cast<float>(vertex[1]),
+                         static_cast<float>(vertex[2]));
   }
 
   // Copy faces
   new_ai_mesh->mNumFaces = mesh.face_count();
   new_ai_mesh->mFaces = new aiFace[new_ai_mesh->mNumFaces];
+  const absl::Span<aiFace> ai_faces =
+      absl::MakeSpan(new_ai_mesh->mFaces, new_ai_mesh->mNumFaces);
   for (size_t fdx = 0; fdx < mesh.face_count(); ++fdx) {
     const auto& face = mesh.face(fdx);
-    new_ai_mesh->mFaces[fdx].mNumIndices = 3;
-    new_ai_mesh->mFaces[fdx].mIndices = new unsigned int[3];
-    new_ai_mesh->mFaces[fdx].mIndices[0] = face[0];
-    new_ai_mesh->mFaces[fdx].mIndices[1] = face[1];
-    new_ai_mesh->mFaces[fdx].mIndices[2] = face[2];
+    ai_faces[fdx].mNumIndices = 3;
+    ai_faces[fdx].mIndices = new unsigned int[3];
+    const absl::Span<unsigned int> face_indices =
+        absl::MakeSpan(ai_faces[fdx].mIndices, 3);
+    face_indices[0] = face[0];
+    face_indices[1] = face[1];
+    face_indices[2] = face[2];
   }
 
   new_ai_mesh->mMaterialIndex =
@@ -137,30 +154,31 @@ void RenderableGenerator::AddMesh(
 
 size_t RenderableGenerator::GetOrAddMaterial(
     const MaterialProperties& material) {
-  auto it = material_to_index_.find(material);
-  if (it != material_to_index_.end()) {
-    return it->second;
+  const auto mat_it = material_to_index_.find(material);
+  if (mat_it != material_to_index_.end()) {
+    return mat_it->second;
   }
 
   auto ai_material = std::make_unique<aiMaterial>();
 
   // Set the ai_material properties:
-  aiString name("user_specified_material");
+  const aiString name("user_specified_material");
   ai_material->AddProperty(&name, AI_MATKEY_NAME);
-  aiColor4D baseColor(material.color[0], material.color[1], material.color[2],
-                      1.0f);
-  ai_material->AddProperty(&baseColor, 1, AI_MATKEY_COLOR_DIFFUSE);
-  float metalness = material.metalness;
+  const aiColor4D base_color(static_cast<float>(material.color[0]),
+                             static_cast<float>(material.color[1]),
+                             static_cast<float>(material.color[2]), 1.0F);
+  ai_material->AddProperty(&base_color, 1, AI_MATKEY_COLOR_DIFFUSE);
+  const auto metalness = static_cast<float>(material.metalness);
   ai_material->AddProperty(&metalness, 1, AI_MATKEY_METALLIC_FACTOR);
-  float roughness = material.roughness;
+  const auto roughness = static_cast<float>(material.roughness);
   ai_material->AddProperty(&roughness, 1, AI_MATKEY_ROUGHNESS_FACTOR);
   // NOTE - assimp should automatically add the required GLTF extension for
   // transmission when this key is set.
-  float transmission = material.transmission;
+  const auto transmission = static_cast<float>(material.transmission);
   ai_material->AddProperty(&transmission, 1, AI_MATKEY_TRANSMISSION_FACTOR);
 
   materials_.push_back(std::move(ai_material));
-  size_t index = materials_.size() - 1;
+  const size_t index = materials_.size() - 1;
   material_to_index_[material] = index;
   return index;
 }
@@ -178,24 +196,30 @@ RenderableGenerator::Finish() {
   // Move meshes
   scene.mNumMeshes = meshes_.size();
   scene.mMeshes = new aiMesh*[scene.mNumMeshes];
+  const absl::Span<aiMesh*> scene_meshes =
+      absl::MakeSpan(scene.mMeshes, scene.mNumMeshes);
   for (size_t i = 0; i < meshes_.size(); ++i) {
-    scene.mMeshes[i] = meshes_[i].release();
+    scene_meshes[i] = meshes_[i].release();
   }
   meshes_.clear();
 
   // Move materials
   scene.mNumMaterials = materials_.size();
   scene.mMaterials = new aiMaterial*[scene.mNumMaterials];
+  const absl::Span<aiMaterial*> scene_materials =
+      absl::MakeSpan(scene.mMaterials, scene.mNumMaterials);
   for (size_t i = 0; i < materials_.size(); ++i) {
-    scene.mMaterials[i] = materials_[i].release();
+    scene_materials[i] = materials_[i].release();
   }
   materials_.clear();
 
   // Attach all meshes to the root node
   scene.mRootNode->mNumMeshes = scene.mNumMeshes;
   scene.mRootNode->mMeshes = new unsigned int[scene.mNumMeshes];
+  const absl::Span<unsigned int> root_meshes =
+      absl::MakeSpan(scene.mRootNode->mMeshes, scene.mNumMeshes);
   for (unsigned int i = 0; i < scene.mNumMeshes; ++i) {
-    scene.mRootNode->mMeshes[i] = i;
+    root_meshes[i] = i;
   }
 
   INTR_ASSIGN_OR_RETURN(

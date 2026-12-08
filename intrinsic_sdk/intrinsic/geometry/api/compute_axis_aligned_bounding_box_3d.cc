@@ -34,7 +34,8 @@ namespace {
 class ComputeAxisAlignedBoundingBox3dFunctor {
  public:
   template <typename Geo>
-  absl::StatusOr<AxisAlignedBoundingBox3d> operator()(const Geo& geo) const {
+  absl::StatusOr<AxisAlignedBoundingBox3d> operator()(
+      const Geo& /*geo*/) const {
     LOG(WARNING)
         << "WARNING: intrinsic::ComputeAxisAlignedBoundingBox3dFunctor "
            "does not support\n"
@@ -49,8 +50,8 @@ class ComputeAxisAlignedBoundingBox3dFunctor {
   absl::StatusOr<AxisAlignedBoundingBox3d> operator()(
       const ObjectRef<Mesh>& geo) const {
     AxisAlignedBoundingBox3d result;
-    for (const auto& v : geo.Value().vertices()) {
-      result.ExtendBy(v);
+    for (const auto& vertex : geo.Value().vertices()) {
+      result.ExtendBy(vertex);
     }
     return result;
   }

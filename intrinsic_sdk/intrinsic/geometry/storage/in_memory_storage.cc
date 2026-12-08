@@ -33,6 +33,7 @@
 #include "intrinsic/geometry/proto/geometry_storage_refs.pb.h"
 #include "intrinsic/geometry/proto/v1/geometry_storage_refs.pb.h"
 #include "intrinsic/geometry/proto/v1/material.pb.h"
+#include "intrinsic/geometry/storage/geometry_serializer.h"
 #include "intrinsic/util/status/status_builder.h"
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/world/hashing/hashing.h"
@@ -40,7 +41,7 @@
 namespace intrinsic::geo {
 
 MapGeometryLibrary::MapGeometryLibrary(RawMaps initial_geometry_maps) {
-  absl::MutexLock l(geometry_mutex_);
+  const absl::MutexLock lock(geometry_mutex_);
   geometry_map_ = std::move(initial_geometry_maps.geometry_map);
   exact_geometry_map_ = std::move(initial_geometry_maps.exact_geometry_map);
   renderable_map_ = std::move(initial_geometry_maps.renderable_map);
@@ -51,12 +52,12 @@ absl::StatusOr<Geometry> MapGeometryLibrary::DoGetGeometryV0(
     const intrinsic_proto::geometry::GeometryStorageRefs& geo_storage_refs,
     const GeometryOptions& options) const {
   // TODO(b/321989362): Don't use the fingerprint as the identifier.
-  const std::string& id = geo_storage_refs.fingerprint();
-  absl::MutexLock l(geometry_mutex_);
-  auto itr = geometry_map_.find(id);
+  const std::string& geo_id = geo_storage_refs.fingerprint();
+  const absl::MutexLock lock(geometry_mutex_);
+  auto itr = geometry_map_.find(geo_id);
   if (itr == geometry_map_.end()) {
     return intrinsic::NotFoundErrorBuilder()
-           << "Could not find geometry with id: " << id;
+           << "Could not find geometry with id: " << geo_id;
   }
 
   return Geometry(
@@ -71,7 +72,7 @@ absl::StatusOr<Geometry> MapGeometryLibrary::GetGeometry(
     std::optional<intrinsic_proto::geometry::v1::MaterialProperties>
         material_properties) const {
   const std::string& exact_geo_ref = geo_storage_refs.exact_geometry_ref();
-  absl::MutexLock l(geometry_mutex_);
+  const absl::MutexLock lock(geometry_mutex_);
   auto exact_geo_itr = exact_geometry_map_.find(exact_geo_ref);
   if (exact_geo_itr == exact_geometry_map_.end()) {
     return intrinsic::NotFoundErrorBuilder()
@@ -104,13 +105,14 @@ MapGeometryLibrary::SaveGeometry(const Geometry& geometry,
     return absl::UnimplementedError(
         "Custom storage keys are not yet implemented in MapGeometryLibrary.");
   }
-  INTR_ASSIGN_OR_RETURN(std::string geo_hash_id, GenerateFingerprint(geometry));
+  INTR_ASSIGN_OR_RETURN(const std::string geo_hash_id,
+                        GenerateFingerprint(geometry));
   intrinsic_proto::geometry::v1::GeometryStorageRefs storage_refs;
   {
     INTR_ASSIGN_OR_RETURN(std::string exact_geo_hash_id,
                           GenerateFingerprint(geometry.GetExactGeometry()));
 
-    absl::MutexLock l(geometry_mutex_);
+    const absl::MutexLock lock(geometry_mutex_);
     geometry_map_.try_emplace(geo_hash_id, geometry);
     exact_geometry_map_.try_emplace(exact_geo_hash_id,
                                     geometry.GetExactGeometry());
@@ -129,7 +131,7 @@ MapGeometryLibrary::SaveGeometry(const Geometry& geometry,
 }
 
 MapGeometryLibrary::RawMaps MapGeometryLibrary::GetMaps() const {
-  absl::MutexLock l(geometry_mutex_);
+  const absl::MutexLock lock(geometry_mutex_);
   return {.geometry_map = geometry_map_,
           .exact_geometry_map = exact_geometry_map_,
           .renderable_map = renderable_map_};

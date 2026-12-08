@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <filesystem>
 #include <fstream>
+#include <ios>
 #include <memory>
 #include <optional>
 #include <string>
@@ -26,6 +27,7 @@
 #include "absl/functional/function_ref.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/match.h"
 #include "absl/strings/str_split.h"
 #include "absl/strings/string_view.h"
 #include "intrinsic/geometry/api/exact_geometry.h"
@@ -62,7 +64,7 @@ absl::StatusOr<std::filesystem::path> ResolveSafeRelativePath(
     return InvalidArgumentErrorBuilder()
            << "Geometry storage reference must not be empty.";
   }
-  if (raw_ref.find("://") != absl::string_view::npos) {
+  if (absl::StrContains(raw_ref, "://")) {
     return InvalidArgumentErrorBuilder()
            << "URI schemes are not supported in file system geometry storage "
               "reference '"
@@ -75,7 +77,7 @@ absl::StatusOr<std::filesystem::path> ResolveSafeRelativePath(
   }
   for (const absl::string_view segment : absl::StrSplit(raw_ref, '/')) {
     if (segment.empty() || segment == "." || segment == ".." ||
-        segment.find('\0') != absl::string_view::npos) {
+        absl::StrContains(segment, '\0')) {
       return InvalidArgumentErrorBuilder()
              << "Invalid path segment in geometry storage reference '"
              << raw_ref << "'.";
@@ -178,7 +180,9 @@ class FileSystemGeometryLibrary : public GeometryLibrary,
       : prefix_(std::string(prefix)) {}
 
   GeometrySerializer& Serializer() override { return *this; }
-  const GeometryDeserializer& Deserializer() const override { return *this; }
+  [[nodiscard]] const GeometryDeserializer& Deserializer() const override {
+    return *this;
+  }
 
   absl::StatusOr<GeometryStorageRefs> SaveGeometry(
       const Geometry& geometry, const SaveGeometryOptions& options) override {
@@ -237,7 +241,7 @@ class FileSystemGeometryLibrary : public GeometryLibrary,
         const ExactGeometryProto exact_geometry_proto,
         ReadBinaryProto<ExactGeometryProto>(
             exact_geo_path, geo_storage_refs.exact_geometry_ref()));
-    INTR_ASSIGN_OR_RETURN(ExactGeometry exact_geometry,
+    INTR_ASSIGN_OR_RETURN(const ExactGeometry exact_geometry,
                           ToGeometry(exact_geometry_proto));
     std::shared_ptr<const Renderable> renderable_ptr = nullptr;
     if (geo_storage_refs.keep_renderable()) {
@@ -248,7 +252,7 @@ class FileSystemGeometryLibrary : public GeometryLibrary,
           std::make_shared<const Renderable>(std::move(glb_string));
     }
 
-    return Geometry(std::move(exact_geometry), std::move(renderable_ptr),
+    return Geometry(exact_geometry, std::move(renderable_ptr),
                     geo_storage_refs.keep_renderable(), material_properties);
   }
 
