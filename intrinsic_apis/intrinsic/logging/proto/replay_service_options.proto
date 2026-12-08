@@ -292,7 +292,9 @@ message PlotsVisualizerOptions {
   //       the same plot.
   //     - Its parent level (LN-1) is rendered as a `Grid` container (paginated
   //       into 2-column tabbed pages if the number of views exceeds
-  //       `max_grid_nodes`).
+  //       `max_grid_nodes`). If any of its plots has more series than
+  //       `max_grid_nodes` and splits into pages, this level is rendered as
+  //       `Tabs` instead.
   //     - Any shallower levels (L1..LN-2) are rendered as nested `Tabs`
   //       containers.
   //     - If no hierarchy levels are captured (0 levels), the series are
