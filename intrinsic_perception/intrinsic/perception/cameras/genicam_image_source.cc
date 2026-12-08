@@ -289,11 +289,11 @@ absl::StatusOr<CaptureResult> FuseLdrCaptureResults(
 
   if (std::all_of(ldr_capture_results.begin(), ldr_capture_results.end(),
                   [](const CaptureResult& capture) {
-                    return capture.sensor_images.front().gray8u().has_value();
+                    return capture.sensor_images.front().Holds<Gray8u>();
                   })) {
     const std::vector<const Image<Gray8u>*> ldr_images =
         Transformed(ldr_capture_results, [](const CaptureResult& capture) {
-          return &capture.sensor_images.front().gray8u().value();
+          return capture.sensor_images.front().GetIf<Gray8u>();
         });
     INTR_ASSIGN_OR_RETURN(Image<Gray8u> hdr_image,
                           LdrToHdr(ldr_images, hdr_operator));
@@ -303,11 +303,11 @@ absl::StatusOr<CaptureResult> FuseLdrCaptureResults(
   }
   if (std::all_of(ldr_capture_results.begin(), ldr_capture_results.end(),
                   [](const CaptureResult& capture) {
-                    return capture.sensor_images.front().rgb8u().has_value();
+                    return capture.sensor_images.front().Holds<Rgb8u>();
                   })) {
     const std::vector<const Image<Rgb8u>*> ldr_images =
         Transformed(ldr_capture_results, [](const CaptureResult& capture) {
-          return &capture.sensor_images.front().rgb8u().value();
+          return capture.sensor_images.front().GetIf<Rgb8u>();
         });
     INTR_ASSIGN_OR_RETURN(Image<Rgb8u> hdr_image,
                           LdrToHdr(ldr_images, hdr_operator));

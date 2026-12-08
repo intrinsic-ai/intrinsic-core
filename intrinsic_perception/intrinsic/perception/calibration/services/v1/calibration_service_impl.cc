@@ -382,15 +382,12 @@ absl::StatusOr<double> SensorImageSharpness(
     const SensorImage* absl_nonnull sensor_image,
     const intrinsic_proto::perception::v1::PatternDetection&
         pattern_detection) {
-  if (sensor_image->rgb8u().has_value()) {
-    return SharpnessAtPatternDetection(sensor_image->rgb8u().value(),
-                                       pattern_detection);
-  } else if (sensor_image->gray8u().has_value()) {
-    return SharpnessAtPatternDetection(sensor_image->gray8u().value(),
-                                       pattern_detection);
-  } else if (sensor_image->gray32f().has_value()) {
-    return SharpnessAtPatternDetection(sensor_image->gray32f().value(),
-                                       pattern_detection);
+  if (const Image<Rgb8u>* rgb = sensor_image->GetIf<Rgb8u>()) {
+    return SharpnessAtPatternDetection(*rgb, pattern_detection);
+  } else if (const Image<Gray8u>* gray8u = sensor_image->GetIf<Gray8u>()) {
+    return SharpnessAtPatternDetection(*gray8u, pattern_detection);
+  } else if (const Image<Gray32f>* gray32f = sensor_image->GetIf<Gray32f>()) {
+    return SharpnessAtPatternDetection(*gray32f, pattern_detection);
   } else {
     return absl::InvalidArgumentError("Unsupported image type.");
   }
@@ -757,12 +754,12 @@ grpc::Status CalibrationServiceImpl::CaptureData(
       return absl::OkStatus();
     };
 
-    if (sensor_image->rgb8u().has_value()) {
-      INTR_RETURN_IF_ERROR_GRPC(Annotate(sensor_image->rgb8u().value()));
-    } else if (sensor_image->gray8u().has_value()) {
-      INTR_RETURN_IF_ERROR_GRPC(Annotate(sensor_image->gray8u().value()));
-    } else if (sensor_image->gray32f().has_value()) {
-      INTR_RETURN_IF_ERROR_GRPC(Annotate(sensor_image->gray32f().value()));
+    if (const Image<Rgb8u>* rgb = sensor_image->GetIf<Rgb8u>()) {
+      INTR_RETURN_IF_ERROR_GRPC(Annotate(*rgb));
+    } else if (const Image<Gray8u>* gray8u = sensor_image->GetIf<Gray8u>()) {
+      INTR_RETURN_IF_ERROR_GRPC(Annotate(*gray8u));
+    } else if (const Image<Gray32f>* gray32f = sensor_image->GetIf<Gray32f>()) {
+      INTR_RETURN_IF_ERROR_GRPC(Annotate(*gray32f));
     } else {
       return grpc::Status(
           grpc::StatusCode::FAILED_PRECONDITION,
