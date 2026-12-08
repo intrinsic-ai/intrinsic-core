@@ -38,17 +38,17 @@ using KeyValueStoreFactoryRef =
     absl::FunctionRef<absl::StatusOr<std::shared_ptr<KeyValueStore>>(
         absl::string_view store)>;
 
-// Production factory: creates a KeyValueStore for `store` via PubSub.
-KeyValueStoreFactory CreateKeyValueStoreFactory();
+// Opens a KeyValueStore for `store` via a lazily initialized process-wide
+// PubSub instance (pinned for process lifetime once called). Safe for
+// concurrent calls; converts implicitly to both `KeyValueStoreFactory` and
+// `KeyValueStoreFactoryRef` with static lifetime. Do not overload.
+absl::StatusOr<std::shared_ptr<KeyValueStore>> OpenDefaultKeyValueStore(
+    absl::string_view store);
 
 // Test factory: always returns the given non-null `kvstore` (e.g.
 // FakeKeyValueStore).
 KeyValueStoreFactory CreateKeyValueStoreFactory(
     absl_nonnull std::shared_ptr<KeyValueStore> kvstore);
-
-// Returns a reference to a lazily initialized process-wide default factory
-// backed by PubSub.
-const KeyValueStoreFactory& DefaultKeyValueStoreFactory();
 
 }  // namespace intrinsic::perception
 

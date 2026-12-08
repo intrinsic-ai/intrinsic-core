@@ -22,10 +22,12 @@
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/base/nullability.h"
 #include "absl/cleanup/cleanup.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/log/check.h"
+#include "absl/log/die_if_null.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/strings/str_cat.h"
@@ -425,8 +427,8 @@ CalibrationServiceImpl::CalibrationServiceImpl(
         asset_deployment_service_stub,
     std::shared_ptr<intrinsic_proto::world::ObjectWorldService::StubInterface>
         object_world_service_stub,
-    KeyValueStoreFactory kvstore_factory)
-    : kvstore_factory_(std::move(kvstore_factory)),
+    absl_nonnull KeyValueStoreFactory kvstore_factory)
+    : kvstore_factory_(ABSL_DIE_IF_NULL(std::move(kvstore_factory))),
       operations_stub_(std::move(operations_stub)),
       asset_instances_stub_(std::move(asset_instances_stub)),
       asset_deployment_service_stub_(std::move(asset_deployment_service_stub)),

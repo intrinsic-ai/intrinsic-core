@@ -22,6 +22,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/base/thread_annotations.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/status/status.h"
@@ -53,6 +54,7 @@
 #include "intrinsic/perception/proto/v1/pattern_detection_config.pb.h"
 #include "intrinsic/perception/proto/v1/pattern_detection_result.pb.h"
 #include "intrinsic/perception/storage/capture_result_storage.h"
+#include "intrinsic/perception/storage/kvstore_factory.h"
 #include "intrinsic/platform/pubsub/pubsub.h"
 #include "intrinsic/platform/pubsub/storage_location.pb.h"
 #include "intrinsic/resources/proto/resource_handle.pb.h"
@@ -81,7 +83,8 @@ class CalibrationServiceImpl final
           asset_deployment_service_stub,
       std::shared_ptr<intrinsic_proto::world::ObjectWorldService::StubInterface>
           object_world_service_stub = nullptr,
-      KeyValueStoreFactory kvstore_factory = CreateKeyValueStoreFactory());
+      absl_nonnull KeyValueStoreFactory kvstore_factory =
+          OpenDefaultKeyValueStore);
 
   grpc::Status Initialize(
       grpc::ServerContext* context,
@@ -120,7 +123,7 @@ class CalibrationServiceImpl final
  private:
   perception::GrpcCamera grpc_camera_;
   PubSub pubsub_;
-  const KeyValueStoreFactory kvstore_factory_;
+  const absl_nonnull KeyValueStoreFactory kvstore_factory_;
 
   absl::Mutex mutex_;
   int64_t next_capture_id_ ABSL_GUARDED_BY(mutex_) = 0;

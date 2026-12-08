@@ -30,17 +30,14 @@
 
 namespace intrinsic::perception {
 
-KeyValueStoreFactory CreateKeyValueStoreFactory() {
+absl::StatusOr<std::shared_ptr<KeyValueStore>> OpenDefaultKeyValueStore(
+    absl::string_view store) {
   static const absl::NoDestructor<PubSub> kPubSub;
-  const PubSub* pubsub = kPubSub.get();
-  return [pubsub](absl::string_view store)
-             -> absl::StatusOr<std::shared_ptr<KeyValueStore>> {
-    std::optional<std::string> prefix =
-        store.empty() ? std::nullopt : std::make_optional(std::string(store));
-    INTR_ASSIGN_OR_RETURN(KeyValueStore kvstore,
-                          pubsub->KeyValueStore(std::move(prefix)));
-    return std::make_shared<KeyValueStore>(std::move(kvstore));
-  };
+  std::optional<std::string> prefix =
+      store.empty() ? std::nullopt : std::make_optional(std::string(store));
+  INTR_ASSIGN_OR_RETURN(KeyValueStore kvstore,
+                        kPubSub->KeyValueStore(std::move(prefix)));
+  return std::make_shared<KeyValueStore>(std::move(kvstore));
 }
 
 KeyValueStoreFactory CreateKeyValueStoreFactory(
@@ -49,12 +46,6 @@ KeyValueStoreFactory CreateKeyValueStoreFactory(
       [kvstore =
            ABSL_DIE_IF_NULL(std::move(kvstore))](absl::string_view /*store*/)
           -> absl::StatusOr<std::shared_ptr<KeyValueStore>> { return kvstore; };
-}
-
-const KeyValueStoreFactory& DefaultKeyValueStoreFactory() {
-  static const absl::NoDestructor<KeyValueStoreFactory> kFactory(
-      CreateKeyValueStoreFactory());
-  return *kFactory;
 }
 
 }  // namespace intrinsic::perception

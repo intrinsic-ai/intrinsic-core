@@ -53,7 +53,7 @@ absl::Status ValidateKeyValueStoreKey(
     absl::string_view field_name = "storage_location.key");
 
 // Resolves a non-null `KeyValueStore` for `store`, falling back to
-// `DefaultKeyValueStoreFactory()` when `kvstore_factory` is `std::nullopt`.
+// `OpenDefaultKeyValueStore()` when `kvstore_factory` is `std::nullopt`.
 // When `store` is non-empty, validates it with `ValidateKeyValueStoreKey` and
 // rejects reserved Zenoh/system root namespaces (`"in"`, any `"@"`-prefixed
 // root, `"interipc_ps"`, `"interipc_kv"`, and `"kv_store_repl"`).
@@ -95,7 +95,7 @@ absl::StatusOr<T> GetWithTransientKeyNotFoundRetry(
 // Fetches a raw byte buffer from `location` (whose `key` must be a valid
 // literal KeyValueStore key) in KeyValueStore, retrying transient `NotFound`
 // replies within a short bounded window (capped by `options.timeout`). Uses
-// `DefaultKeyValueStoreFactory()` lazily when `options.kvstore_factory` is
+// `OpenDefaultKeyValueStore()` lazily when `options.kvstore_factory` is
 // `std::nullopt`, and allocates from `*options.buffer_allocator` when non-null
 // (defaulting to `HeapBufferAllocator::Instance()` when `nullptr`).
 absl::StatusOr<ImmutableBuffer> GetRawBufferWithRetry(
@@ -110,7 +110,7 @@ absl::StatusOr<ImmutableBuffer> GetRawBufferWithRetry(
 //   and writes via `SetRawWithVerification` (`kFirstReply`).
 // - For `Mode::kOverwriteUnverified`, overwrites directly via `SetRaw` without
 //   deleting, polling `WaitForKeyDeletion`, or verifying read-back.
-// Uses `DefaultKeyValueStoreFactory()` lazily when `options.kvstore_factory` is
+// Uses `OpenDefaultKeyValueStore()` lazily when `options.kvstore_factory` is
 // `std::nullopt`.
 absl::Status SetRawBuffer(MutableBuffer buffer,
                           const KeyValueStoreWriteOptions& options);

@@ -155,7 +155,7 @@ ResolveKeyValueStore(absl::string_view store,
   INTR_ASSIGN_OR_RETURN(std::shared_ptr<KeyValueStore> kvstore,
                         kvstore_factory.has_value()
                             ? (*kvstore_factory)(store)
-                            : DefaultKeyValueStoreFactory()(store));
+                            : OpenDefaultKeyValueStore(store));
   if (kvstore == nullptr) {
     return absl::InternalError(
         "KeyValueStoreFactory returned a null KeyValueStore.");
