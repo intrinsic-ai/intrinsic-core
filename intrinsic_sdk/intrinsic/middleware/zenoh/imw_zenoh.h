@@ -239,6 +239,8 @@ class IMWZenoh {
   std::shared_ptr<IMWZenohQueryTable> active_queries_;
   absl::Duration default_query_timeout_ = kDefaultQueryTimeout;
   absl::Duration query_gc_grace_ = kQueryGcGrace;
+  // Captured in create_session(); reset in destroy_session().
+  bool shm_enabled_ = false;
 
   std::string introspection_keyexpr_;
   std::thread introspection_thread_;

@@ -29,8 +29,11 @@
 #include "absl/base/no_destructor.h"
 #include "absl/cleanup/cleanup.h"
 #include "absl/log/log.h"
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "absl/strings/escaping.h"
 #include "absl/strings/numbers.h"
+#include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
 #include "absl/time/time.h"
@@ -336,23 +339,63 @@ bool ValidateQueryArgs(const z_owned_session_t& session,
   return true;
 }
 
-absl::Duration ReadDefaultQueryTimeout(const z_loaned_config_t* zenoh_config) {
-  z_owned_string_t timeout_str;
-  if (zc_config_get_from_str(zenoh_config, "queries_default_timeout",
-                             &timeout_str) != Z_OK) {
-    return IMWZenoh::kDefaultQueryTimeout;
+absl::StatusOr<std::string> ReadZenohConfigJson(
+    const z_loaned_config_t* zenoh_config, const char* key) {
+  if (zenoh_config == nullptr) {
+    return absl::InvalidArgumentError("Zenoh config is null");
   }
-  absl::Cleanup drop_timeout_str = [&]() { z_drop(z_move(timeout_str)); };
-  const absl::string_view raw(z_string_data(z_loan(timeout_str)),
-                              z_string_len(z_loan(timeout_str)));
+  if (key == nullptr) {
+    return absl::InvalidArgumentError("Zenoh config key is null");
+  }
+  z_owned_string_t value_str;
+  const z_result_t res = zc_config_get_from_str(zenoh_config, key, &value_str);
+  if (res == Z_EUNAVAILABLE) {
+    return absl::NotFoundError(
+        absl::StrCat("Missing ", key, " in Zenoh config"));
+  }
+  if (res != Z_OK) {
+    return absl::InternalError(absl::StrCat(
+        "Failed to read ", key,
+        " from Zenoh config (z_result=", static_cast<int>(res), ")"));
+  }
+  absl::Cleanup drop = [&]() { z_drop(z_move(value_str)); };
+  const z_loaned_string_t* loaned = z_loan(value_str);
+  const char* data = z_string_data(loaned);
+  const size_t len = z_string_len(loaned);
+  if (data == nullptr || len == 0) {
+    return std::string();
+  }
+  return std::string(data, len);
+}
+
+absl::Duration ReadDefaultQueryTimeout(const z_loaned_config_t* zenoh_config) {
+  const absl::StatusOr<std::string> raw =
+      ReadZenohConfigJson(zenoh_config, "queries_default_timeout");
   uint64_t timeout_ms = 0;
-  if (!absl::SimpleAtoi(raw, &timeout_ms) || timeout_ms == 0) {
+  if (!raw.ok() || !absl::SimpleAtoi(*raw, &timeout_ms) || timeout_ms == 0) {
     return IMWZenoh::kDefaultQueryTimeout;
   }
   if (timeout_ms > kMaxFiniteQueryTimeoutMs) {
     return absl::InfiniteDuration();
   }
   return absl::Milliseconds(static_cast<int64_t>(timeout_ms));
+}
+
+absl::StatusOr<bool> ReadShmEnabled(const z_loaned_config_t* zenoh_config) {
+  const absl::StatusOr<std::string> enabled =
+      ReadZenohConfigJson(zenoh_config, Z_CONFIG_SHARED_MEMORY_KEY);
+  if (!enabled.ok()) {
+    return enabled.status();
+  }
+  if (*enabled == "true") {
+    return true;
+  }
+  if (*enabled == "false") {
+    return false;
+  }
+  return absl::InvalidArgumentError(absl::StrCat("Unexpected value for ",
+                                                 Z_CONFIG_SHARED_MEMORY_KEY,
+                                                 ": \"", *enabled, "\""));
 }
 
 // Computes the GC deadline on Abseil's wall clock to match
@@ -480,6 +523,7 @@ imw_ret_t IMWZenoh::create_session(const char* config) {
   }
 
   default_query_timeout_ = ReadDefaultQueryTimeout(z_loan(zenoh_config));
+  const absl::StatusOr<bool> shm_enabled = ReadShmEnabled(z_loan(zenoh_config));
 
   result = z_open(&session_, z_move(zenoh_config), nullptr);
   if (result < 0) {
@@ -488,6 +532,15 @@ imw_ret_t IMWZenoh::create_session(const char* config) {
   }
 
   active_queries_ = IMWZenohQueryTable::Create();
+  if (shm_enabled.ok()) {
+    shm_enabled_ = *shm_enabled;
+  } else {
+    if (shm_enabled.status().code() != absl::StatusCode::kNotFound) {
+      LOG(WARNING) << "Disabling SHM due to Zenoh config error: "
+                   << shm_enabled.status();
+    }
+    shm_enabled_ = false;
+  }
 
   if (introspection_enable_) {
     if (!introspection_init()) return IMW_ERROR;
@@ -675,6 +728,7 @@ imw_ret_t IMWZenoh::destroy_session() {
   active_queries_->BeginShutdownAndJoinReaper();
   z_drop(z_move(session_));
   active_queries_->DrainRemaining();
+  shm_enabled_ = false;
   return IMW_OK;
 }
 
