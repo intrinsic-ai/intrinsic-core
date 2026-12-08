@@ -76,13 +76,6 @@ struct WorldAndMutex {
     return object_world;
   }
 
-  // We clear the object world when we know that something in the entity world
-  // was changed directly and not through the object world. This ensures that
-  // the interface of the object world is consistent with the entity world.
-  void ClearObjectWorld() ABSL_EXCLUSIVE_LOCKS_REQUIRED(mtx) {
-    object_world.reset();
-  }
-
   // Replaces the world with `new_world`, e.g. a staged clone to which a batch
   // of updates was applied successfully. If `new_object_world` is set, it must
   // be a view of `*new_world` and becomes the cached object world, so the next

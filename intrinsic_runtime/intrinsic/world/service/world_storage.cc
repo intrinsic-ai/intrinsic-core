@@ -15,7 +15,6 @@
 #include "intrinsic/world/service/world_storage.h"
 
 #include <memory>
-#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -30,7 +29,6 @@
 #include "absl/synchronization/mutex.h"
 #include "intrinsic/stats/scoped_span.h"
 #include "intrinsic/util/status/status_builder.h"
-#include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/world/hashing/hashing.h"
 #include "intrinsic/world/service/world_mutex.h"
 #include "intrinsic/world/world.h"
@@ -38,28 +36,20 @@
 namespace intrinsic {
 
 absl::StatusOr<std::unique_ptr<WorldStorage>> WorldStorage::Create(
-    std::optional<ObjectWorldCompatibilityFunc> compat_func,
     std::vector<InitWorld> init_worlds) {
   WorldHashMap<std::string, std::shared_ptr<WorldAndMutex>> worlds;
 
   for (InitWorld& init_world : init_worlds) {
-    if (compat_func.has_value()) {
-      INTR_RETURN_IF_ERROR((*compat_func)(init_world.world))
-          << "Failed to apply compatibility function to init world";
-    }
-
     worlds[init_world.world_id] =
-        std::make_unique<WorldAndMutex>(std::move(init_world.world));
+        std::make_shared<WorldAndMutex>(std::move(init_world.world));
   }
 
-  return absl::WrapUnique(
-      new WorldStorage(std::move(compat_func), std::move(worlds)));
+  return absl::WrapUnique(new WorldStorage(std::move(worlds)));
 }
 
 WorldStorage::WorldStorage(
-    std::optional<ObjectWorldCompatibilityFunc> compat_func,
     WorldHashMap<std::string, std::shared_ptr<WorldAndMutex>> worlds)
-    : compat_func_(std::move(compat_func)), worlds_(std::move(worlds)) {}
+    : worlds_(std::move(worlds)) {}
 
 bool WorldStorage::ValidCloneDestination(absl::string_view world_id) const {
   // World IDs which may be passed as cloned_world_id for CloneWorld
@@ -72,71 +62,34 @@ bool WorldStorage::ValidCloneDestination(absl::string_view world_id) const {
 }
 
 absl::StatusOr<std::shared_ptr<WorldAndMutex>> WorldStorage::AddWorld(
-    absl::string_view world_id, World world, bool skip_compat_check) {
+    absl::string_view world_id, World world) {
   const stats::ScopedSpan span("WorldStorage/AddWorld");
 
-  if (!skip_compat_check && compat_func_.has_value()) {
-    INTR_RETURN_IF_ERROR((*compat_func_)(world));
-  }
-
   absl::WriterMutexLock lock(worlds_mtx_);
-  std::shared_ptr<WorldAndMutex>& world_ptr = worlds_[world_id];
-
-  if (world_ptr != nullptr) {
-    return AlreadyExistsErrorBuilder().LogError()
-           << "World with id '" << world_id << "' already exists";
-  }
-
-  std::shared_ptr<WorldAndMutex> result =
-      std::make_unique<WorldAndMutex>(std::move(world));
-  absl::MutexLock world_lock(*result->mtx);
-  INTR_RETURN_IF_ERROR(MaybeInvokeOnAddCallback(world_id, result));
-
-  // Actually performs the add to the store after the callbacks are called.
-  world_ptr = result;
-  return result;
+  return AddWorldLocked(world_id, std::move(world));
 }
 
 absl::StatusOr<std::shared_ptr<WorldAndMutex>> WorldStorage::AddWorldLocked(
-    absl::string_view world_id, World world, bool skip_compat_check) {
+    absl::string_view world_id, World world) {
   const stats::ScopedSpan span("WorldStorage/AddWorldLocked");
 
-  if (!skip_compat_check && compat_func_.has_value()) {
-    INTR_RETURN_IF_ERROR((*compat_func_)(world));
-  }
-
-  std::shared_ptr<WorldAndMutex>& world_ptr = worlds_[world_id];
-
-  if (world_ptr != nullptr) {
+  if (worlds_.contains(world_id)) {
     return AlreadyExistsErrorBuilder().LogError()
            << "World with id '" << world_id << "' already exists";
   }
 
-  std::shared_ptr<WorldAndMutex> result =
-      std::make_unique<WorldAndMutex>(std::move(world));
-
-  absl::MutexLock lock(*result->mtx);
-  INTR_RETURN_IF_ERROR(MaybeInvokeOnAddCallback(world_id, result));
-
-  // Actually performs the add to the store after the callbacks are called.
-  world_ptr = result;
-
+  auto result = std::make_shared<WorldAndMutex>(std::move(world));
+  worlds_.emplace(world_id, result);
   return result;
 }
 
 absl::StatusOr<std::shared_ptr<WorldAndMutex>>
 WorldStorage::ExchangeWorldLocked(absl::string_view world_id,
-                                  const std::shared_ptr<WorldAndMutex>& world,
-                                  bool skip_compat_check) {
+                                  const std::shared_ptr<WorldAndMutex>& world) {
   auto itr = worlds_.find(world_id);
   if (itr == worlds_.end()) {
     return NotFoundErrorBuilder()
            << "World with id '" << world_id << "' does not exist.";
-  }
-
-  if (!skip_compat_check && compat_func_.has_value()) {
-    absl::MutexLock l(*world->mtx);
-    INTR_RETURN_IF_ERROR((*compat_func_)(world->world()));
   }
 
   return std::exchange(itr->second, world);
@@ -212,42 +165,6 @@ void WorldStorage::MarkWorldAsChanged(
     absl::string_view world_id, const std::shared_ptr<WorldAndMutex>& world,
     bool has_state_change) {
   MaybeInvokeOnChangeCallback(world_id, world, has_state_change);
-}
-
-absl::Status WorldStorage::SetOnAddWorldCallback(OnAddWorldCallback cb,
-                                                 bool call_for_existing) {
-  const stats::ScopedSpan span("WorldStorage/SetOnAddWorldCallback");
-
-  {
-    absl::MutexLock l(callbacks_mtx_);
-    on_add_cb_ = std::move(cb);
-  }
-
-  if (call_for_existing) {
-    absl::ReaderMutexLock l(worlds_mtx_);
-    for (const auto& world : worlds_) {
-      absl::MutexLock world_lock(*world.second->mtx);
-      INTR_RETURN_IF_ERROR(MaybeInvokeOnAddCallback(world.first, world.second));
-    }
-  }
-
-  return absl::OkStatus();
-}
-
-void WorldStorage::ClearOnAddWorldCallback() {
-  absl::MutexLock l(callbacks_mtx_);
-  on_add_cb_ = nullptr;
-}
-
-absl::Status WorldStorage::MaybeInvokeOnAddCallback(
-    absl::string_view world_id, const std::shared_ptr<WorldAndMutex>& world) {
-  const stats::ScopedSpan span("WorldStorage/MaybeInvokeOnAddCallback");
-
-  absl::ReaderMutexLock l(callbacks_mtx_);
-  if (on_add_cb_) {
-    INTR_RETURN_IF_ERROR(on_add_cb_(world_id, world));
-  }
-  return absl::OkStatus();
 }
 
 void WorldStorage::SetOnDeleteWorldCallback(OnDeleteWorldCallback cb) {

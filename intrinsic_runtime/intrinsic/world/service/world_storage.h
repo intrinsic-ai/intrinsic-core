@@ -15,9 +15,7 @@
 #ifndef INTRINSIC_WORLD_SERVICE_WORLD_STORAGE_H_
 #define INTRINSIC_WORLD_SERVICE_WORLD_STORAGE_H_
 
-#include <functional>
 #include <memory>
-#include <optional>
 #include <string>
 #include <vector>
 
@@ -33,8 +31,6 @@
 
 namespace intrinsic {
 
-using ObjectWorldCompatibilityFunc = std::function<absl::Status(const World&)>;
-
 // Manages the in-memory worlds of the world service.
 class WorldStorage {
  public:
@@ -45,7 +41,6 @@ class WorldStorage {
 
   // Creates an instance with an initial set of in-memory worlds.
   static absl::StatusOr<std::unique_ptr<WorldStorage>> Create(
-      std::optional<ObjectWorldCompatibilityFunc> compat_func = std::nullopt,
       std::vector<InitWorld> init_worlds = {});
 
   // Returns true if the passed world_id can be overwritten with a new world
@@ -53,28 +48,22 @@ class WorldStorage {
   bool ValidCloneDestination(absl::string_view world_id) const;
 
   // Adds a world after this instance has been initialized. Returns a pointer to
-  // the newly added, lockable world. If skip_compat_check is true, the
-  // compatibility check will be skipped even if the function was supplied at
-  // construction.
+  // the newly added, lockable world.
   absl::StatusOr<std::shared_ptr<WorldAndMutex>> AddWorld(
-      absl::string_view world_id, World world, bool skip_compat_check)
-      ABSL_LOCKS_EXCLUDED(worlds_mtx_);
+      absl::string_view world_id, World world) ABSL_LOCKS_EXCLUDED(worlds_mtx_);
 
   // Adds a world after this instance has been initialized. Returns a pointer to
-  // the newly added, lockable world. The caller must hold worlds_mtx_. If
-  // skip_compat_check is true, the compatibility check will be skipped even if
-  // the function was supplied at construction.
+  // the newly added, lockable world. The caller must hold worlds_mtx_.
   absl::StatusOr<std::shared_ptr<WorldAndMutex>> AddWorldLocked(
-      absl::string_view world_id, World world, bool skip_compat_check)
+      absl::string_view world_id, World world)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(worlds_mtx_);
 
   // Returns the world with given id, and replaces it in storage with the given
   // world. The caller must hold worlds_mtx_. Returns NotFoundError if the given
-  // world does not exist. If skip_compat_check is true, the compatibility
-  // check will be skipped even if the function was supplied at construction.
+  // world does not exist.
   absl::StatusOr<std::shared_ptr<WorldAndMutex>> ExchangeWorldLocked(
-      absl::string_view world_id, const std::shared_ptr<WorldAndMutex>& world,
-      bool skip_compat_check) ABSL_EXCLUSIVE_LOCKS_REQUIRED(worlds_mtx_);
+      absl::string_view world_id, const std::shared_ptr<WorldAndMutex>& world)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(worlds_mtx_);
 
   // Swaps the worlds associated with the given ids. The caller must hold
   // worlds_mtx_. Returns NotFoundError if either world does not exist.
@@ -104,25 +93,6 @@ class WorldStorage {
                           bool has_state_change)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(world->mtx)
           ABSL_LOCKS_EXCLUDED(callbacks_mtx_);
-
-  // The OnAddWorldCallback callback is called when a world is added to this
-  // store. If this returns a non-OK status, the world will not be added to the
-  // store.
-  //
-  // Must not lock any mutex on WorldStorage, it will be called while holding an
-  // exclusive lock on the given WorldAndMutex.
-  using OnAddWorldCallback = absl::AnyInvocable<absl::Status(
-      absl::string_view world_id, const std::shared_ptr<WorldAndMutex>& world)>;
-
-  // Sets the callback to be used when a world is added to the store. If
-  // call_for_existing is true, then the callback is called for each existing
-  // world before returning from the method.
-  absl::Status SetOnAddWorldCallback(OnAddWorldCallback cb,
-                                     bool call_for_existing = false)
-      ABSL_LOCKS_EXCLUDED(worlds_mtx_);
-
-  // Clears the callback set by SetOnAddWorldCallback, if any.
-  void ClearOnAddWorldCallback() ABSL_LOCKS_EXCLUDED(worlds_mtx_);
 
   // The OnDeleteWorldCallback callback is called when a world is deleted from
   // this store. Once the callback returns the shared_ptr to the world will be
@@ -160,13 +130,8 @@ class WorldStorage {
   void ClearOnWorldChangeCallback() ABSL_LOCKS_EXCLUDED(worlds_mtx_);
 
  private:
-  WorldStorage(
-      std::optional<ObjectWorldCompatibilityFunc> compat_func,
+  explicit WorldStorage(
       WorldHashMap<std::string, std::shared_ptr<WorldAndMutex>> worlds);
-
-  // Callback for checking if a World instance is compatible with the object
-  // world view.
-  std::optional<ObjectWorldCompatibilityFunc> compat_func_;
 
  public:
   // CAUTION: Avoid adding new accesses from the outside. The public
@@ -183,12 +148,6 @@ class WorldStorage {
       ABSL_GUARDED_BY(worlds_mtx_);
 
   absl::Mutex callbacks_mtx_;
-
-  absl::Status MaybeInvokeOnAddCallback(
-      absl::string_view world_id, const std::shared_ptr<WorldAndMutex>& world)
-      ABSL_EXCLUSIVE_LOCKS_REQUIRED(world->mtx)
-          ABSL_LOCKS_EXCLUDED(callbacks_mtx_);
-  OnAddWorldCallback on_add_cb_ ABSL_GUARDED_BY(callbacks_mtx_);
 
   void MaybeInvokeOnDeleteCallback(absl::string_view world_id,
                                    const std::shared_ptr<WorldAndMutex>& world)

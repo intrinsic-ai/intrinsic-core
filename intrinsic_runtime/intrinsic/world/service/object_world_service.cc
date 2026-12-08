@@ -1818,8 +1818,7 @@ grpc::Status ObjectWorldService::CloneWorld(
 
     // Swap the new world for the old one in the world store.
     INTR_ASSIGN_OR_RETURN_GRPC(
-        auto _, WorldStore().ExchangeWorldLocked(updated_world_id, world_ptr,
-                                                 /*skip_compat_check=*/true));
+        auto _, WorldStore().ExchangeWorldLocked(updated_world_id, world_ptr));
   } else if (absl::IsNotFound(maybe_world_ptr.status())) {
     const stats::ScopedSpan span("ObjectWorldService/CloneWorld/Add", context);
 
@@ -1828,9 +1827,8 @@ grpc::Status ObjectWorldService::CloneWorld(
     // The target world does not exist, so add a new world from a clone of the
     // base world.
     INTR_ASSIGN_OR_RETURN_GRPC(
-        world_ptr, WorldStore().AddWorldLocked(updated_world_id,
-                                               base_world_ptr->world().Clone(),
-                                               /*skip_compat_check=*/true));
+        world_ptr, WorldStore().AddWorldLocked(
+                       updated_world_id, base_world_ptr->world().Clone()));
     base_world_last_update = base_world_ptr->LastUpdate();
     base_world_user_tag = base_world_ptr->user_tag;
 
@@ -1936,8 +1934,7 @@ grpc::Status ObjectWorldService::CreateWorld(grpc::ServerContext* context,
 
   INTR_ASSIGN_OR_RETURN_GRPC(
       std::shared_ptr<WorldAndMutex> world_ptr,
-      WorldStore().AddWorldLocked(world_id, std::move(created_world),
-                                  /*skip_compat_check=*/false));
+      WorldStore().AddWorldLocked(world_id, std::move(created_world)));
 
   absl::WriterMutexLock writer_lock(*world_ptr->mtx);
   world_ptr->user_tag = request->world().world_metadata().user_tag();
@@ -3167,8 +3164,7 @@ absl::Status CreateWorldFromResourceInstancesImpl(
   std::string world_id;
   while (true) {
     world_id = absl::StrCat("ResourceWorld_", intrinsic::WebSafeUuid());
-    auto world = world_storage.AddWorld(world_id, compose_result.world.Clone(),
-                                        /*skip_compat_check=*/false);
+    auto world = world_storage.AddWorld(world_id, compose_result.world.Clone());
     if (world.ok()) {
       world_ptr = *std::move(world);
       break;
@@ -3407,9 +3403,8 @@ grpc::Status ObjectWorldService::SyncObject(
       // The target world does not exist, so create a new empty world to sync
       // the object to.
       INTR_ASSIGN_OR_RETURN_GRPC(
-          to_world_ptr, WorldStore().AddWorldLocked(
-                            request->to_world_id(), World::CreateEmptyWorld(),
-                            /*skip_compat_check=*/true));
+          to_world_ptr, WorldStore().AddWorldLocked(request->to_world_id(),
+                                                    World::CreateEmptyWorld()));
     } else {
       // Other errors are raised to the caller.
       return ToGrpcStatus(maybe_to_world_ptr.status());
@@ -3459,19 +3454,25 @@ grpc::Status ObjectWorldService::SyncObject(
     }
 
     if (status.ok()) {
-      // TODO(stoyang): Do we need to clone again here?
+      // Releases the non-owning view before moving from cloned_entity_to_world.
+      cloned_to_world.reset();
       auto new_world_ptr =
-          std::make_shared<WorldAndMutex>(cloned_entity_to_world.Clone());
+          std::make_shared<WorldAndMutex>(std::move(cloned_entity_to_world));
       {
         absl::MutexLock new_world_lock(*new_world_ptr->mtx);
+        // SyncObjectFromOtherWorld and SyncFrameFromOtherWorld integrate raw
+        // entities directly into the underlying World without re-validating
+        // ObjectWorld invariants (e.g. parent attachment existence or local
+        // frame name uniqueness). Validating via GetObjectWorld() also caches
+        // the view for subsequent RPCs.
+        INTR_RETURN_IF_ERROR(new_world_ptr->GetObjectWorld().status());
         new_world_ptr->UpdateTimestamp();
         new_world_ptr->UpdateStructureHash();
         WorldStore().MarkWorldAsChanged(request->to_world_id(), new_world_ptr,
                                         /*has_state_change=*/false);
       }
       INTR_ASSIGN_OR_RETURN(auto _, WorldStore().ExchangeWorldLocked(
-                                        request->to_world_id(), new_world_ptr,
-                                        /*skip_compat_check=*/false));
+                                        request->to_world_id(), new_world_ptr));
     }
 
     return status;

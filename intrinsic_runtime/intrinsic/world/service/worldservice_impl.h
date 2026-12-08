@@ -17,7 +17,6 @@
 
 #include <future>  // NOLINT(build/c++11)
 #include <memory>
-#include <optional>
 #include <utility>
 
 #include "absl/base/thread_annotations.h"
@@ -42,16 +41,12 @@ class WorldServiceImpl final
  public:
   // Creates a new instance.
   static absl::StatusOr<std::unique_ptr<WorldServiceImpl>> CreateService(
-      WorldStorage& world_storage,
-      std::optional<ObjectWorldCompatibilityFunc> compat_func,
-      GeometryLibrary& geo_lib);
+      WorldStorage& world_storage, GeometryLibrary& geo_lib);
 
   // Creates a new instance, allowing for deferred initialization of the
   // geometry library via a future.
   static absl::StatusOr<std::unique_ptr<WorldServiceImpl>> CreateService(
-      WorldStorage& world_storage,
-      std::optional<ObjectWorldCompatibilityFunc> compat_func,
-      std::future<GeometryLibrary*> geo_lib);
+      WorldStorage& world_storage, std::future<GeometryLibrary*> geo_lib);
 
   ~WorldServiceImpl() override = default;
   // Disable copy constructors.
@@ -71,11 +66,8 @@ class WorldServiceImpl final
 
  private:
   WorldServiceImpl(WorldStorage& world_storage,
-                   std::optional<ObjectWorldCompatibilityFunc> compat_func,
                    std::future<GeometryLibrary*> geo_lib)
-      : world_storage_(world_storage),
-        compat_func_(compat_func),
-        geo_lib_future_(std::move(geo_lib)) {}
+      : world_storage_(world_storage), geo_lib_future_(std::move(geo_lib)) {}
 
   // Converts the given world id, entity id, and entity into a
   // EntityWithMetadata proto.
@@ -84,10 +76,6 @@ class WorldServiceImpl final
                 const WorldEntity& entity);
 
   WorldStorage& world_storage_;
-
-  // If set, we will try to conform to the object world invariants when
-  // performing world operations or error on unsupported operations.
-  std::optional<ObjectWorldCompatibilityFunc> compat_func_;
 
   // The geometry storage to use when reading or writing protos.
   absl::Mutex geo_lib_mutex_;

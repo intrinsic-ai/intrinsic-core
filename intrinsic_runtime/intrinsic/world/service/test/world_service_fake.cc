@@ -15,7 +15,6 @@
 #include "intrinsic/world/service/test/world_service_fake.h"
 
 #include <memory>
-#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -72,11 +71,9 @@ absl::StatusOr<std::unique_ptr<FakeWorldService>> FakeWorldService::Create(
   INTR_ASSIGN_OR_RETURN(std::unique_ptr<WorldStorage> world_storage,
                         WorldStorage::Create());
 
-  INTR_ASSIGN_OR_RETURN(
-      std::unique_ptr<WorldServiceImpl> world_service,
-      WorldServiceImpl::CreateService(*world_storage,
-                                      /*compat_func=*/std::nullopt,
-                                      geo_lib_factory->GetGeoLib()));
+  INTR_ASSIGN_OR_RETURN(std::unique_ptr<WorldServiceImpl> world_service,
+                        WorldServiceImpl::CreateService(
+                            *world_storage, geo_lib_factory->GetGeoLib()));
 
   INTR_ASSIGN_OR_RETURN(
       std::unique_ptr<object_world::ObjectWorldService> object_world_service,
@@ -146,10 +143,7 @@ absl::Status FakeWorldService::AddWorld(absl::string_view world_id,
       geo_component->SetGeometry(geo_set_name, geo_protos);
     }
   }
-  return world_storage_
-      ->AddWorld(world_id, std::move(world),
-                 /*skip_compat_check=*/false)
-      .status();
+  return world_storage_->AddWorld(world_id, std::move(world)).status();
 }
 
 absl::Status FakeWorldService::AddWorldFromFile(absl::string_view world_id,

@@ -48,7 +48,6 @@ cc_library(
         "//intrinsic/stats:scoped_span",
         "//intrinsic/world",
         "//intrinsic_sdk/intrinsic/util/status:status_builder",
-        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "//intrinsic_sdk/intrinsic/world/hashing",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/functional:any_invocable",

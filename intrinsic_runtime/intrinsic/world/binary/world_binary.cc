@@ -53,7 +53,6 @@
 #include "intrinsic/util/grpc/grpc.h"
 #include "intrinsic/util/macros.h"
 #include "intrinsic/util/status/log_if_error.h"
-#include "intrinsic/world/objects/object_world.h"
 #include "intrinsic/world/proto/object_world_service.grpc.pb.h"
 #include "intrinsic/world/pubsub/tf_echo_guard.h"
 #include "intrinsic/world/pubsub/world_tf_publisher.h"
@@ -176,18 +175,12 @@ int main(int argc, char** argv) {
       {.world_id = "world", .world = intrinsic::World::CreateEmptyWorld()});
   init_worlds.push_back({.world_id = "init_world",
                          .world = intrinsic::World::CreateEmptyWorld()});
-  ASSIGN_OR_DIE(
-      const std::unique_ptr<intrinsic::WorldStorage> world_storage,
-      intrinsic::WorldStorage::Create(
-          intrinsic::object_world::ObjectWorld::VerifyWorldCouldBeCompatible,
-          std::move(init_worlds)));
+  ASSIGN_OR_DIE(const std::unique_ptr<intrinsic::WorldStorage> world_storage,
+                intrinsic::WorldStorage::Create(std::move(init_worlds)));
 
-  ASSIGN_OR_DIE(
-      std::unique_ptr<intrinsic::WorldServiceImpl> world_service,
-      intrinsic::WorldServiceImpl::CreateService(
-          *world_storage,
-          intrinsic::object_world::ObjectWorld::VerifyWorldCouldBeCompatible,
-          PointerFromSharedFuture(geo_lib)));
+  ASSIGN_OR_DIE(std::unique_ptr<intrinsic::WorldServiceImpl> world_service,
+                intrinsic::WorldServiceImpl::CreateService(
+                    *world_storage, PointerFromSharedFuture(geo_lib)));
 
   ASSIGN_OR_DIE(
       std::unique_ptr<intrinsic::object_world::ObjectWorldService>

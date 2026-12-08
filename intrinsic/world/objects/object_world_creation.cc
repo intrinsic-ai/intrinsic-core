@@ -506,11 +506,6 @@ absl::Status ObjectWorld::VerifyWorldIsCompatible(const World& world) {
   return CreateView(world).status();
 }
 
-absl::Status ObjectWorld::VerifyWorldCouldBeCompatible(const World& world) {
-  World world_clone = world.Clone();
-  return CreateView(world_clone).status();
-}
-
 absl::StatusOr<std::unique_ptr<const ObjectWorld>> ObjectWorld::CreateView(
     const World& world) {
   ObjectWorldCreationProcess process(std::make_unique<ObjectWorldData>(world));

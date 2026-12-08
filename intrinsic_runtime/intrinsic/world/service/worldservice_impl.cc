@@ -62,23 +62,19 @@ using ::intrinsic_proto::world::internal::GetIkSolutionRequest;
 using ::intrinsic_proto::world::internal::SingleIKSolution;
 
 absl::StatusOr<std::unique_ptr<WorldServiceImpl>>
-WorldServiceImpl::CreateService(
-    WorldStorage& world_storage,
-    std::optional<ObjectWorldCompatibilityFunc> compat_func,
-    GeometryLibrary& geo_lib) {
+WorldServiceImpl::CreateService(WorldStorage& world_storage,
+                                GeometryLibrary& geo_lib) {
   std::future<GeometryLibrary*> instant_geo_lib =
       std::async(std::launch::deferred, [&geo_lib]() { return &geo_lib; });
-  return absl::WrapUnique(new WorldServiceImpl(world_storage, compat_func,
-                                               std::move(instant_geo_lib)));
+  return absl::WrapUnique(
+      new WorldServiceImpl(world_storage, std::move(instant_geo_lib)));
 }
 
 absl::StatusOr<std::unique_ptr<WorldServiceImpl>>
-WorldServiceImpl::CreateService(
-    WorldStorage& world_storage,
-    std::optional<ObjectWorldCompatibilityFunc> compat_func,
-    std::future<GeometryLibrary*> geo_lib) {
+WorldServiceImpl::CreateService(WorldStorage& world_storage,
+                                std::future<GeometryLibrary*> geo_lib) {
   return absl::WrapUnique(
-      new WorldServiceImpl(world_storage, compat_func, std::move(geo_lib)));
+      new WorldServiceImpl(world_storage, std::move(geo_lib)));
 }
 
 GeometryLibrary* WorldServiceImpl::GeoLib() {

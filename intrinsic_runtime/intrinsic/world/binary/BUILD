@@ -30,7 +30,6 @@ cc_binary(
         "//intrinsic/geometry/storage:geo_cache",
         "//intrinsic/stats:opencensus",
         "//intrinsic/world",
-        "//intrinsic/world/objects:object_world",
         "//intrinsic/world/pubsub:tf_echo_guard",
         "//intrinsic/world/pubsub:world_tf_publisher",
         "//intrinsic_control/intrinsic/icon/release/portable:init_intrinsic",
