@@ -24,6 +24,7 @@ import (
 	"intrinsic/assets/baseclientutils"
 	"intrinsic/assets/cmdutils"
 	"intrinsic/kubernetes/acl/identity"
+	"intrinsic/stats/go/telemetry" 
 	"intrinsic/tools/inctl/auth/auth"
 	"intrinsic/tools/inctl/util/vmalias" 
 
@@ -32,7 +33,6 @@ import (
 	solutiondiscoverypb "intrinsic/frontend/cloud/api/v1/solutiondiscovery_api_go_proto"
 
 	"github.com/pkg/errors"
-	"go.opencensus.io/plugin/ocgrpc" 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -182,6 +182,9 @@ func DialCatalog(ctx context.Context, opts DialCatalogOptions) (context.Context,
 	if err != nil {
 		return nil, nil, err
 	}
+
+	dialOpts = append(dialOpts, telemetry.NewOtelGRPCClientOptions()...)
+
 	conn, err := grpc.NewClient(address, dialOpts...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("cannot dial catalog: %w", err)
@@ -451,7 +454,7 @@ func dialConnectionCtx(ctx context.Context, params dialInfoParams) (context.Cont
 
 
 	// Add a stats handler to connect traces between client and server.
-	dialOpts = append(dialOpts, grpc.WithStatsHandler(&ocgrpc.ClientHandler{}))
+	dialOpts = append(dialOpts, telemetry.NewOtelGRPCClientOptions()...)
 
 
 	conn, err := grpc.NewClient(address, dialOpts...)

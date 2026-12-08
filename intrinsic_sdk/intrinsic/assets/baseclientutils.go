@@ -24,8 +24,9 @@ import (
 	"strconv"
 	"strings"
 
+	"intrinsic/stats/go/telemetry"
+
 	"github.com/pkg/errors"
-	"go.opencensus.io/plugin/ocgrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
@@ -186,7 +187,7 @@ func UseInsecureCredentials(address string) bool {
 // to be used within services that will rely solely on auth that has been
 // propagated from another client, service, or frontend.
 func NewCatalogClient(addr string) (*grpc.ClientConn, error) {
-	opts := []grpc.DialOption{
+	opts := append(telemetry.NewOtelGRPCClientOptions(),
 		grpc.WithDefaultServiceConfig(`{
 			"methodConfig": [{
 				"name": [{}],
@@ -206,8 +207,7 @@ func NewCatalogClient(addr string) (*grpc.ClientConn, error) {
 			// We don't typically need to send large amounts of data to the
 			// catalogs from on-prem, so leave that limit at its default.
 		),
-		grpc.WithStatsHandler(new(ocgrpc.ClientHandler)),
-	}
+	)
 	if IsLocalAddress(addr) {
 		opts = append(opts, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	} else {
