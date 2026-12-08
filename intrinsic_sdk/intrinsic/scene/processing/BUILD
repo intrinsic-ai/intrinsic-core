@@ -68,3 +68,31 @@ cc_library(
         "@intrinsic_apis//intrinsic/world/proto:geometry_component_cc_proto",
     ],
 )
+
+cc_library(
+    name = "joint_editing",
+    srcs = ["joint_editing.cc"],
+    hdrs = ["joint_editing.h"],
+    visibility = [
+        ":__subpackages__",
+        "//intrinsic_sdk/intrinsic/scene/tools/sotk:__pkg__",
+    ],
+    deps = [
+        "//intrinsic_sdk/intrinsic/eigenmath",
+        "//intrinsic_sdk/intrinsic/math:pose3",
+        "//intrinsic_sdk/intrinsic/math:proto_conversion",
+        "//intrinsic_sdk/intrinsic/scene/scene_object:scene_object_view",
+        "//intrinsic_sdk/intrinsic/scene/util:scene_object_updates",
+        "//intrinsic_sdk/intrinsic/scene/validate:scene_object_validation",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "@abseil-cpp//absl/container:flat_hash_map",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/strings:string_view",
+        "@intrinsic_apis//intrinsic/scene/proto/v1:entity_cc_proto",
+        "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_cc_proto",
+        "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_updates_cc_proto",
+        "@intrinsic_apis//intrinsic/world/proto:kinematics_component_cc_proto",
+    ],
+)

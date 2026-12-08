@@ -59,6 +59,38 @@ cc_library(
 )
 
 cc_library(
+    name = "scene_object_pretty_printer",
+    srcs = ["scene_object_pretty_printer.cc"],
+    hdrs = ["scene_object_pretty_printer.h"],
+    visibility = [
+        "//intrinsic:intrinsic_internal",
+    ],
+    deps = [
+        ":scene_object_view",
+        "//intrinsic_sdk/intrinsic/math:pose3",
+        "//intrinsic_sdk/intrinsic/math:proto_conversion",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings:str_format",
+        "@intrinsic_apis//intrinsic/scene/proto/v1:entity_cc_proto",
+        "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_cc_proto",
+    ],
+)
+
+cc_library(
+    name = "entity_type_label",
+    srcs = ["entity_type_label.cc"],
+    hdrs = ["entity_type_label.h"],
+    visibility = [
+        "//intrinsic:intrinsic_internal",
+    ],
+    deps = [
+        "@abseil-cpp//absl/strings:string_view",
+        "@intrinsic_apis//intrinsic/scene/proto/v1:entity_cc_proto",
+    ],
+)
+
+cc_library(
     name = "scene_object_pbtxt",
     srcs = ["scene_object_pbtxt.cc"],
     hdrs = ["scene_object_pbtxt.h"],
