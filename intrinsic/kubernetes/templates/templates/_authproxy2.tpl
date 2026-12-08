@@ -19,7 +19,7 @@ Parameters:
   - route: (required) Target HTTPRoute/GRPCRoute resource name.
   - context: (required) Root Helm template context ($).
   - kind: (optional, default "HTTPRoute") Target route kind ("HTTPRoute" or "GRPCRoute").
-  - scopes: (optional) Auth scopes to pass via contextExtensions (e.g. "internal", "clusterheader", "tvrobot", "tvhuman", "serviceauth").
+  - scopes: (optional) Auth scopes to pass via contextExtensions (e.g. "internal", "clusterheader", "tvrobot", "tvhuman", "serviceauth", "userless").
   - endpoint: (optional, default "authorize") Auth endpoint ("authorize", "authorizeCluster", "public").
   - app: (optional, default .route) Label app: <app>.
   - namespace: (optional, default .context.Release.Namespace) Route/caller namespace.
