@@ -660,7 +660,7 @@ bazel_dep(name = "rules_apple", version = "4.3.3", repo_name = "build_bazel_rule
 bazel_dep(name = "rules_jsonnet", version = "0.7.2")  
 bazel_dep(name = "rules_license", version = "1.0.0")
 bazel_dep(name = "rules_pkg", version = "1.3.0")
-bazel_dep(name = "rules_qt", version = "0.0.7")  
+bazel_dep(name = "rules_qt", version = "0.0.8")  
 bazel_dep(name = "rules_shell", version = "0.8.0")
 bazel_dep(name = "sdformat", version = "16.1.0")
 bazel_dep(name = "soplex", version = "8.0.3")  # bumping transitive dependency to update boost to 1.89.0
