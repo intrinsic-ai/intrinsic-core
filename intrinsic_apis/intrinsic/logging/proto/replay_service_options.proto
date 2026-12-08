@@ -264,10 +264,113 @@ message PerceptionVisualizerOptions {
 }
 
 // Options for the Plots visualizer, which visualizes:
-//   - Robot status data plots
-// TODO(quarkytale): Update once we add the ability to choose which
-// fields to plot
+//   - Robot status and telemetry data plots
+//   - Custom message field time-series plots configured via `message_plots`
 message PlotsVisualizerOptions {
+  // Visual rendering style for a time-series plot entity in Rerun.
+  enum PlotLineType {
+    // Defaults to `PLOT_LINE_TYPE_SERIES_LINE` (or inherits from a parent
+    // `PlotRule` when used inside a `PlotTemplate`).
+    PLOT_LINE_TYPE_UNSPECIFIED = 0;
+    // Continuous line series (`rr.SeriesLine`).
+    PLOT_LINE_TYPE_SERIES_LINE = 1;
+    // Discrete scatter/point series (`rr.SeriesPoint`), useful for boolean or
+    // event-like signals.
+    PLOT_LINE_TYPE_SERIES_POINT = 2;
+  }
+
+  // Declarative rule mapping a message field path expression (or template
+  // reference) to one or more Rerun time-series plots and Blueprint containers.
+  //
+  // Blueprint Hierarchy Layout Rules:
+  //   - Level 0 (Root): Always a Tab named after the `event_source`
+  //     (e.g., "RobotStatus: arm").
+  //   - Captured Levels (L1..LN): Extracted from `<...>` path span captures in
+  //     `path` (or from `blueprint_path_regex` capture groups).
+  //     - The final level (LN) defines the title of the leaf `TimeSeriesView`
+  //       plot. Multiple series mapping to the same leaf path are overlaid on
+  //       the same plot.
+  //     - Its parent level (LN-1) is rendered as a `Grid` container (paginated
+  //       into 2-column tabbed pages if the number of views exceeds
+  //       `max_grid_nodes`).
+  //     - Any shallower levels (L1..LN-2) are rendered as nested `Tabs`
+  //       containers.
+  //     - If no hierarchy levels are captured (0 levels), the series are
+  //       plotted directly at the root of the Event Source tab.
+  message PlotRule {
+    // Message field path expression evaluated against the target Protobuf
+    // message. Supports field access (`.a.b`), recursive descent (`**`), regex
+    // field matching (`(x|y|z)`, `(.*)`), slices and map keys (`[:]`,
+    // `['key']`), structural/scalar modifiers (`@rpy`, `@quat`, `@norm`,
+    // `@degrees`, `@sign`, `@mul(...)`, etc.), and `<...>` path span captures.
+    // Raw `bool` fields are skipped unless converted to numeric values via
+    // `.@sign`. Topic prefixes (`/topic`), stateful time-series modifiers
+    // (`@delta`, `@derivative`, `@timedelta`), and `$var` variable references
+    // (in indices, slices, filters, or modifier operands) are rejected with
+    // `INVALID_ARGUMENT`.
+    //
+    // Wrapping a path segment or slice in `<...>` (e.g.,
+    // `"status_map<[:]>.<base_t_tip_sensed>.<pos>.(x|y|z)"`) captures the
+    // concretized text of that span as a level in the Rerun Blueprint container
+    // hierarchy. May be omitted only if `template` is set.
+    string path = 1;
+
+    // Optional name of a `PlotTemplate` in `PlotsVisualizerOptions.templates`.
+    // When set, each rule in the referenced template is expanded by
+    // concatenating `this.path + template_rule.path` (when `this.path` does not
+    // end with `.`, a non-empty `template_rule.path` must start with `.`, `[`,
+    // `<[`, or `{`). Child template rules inherit `line_type`,
+    // `blueprint_path_regex`, and `series_name_regex` from this rule unless
+    // explicitly overridden by the child rule.
+    optional string template = 2;
+
+    // Visual style for the plotted series. Defaults to
+    // `PLOT_LINE_TYPE_SERIES_LINE` if unspecified.
+    PlotLineType line_type = 3;
+
+    // Optional RE2 regular expression applied to the concretized relative field
+    // path to extract Blueprint container hierarchy levels from its capture
+    // groups. Use this only when a single field name must be split mid-token
+    // (for example, splitting `position_sensed` on `_` into view `"position"`
+    // and series `"sensed"`). Mutually exclusive with `<...>` capture spans in
+    // the expanded `path`.
+    optional string blueprint_path_regex = 4;
+
+    // Optional RE2 regular expression applied to the concretized relative field
+    // path to override the series legend name. Must contain at least one
+    // capturing group `(...)`; the first capture group is used as the series
+    // legend label (falling back to the default series name if the regex does
+    // not match). When unset, the legend defaults to the leaf field name (or
+    // map key), with trailing scalar modifiers and repeated-field indices
+    // (`[0]`) stripped, map keys kept, and structural modifiers (`@norm`,
+    // `@rpy`, `@quat`) preserved.
+    optional string series_name_regex = 5;
+  }
+
+  // Named, reusable group of `PlotRule` suffixes that can be referenced via
+  // `PlotRule.template`.
+  message PlotTemplate {
+    // Unique name of the template (e.g., `"xyz"`, `"six_dof"`). Duplicate
+    // template names within the same `PlotsVisualizerOptions` are rejected with
+    // `INVALID_ARGUMENT`.
+    string name = 1;
+
+    // Non-empty list of suffix rules expanded when this template is referenced.
+    repeated PlotRule rules = 2;
+  }
+
+  // Associates one or more Protobuf message types with a list of declarative
+  // `PlotRule`s.
+  message MessagePlotConfig {
+    // Fully-qualified Protobuf message type names (without a leading dot, e.g.,
+    // `"intrinsic_proto.icon.v1.RobotStatus"`). Duplicate names within the same
+    // `MessagePlotConfig` are rejected with `INVALID_ARGUMENT`.
+    repeated string message_types = 1;
+
+    // Rules evaluated in order for each message matching `message_types`.
+    repeated PlotRule rules = 2;
+  }
+
   // If true, enables the visualizer.
   bool enabled = 1;
 
@@ -292,9 +395,40 @@ message PlotsVisualizerOptions {
   // clouds).
   optional int32 load_priority = 3;
 
-  // Maximum number of nodes to display in a Grid before falling back to Tabs
-  // to avoid unreadable congested layouts. Defaults to 8.
+  // Maximum number of nodes to display in a Grid (and series per leaf
+  // `TimeSeriesView`) before paginating into Tabs to avoid unreadable congested
+  // layouts. Must be positive; non-positive values are rejected with
+  // `INVALID_ARGUMENT`. Defaults to 8.
   optional int32 max_grid_nodes = 4;
+
+  // Named reusable `PlotRule` suffixes referenced by `PlotRule.template`.
+  // When request options are merged with server defaults, default templates are
+  // retained (and overridden by name if the request defines a template with the
+  // same name), even when `replace_default_message_plots` is true.
+  //
+  // Limits (checked on the merged options; exceeding any of them is rejected
+  // with `INVALID_ARGUMENT`):
+  //   - At most 256 templates.
+  //   - Templates may reference other templates up to 10 levels deep.
+  //   - Expanding every template on its own may produce at most 1024 rules in
+  //     total.
+  repeated PlotTemplate templates = 5;
+
+  // Declarative plot rules grouped by Protobuf message type name.
+  // By default (`replace_default_message_plots = false`), `message_plots` in a
+  // request are appended to the server's default `message_plots`.
+  //
+  // Limits (checked after template expansion on the merged options; exceeding
+  // any of them is rejected with `INVALID_ARGUMENT`):
+  //   - At most 256 expanded rules per message type.
+  //   - At most 1024 expanded rules across all message types.
+  //   - At most 10 regular expressions per expanded rule, counting regex
+  //     segments in `path` plus `blueprint_path_regex` and `series_name_regex`.
+  repeated MessagePlotConfig message_plots = 6;
+
+  // If true, clears the server's default `message_plots` before applying the
+  // request's `message_plots`. Default `templates` remain available for reuse.
+  bool replace_default_message_plots = 7;
 }
 
 message VisualizationOptions {
