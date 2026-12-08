@@ -30,7 +30,6 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
-#include "assimp/IOSystem.hpp"
 #include "assimp/SceneCombiner.h"
 #include "assimp/config.h"
 #include "assimp/mesh.h"
@@ -86,7 +85,8 @@ absl::StatusOr<std::unique_ptr<aiScene>> LoadAiSceneFromBuffer(
   bool remove_point_clouds = true;
   if (extension == "pts") {
     return PtsFileToAiScene(file_content, scale);
-  } else if (extension == "ply") {
+  }
+  if (extension == "ply") {
     remove_point_clouds = false;
   }
 
@@ -96,9 +96,9 @@ absl::StatusOr<std::unique_ptr<aiScene>> LoadAiSceneFromBuffer(
                         LoadAiSceneFromBuffer(file_content, extension, importer,
                                               remove_point_clouds));
   Assimp::SceneCombiner::CopyScene(&scene, tmp_scene);
-  scene->mRootNode->mTransformation[0][0] *= scale[0];
-  scene->mRootNode->mTransformation[1][1] *= scale[1];
-  scene->mRootNode->mTransformation[2][2] *= scale[2];
+  scene->mRootNode->mTransformation.a1 *= static_cast<float>(scale[0]);
+  scene->mRootNode->mTransformation.b2 *= static_cast<float>(scale[1]);
+  scene->mRootNode->mTransformation.c3 *= static_cast<float>(scale[2]);
   // TODO(stoyang): Confirm if we have to call aiFreeScene on destruction
   return std::unique_ptr<aiScene>(scene);
 }

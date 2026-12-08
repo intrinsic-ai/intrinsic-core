@@ -14,12 +14,13 @@
 
 #include "intrinsic/geometry/internal/mesh/io/mesh_to_ai_scene.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <optional>
-#include <span>
 
 #include "absl/status/status.h"
 #include "absl/strings/str_cat.h"
+#include "absl/types/span.h"
 #include "assimp/color4.h"
 #include "assimp/material.h"
 #include "assimp/mesh.h"
@@ -29,9 +30,14 @@
 #include "intrinsic/geometry/internal/mesh/mesh.h"
 
 namespace intrinsic::geo {
+namespace {
+
+constexpr float kMaxRgbChannelValue = 255.0F;
+
+}  // namespace
 
 absl::Status MeshToAiScene(const Mesh& mesh, const Material& material,
-                           std::optional<std::span<const uint8_t>> colors,
+                           std::optional<absl::Span<const uint8_t>> colors,
                            aiScene& aiscene) {
   Material effective_material = material;
   const size_t vertex_count = mesh.vertices().size();
@@ -45,10 +51,10 @@ absl::Status MeshToAiScene(const Mesh& mesh, const Material& material,
     }
     if (colors->size() == 3) {
       effective_material.diffuse = {
-          static_cast<float>((*colors)[0]) / 255.0f,
-          static_cast<float>((*colors)[1]) / 255.0f,
-          static_cast<float>((*colors)[2]) / 255.0f,
-          1.0f,
+          static_cast<float>((*colors)[0]) / kMaxRgbChannelValue,
+          static_cast<float>((*colors)[1]) / kMaxRgbChannelValue,
+          static_cast<float>((*colors)[2]) / kMaxRgbChannelValue,
+          1.0F,
       };
     }
   }
@@ -60,19 +66,19 @@ absl::Status MeshToAiScene(const Mesh& mesh, const Material& material,
   aiscene.mMaterials[0] = new aiMaterial();
   aiscene.mNumMaterials = 1;
 
-  aiColor4D ambient(
+  const aiColor4D ambient(
       effective_material.ambient[0], effective_material.ambient[1],
       effective_material.ambient[2], effective_material.ambient[3]);
   aiscene.mMaterials[0]->AddProperty(&ambient, 1, AI_MATKEY_COLOR_AMBIENT);
-  aiColor4D diffuse(
+  const aiColor4D diffuse(
       effective_material.diffuse[0], effective_material.diffuse[1],
       effective_material.diffuse[2], effective_material.diffuse[3]);
   aiscene.mMaterials[0]->AddProperty(&diffuse, 1, AI_MATKEY_COLOR_DIFFUSE);
-  aiColor4D specular(
+  const aiColor4D specular(
       effective_material.specular[0], effective_material.specular[1],
       effective_material.specular[2], effective_material.specular[3]);
   aiscene.mMaterials[0]->AddProperty(&specular, 1, AI_MATKEY_COLOR_SPECULAR);
-  aiColor4D emission(
+  const aiColor4D emission(
       effective_material.emission[0], effective_material.emission[1],
       effective_material.emission[2], effective_material.emission[3]);
   aiscene.mMaterials[0]->AddProperty(&emission, 1, AI_MATKEY_COLOR_EMISSIVE);
@@ -94,33 +100,44 @@ absl::Status MeshToAiScene(const Mesh& mesh, const Material& material,
   // Copies vertices and per-vertex colors if available.
   exported_mesh->mNumVertices = vertex_count;
   exported_mesh->mVertices = new aiVector3D[vertex_count];
+  const absl::Span<aiVector3D> exported_vertices =
+      absl::MakeSpan(exported_mesh->mVertices, vertex_count);
   const bool has_per_vertex_colors = colors.has_value() &&
                                      colors->size() == 3 * vertex_count &&
                                      vertex_count > 0;
+  absl::Span<aiColor4D> exported_colors;
   if (has_per_vertex_colors) {
     exported_mesh->mColors[0] = new aiColor4D[vertex_count];
+    exported_colors = absl::MakeSpan(exported_mesh->mColors[0], vertex_count);
   }
 
   for (size_t vdx = 0; vdx < vertex_count; ++vdx) {
-    const Mesh::Vertex& v = mesh.vertices()[vdx];
-    exported_mesh->mVertices[vdx].Set(v[0], v[1], v[2]);
+    const Mesh::Vertex& vertex = mesh.vertices()[vdx];
+    exported_vertices[vdx].Set(static_cast<float>(vertex[0]),
+                               static_cast<float>(vertex[1]),
+                               static_cast<float>(vertex[2]));
     if (has_per_vertex_colors) {
-      exported_mesh->mColors[0][vdx] =
-          aiColor4D(static_cast<float>((*colors)[3 * vdx]) / 255.0f,
-                    static_cast<float>((*colors)[3 * vdx + 1]) / 255.0f,
-                    static_cast<float>((*colors)[3 * vdx + 2]) / 255.0f, 1.0f);
+      exported_colors[vdx] = aiColor4D(
+          static_cast<float>((*colors)[3 * vdx]) / kMaxRgbChannelValue,
+          static_cast<float>((*colors)[(3 * vdx) + 1]) / kMaxRgbChannelValue,
+          static_cast<float>((*colors)[(3 * vdx) + 2]) / kMaxRgbChannelValue,
+          1.0F);
     }
   }
 
   // Copies faces.
   exported_mesh->mNumFaces = mesh.faces().size();
   exported_mesh->mFaces = new aiFace[exported_mesh->mNumFaces];
+  const absl::Span<aiFace> exported_faces =
+      absl::MakeSpan(exported_mesh->mFaces, exported_mesh->mNumFaces);
   for (size_t fdx = 0; fdx < mesh.faces().size(); ++fdx) {
-    exported_mesh->mFaces[fdx].mNumIndices = 3;
-    exported_mesh->mFaces[fdx].mIndices = new unsigned int[3];
-    exported_mesh->mFaces[fdx].mIndices[0] = mesh.faces()[fdx][0];
-    exported_mesh->mFaces[fdx].mIndices[1] = mesh.faces()[fdx][1];
-    exported_mesh->mFaces[fdx].mIndices[2] = mesh.faces()[fdx][2];
+    exported_faces[fdx].mNumIndices = 3;
+    exported_faces[fdx].mIndices = new unsigned int[3];
+    const absl::Span<unsigned int> face_indices =
+        absl::MakeSpan(exported_faces[fdx].mIndices, 3);
+    face_indices[0] = mesh.faces()[fdx][0];
+    face_indices[1] = mesh.faces()[fdx][1];
+    face_indices[2] = mesh.faces()[fdx][2];
   }
 
   return absl::OkStatus();

@@ -20,17 +20,15 @@
 #include <vector>
 
 #include "absl/base/attributes.h"
-#include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
-#include "intrinsic/geometry/api/affine_transform_of.h"
 #include "intrinsic/geometry/internal/mesh/concatenate_meshes.h"
 #include "intrinsic/geometry/internal/mesh/mesh.h"
 #include "intrinsic/geometry/internal/mesh/mesh_primitives.h"
 #include "intrinsic/geometry/shapes/shape_base.h"
+#include "intrinsic/geometry/shapes/shape_ptrs.h"
 #include "intrinsic/geometry/shapes/shapes.h"
-#include "intrinsic/math/pose3.h"
 #include "intrinsic/util/status/status_macros.h"
 
 namespace intrinsic::geo {
@@ -57,13 +55,14 @@ absl::StatusOr<Mesh> MeshFromPrimitive(const ShapeBase& shape) {
     } break;
     case ShapeType::SPHERE: {
       const auto& sphere = shape.get<Sphere>();
-      double r = sphere.getRadius();
-      return CreateSphere(kSphereRecursionLevel, r);
+      const double radius = sphere.getRadius();
+      return CreateSphere(kSphereRecursionLevel, radius);
     } break;
     case ShapeType::ELLIPSOID: {
       const auto& ellipsoid = shape.get<Ellipsoid>();
-      const auto& r = ellipsoid.getRadii();
-      return CreateEllipsoid(kSphereRecursionLevel, r[0], r[1], r[2]);
+      const auto& radii = ellipsoid.getRadii();
+      return CreateEllipsoid(kSphereRecursionLevel, radii[0], radii[1],
+                             radii[2]);
     } break;
     case ShapeType::BOX: {
       const auto& box = shape.get<Box>();

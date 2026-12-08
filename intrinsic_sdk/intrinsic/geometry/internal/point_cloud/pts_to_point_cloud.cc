@@ -44,17 +44,22 @@ absl::StatusOr<PointCloud> PtsFileToPointCloud(
   points.reserve(num_vertices);
 
   for (int i = 0; i < num_vertices; ++i) {
-    float x, y, z;
-    int r, g, b;
-    int intensity;
-    stream >> x >> y >> z;
+    float pos_x = 0.0F;
+    float pos_y = 0.0F;
+    float pos_z = 0.0F;
+    int red = 0;
+    int green = 0;
+    int blue = 0;
+    int intensity = 0;
+    stream >> pos_x >> pos_y >> pos_z;
     stream >> intensity;
-    stream >> r >> g >> b;
+    stream >> red >> green >> blue;
     if (stream.bad() || stream.fail()) {
       return absl::InvalidArgumentError(
           absl::StrCat("Bad point cloud data on line ", i + 1));
     }
-    points.emplace_back(x * scale.x(), y * scale.y(), z * scale.z());
+    points.emplace_back(pos_x * scale.x(), pos_y * scale.y(),
+                        pos_z * scale.z());
   }
 
   return PointCloud(std::move(points), {});

@@ -14,12 +14,17 @@
 
 #include "intrinsic/geometry/internal/mesh/triangle_mesh_riegeli_coder.h"
 
+#include <cstddef>
+#include <cstdint>
+#include <limits>
 #include <utility>
 #include <vector>
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "intrinsic/eigenmath/types.h"
+#include "intrinsic/geometry/proto/v1/triangle_mesh.pb.h"
+#include "intrinsic/geometry/shapes/triangle_mesh.h"
 
 namespace intrinsic::geo {
 
@@ -29,16 +34,26 @@ absl::StatusOr<intrinsic_proto::geometry::v1::TriangleMesh> ToProto(
   const auto& vertices = triangle_mesh.getVertices();
   const auto& triangles = triangle_mesh.getTriangles();
 
-  result.mutable_vertices()->Reserve(vertices.size() * 3);
-  for (const auto& v : vertices) {
-    result.add_vertices(v.x());
-    result.add_vertices(v.y());
-    result.add_vertices(v.z());
+  constexpr size_t kCoordsPerVertex = 3;
+  constexpr size_t kMaxVertices =
+      std::numeric_limits<int>::max() / kCoordsPerVertex;
+  constexpr size_t kMaxFaces = std::numeric_limits<int>::max();
+  if (vertices.size() > kMaxVertices || triangles.size() > kMaxFaces) {
+    return absl::InvalidArgumentError(
+        "Triangle mesh exceeds maximum proto size");
   }
 
-  result.mutable_faces()->Reserve(triangles.size());
-  for (unsigned int t : triangles) {
-    result.add_faces(t);
+  result.mutable_vertices()->Reserve(
+      static_cast<int>(vertices.size() * kCoordsPerVertex));
+  for (const auto& vertex : vertices) {
+    result.add_vertices(vertex.x());
+    result.add_vertices(vertex.y());
+    result.add_vertices(vertex.z());
+  }
+
+  result.mutable_faces()->Reserve(static_cast<int>(triangles.size()));
+  for (const unsigned int triangle_index : triangles) {
+    result.add_faces(static_cast<int32_t>(triangle_index));
   }
 
   return result;
@@ -56,8 +71,8 @@ absl::StatusOr<TriangleMesh> ToShape(
   std::vector<eigenmath::Vector3d> vertices;
   vertices.reserve(proto.vertices_size() / 3);
   for (int i = 0; i < proto.vertices_size(); i += 3) {
-    vertices.push_back(
-        {proto.vertices(i), proto.vertices(i + 1), proto.vertices(i + 2)});
+    vertices.emplace_back(proto.vertices(i), proto.vertices(i + 1),
+                          proto.vertices(i + 2));
   }
 
   std::vector<unsigned int> triangles;

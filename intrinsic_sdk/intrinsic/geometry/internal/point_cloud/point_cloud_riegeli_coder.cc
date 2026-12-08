@@ -14,6 +14,8 @@
 
 #include "intrinsic/geometry/internal/point_cloud/point_cloud_riegeli_coder.h"
 
+#include <cstddef>
+#include <limits>
 #include <utility>
 #include <vector>
 
@@ -36,18 +38,27 @@ absl::StatusOr<intrinsic_proto::geometry::v1::PointCloud> ToProto(
     return absl::InvalidArgumentError("Points and normals length mismatch");
   }
 
-  result.mutable_points()->Reserve(points.size() * 3);
-  for (const eigenmath::Vector3d& p : points) {
-    result.add_points(p.x());
-    result.add_points(p.y());
-    result.add_points(p.z());
+  constexpr size_t kCoordsPerVector = 3;
+  constexpr size_t kMaxElements =
+      std::numeric_limits<int>::max() / kCoordsPerVector;
+  if (points.size() > kMaxElements) {
+    return absl::InvalidArgumentError("Point cloud exceeds maximum proto size");
   }
 
-  result.mutable_normals()->Reserve(normals.size() * 3);
-  for (const eigenmath::Vector3d& n : normals) {
-    result.add_normals(n.x());
-    result.add_normals(n.y());
-    result.add_normals(n.z());
+  result.mutable_points()->Reserve(
+      static_cast<int>(points.size() * kCoordsPerVector));
+  for (const eigenmath::Vector3d& point : points) {
+    result.add_points(point.x());
+    result.add_points(point.y());
+    result.add_points(point.z());
+  }
+
+  result.mutable_normals()->Reserve(
+      static_cast<int>(normals.size() * kCoordsPerVector));
+  for (const eigenmath::Vector3d& normal : normals) {
+    result.add_normals(normal.x());
+    result.add_normals(normal.y());
+    result.add_normals(normal.z());
   }
 
   return result;

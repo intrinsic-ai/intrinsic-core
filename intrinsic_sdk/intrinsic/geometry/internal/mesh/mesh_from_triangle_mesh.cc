@@ -14,9 +14,10 @@
 
 #include "intrinsic/geometry/internal/mesh/mesh_from_triangle_mesh.h"
 
+#include <cstddef>
+#include <utility>
 #include <vector>
 
-#include "Eigen/Core"
 #include "intrinsic/geometry/internal/mesh/mesh.h"
 #include "intrinsic/geometry/shapes/triangle_mesh.h"
 
@@ -32,12 +33,13 @@ Mesh MeshFromTriangleMesh(const TriangleMesh& triangle_mesh) {
   if (tm_triangles.size() % 3 == 0) {
     faces.reserve(tm_triangles.size() / 3);
     for (size_t i = 0; i < tm_triangles.size(); i += 3) {
-      faces.push_back(Mesh::Face(tm_triangles[i], tm_triangles[i + 1],
-                                 tm_triangles[i + 2]));
+      faces.emplace_back(static_cast<int>(tm_triangles[i]),
+                         static_cast<int>(tm_triangles[i + 1]),
+                         static_cast<int>(tm_triangles[i + 2]));
     }
   }
 
-  return Mesh(std::move(vertices), std::move(faces));
+  return {std::move(vertices), std::move(faces)};
 }
 
 }  // namespace intrinsic::geo

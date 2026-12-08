@@ -31,6 +31,7 @@ cc_library(
         "//intrinsic_sdk/intrinsic/geometry/internal/mesh:concatenate_meshes",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/types:span",
         "@assimp",
     ],
 )
@@ -130,6 +131,7 @@ cc_library(
         "//intrinsic_sdk/intrinsic/geometry/internal/mesh",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/types:span",
         "@assimp",
         "@com_gitlab_libeigen_eigen//:eigen",
     ],

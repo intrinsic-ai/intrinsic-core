@@ -14,6 +14,11 @@
 
 #include "intrinsic/geometry/internal/mesh/concatenate_meshes.h"
 
+#include <algorithm>
+#include <cstddef>
+#include <functional>
+#include <optional>
+#include <string_view>
 #include <vector>
 
 #include "absl/log/check.h"
@@ -26,9 +31,9 @@ namespace {
 
 // Returns a stable hash for deterministic sorting.
 template <class T>
-size_t ComputeHash(const std::vector<T>& v) {
+size_t ComputeHash(const std::vector<T>& values) {
   return std::hash<std::string_view>{}(std::string_view(
-      reinterpret_cast<const char*>(v.data()), v.size() * sizeof(T)));
+      reinterpret_cast<const char*>(values.data()), values.size() * sizeof(T)));
 }
 
 }  // namespace
@@ -43,33 +48,33 @@ Mesh ConcatenateMeshes(const std::vector<Mesh>& meshes) {
   // Sorts for deterministic order. Returning the same concatenated mesh
   // irrespective of the order of input meshes enables us to use memoized
   // results in other parts of the stack (e.g., octree computation).
-  std::sort(mesh_references.begin(), mesh_references.end(),
-            [](const Mesh* a, const Mesh* b) -> bool {
-              if (a->vertex_count() != b->vertex_count()) {
-                return a->vertex_count() < b->vertex_count();
-              }
-              if (a->face_count() != b->face_count()) {
-                return a->face_count() < b->face_count();
-              }
+  std::ranges::sort(mesh_references,
+                    [](const Mesh* lhs, const Mesh* rhs) -> bool {
+                      if (lhs->vertex_count() != rhs->vertex_count()) {
+                        return lhs->vertex_count() < rhs->vertex_count();
+                      }
+                      if (lhs->face_count() != rhs->face_count()) {
+                        return lhs->face_count() < rhs->face_count();
+                      }
 
-              const size_t hash_a = ComputeHash<>(a->vertices());
-              const size_t hash_b = ComputeHash<>(b->vertices());
-              if (hash_a != hash_b) {
-                return hash_a < hash_b;
-              }
+                      const size_t hash_a = ComputeHash<>(lhs->vertices());
+                      const size_t hash_b = ComputeHash<>(rhs->vertices());
+                      if (hash_a != hash_b) {
+                        return hash_a < hash_b;
+                      }
 
-              const size_t hash_faces_a = ComputeHash<>(a->faces());
-              const size_t hash_faces_b = ComputeHash<>(b->faces());
-              // If face hashes are same, then the meshes are identical.
-              return hash_faces_a < hash_faces_b;
-            });
+                      const size_t hash_faces_a = ComputeHash<>(lhs->faces());
+                      const size_t hash_faces_b = ComputeHash<>(rhs->faces());
+                      // If face hashes are same, then the meshes are identical.
+                      return hash_faces_a < hash_faces_b;
+                    });
 
   return ConcatenateMeshes(mesh_references);
 }
 
 Mesh ConcatenateMeshes(const std::vector<const Mesh*>& meshes) {
   if (meshes.empty()) {
-    return Mesh();
+    return {};
   }
   CHECK(meshes[0] != nullptr) << "mesh at index 0 is NULL";
   Mesh result = RemoveDuplicateVerticesFromMesh(*meshes[0], std::nullopt);

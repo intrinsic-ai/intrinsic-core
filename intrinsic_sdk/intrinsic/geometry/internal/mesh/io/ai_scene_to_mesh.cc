@@ -20,6 +20,7 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/types/span.h"
 #include "assimp/mesh.h"
 #include "assimp/scene.h"
 #include "assimp/vector3.h"
@@ -39,30 +40,31 @@ absl::StatusOr<Mesh> AiSceneToMesh(const aiScene& scene) {
   }
 
   std::vector<Mesh> meshes;
-  for (int mesh_index = 0; mesh_index < scene.mNumMeshes; mesh_index++) {
-    aiMesh* ai_scene_mesh = scene.mMeshes[mesh_index];
-
+  for (const aiMesh* ai_scene_mesh :
+       absl::MakeConstSpan(scene.mMeshes, scene.mNumMeshes)) {
     Mesh::VertexCollection vertices;
     vertices.reserve(ai_scene_mesh->mNumVertices);
     // Add new rows to the vertex matrix and fill them in.
-    for (int vdx = 0; vdx < ai_scene_mesh->mNumVertices; vdx++) {
-      const aiVector3D& p = ai_scene_mesh->mVertices[vdx];
-      if (!(std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z))) {
+    for (const aiVector3D& vertex : absl::MakeConstSpan(
+             ai_scene_mesh->mVertices, ai_scene_mesh->mNumVertices)) {
+      if (!(std::isfinite(vertex.x) && std::isfinite(vertex.y) &&
+            std::isfinite(vertex.z))) {
         return absl::InvalidArgumentError("Mesh contains invalid vertices.");
       }
-      vertices.emplace_back(p.x, p.y, p.z);
+      vertices.emplace_back(vertex.x, vertex.y, vertex.z);
     }
 
     Mesh::FaceCollection faces;
     faces.reserve(ai_scene_mesh->mNumFaces);
     // Add new rows to the face matrix and fill them in.
-    for (int fdx = 0; fdx < ai_scene_mesh->mNumFaces; fdx++) {
-      const aiFace& face = ai_scene_mesh->mFaces[fdx];
+    for (const aiFace& face :
+         absl::MakeConstSpan(ai_scene_mesh->mFaces, ai_scene_mesh->mNumFaces)) {
       if (face.mNumIndices != 3) {
         return absl::InternalError("Unsupported number of vertices in a face");
       }
-
-      faces.emplace_back(face.mIndices[0], face.mIndices[1], face.mIndices[2]);
+      const absl::Span<const unsigned int> indices =
+          absl::MakeConstSpan(face.mIndices, face.mNumIndices);
+      faces.emplace_back(indices[0], indices[1], indices[2]);
     }
     meshes.emplace_back(std::move(vertices), std::move(faces));
   }
