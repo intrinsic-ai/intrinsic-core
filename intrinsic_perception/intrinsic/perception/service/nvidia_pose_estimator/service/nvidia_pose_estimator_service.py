@@ -79,14 +79,18 @@ from intrinsic.assets import id_utils
 from intrinsic.assets.dependencies import utils as dependency_utils
 from intrinsic.assets.install import installed_assets_client
 from intrinsic.assets.proto import id_pb2
+from intrinsic.assets.proto import installed_assets_pb2_grpc
 from intrinsic.math.python import pose3
 from intrinsic.math.python import proto_conversion
 from intrinsic.math.python import rotation3
+from intrinsic.perception.proto.v1 import perception_model_pb2
 from intrinsic.perception.proto.v1 import pose_estimation_service_pb2 as v1_pose_estimation_service_pb2
 from intrinsic.perception.proto.v1 import pose_estimation_service_pb2_grpc as v1_pose_estimation_service_pb2_grpc
 from intrinsic.perception.utils import point_cloud_utils
 from intrinsic.platform.pubsub.python import pubsub
 from intrinsic.storage.content_addressable_storage.proto import cas_service_pb2_grpc
+from intrinsic.storage.content_addressable_storage.python import client_helpers
+from intrinsic.util.grpc import error_handling
 
 _PACKAGE_DIR = pathlib.Path(__file__).resolve().parent.parent
 # Where users place (and may mount) manual fallback CAD files.
@@ -95,6 +99,8 @@ _LOCAL_CAD_DIR = pathlib.Path("/tmp/cad_models")
 # of _LOCAL_CAD_DIR, which holds the user's CAD files and may be a mount.
 _CAD_CACHE_DIR = pathlib.Path("/tmp/cad_cache")
 _INSTALLED_ASSETS_INTERFACE = "grpc://intrinsic_proto.assets.v1.InstalledAssets"
+# Deadline for each single-attempt InstalledAssets fetch during inference.
+_ASSET_REFRESH_TIMEOUT_S: float = 2.0
 CAS_ADDRESS = os.environ.get(
     "CAS_ADDRESS",
     "content-addressable-storage.app-intrinsic-base.svc.cluster.local:9747",
@@ -124,6 +130,18 @@ class _AssetChangedError(Exception):
 
 class _RegistryUnavailableError(Exception):
   """Raised when the asset registry is unavailable and the asset not cached."""
+
+
+class _CasUnavailableError(Exception):
+  """Raised when CAS is unavailable while downloading an asset's CAD model."""
+
+
+def _is_registry_outage(error: grpc.RpcError) -> bool:
+  """Returns whether a registry RPC error indicates an outage or timeout."""
+  return (
+      error_handling.is_unavailable_grpc_status(error)
+      or cast(grpc.Call, error).code() == grpc.StatusCode.DEADLINE_EXCEEDED
+  )
 
 
 def _clear_gpu_cache() -> None:
@@ -504,6 +522,8 @@ class NvidiaPoseEstimatorService(
     self._in_cluster = bool(os.environ.get("KUBERNETES_SERVICE_HOST"))
 
     self._assets_client = None
+    # Non-retrying stub sharing the same channel for per-request asset fetches.
+    self._assets_stub = None
     # The default config always names intrinsic_runtime, but only the platform
     # fills in its interfaces, so an unresolved one means a local run.
     if self._config.intrinsic_runtime.interfaces:
@@ -515,6 +535,7 @@ class NvidiaPoseEstimatorService(
       self._assets_client = (
           installed_assets_client.InstalledAssetsClient.from_channel(channel)
       )
+      self._assets_stub = installed_assets_pb2_grpc.InstalledAssetsStub(channel)
 
     self._cas_stub = None
     if self._in_cluster or "CAS_ADDRESS" in os.environ:
@@ -750,7 +771,7 @@ class NvidiaPoseEstimatorService(
     """Fetches an asset spec and CAD writer, or None to keep `current`."""
     try:
       installed_asset = asset_utils.fetch_installed_asset(
-          asset_id, self._assets_client
+          asset_id, self._assets_stub, _ASSET_REFRESH_TIMEOUT_S
       )
     except grpc.RpcError as e:
       # For a cached asset the fetch is only a freshness check (NOT_FOUND is
@@ -763,10 +784,7 @@ class NvidiaPoseEstimatorService(
             e,
         )
         return None
-      if cast(grpc.Call, e).code() in (
-          grpc.StatusCode.UNAVAILABLE,
-          grpc.StatusCode.DEADLINE_EXCEEDED,
-      ):
+      if _is_registry_outage(e):
         raise _RegistryUnavailableError(
             f"Cannot fetch asset '{asset_key}': the asset registry is"
             f" unavailable: {e}"
@@ -789,7 +807,7 @@ class NvidiaPoseEstimatorService(
           )
         cad_hash, cad_source = cad.hash, cad.source
         write_cad = functools.partial(
-            asset_utils.write_cas_cad, self._cas_stub, perception_model
+            self._write_cas_cad, asset_key, perception_model
         )
     if cad_hash is None:
       local_path = asset_utils.find_local_cad(
@@ -808,6 +826,33 @@ class NvidiaPoseEstimatorService(
     )
     return spec, write_cad
 
+  def _write_cas_cad(
+      self,
+      asset_key: str,
+      perception_model: perception_model_pb2.PerceptionModel,
+      dest: pathlib.Path,
+  ) -> None:
+    """Downloads a CAD model from CAS as .ply, mapping transient errors."""
+    # client_helpers.get accepts no client-side timeout, so DEADLINE_EXCEEDED
+    # can only come from the CAS server.
+    try:
+      asset_utils.write_cas_cad(self._cas_stub, perception_model, dest)
+    except client_helpers.IncompleteDownloadError as e:
+      raise _CasUnavailableError(
+          f"Cannot download the CAD model of asset '{asset_key}': CAS download"
+          f" incomplete: {e}"
+      ) from e
+    except grpc.RpcError as e:
+      if cast(grpc.Call, e).code() not in (
+          grpc.StatusCode.UNAVAILABLE,
+          grpc.StatusCode.DEADLINE_EXCEEDED,
+      ):
+        raise
+      raise _CasUnavailableError(
+          f"Cannot download the CAD model of asset '{asset_key}': CAS is"
+          f" unavailable: {e}"
+      ) from e
+
   def _reclaim_cads_locked(self) -> None:
     """Tears down retired CAD models and runs gc.collect() under _gpu_lock."""
     reclaimed = self._assets.pop_reclaimable()
@@ -823,6 +868,14 @@ class NvidiaPoseEstimatorService(
     if reclaimed:
       # Mirrors upstream PoseEstimator._release so evicted estimators free VRAM.
       gc.collect()
+
+  def _try_reclaim_cads(self) -> None:
+    """Tears down retired CAD models now unless the GPU lock is held."""
+    if self._gpu_lock.acquire(blocking=False):
+      try:
+        self._reclaim_cads_locked()
+      finally:
+        self._gpu_lock.release()
 
   @contextlib.contextmanager
   def _locked_gpu(self) -> Iterator[None]:
@@ -1353,6 +1406,8 @@ class NvidiaPoseEstimatorService(
         PerceptionModel, i.e. is not a pose estimator.
       _RegistryUnavailableError: If the asset registry is unavailable and the
         asset is not cached.
+      _CasUnavailableError: If CAS is unavailable while downloading the asset's
+        CAD model.
       _AssetChangedError: If the asset got a new CAD model or was deleted
         while waiting for the GPU across all retry attempts.
       RuntimeError: If loading the asset, the pipeline or the inference fails
@@ -1404,6 +1459,9 @@ class NvidiaPoseEstimatorService(
     while True:
       try:
         asset = self._load_asset(asset_key, asset_id)
+        # The load may have retired a CAD model, and this request may still fail
+        # before taking the GPU: tear it down now if the GPU is idle.
+        self._try_reclaim_cads()
         if asset is None:
           raise ValueError(f"No CAD model found for asset '{display_name}'.")
         prompt, custom_conf_thresh = self._resolve_prompt(
@@ -1563,7 +1621,7 @@ class NvidiaPoseEstimatorService(
       if context is not None:
         context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(error))
       raise error
-    if isinstance(error, _RegistryUnavailableError):
+    if isinstance(error, (_RegistryUnavailableError, _CasUnavailableError)):
       logging.warning(
           "%s (after %.3fs)", error, time.perf_counter() - start_time
       )
@@ -1607,9 +1665,5 @@ class NvidiaPoseEstimatorService(
       raise
     logging.info("Dropping cached state for asset '%s'.", asset_key)
     self._assets.remove(asset_key)
-    if self._gpu_lock.acquire(blocking=False):
-      try:
-        self._reclaim_cads_locked()
-      finally:
-        self._gpu_lock.release()
+    self._try_reclaim_cads()
     return empty_pb2.Empty()

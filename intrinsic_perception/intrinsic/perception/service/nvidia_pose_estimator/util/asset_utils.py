@@ -40,9 +40,9 @@ import trimesh
 
 from intrinsic_perception.intrinsic.perception.service.ioc_train_service.proto import ioc_pose_estimator_params_pb2
 from intrinsic.assets import id_utils
-from intrinsic.assets.install import installed_assets_client
 from intrinsic.assets.proto import id_pb2
 from intrinsic.assets.proto import installed_assets_pb2
+from intrinsic.assets.proto import installed_assets_pb2_grpc
 from intrinsic.assets.proto import view_pb2
 from intrinsic.perception.proto.v1 import perception_model_pb2
 from intrinsic.storage.content_addressable_storage.proto import cas_service_pb2_grpc
@@ -104,29 +104,36 @@ def extract_prompt(
 
 def fetch_installed_asset(
     asset_id: id_pb2.Id,
-    assets_client: installed_assets_client.InstalledAssetsClient | None,
+    assets_stub: installed_assets_pb2_grpc.InstalledAssetsStub | None,
+    timeout_s: float,
 ) -> installed_assets_pb2.InstalledAsset | None:
-  """Fetches the installed asset with the FULL view, including its payload.
+  """Fetches the installed asset (FULL view) in one attempt with a deadline.
 
-  The client already retries while the registry is unavailable, so any error
-  other than NOT_FOUND is final and propagates.
+  Never retries: while the registry is unavailable it fails within `timeout_s`
+  so cached requests can fall back immediately and uncached requests can return
+  UNAVAILABLE for the caller to retry.
 
   Args:
     asset_id: Id of the pose estimator data asset.
-    assets_client: Client used to fetch the installed asset.
+    assets_stub: Stub of the InstalledAssets service to fetch from.
+    timeout_s: Deadline of the attempt, in seconds.
 
   Returns:
-    The installed asset, or None without a client (outside of a solution) or
-    if the asset is not installed.
+    The installed asset, or None without a stub (outside of a solution) or if
+    the asset is not installed.
 
   Raises:
-    grpc.RpcError: If the registry fails otherwise, e.g. stays unavailable.
+    grpc.RpcError: If the registry fails otherwise, e.g. is unavailable or
+      does not answer within `timeout_s`.
   """
-  if assets_client is None:
+  if assets_stub is None:
     return None
   try:
-    return assets_client.get_installed_asset(
-        asset_id, view=view_pb2.AssetViewType.ASSET_VIEW_TYPE_FULL
+    return assets_stub.GetInstalledAsset(
+        installed_assets_pb2.GetInstalledAssetRequest(
+            id=asset_id, view=view_pb2.AssetViewType.ASSET_VIEW_TYPE_FULL
+        ),
+        timeout=timeout_s,
     )
   except grpc.RpcError as e:
     if cast(grpc.Call, e).code() != grpc.StatusCode.NOT_FOUND:

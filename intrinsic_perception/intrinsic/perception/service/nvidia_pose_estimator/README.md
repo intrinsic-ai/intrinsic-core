@@ -275,7 +275,7 @@ outside the mounted directory, leaving the original untouched; editing a local f
 the next request. If the asset's CAD model changes or is deleted while `RunPoseEstimation` waits for
 the GPU, it reloads and retries up to twice (returning `ABORTED` if it still keeps changing, or
 `INVALID_ARGUMENT` if the asset no longer has a CAD model). It returns `UNAVAILABLE` if the registry
-is down and the asset is not cached.
+is down and the asset is not cached, or if CAS is unavailable during download.
 
 ### 2.5. Debug Artifacts and Visualization Publishing
 
