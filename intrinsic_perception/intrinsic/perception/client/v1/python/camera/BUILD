@@ -98,7 +98,6 @@ py_library(
         "//intrinsic_sdk/intrinsic/assets:interface_utils_py",
         "//intrinsic_sdk/intrinsic/assets/dependencies:utils_py",
         "//intrinsic_sdk/intrinsic/math/python:pose3",
-        "//intrinsic_sdk/intrinsic/resources/client:resource_registry_client",
         "//intrinsic_sdk/intrinsic/skills/python:skill_interface",
         "//intrinsic_sdk/intrinsic/util/grpc:connection",
         "//intrinsic_sdk/intrinsic/util/grpc:error_handling",

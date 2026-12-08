@@ -37,7 +37,6 @@ from intrinsic.perception.proto.v1 import camera_config_pb2
 from intrinsic.perception.proto.v1 import camera_config_service_pb2
 from intrinsic.perception.proto.v1 import camera_config_service_pb2_grpc
 from intrinsic.perception.proto.v1 import settings_pb2
-from intrinsic.resources.client import resource_registry_client
 from intrinsic.resources.proto import resource_handle_pb2
 from intrinsic.skills.proto import equipment_pb2
 from intrinsic.skills.python import skill_interface
@@ -209,41 +208,6 @@ class Camera:
         camera_config=camera_config,
         asset_instance=dep,
         world_client=world_client,
-    )
-
-  @classmethod
-  def create_from_resource_registry(
-      cls,
-      resource_registry: resource_registry_client.ResourceRegistryClient,
-      resource_name: str,
-      world_client: Optional[object_world_client.ObjectWorldClient] = None,
-      channel: Optional[grpc.Channel] = None,
-      channel_creds: Optional[grpc.ChannelCredentials] = None,
-  ) -> Camera:
-    """Creates a Camera object from the given resource registry and resource name.
-
-    Args:
-      resource_registry: The resource registry client.
-      resource_name: The resource name of the camera.
-      world_client: Optional. The current world client, for camera pose
-        information.
-      channel: Optional. The gRPC channel to the camera service.
-      channel_creds: Optional. The gRPC channel credentials to use for the
-        connection.
-
-    Returns:
-      A connected Camera object with sensor information cached. If no object or
-      world information is available, an identity pose will be used for
-      world_t_camera and all the world update methods will be a no-op.
-    """
-    resource_handle = resource_registry.get_resource_instance(
-        resource_name
-    ).resource_handle
-    return cls.create_from_resource_handle(
-        resource_handle=resource_handle,
-        world_client=world_client,
-        channel=channel,
-        channel_creds=channel_creds,
     )
 
   @classmethod
