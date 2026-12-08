@@ -16,10 +16,7 @@
 
 load("//bazel:cc_macros.bzl", "cc_library")
 
-package(default_visibility = [
-    "//intrinsic/geometry:__subpackages__",
-    "//intrinsic_runtime/intrinsic/geometry:__subpackages__",
-])
+package(default_visibility = ["//intrinsic_runtime/intrinsic/geometry:__subpackages__"])
 
 cc_library(
     name = "meshopt_simplification_helpers",

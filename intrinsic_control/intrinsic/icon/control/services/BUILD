@@ -144,7 +144,7 @@ cc_library(
     deps = [
         ":geometry_library_service",
         ":service",
-        "//intrinsic/geometry/storage:geometry_service_storage",
+        "//intrinsic_runtime/intrinsic/geometry/storage:geometry_service_storage",
         "//intrinsic_sdk/intrinsic/geometry/proto:geometry_service_cc_grpc_proto",
         "//intrinsic_sdk/intrinsic/geometry/storage:geometry_library",
         "@abseil-cpp//absl/base:nullability",
@@ -158,8 +158,8 @@ cc_test(
     srcs = ["geometry_from_geometry_library_test.cc"],
     deps = [
         ":geometry_from_geometry_library",
-        "//intrinsic/geometry/storage:geometry_service_storage",
         "//intrinsic_runtime/intrinsic/geometry/service:in_memory_geometry_service",
+        "//intrinsic_runtime/intrinsic/geometry/storage:geometry_service_storage",
         "//intrinsic_sdk/intrinsic/geometry/api:geometry",
         "//intrinsic_sdk/intrinsic/geometry/api:shape_factory",
         "//intrinsic_sdk/intrinsic/geometry/proto:geometry_service_cc_grpc_proto",

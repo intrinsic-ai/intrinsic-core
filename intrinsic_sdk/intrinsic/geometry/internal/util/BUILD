@@ -17,7 +17,6 @@
 load("//bazel:cc_macros.bzl", "cc_library")
 
 package(default_visibility = [
-    "//intrinsic/geometry:__subpackages__",
     "//intrinsic_runtime/intrinsic/geometry:__subpackages__",
     "//intrinsic_sdk/intrinsic/geometry:__subpackages__",
 ])
@@ -73,7 +72,6 @@ cc_library(
     srcs = ["export_as_gltf.cc"],
     hdrs = ["export_as_gltf.h"],
     visibility = [
-        "//intrinsic/geometry:__subpackages__",
         "//intrinsic_runtime/intrinsic/geometry:__subpackages__",
         "//intrinsic_runtime/intrinsic/scene:__subpackages__",
         "//intrinsic_sdk/intrinsic/geometry:__subpackages__",

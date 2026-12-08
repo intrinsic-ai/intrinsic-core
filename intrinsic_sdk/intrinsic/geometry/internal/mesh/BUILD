@@ -17,7 +17,6 @@
 load("//bazel:cc_macros.bzl", "cc_library")
 
 package(default_visibility = [
-    "//intrinsic/geometry:__subpackages__",
     "//intrinsic_runtime/intrinsic/geometry:__subpackages__",
     "//intrinsic_sdk/intrinsic/geometry:__subpackages__",
 ])
@@ -82,7 +81,6 @@ cc_library(
     srcs = ["mesh.cc"],
     hdrs = ["mesh.h"],
     visibility = [
-        "//intrinsic/geometry:__subpackages__",
         "//intrinsic_runtime/intrinsic/geometry:__subpackages__",
         "//intrinsic_runtime/intrinsic/scene/service:__pkg__",
         "//intrinsic_sdk/intrinsic/geometry:__subpackages__",
@@ -120,7 +118,6 @@ cc_library(
     srcs = ["mesh_primitives.cc"],
     hdrs = ["mesh_primitives.h"],
     visibility = [
-        "//intrinsic/geometry:__subpackages__",
         "//intrinsic/world/conversion:__subpackages__",
         "//intrinsic_runtime/intrinsic/geometry:__subpackages__",
         "//intrinsic_runtime/intrinsic/scene:__subpackages__",
