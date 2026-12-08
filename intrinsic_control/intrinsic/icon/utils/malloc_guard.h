@@ -20,7 +20,9 @@
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <iterator>
 #include <optional>
@@ -28,16 +30,6 @@
 #include <type_traits>
 #include <utility>
 #include <vector>
-
-#if defined(__has_feature)
-#if __has_feature(realtime_sanitizer)
-#define MALLOC_GUARD_HAS_RTSAN 1
-#endif
-#endif
-
-#if MALLOC_GUARD_HAS_RTSAN
-#include <sanitizer/rtsan_interface.h>
-#endif
 
 #if defined(__clang__) && defined(__has_attribute)
 #if __has_attribute(clang_nonblocking)
@@ -329,9 +321,6 @@ class ScopedMallocGuardIgnore {
  public:
   ScopedMallocGuardIgnore();
   ~ScopedMallocGuardIgnore();
-
- private:
-  [[maybe_unused]] bool disabled_rtsan_ = false;
 };
 
 // Sets the global malloc guard reaction. SetThreadLocalMallocGuardReaction()

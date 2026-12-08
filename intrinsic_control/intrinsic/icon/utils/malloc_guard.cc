@@ -24,16 +24,36 @@
 #include <atomic>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <optional>
 #include <string_view>
+#include <type_traits>
+#include <utility>
 
 #include "intrinsic/icon/utils/log.h"
 #include "intrinsic/icon/utils/realtime_stack_trace.h"
 #include "malloc_guard_plthook_elf.h"
+
+#if defined(__has_feature)
+#if __has_feature(realtime_sanitizer)
+#define MALLOC_GUARD_HAS_RTSAN 1
+#endif
+#endif
+
+#if MALLOC_GUARD_HAS_RTSAN
+#include <sanitizer/rtsan_interface.h>
+
+extern "C" {
+// Exported by compiler-rt's RTSan runtime (injected by Clang for
+// `[[clang::nonblocking]]`), not declared in `<sanitizer/rtsan_interface.h>`.
+void __rtsan_realtime_enter();
+void __rtsan_realtime_exit();
+}
+#endif
 
 extern "C" {
 void* malloc_guard_intercept_malloc(std::size_t);
@@ -46,8 +66,33 @@ void* malloc_guard_intercept_dlmopen(Lmid_t, const char*, int);
 }
 
 namespace intrinsic::icon {
+namespace {
 
-static const HookTarget kTargets[] = {
+// Convenience wrappers to keep the rest of the file as clear of preprocessor
+// directives as possible.
+
+void RtSanRealtimeEnter() {
+#if MALLOC_GUARD_HAS_RTSAN
+  __rtsan_realtime_enter();
+#endif
+}
+void RtSanRealtimeExit() {
+#if MALLOC_GUARD_HAS_RTSAN
+  __rtsan_realtime_enter();
+#endif
+}
+void RtSanEnable() {
+#if MALLOC_GUARD_HAS_RTSAN
+  __rtsan_enable();
+#endif
+}
+void RtSanDisable() {
+#if MALLOC_GUARD_HAS_RTSAN
+  __rtsan_disable();
+#endif
+}
+
+const HookTarget kTargets[] = {
     {
         .name = "malloc",
         .hook_func = (void*)malloc_guard_intercept_malloc,
@@ -77,10 +122,8 @@ static const HookTarget kTargets[] = {
         .hook_func = (void*)malloc_guard_intercept_dlmopen,
     }};
 
-static constexpr const char* kAllocatorSymbols[] = {
-    "malloc", "calloc", "realloc", "free", "posix_memalign"};
-
-namespace {
+constexpr const char* kAllocatorSymbols[] = {"malloc", "calloc", "realloc",
+                                             "free", "posix_memalign"};
 
 #if defined(__has_feature)
 #define INTRINSIC_HAS_SANITIZER                                           \
@@ -103,27 +146,38 @@ constexpr bool kMallocGuardDisabledByAllocatorSanitizer = false;
 
 #undef INTRINSIC_HAS_SANITIZER
 
+// File-scope `constinit std::mutex` globals below are used by GOT interceptors
+// that may remain active during process shutdown (for example, when `_dl_fini`
+// invokes `dlclose()` after static destructors run). Require `std::mutex` to
+// be trivially destructible so no `__cxa_atexit` destructor is registered and
+// these mutexes remain valid until process exit. If a future standard library
+// makes `std::mutex` non-trivially destructible, replace these globals with a
+// non-destructed wrapper (such as placement `new` into static storage or a
+// `pthread_mutex_t` wrapper).
+static_assert(std::is_trivially_destructible_v<std::mutex>);
+
 // Count of how many times the malloc guard was enabled. Decreased when it was
 // disabled again.
 volatile std::atomic_int malloc_guard_install_counter = 0;
-static_assert(decltype(malloc_guard_install_counter)::is_always_lock_free);
+static_assert(std::atomic_int::is_always_lock_free);
 // Mutex to protect concurrent enabling/disabling of the malloc guard.
-std::mutex malloc_guard_install_counter_mutex;
+constinit std::mutex malloc_guard_install_counter_mutex;
 
 // The global malloc guard reaction that is used when no thread local reaction
 // is set.
 volatile std::atomic<MallocGuardReaction> global_malloc_guard_reaction =
     MallocGuardReaction::kLog;
-static_assert(decltype(global_malloc_guard_reaction)::is_always_lock_free);
+static_assert(std::atomic<MallocGuardReaction>::is_always_lock_free);
 // Thread local malloc guard reaction that takes precedence over the global
 // reaction, but is optional.
 thread_local std::optional<MallocGuardReaction>
     thread_local_malloc_guard_reaction = {};
 
 // Custom callback storage
-std::mutex global_malloc_guard_callback_mutex;
-MallocGuardCallback global_malloc_guard_callback = nullptr;
-thread_local MallocGuardCallback thread_local_malloc_guard_callback = nullptr;
+constinit std::mutex global_malloc_guard_callback_mutex;
+constinit MallocGuardCallback global_malloc_guard_callback = nullptr;
+thread_local constinit MallocGuardCallback thread_local_malloc_guard_callback =
+    nullptr;
 
 // Keeps count how many MallocGuards were instantiated in a single thread.
 // This variable needs to be an atomic. Otherwise, it can happen that the
@@ -131,12 +185,9 @@ thread_local MallocGuardCallback thread_local_malloc_guard_callback = nullptr;
 // the malloc function is exchanged at link time?). This issues occurred in one
 // of the checks of the `CheckMallocHandlerInstalled()` function.
 std::atomic_int64_t thread_local local_malloc_guard_counter = 0;
-static_assert(decltype(local_malloc_guard_counter)::is_always_lock_free);
-// Global variables to make sure that the compiler doesn't
-// optimize the code used for testing that the malloc hook works.
-void* volatile ensure_hooks_registered_malloc_ptr;
-int* volatile ensure_hooks_registered_new_ptr;
-void* ensure_hooks_registered_posix_memalign_ptr;
+static_assert(std::atomic_int64_t::is_always_lock_free);
+
+thread_local std::atomic_int64_t local_ignore_counter = 0;
 
 MallocGuardViolations& GetThreadLocalMallocViolationsPrivate() {
   static thread_local MallocGuardViolations malloc_guard_violations = {};
@@ -209,14 +260,14 @@ void ReportAllocation(size_t size) {
       case MallocGuardReaction::kStoreViolation: {
         MallocGuardViolations& violations =
             GetThreadLocalMallocViolationsPrivate();
-        violations.num_violations++;
+        violations.num_violations.fetch_add(1, std::memory_order_acq_rel);
         violations.allocated_bytes += size;
       } break;
       case MallocGuardReaction::kAbort: {
         auto name = GetNameOfCurrentThread();
         RtSafeLog("FATAL: Encountered malloc in realtime thread '", name.data(),
                   "'. Bailing out.");
-        std::exit(1);
+        std::abort();
         break;
       }
       case MallocGuardReaction::kCustomCallback: {
@@ -240,11 +291,11 @@ void ReportAllocation(size_t size) {
 namespace internal {
 
 void RtSafeLogImpl(const char* msg) {
-  (void)::write(STDERR_FILENO, msg, std::strlen(msg));
+  auto result [[maybe_unused]] = ::write(STDERR_FILENO, msg, std::strlen(msg));
 }
 
 void RtSafeLogImpl(std::string_view msg) {
-  (void)::write(STDERR_FILENO, msg.data(), msg.size());
+  auto result [[maybe_unused]] = ::write(STDERR_FILENO, msg.data(), msg.size());
 }
 
 void RtSafeLogImpl(size_t val) {
@@ -271,14 +322,47 @@ bool CheckMallocHandlerInstalled(bool silent) INTRINSIC_NON_REALTIME_ONLY {
   if constexpr (kMallocGuardDisabledByAllocatorSanitizer) {
     return true;
   }
-  bool success = true;
-  ResetThreadLocalMallocViolations();
-  auto installed_reaction = thread_local_malloc_guard_reaction;
-  thread_local_malloc_guard_reaction = MallocGuardReaction::kStoreViolation;
+  // Save and restore any caller violation counts, thread-local reaction, and
+  // active `ScopedMallocGuardIgnore` depth so verification succeeds even when
+  // called inside an ignore scope and leaves thread-local state untouched.
+  struct ScopedVerificationState {
+    // Saves the state of global variables into the corresponding struct
+    // members, then resets the state.
+    ScopedVerificationState()
+        : previous_reaction(thread_local_malloc_guard_reaction),
+          previous_ignore_counter(
+              local_ignore_counter.exchange(0, std::memory_order_acq_rel)) {
+      previous_violations = GetThreadLocalMallocViolationsPrivate();
+      ResetThreadLocalMallocViolations();
+      thread_local_malloc_guard_reaction = MallocGuardReaction::kStoreViolation;
+      // Suppress RTSan during the synthetic test allocations, deallocations,
+      // and status logging performed by `CheckMallocHandlerInstalled()`.
+      RtSanDisable();
+    }
 
+    // Restores the state saved by the constructor.
+    ~ScopedVerificationState() {
+      RtSanEnable();
+      local_ignore_counter.store(previous_ignore_counter,
+                                 std::memory_order_release);
+      thread_local_malloc_guard_reaction = previous_reaction;
+      GetThreadLocalMallocViolationsPrivate() = previous_violations;
+    }
+
+    ScopedVerificationState(const ScopedVerificationState&) = delete;
+
+    ScopedVerificationState& operator=(const ScopedVerificationState&) = delete;
+
+    MallocGuardViolations previous_violations;
+    std::optional<MallocGuardReaction> previous_reaction;
+    std::int64_t previous_ignore_counter;
+  };
+  ScopedVerificationState verification_state;
+
+  bool success = true;
   MallocGuard guard;
   {  // do a malloc
-    ensure_hooks_registered_malloc_ptr = malloc(32);
+    void* volatile malloc_ptr = malloc(32);
 
     // ensure we saw the malloc
     if (GetThreadLocalMallocViolationsPrivate().num_violations != 1) {
@@ -298,11 +382,11 @@ bool CheckMallocHandlerInstalled(bool silent) INTRINSIC_NON_REALTIME_ONLY {
       success = false;
     }
     // free the memory
-    free(const_cast<void*>(ensure_hooks_registered_malloc_ptr));
+    free(malloc_ptr);
   }
 
   {  // do a new
-    ensure_hooks_registered_new_ptr = new int;
+    int* volatile new_ptr = new int;
 
     // ensure we saw the new
     if (GetThreadLocalMallocViolationsPrivate().num_violations != 2) {
@@ -323,18 +407,19 @@ bool CheckMallocHandlerInstalled(bool silent) INTRINSIC_NON_REALTIME_ONLY {
       success = false;
     }
     // free the memory
-    delete ensure_hooks_registered_new_ptr;
+    delete new_ptr;
   }
 
   {  // check posix aligned memory allocation
     constexpr size_t kAlignBytes = 16;
     constexpr size_t kSize = 32;
-    if (posix_memalign(&ensure_hooks_registered_posix_memalign_ptr, kAlignBytes,
-                       kSize) != 0) {
+    void* aligned_ptr = nullptr;
+    if (posix_memalign(&aligned_ptr, kAlignBytes, kSize) != 0) {
       if (!silent) {
         RtSafeLog("posix_memalign() failed.");
       }
     }
+    void* volatile aligned_sink = aligned_ptr;
 
     // ensure we saw the malloc
     if (GetThreadLocalMallocViolationsPrivate().num_violations != 3) {
@@ -346,13 +431,12 @@ bool CheckMallocHandlerInstalled(bool silent) INTRINSIC_NON_REALTIME_ONLY {
       success = false;
     }
     // free the memory
-    free(ensure_hooks_registered_posix_memalign_ptr);
+    free(aligned_sink);
   }
 
   {  // check realloc is caught
-    ensure_hooks_registered_malloc_ptr = malloc(32);
-    ensure_hooks_registered_malloc_ptr =
-        realloc(const_cast<void*>(ensure_hooks_registered_malloc_ptr), 64);
+    void* volatile realloc_ptr = malloc(32);
+    realloc_ptr = realloc(realloc_ptr, 64);
     // ensure we saw the realloc and malloc
     if (GetThreadLocalMallocViolationsPrivate().num_violations != 5) {
       if (!silent) {
@@ -363,13 +447,13 @@ bool CheckMallocHandlerInstalled(bool silent) INTRINSIC_NON_REALTIME_ONLY {
       success = false;
     }
     // free the memory
-    free(const_cast<void*>(ensure_hooks_registered_malloc_ptr));
+    free(realloc_ptr);
   }
 
   {  // do an array new
     const size_t bytes_before =
         GetThreadLocalMallocViolationsPrivate().allocated_bytes.load();
-    ensure_hooks_registered_new_ptr = new int[10];
+    int* volatile array_ptr = new int[10];
 
     // ensure we saw the new
     if (GetThreadLocalMallocViolationsPrivate().num_violations != 6) {
@@ -390,20 +474,13 @@ bool CheckMallocHandlerInstalled(bool silent) INTRINSIC_NON_REALTIME_ONLY {
       success = false;
     }
     // free the memory
-    delete[] ensure_hooks_registered_new_ptr;
+    delete[] array_ptr;
   }
 
-  if (success) {
-    if (!silent) {
-      RtSafeLog("Installed malloc hook for MallocGuard successfully.");
-    }
+  if (success && !silent) {
+    RtSafeLog("Installed malloc hook for MallocGuard successfully.");
   }
-  ResetThreadLocalMallocViolations();
-  thread_local_malloc_guard_reaction = installed_reaction;
-  if (!success) {
-    return false;
-  }
-  return true;
+  return success;
 }
 
 bool InstallMallocGuardHooks() {
@@ -416,18 +493,6 @@ bool InstallMallocGuardHooks() {
     });
     return true;
   }
-  // We intentionally lock the mutex for the entire duration of this function
-  // to prevent race conditions during initialization, not just to protect the
-  // counter increment.
-  std::lock_guard<std::mutex> lock(malloc_guard_install_counter_mutex);
-  int new_value = ++malloc_guard_install_counter;
-  if (new_value != 1) {
-    // MallocGuard is either disabled, or already enabled, nothing to do.
-    return true;
-  }
-
-  static std::once_flag init_once;
-  std::call_once(init_once, []() { intrinsic::icon::InitRtStackTrace(); });
 
   const bool have_custom_setup = MallocGuardCustomSetup != nullptr;
   const bool have_custom_teardown = MallocGuardCustomTeardown != nullptr;
@@ -435,28 +500,39 @@ bool InstallMallocGuardHooks() {
     RtSafeLog(
         "There is a definition for only one of `MallocGuardCustomSetup()` and "
         "`MallocGuardCustomTeardown()`. You must provide both or neither!");
-    std::exit(1);
-  }
-  if (MallocGuardCustomSetup != nullptr && !MallocGuardCustomSetup()) {
-    RtSafeLog("Failed to set up static allocator hook.");
-    --malloc_guard_install_counter;
-    return false;
+    std::abort();
   }
 
+  static std::once_flag init_once;
+  std::call_once(init_once, []() { intrinsic::icon::InitRtStackTrace(); });
+
+  std::lock_guard<std::mutex> install_counter_lock(
+      malloc_guard_install_counter_mutex);
+  if (malloc_guard_install_counter.load(std::memory_order_acquire) > 0) {
+    malloc_guard_install_counter.fetch_add(1, std::memory_order_acq_rel);
+    return true;
+  }
+
+  if (MallocGuardCustomSetup != nullptr && !MallocGuardCustomSetup()) {
+    RtSafeLog("Failed to set up static allocator hook.");
+    return false;
+  }
   if (!intrinsic::icon::InstallDynamicGotHooks(kTargets)) {
+    // Uninstall any hooks that we managed to install.
+    intrinsic::icon::UninstallDynamicGotHooks(kTargets);
     if (MallocGuardCustomTeardown != nullptr && !MallocGuardCustomTeardown()) {
       RtSafeLog(
           "Failed to tear down static allocator hook after an error in "
           "InstallMallocGuardHooks().");
     }
 
-    --malloc_guard_install_counter;
     return false;
   }
 
+  malloc_guard_install_counter.fetch_add(1, std::memory_order_acq_rel);
   if (auto s = CheckMallocHandlerInstalled(false); !s) {
     RtSafeLog("Dynamic GOT hooks failed to intercept malloc.");
-    --malloc_guard_install_counter;
+    malloc_guard_install_counter.fetch_sub(1, std::memory_order_acq_rel);
     intrinsic::icon::UninstallDynamicGotHooks(kTargets);
     if (MallocGuardCustomTeardown != nullptr && !MallocGuardCustomTeardown()) {
       RtSafeLog(
@@ -473,8 +549,10 @@ bool UninstallMallocGuardHooks() {
   if constexpr (kMallocGuardDisabledByAllocatorSanitizer) {
     return true;
   }
-  std::lock_guard<std::mutex> lock(malloc_guard_install_counter_mutex);
-  int new_value = --malloc_guard_install_counter;
+  std::lock_guard<std::mutex> install_counter_lock(
+      malloc_guard_install_counter_mutex);
+  int new_value =
+      malloc_guard_install_counter.fetch_sub(1, std::memory_order_acq_rel) - 1;
   if (new_value == 0) {
     RtSafeLog("Removing malloc_guard hook.");
     bool got_ok = intrinsic::icon::UninstallDynamicGotHooks(kTargets);
@@ -496,7 +574,7 @@ bool UninstallMallocGuardHooks() {
     // Restore the counter to a valid state and then report the error. This also
     // works when this function is called in a parallel thread that decreases
     // the value below zero.
-    malloc_guard_install_counter = 0;
+    malloc_guard_install_counter.store(0, std::memory_order_release);
     return false;
   }
 
@@ -511,7 +589,7 @@ AssertHooksAndInitializeLog() {
     RtSafeLog(
         "Malloc hook is not enabled. Call InstallMallocGuardHooks() or use "
         "ScopedMallocGuardHook.");
-    std::exit(1);
+    std::abort();
   }
 
   thread_local bool log_initialized = false;
@@ -529,72 +607,65 @@ MallocGuard::MallocGuard(bool ignore)
   if (!ignore_) {
     AssertHooksAndInitializeLog();
 
-#if __has_feature(realtime_sanitizer)
-    if (local_malloc_guard_counter == 0) {
-      __rtsan_realtime_enter();
+    if (local_malloc_guard_counter.load(std::memory_order_acquire) == 0) {
+      RtSanRealtimeEnter();
     }
-#endif
-    local_malloc_guard_counter++;
+    local_malloc_guard_counter.fetch_add(1, std::memory_order_acq_rel);
   }
 }
 
 MallocGuard::~MallocGuard() {
   if (!ignore_) {
-    local_malloc_guard_counter--;
-#if __has_feature(realtime_sanitizer)
-    if (local_malloc_guard_counter == 0) {
-      __rtsan_realtime_exit();
+    auto old_count =
+        local_malloc_guard_counter.fetch_sub(1, std::memory_order_acq_rel);
+    if (old_count == 1) {
+      RtSanRealtimeExit();
     }
-#endif
-    if (local_malloc_guard_counter < 0) {
+    if (old_count < 1) {
       RtSafeLog(
           "~MallocGuard() was called more often than MallocGuard(). This is a "
           "bug!");
-      std::exit(1);
+      std::abort();
     }
   }
 }
 
-thread_local std::atomic_int64_t local_ignore_counter = 0;
-
 bool MallocGuard::IsMallocGuarded() {
-  return local_malloc_guard_counter > 0 && local_ignore_counter == 0;
+  return local_malloc_guard_counter.load(std::memory_order_acquire) > 0 &&
+         local_ignore_counter.load(std::memory_order_acquire) == 0;
 }
 
 ScopedMallocGuardIgnore::ScopedMallocGuardIgnore() {
   if constexpr (kMallocGuardDisabledByAllocatorSanitizer) {
     return;
   }
-  local_ignore_counter++;
-#if __has_feature(realtime_sanitizer)
-  if (local_malloc_guard_counter > 0 && local_ignore_counter == 1) {
-    disabled_rtsan_ = true;
-    __rtsan_disable();
+  // Toggle RTSan bypass unconditionally on `0 <-> 1` transitions regardless of
+  // `local_malloc_guard_counter` so both `MallocGuard -> Ignore` and
+  // `Ignore -> MallocGuard` nesting orders stay suppressed and balanced.
+  if (local_ignore_counter.fetch_add(1, std::memory_order_acq_rel) == 0) {
+    RtSanDisable();
   }
-#endif
 }
 
 ScopedMallocGuardIgnore::~ScopedMallocGuardIgnore() {
   if constexpr (kMallocGuardDisabledByAllocatorSanitizer) {
     return;
   }
-  local_ignore_counter--;
-#if __has_feature(realtime_sanitizer)
-  if (disabled_rtsan_ && local_ignore_counter == 0) {
-    __rtsan_enable();
-    disabled_rtsan_ = false;
+  const std::int64_t new_count =
+      local_ignore_counter.fetch_sub(1, std::memory_order_acq_rel) - 1;
+  if (new_count == 0) {
+    RtSanEnable();
   }
-#endif
-  if (local_ignore_counter < 0) {
+  if (new_count < 0) {
     RtSafeLog(
         "~ScopedMallocGuardIgnore() called more often than "
         "ScopedMallocGuardIgnore()!");
-    std::exit(1);
+    std::abort();
   }
 }
 
 void SetGlobalMallocGuardReaction(MallocGuardReaction reaction) {
-  global_malloc_guard_reaction.store(reaction, std::memory_order_relaxed);
+  global_malloc_guard_reaction.store(reaction, std::memory_order_release);
 }
 
 void SetThreadLocalMallocGuardReaction(
@@ -617,7 +688,7 @@ void SetThreadLocalMallocGuardCallback(MallocGuardCallback callback) {
 
 MallocGuardReaction GetCurrentMallocGuardReaction() {
   return GetThreadLocalMallocGuardReaction().value_or(
-      global_malloc_guard_reaction.load(std::memory_order_relaxed));
+      global_malloc_guard_reaction.load(std::memory_order_acquire));
 }
 
 const MallocGuardViolations& GetThreadLocalMallocViolations() {
@@ -631,7 +702,9 @@ void ResetThreadLocalMallocViolations() {
   GetThreadLocalMallocViolationsPrivate().stack_creation_duration.reset();
 }
 
-bool AreMallocGuardHooksInstalled() { return malloc_guard_install_counter > 0; }
+bool AreMallocGuardHooksInstalled() {
+  return malloc_guard_install_counter.load(std::memory_order_acquire) > 0;
+}
 
 ScopedThreadLocalReaction::ScopedThreadLocalReaction(
     MallocGuardReaction reaction)
@@ -672,7 +745,7 @@ void* malloc_guard_intercept_malloc(std::size_t size) {
           calloc_fallback_pos.fetch_add(size, std::memory_order_relaxed);
       if (current_pos + size > sizeof(calloc_fallback_buffer)) {
         intrinsic::icon::RtSafeLog("Malloc fallback buffer exhausted.");
-        std::exit(1);
+        std::abort();
       }
       return calloc_fallback_buffer + current_pos;
     }
@@ -690,7 +763,7 @@ void* malloc_guard_intercept_malloc(std::size_t size) {
     malloc_in_init = false;
     if (!func) {
       intrinsic::icon::RtSafeLog("Could not find symbol for malloc.");
-      std::exit(1);
+      std::abort();
     }
     real_malloc.store(func, std::memory_order_release);
   }
@@ -721,7 +794,7 @@ void* malloc_guard_intercept_realloc(void* ptr, std::size_t size) {
     }
     if (!func) {
       intrinsic::icon::RtSafeLog("Could not find symbol for realloc.");
-      std::exit(1);
+      std::abort();
     }
     real_realloc.store(func, std::memory_order_release);
   }
@@ -754,7 +827,7 @@ int malloc_guard_intercept_posix_memalign(void** memptr, size_t alignment,
     }
     if (!func) {
       intrinsic::icon::RtSafeLog("Could not find symbol for posix_memalign.");
-      std::exit(1);
+      std::abort();
     }
     real_posix_memalign.store(func, std::memory_order_release);
   }
@@ -780,7 +853,7 @@ void* malloc_guard_intercept_calloc(std::size_t nmemb, std::size_t size) {
           calloc_fallback_pos.fetch_add(alloc_size, std::memory_order_relaxed);
       if (current_pos + alloc_size > sizeof(calloc_fallback_buffer)) {
         intrinsic::icon::RtSafeLog("Calloc fallback buffer exhausted.");
-        std::exit(1);
+        std::abort();
       }
       return calloc_fallback_buffer + current_pos;
     }
@@ -798,7 +871,7 @@ void* malloc_guard_intercept_calloc(std::size_t nmemb, std::size_t size) {
     calloc_in_init = false;
     if (!func) {
       intrinsic::icon::RtSafeLog("Could not find symbol for calloc.");
-      std::exit(1);
+      std::abort();
     }
     real_calloc.store(func, std::memory_order_release);
   }
@@ -872,7 +945,7 @@ void* malloc_guard_intercept_dlopen(const char* filename, int flags) {
     }
     if (!func) {
       intrinsic::icon::RtSafeLog("Could not find symbol for dlopen.");
-      std::exit(1);
+      std::abort();
     }
     real_dlopen.store(func, std::memory_order_release);
   }
@@ -894,7 +967,7 @@ void* malloc_guard_intercept_dlopen(const char* filename, int flags) {
       intrinsic::icon::RtSafeLog(
           "FATAL ERROR: MallocGuard does not support loading libraries with "
           "RTLD_DEEPBIND.");
-      std::exit(1);
+      std::abort();
     }
     intrinsic::icon::ScopedMallocGuardIgnore ignore;
 
@@ -920,7 +993,7 @@ void* malloc_guard_intercept_dlopen(const char* filename, int flags) {
             "FATAL ERROR: Library '", filename,
             "' uses a different allocator than the main binary. MallocGuard "
             "does not support this.");
-        std::exit(1);
+        std::abort();
       }
     }
 
@@ -952,7 +1025,7 @@ void* malloc_guard_intercept_dlmopen(Lmid_t lmid, const char* filename,
     }
     if (!func) {
       intrinsic::icon::RtSafeLog("Could not find symbol for dlmopen.");
-      std::exit(1);
+      std::abort();
     }
     real_dlmopen.store(func, std::memory_order_release);
   }
@@ -974,7 +1047,7 @@ void* malloc_guard_intercept_dlmopen(Lmid_t lmid, const char* filename,
       intrinsic::icon::RtSafeLog(
           "FATAL ERROR: MallocGuard does not support loading libraries with "
           "RTLD_DEEPBIND.");
-      std::exit(1);
+      std::abort();
     }
     intrinsic::icon::ScopedMallocGuardIgnore ignore;
 
@@ -998,7 +1071,7 @@ void* malloc_guard_intercept_dlmopen(Lmid_t lmid, const char* filename,
               "FATAL ERROR: Library '", filename,
               "' uses a different allocator than the main binary. MallocGuard "
               "does not support this.");
-          std::exit(1);
+          std::abort();
         }
       }
     }
