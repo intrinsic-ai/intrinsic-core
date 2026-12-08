@@ -1666,6 +1666,20 @@ std::string WorldStateTopic(absl::string_view world_id) {
   return absl::StrCat("/world/", world_id, "/state");
 }
 
+// Adds all objects of `world` and the collision settings for `rule_set` to
+// `response`.
+absl::Status PopulateUpdateWorldResourcesResponse(
+    const ObjectWorld& world, const intrinsic_proto::RuleSet& rule_set,
+    absl::string_view world_id, intrinsic_proto::world::ObjectView view,
+    intrinsic_proto::world::UpdateWorldResourcesResponse& response) {
+  for (const WorldObject* object : world.GetObjects()) {
+    INTR_ASSIGN_OR_RETURN(*response.add_objects(),
+                          ToProto(*object, world_id, view));
+  }
+  *response.mutable_collision_settings() = MakeCollisionSettings(rule_set);
+  return absl::OkStatus();
+}
+
 }  // namespace
 
 absl::StatusOr<std::unique_ptr<ObjectWorldService>>
@@ -2511,37 +2525,55 @@ grpc::Status ObjectWorldService::UpdateWorldResources(
   const stats::ScopedSpan span("ObjectWorldService/UpdateWorldResources",
                                context);
 
+  if (AnyWorldIdsSet(request->world_updates())) {
+    return grpc::Status(
+        grpc::StatusCode::INVALID_ARGUMENT,
+        "Nested ObjectWorldUpdate's in UpdateWorldResourcesRequest may not "
+        "have a world id set. Use the top-level field 'world_id' in "
+        "UpdateWorldResourcesRequest instead.");
+  }
+
   INTR_ASSIGN_OR_RETURN_GRPC(std::shared_ptr<WorldAndMutex> world_ptr,
                              WorldStore().GetWorld(request->world_id()));
   absl::WriterMutexLock lock(*world_ptr->mtx);
-  INTR_ASSIGN_OR_RETURN_GRPC(auto world, world_ptr->GetObjectWorld());
 
-  if (!request->world_updates().updates().empty()) {
-    // TODO(b/204178012): On an update error, roll back to before first
-    // update.
-    INTR_RETURN_IF_ERROR_GRPC(HandleObjectWorldUpdates(
-        *world, request->world_updates(), GeoLib(context).get(),
-        disable_asset_frame_edits_));
-
-    world_ptr->UpdateTimestamp();
-
-    // Skip hash updates if there are only state changes.
-    if (!IsOnlyStateChange(request->world_updates())) {
-      world_ptr->UpdateStructureHash();
-    }
-    WorldStore().MarkWorldAsChanged(request->world_id(), world_ptr,
-                                    /*has_state_change=*/true);
+  if (request->world_updates().updates().empty()) {
+    INTR_ASSIGN_OR_RETURN_GRPC(const std::shared_ptr<ObjectWorld> world,
+                               world_ptr->GetObjectWorld());
+    INTR_RETURN_IF_ERROR_GRPC(PopulateUpdateWorldResourcesResponse(
+        *world, (*world_ptr)->GetDefaultRuleSet(), request->world_id(),
+        request->view(), *response));
+    return grpc::Status::OK;
   }
 
-  for (const WorldObject* object : world->GetObjects()) {
-    INTR_ASSIGN_OR_RETURN_GRPC(
-        *response->add_objects(),
-        ToProto(*object, request->world_id(), request->view()));
+  // The updates are atomic: they are applied to a staged clone of the world,
+  // and the stored world is only replaced once all updates and the response
+  // succeeded. Clone() copies entities, components, and `TransformedGeometry`
+  // protos by value (storage refs are small; `inline_geometry_data` payloads
+  // are deep-copied), while sharing deserialized `Geometry` data via
+  // `std::shared_ptr`.
+  auto staged_world = std::make_unique<World>(world_ptr->world().Clone());
+  INTR_ASSIGN_OR_RETURN_GRPC(std::unique_ptr<ObjectWorld> staged_view,
+                             ObjectWorld::CreateView(*staged_world));
+  INTR_RETURN_IF_ERROR_GRPC(HandleObjectWorldUpdates(
+      *staged_view, request->world_updates(), GeoLib(context).get(),
+      disable_asset_frame_edits_));
+  intrinsic_proto::world::UpdateWorldResourcesResponse staged_response;
+  INTR_RETURN_IF_ERROR_GRPC(PopulateUpdateWorldResourcesResponse(
+      *staged_view, staged_world->GetDefaultRuleSet(), request->world_id(),
+      request->view(), staged_response));
+
+  // The staged view becomes the cached object world, so the next request does
+  // not build a new view.
+  world_ptr->ReplaceWorld(std::move(staged_world), std::move(staged_view));
+  world_ptr->UpdateTimestamp();
+  // Skip hash updates if there are only state changes.
+  if (!IsOnlyStateChange(request->world_updates())) {
+    world_ptr->UpdateStructureHash();
   }
-
-  *response->mutable_collision_settings() =
-      MakeCollisionSettings((*world_ptr)->GetDefaultRuleSet());
-
+  WorldStore().MarkWorldAsChanged(request->world_id(), world_ptr,
+                                  /*has_state_change=*/true);
+  *response = std::move(staged_response);
   return grpc::Status::OK;
 }
 
