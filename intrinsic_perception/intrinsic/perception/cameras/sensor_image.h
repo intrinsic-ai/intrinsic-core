@@ -17,8 +17,12 @@
 
 #include <cstdint>
 #include <optional>
+#include <type_traits>
 #include <utility>
+#include <variant>
 
+#include "absl/base/attributes.h"
+#include "absl/base/nullability.h"
 #include "absl/time/time.h"
 #include "intrinsic/math/pose3.h"
 #include "intrinsic/perception/core/camera_params.h"
@@ -28,11 +32,30 @@
 
 namespace intrinsic {
 namespace perception {
+namespace internal {
+
+template <typename T, typename Variant>
+inline constexpr bool kIsVariantAlternative = false;
+
+template <typename T, typename... Ts>
+inline constexpr bool kIsVariantAlternative<T, std::variant<Ts...>> =
+    (std::is_same_v<T, Ts> || ...);
+
+}  // namespace internal
 
 // Data class associated with SensorImage protobuf.
 // Contains an image from a single sensor on a multiframe camera.
 class SensorImage {
  public:
+  // Single source of truth for supported image types.
+  using ImageVariant =
+      std::variant<Image<Rgb8u>, Image<Gray8u>, Image<Gray32f>, Image<Depth32f>,
+                   Image<Point32f>, Image<Normal32f>>;
+
+  template <typename Traits>
+  static constexpr bool kSupportsTrait =
+      internal::kIsVariantAlternative<Image<Traits>, ImageVariant>;
+
   SensorImage() = delete;
 
   // Constructor from a specific image.
@@ -55,6 +78,30 @@ class SensorImage {
   const std::optional<Pose>& camera_t_sensor() const;
 
   const std::optional<CameraParams>& camera_params() const;
+
+  // Returns true if this SensorImage currently holds an image of type `Traits`.
+  template <typename Traits>
+    requires kSupportsTrait<Traits>
+  [[nodiscard]] bool Holds() const;
+
+  // Returns a pointer to the stored image if it has type `Traits`, or nullptr
+  // otherwise. The returned pointer must not outlive this SensorImage.
+  template <typename Traits>
+    requires kSupportsTrait<Traits>
+  [[nodiscard]] const Image<Traits>* absl_nullable GetIf()
+      const& ABSL_ATTRIBUTE_LIFETIME_BOUND;
+
+  // Forbid taking a pointer into a temporary SensorImage.
+  template <typename Traits>
+    requires kSupportsTrait<Traits>
+  const Image<Traits>* absl_nullable GetIf() const&& = delete;
+
+  // Moves out and returns the stored image if it has type `Traits` (leaving an
+  // empty `Image<Traits>` inside this SensorImage), or returns `std::nullopt`
+  // without modifying the image on type mismatch.
+  template <typename Traits>
+    requires kSupportsTrait<Traits>
+  [[nodiscard]] std::optional<Image<Traits>> Take() &&;
 
   const std::optional<Image<Gray8u>>& gray8u() const&;
   const std::optional<Image<Rgb8u>>& rgb8u() const&;
@@ -123,6 +170,48 @@ SensorImage::SensorImage(const SensorImage& image, Image<Traits>&& buffer)
     : SensorImage(image.sensor_id(), image.acquisition_time(),
                   image.camera_params(), image.camera_t_sensor(),
                   std::move(buffer)) {}
+
+template <typename Traits>
+  requires SensorImage::kSupportsTrait<Traits>
+bool SensorImage::Holds() const {
+  return GetIf<Traits>() != nullptr;
+}
+
+template <typename Traits>
+  requires SensorImage::kSupportsTrait<Traits>
+const Image<Traits>* absl_nullable SensorImage::GetIf() const& {
+  if constexpr (std::is_same_v<Rgb8u, Traits>) {
+    return rgb8u_.has_value() ? &rgb8u_.value() : nullptr;
+  } else if constexpr (std::is_same_v<Gray8u, Traits>) {
+    return gray8u_.has_value() ? &gray8u_.value() : nullptr;
+  } else if constexpr (std::is_same_v<Gray32f, Traits>) {
+    return gray32f_.has_value() ? &gray32f_.value() : nullptr;
+  } else if constexpr (std::is_same_v<Depth32f, Traits>) {
+    return depth32f_.has_value() ? &depth32f_.value() : nullptr;
+  } else if constexpr (std::is_same_v<Point32f, Traits>) {
+    return point32f_.has_value() ? &point32f_.value() : nullptr;
+  } else if constexpr (std::is_same_v<Normal32f, Traits>) {
+    return normal32f_.has_value() ? &normal32f_.value() : nullptr;
+  }
+}
+
+template <typename Traits>
+  requires SensorImage::kSupportsTrait<Traits>
+std::optional<Image<Traits>> SensorImage::Take() && {
+  if constexpr (std::is_same_v<Rgb8u, Traits>) {
+    return std::move(rgb8u_);
+  } else if constexpr (std::is_same_v<Gray8u, Traits>) {
+    return std::move(gray8u_);
+  } else if constexpr (std::is_same_v<Gray32f, Traits>) {
+    return std::move(gray32f_);
+  } else if constexpr (std::is_same_v<Depth32f, Traits>) {
+    return std::move(depth32f_);
+  } else if constexpr (std::is_same_v<Point32f, Traits>) {
+    return std::move(point32f_);
+  } else if constexpr (std::is_same_v<Normal32f, Traits>) {
+    return std::move(normal32f_);
+  }
+}
 
 // Builder class for SensorImage.
 //

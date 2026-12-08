@@ -599,6 +599,8 @@ cc_library(
         "//intrinsic_perception/intrinsic/perception/core:image",
         "//intrinsic_perception/intrinsic/perception/core:image_traits",
         "//intrinsic_sdk/intrinsic/math:pose3",
+        "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/base:nullability",
         "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/time",
     ],
