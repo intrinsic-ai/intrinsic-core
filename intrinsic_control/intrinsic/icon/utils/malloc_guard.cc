@@ -28,6 +28,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <mutex>
 #include <optional>
 #include <string_view>
@@ -56,18 +57,12 @@ void __rtsan_realtime_exit();
 #endif
 
 extern "C" {
-void* malloc_guard_intercept_malloc(std::size_t);
-void* malloc_guard_intercept_calloc(std::size_t, std::size_t);
-void* malloc_guard_intercept_realloc(void*, std::size_t);
-void malloc_guard_intercept_free(void*);
-int malloc_guard_intercept_posix_memalign(void**, std::size_t, std::size_t);
 void* malloc_guard_intercept_dlopen(const char*, int);
 void* malloc_guard_intercept_dlmopen(Lmid_t, const char*, int);
 }
 
 namespace intrinsic::icon {
 namespace {
-
 // Convenience wrappers to keep the rest of the file as clear of preprocessor
 // directives as possible.
 
@@ -92,34 +87,67 @@ void RtSanDisable() {
 #endif
 }
 
+void* MallocGuardInterceptMalloc(std::size_t size);
+void* MallocGuardInterceptCalloc(std::size_t num, std::size_t size);
+void* MallocGuardInterceptRealloc(void* ptr, std::size_t new_size);
+void MallocGuardInterceptFree(void* ptr);
+int MallocGuardInterceptPosixMemalign(void** memptr, std::size_t alignment,
+                                      std::size_t size);
+
+using MallocFn = void*(std::size_t size);
+using CallocFn = void*(std::size_t num, std::size_t size);
+using ReallocFn = void*(void* ptr, std::size_t new_size);
+using FreeFn = void(void* ptr);
+using PosixMemalignFn = int(void** memptr, std::size_t alignment,
+                            std::size_t size);
+
+constexpr std::size_t SaturatingMul(std::size_t a, std::size_t b) {
+  if (b != 0 && a > std::numeric_limits<std::size_t>::max() / b) {
+    return std::numeric_limits<std::size_t>::max();
+  }
+  return a * b;
+}
+
+constinit std::atomic<MallocFn*> real_malloc{nullptr};
+constinit std::atomic<CallocFn*> real_calloc{nullptr};
+constinit std::atomic<ReallocFn*> real_realloc{nullptr};
+constinit std::atomic<PosixMemalignFn*> real_posix_memalign{nullptr};
+constinit std::atomic<FreeFn*> real_free{nullptr};
+static_assert(std::atomic<MallocFn*>::is_always_lock_free);
+static_assert(std::atomic<CallocFn*>::is_always_lock_free);
+static_assert(std::atomic<ReallocFn*>::is_always_lock_free);
+static_assert(std::atomic<FreeFn*>::is_always_lock_free);
+static_assert(std::atomic<PosixMemalignFn*>::is_always_lock_free);
+
 const HookTarget kTargets[] = {
     {
         .name = "malloc",
-        .hook_func = (void*)malloc_guard_intercept_malloc,
+        .hook_func = reinterpret_cast<void*>(&MallocGuardInterceptMalloc),
     },
     {
         .name = "calloc",
-        .hook_func = (void*)malloc_guard_intercept_calloc,
+        .hook_func = reinterpret_cast<void*>(&MallocGuardInterceptCalloc),
     },
     {
         .name = "realloc",
-        .hook_func = (void*)malloc_guard_intercept_realloc,
+        .hook_func = reinterpret_cast<void*>(&MallocGuardInterceptRealloc),
     },
     {
         .name = "free",
-        .hook_func = (void*)malloc_guard_intercept_free,
+        .hook_func = reinterpret_cast<void*>(&MallocGuardInterceptFree),
     },
     {
         .name = "posix_memalign",
-        .hook_func = (void*)malloc_guard_intercept_posix_memalign,
+        .hook_func =
+            reinterpret_cast<void*>(&MallocGuardInterceptPosixMemalign),
     },
     {
         .name = "dlopen",
-        .hook_func = (void*)malloc_guard_intercept_dlopen,
+        .hook_func = reinterpret_cast<void*>(&malloc_guard_intercept_dlopen),
     },
     {
         .name = "dlmopen",
-        .hook_func = (void*)malloc_guard_intercept_dlmopen,
+        .hook_func = reinterpret_cast<void*>(&malloc_guard_intercept_dlmopen),
     }};
 
 constexpr const char* kAllocatorSymbols[] = {"malloc", "calloc", "realloc",
@@ -213,6 +241,188 @@ struct ScopedInMallocHook {
   ScopedInMallocHook& operator=(const ScopedInMallocHook&) = delete;
 };
 bool IsInMallocHook() { return in_malloc_hook > 0; }
+
+constexpr std::size_t kFallbackBufferAlignment = alignof(std::max_align_t);
+alignas(kFallbackBufferAlignment) static char calloc_fallback_buffer[1024];
+static std::atomic<std::size_t> calloc_fallback_pos{0};
+static_assert(std::atomic<std::size_t>::is_always_lock_free);
+
+// Allocates `size` zero-initialized bytes with fundamental alignment from
+// `calloc_fallback_buffer`. Used to break infinite recursion when `dlsym()`
+// allocates memory while resolving the real `malloc` or `calloc`. Aborts if the
+// buffer is exhausted.
+void* AllocateFromFallbackBuffer(std::size_t size, const char* caller_name) {
+  constexpr std::size_t kAlignMask = kFallbackBufferAlignment - 1;
+  static_assert((kFallbackBufferAlignment & kAlignMask) == 0,
+                "Alignment must be a power of two.");
+  static_assert(sizeof(calloc_fallback_buffer) % kFallbackBufferAlignment == 0);
+  if (size > sizeof(calloc_fallback_buffer)) {
+    RtSafeLog(caller_name, " fallback buffer exhausted.");
+    std::abort();
+  }
+  // Reserve at least one alignment granule so a zero-size request still returns
+  // a unique, aligned pointer strictly inside `calloc_fallback_buffer` (which
+  // `MallocGuardInterceptFree()` recognizes and ignores).
+  const std::size_t aligned_size = (size == 0)
+                                       ? kFallbackBufferAlignment
+                                       : ((size + kAlignMask) & ~kAlignMask);
+  const std::size_t current_pos =
+      calloc_fallback_pos.fetch_add(aligned_size, std::memory_order_relaxed);
+  if (current_pos > sizeof(calloc_fallback_buffer) ||
+      aligned_size > sizeof(calloc_fallback_buffer) - current_pos) {
+    RtSafeLog(caller_name, " fallback buffer exhausted.");
+    std::abort();
+  }
+  return calloc_fallback_buffer + current_pos;
+}
+
+// malloc handler
+void* MallocGuardInterceptMalloc(std::size_t size) {
+  static thread_local bool malloc_in_init = false;
+
+  MallocFn* func = real_malloc.load(std::memory_order_acquire);
+  if (!func) [[unlikely]] {
+    // Fallback if `dlsym()` ever triggers an intercepted allocation before
+    // `real_malloc` is populated.
+    if (malloc_in_init) {
+      return AllocateFromFallbackBuffer(size, "malloc");
+    }
+    malloc_in_init = true;
+    func = reinterpret_cast<MallocFn*>(::dlsym(RTLD_DEFAULT, "malloc"));
+    if (func == &MallocGuardInterceptMalloc) {
+      func = reinterpret_cast<MallocFn*>(::dlsym(RTLD_NEXT, "malloc"));
+    }
+    malloc_in_init = false;
+    if (!func) {
+      RtSafeLog("Could not find symbol for malloc.");
+      std::abort();
+    }
+    real_malloc.store(func, std::memory_order_release);
+  }
+
+  if (AreMallocGuardHooksInstalled() && MallocGuard::IsMallocGuarded())
+      [[unlikely]] {
+    ReportAllocation(size);
+  }
+  ScopedMallocGuardIgnore ignore;
+  return func(size);
+}
+
+// realloc handler
+void* MallocGuardInterceptRealloc(void* ptr, std::size_t size) {
+  ReallocFn* func = real_realloc.load(std::memory_order_acquire);
+  if (!func) [[unlikely]] {
+    func = reinterpret_cast<ReallocFn*>(::dlsym(RTLD_DEFAULT, "realloc"));
+    if (func == &MallocGuardInterceptRealloc) {
+      func = reinterpret_cast<ReallocFn*>(::dlsym(RTLD_NEXT, "realloc"));
+    }
+    if (!func) {
+      RtSafeLog("Could not find symbol for realloc.");
+      std::abort();
+    }
+    real_realloc.store(func, std::memory_order_release);
+  }
+
+  if (AreMallocGuardHooksInstalled() && MallocGuard::IsMallocGuarded())
+      [[unlikely]] {
+    ReportAllocation(size);
+  }
+  ScopedMallocGuardIgnore ignore;
+  return func(ptr, size);
+}
+
+// posix_memalign handler
+int MallocGuardInterceptPosixMemalign(void** memptr, size_t alignment,
+                                      size_t size) {
+  PosixMemalignFn* func = real_posix_memalign.load(std::memory_order_acquire);
+  if (!func) [[unlikely]] {
+    func = reinterpret_cast<PosixMemalignFn*>(
+        ::dlsym(RTLD_DEFAULT, "posix_memalign"));
+    if (func == &MallocGuardInterceptPosixMemalign) {
+      func = reinterpret_cast<PosixMemalignFn*>(
+          ::dlsym(RTLD_NEXT, "posix_memalign"));
+    }
+    if (!func) {
+      RtSafeLog("Could not find symbol for posix_memalign.");
+      std::abort();
+    }
+    real_posix_memalign.store(func, std::memory_order_release);
+  }
+
+  if (AreMallocGuardHooksInstalled() && MallocGuard::IsMallocGuarded())
+      [[unlikely]] {
+    ReportAllocation(size);
+  }
+  ScopedMallocGuardIgnore ignore;
+  return func(memptr, alignment, size);
+}
+
+// calloc handler
+void* MallocGuardInterceptCalloc(std::size_t nmemb, std::size_t size) {
+  static thread_local bool calloc_in_init = false;
+
+  CallocFn* func = real_calloc.load(std::memory_order_acquire);
+  if (!func) [[unlikely]] {
+    if (calloc_in_init) {
+      if (size != 0 && nmemb > std::numeric_limits<std::size_t>::max() / size) {
+        RtSafeLog(
+            "Invalid parameters for calloc, total size would overflow "
+            "std::size_t");
+        std::abort();
+      }
+      return AllocateFromFallbackBuffer(nmemb * size, "calloc");
+    }
+    calloc_in_init = true;
+    func = reinterpret_cast<CallocFn*>(::dlsym(RTLD_DEFAULT, "calloc"));
+    if (func == &MallocGuardInterceptCalloc) {
+      func = reinterpret_cast<CallocFn*>(::dlsym(RTLD_NEXT, "calloc"));
+    }
+    calloc_in_init = false;
+    if (!func) {
+      RtSafeLog("Could not find symbol for calloc.");
+      std::abort();
+    }
+    real_calloc.store(func, std::memory_order_release);
+  }
+
+  if (AreMallocGuardHooksInstalled() && MallocGuard::IsMallocGuarded())
+      [[unlikely]] {
+    ReportAllocation(SaturatingMul(nmemb, size));
+  }
+  ScopedMallocGuardIgnore ignore;
+  return func(nmemb, size);
+}
+
+// free handler
+void MallocGuardInterceptFree(void* ptr) {
+  const auto ptr_addr = reinterpret_cast<std::uintptr_t>(ptr);
+  const auto fallback_start =
+      reinterpret_cast<std::uintptr_t>(calloc_fallback_buffer);
+  if (ptr_addr >= fallback_start &&
+      ptr_addr < fallback_start + sizeof(calloc_fallback_buffer)) {
+    return;  // Ignore fallback buffer memory
+  }
+  static thread_local bool free_in_init = false;
+
+  FreeFn* func = real_free.load(std::memory_order_acquire);
+  if (!func) [[unlikely]] {
+    if (free_in_init) {
+      return;
+    }
+    free_in_init = true;
+    func = reinterpret_cast<FreeFn*>(::dlsym(RTLD_DEFAULT, "free"));
+    if (func == &MallocGuardInterceptFree) {
+      func = reinterpret_cast<FreeFn*>(::dlsym(RTLD_NEXT, "free"));
+    }
+    free_in_init = false;
+    if (!func) {
+      RtSafeLog("Could not find symbol for free.");
+      std::abort();
+    }
+    real_free.store(func, std::memory_order_release);
+  }
+  func(ptr);
+}
 
 }  // end anonymous namespace
 
@@ -722,201 +932,6 @@ ScopedThreadLocalReaction::~ScopedThreadLocalReaction() {
 }  // namespace intrinsic::icon
 
 extern "C" {
-
-static char calloc_fallback_buffer[1024];
-static std::atomic<size_t> calloc_fallback_pos{0};
-
-// malloc handler
-void* malloc_guard_intercept_malloc(std::size_t size) {
-  typedef void*(MallocFunction)(std::size_t);
-  static std::atomic<MallocFunction*> real_malloc{nullptr};
-  static thread_local bool malloc_in_init = false;
-
-  MallocFunction* func = real_malloc.load(std::memory_order_acquire);
-  if (!func) {
-    // `dlsym` internally calls `calloc` and `malloc` to allocate memory.
-    // To prevent infinite recursion when we call `dlsym` to find the real
-    // allocator functions, we use a static fallback buffer to serve any
-    // allocations requested during this initialization phase.
-    // We don't need this handling for `realloc` or `posix_memalign` because
-    // `dlsym` does not use them internally.
-    if (malloc_in_init) {
-      size_t current_pos =
-          calloc_fallback_pos.fetch_add(size, std::memory_order_relaxed);
-      if (current_pos + size > sizeof(calloc_fallback_buffer)) {
-        intrinsic::icon::RtSafeLog("Malloc fallback buffer exhausted.");
-        std::abort();
-      }
-      return calloc_fallback_buffer + current_pos;
-    }
-    malloc_in_init = true;
-    // We first use RTLD_DEFAULT to find the globally active definition of
-    // malloc (e.g., TCMalloc when linked into the main executable, or glibc's
-    // malloc). If RTLD_DEFAULT returns a pointer to this very interceptor
-    // function (which can happen if our symbol was interposed first), we fall
-    // back to RTLD_NEXT to find the next definition in the dynamic linker's
-    // search order and avoid infinite recursion.
-    func = (MallocFunction*)::dlsym(RTLD_DEFAULT, "malloc");
-    if (func == &malloc_guard_intercept_malloc) {
-      func = (MallocFunction*)::dlsym(RTLD_NEXT, "malloc");
-    }
-    malloc_in_init = false;
-    if (!func) {
-      intrinsic::icon::RtSafeLog("Could not find symbol for malloc.");
-      std::abort();
-    }
-    real_malloc.store(func, std::memory_order_release);
-  }
-
-  if (intrinsic::icon::AreMallocGuardHooksInstalled()) [[unlikely]] {
-    intrinsic::icon::ReportAllocation(size);
-  }
-  intrinsic::icon::ScopedMallocGuardIgnore ignore;
-  return func(size);
-}
-
-// realloc handler
-void* malloc_guard_intercept_realloc(void* ptr, std::size_t size) {
-  typedef void*(ReallocFunction)(void* ptr, std::size_t);
-  static std::atomic<ReallocFunction*> real_realloc{nullptr};
-
-  ReallocFunction* func = real_realloc.load(std::memory_order_acquire);
-  if (!func) {
-    // We first use RTLD_DEFAULT to find the globally active definition of
-    // realloc (e.g., TCMalloc when linked into the main executable, or glibc's
-    // realloc). If RTLD_DEFAULT returns a pointer to this very interceptor
-    // function (which can happen if our symbol was interposed first), we fall
-    // back to RTLD_NEXT to find the next definition in the dynamic linker's
-    // search order and avoid infinite recursion.
-    func = (ReallocFunction*)::dlsym(RTLD_DEFAULT, "realloc");
-    if (func == &malloc_guard_intercept_realloc) {
-      func = (ReallocFunction*)::dlsym(RTLD_NEXT, "realloc");
-    }
-    if (!func) {
-      intrinsic::icon::RtSafeLog("Could not find symbol for realloc.");
-      std::abort();
-    }
-    real_realloc.store(func, std::memory_order_release);
-  }
-
-  if (intrinsic::icon::AreMallocGuardHooksInstalled()) [[unlikely]] {
-    intrinsic::icon::ReportAllocation(size);
-  }
-  intrinsic::icon::ScopedMallocGuardIgnore ignore;
-  return func(ptr, size);
-}
-
-// posix_memalign handler
-int malloc_guard_intercept_posix_memalign(void** memptr, size_t alignment,
-                                          size_t size) {
-  typedef int(PosixMemalignFunction)(void**, size_t, size_t);
-  static std::atomic<PosixMemalignFunction*> real_posix_memalign{nullptr};
-
-  PosixMemalignFunction* func =
-      real_posix_memalign.load(std::memory_order_acquire);
-  if (!func) {
-    // We first use RTLD_DEFAULT to find the globally active definition of
-    // posix_memalign (e.g., TCMalloc when linked into the main executable, or
-    // glibc's posix_memalign). If RTLD_DEFAULT returns a pointer to this very
-    // interceptor function (which can happen if our symbol was interposed
-    // first), we fall back to RTLD_NEXT to find the next definition in the
-    // dynamic linker's search order and avoid infinite recursion.
-    func = (PosixMemalignFunction*)::dlsym(RTLD_DEFAULT, "posix_memalign");
-    if (func == &malloc_guard_intercept_posix_memalign) {
-      func = (PosixMemalignFunction*)::dlsym(RTLD_NEXT, "posix_memalign");
-    }
-    if (!func) {
-      intrinsic::icon::RtSafeLog("Could not find symbol for posix_memalign.");
-      std::abort();
-    }
-    real_posix_memalign.store(func, std::memory_order_release);
-  }
-
-  if (intrinsic::icon::AreMallocGuardHooksInstalled()) [[unlikely]] {
-    intrinsic::icon::ReportAllocation(size);
-  }
-  intrinsic::icon::ScopedMallocGuardIgnore ignore;
-  return func(memptr, alignment, size);
-}
-
-// calloc handler
-void* malloc_guard_intercept_calloc(std::size_t nmemb, std::size_t size) {
-  typedef void*(CallocFunction)(std::size_t, std::size_t);
-  static std::atomic<CallocFunction*> real_calloc{nullptr};
-  static thread_local bool calloc_in_init = false;
-
-  CallocFunction* func = real_calloc.load(std::memory_order_acquire);
-  if (!func) {
-    if (calloc_in_init) {
-      size_t alloc_size = nmemb * size;
-      size_t current_pos =
-          calloc_fallback_pos.fetch_add(alloc_size, std::memory_order_relaxed);
-      if (current_pos + alloc_size > sizeof(calloc_fallback_buffer)) {
-        intrinsic::icon::RtSafeLog("Calloc fallback buffer exhausted.");
-        std::abort();
-      }
-      return calloc_fallback_buffer + current_pos;
-    }
-    calloc_in_init = true;
-    // We first use RTLD_DEFAULT to find the globally active definition of
-    // calloc (e.g., TCMalloc when linked into the main executable, or glibc's
-    // calloc). If RTLD_DEFAULT returns a pointer to this very interceptor
-    // function (which can happen if our symbol was interposed first), we fall
-    // back to RTLD_NEXT to find the next definition in the dynamic linker's
-    // search order and avoid infinite recursion.
-    func = (CallocFunction*)::dlsym(RTLD_DEFAULT, "calloc");
-    if (func == &malloc_guard_intercept_calloc) {
-      func = (CallocFunction*)::dlsym(RTLD_NEXT, "calloc");
-    }
-    calloc_in_init = false;
-    if (!func) {
-      intrinsic::icon::RtSafeLog("Could not find symbol for calloc.");
-      std::abort();
-    }
-    real_calloc.store(func, std::memory_order_release);
-  }
-
-  if (intrinsic::icon::AreMallocGuardHooksInstalled()) [[unlikely]] {
-    intrinsic::icon::ReportAllocation(nmemb * size);
-  }
-  intrinsic::icon::ScopedMallocGuardIgnore ignore;
-  return func(nmemb, size);
-}
-
-// free handler
-void malloc_guard_intercept_free(void* ptr) {
-  if (ptr >= calloc_fallback_buffer &&
-      ptr < calloc_fallback_buffer + sizeof(calloc_fallback_buffer)) {
-    return;  // Ignore fallback buffer memory
-  }
-  typedef void(FreeFunction)(void*);
-  static std::atomic<FreeFunction*> real_free{nullptr};
-  static thread_local bool free_in_init = false;
-
-  FreeFunction* func = real_free.load(std::memory_order_acquire);
-  if (!func) {
-    if (free_in_init) {
-      return;
-    }
-    free_in_init = true;
-    // We first use RTLD_DEFAULT to find the globally active definition of
-    // free (e.g., TCMalloc when linked into the main executable, or glibc's
-    // free). If RTLD_DEFAULT returns a pointer to this very interceptor
-    // function (which can happen if our symbol was interposed first), we fall
-    // back to RTLD_NEXT to find the next definition in the dynamic linker's
-    // search order and avoid infinite recursion.
-    func = (FreeFunction*)::dlsym(RTLD_DEFAULT, "free");
-    if (func == &malloc_guard_intercept_free) {
-      func = (FreeFunction*)::dlsym(RTLD_NEXT, "free");
-    }
-    free_in_init = false;
-    if (!func) {
-      return;
-    }
-    real_free.store(func, std::memory_order_release);
-  }
-  func(ptr);
-}
 
 static thread_local int dl_intercept_depth = 0;
 
