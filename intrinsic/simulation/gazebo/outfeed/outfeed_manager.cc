@@ -163,11 +163,11 @@ grpc::Status OutfeedManager::ProcessOutfeed(
   const absl::Duration kOutfeedTimeout = absl::Seconds(5);
   const absl::Time start_time = absl::Now();
 
-  OutfeedRequest outfeed_request{
-      .bounds = kDefaultOutfeedBounds,
-      .world_name_prefix = request->prefix(),
-      .source = gz::math::eigen3::convert(
+  OutfeedCmdData outfeed_request{
+      .world_pos = gz::math::eigen3::convert(
           intrinsic_proto::FromProto(request->position())),
+      .bounds = kDefaultOutfeedBounds,
+      .prefix = request->prefix(),
   };
 
   if (request->has_bounds()) {
@@ -294,24 +294,20 @@ void OutfeedManager::Update(const gz::sim::UpdateInfo& _info,
     return;
   }
 
-  INTR_ASSIGN_OR_RETURN(OutfeedRequest req,
+  INTR_ASSIGN_OR_RETURN(OutfeedCmdData cmd,
                         to_be_outfed_.Dequeue(absl::ZeroDuration()),
                         _.LogError().With(ReturnVoid()));
 
   gz::sim::Entity world_entity =
       ecm.EntityByComponents(gz::sim::components::World());
   if (world_entity == gz::sim::kNullEntity) {
-    req.callback(InternalErrorBuilder() << "Could not find world entity");
+    cmd.callback(InternalErrorBuilder() << "Could not find world entity");
     return;
   }
 
-  OutfeedCmdData cmd{.world_pos = req.source,
-                     .bounds = req.bounds,
-                     .prefix = req.world_name_prefix,
-                     .callback = req.callback};
   INTR_RETURN_IF_ERROR(
       AddComponentWithValue<OutfeedCmd>(ecm, world_entity, cmd))
-      .With([&req](const absl::Status& s) { req.callback(s); });
+      .With([&cmd](const absl::Status& s) { cmd.callback(s); });
 }
 
 }  // namespace simulation

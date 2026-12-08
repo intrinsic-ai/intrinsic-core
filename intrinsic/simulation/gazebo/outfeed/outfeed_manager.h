@@ -34,6 +34,7 @@
 #include "gz/sim/Types.hh"
 #include "gz/sim/config.hh"
 #include "intrinsic/geometry/storage/geometry_deserializer.h"
+#include "intrinsic/simulation/gazebo/components/outfeed_component.h"
 #include "intrinsic/simulation/gazebo/proto/outfeed_service.grpc.pb.h"
 #include "intrinsic/simulation/gazebo/proto/outfeed_service.pb.h"
 #include "intrinsic/util/thread/concurrent_queue.h"
@@ -93,27 +94,9 @@ class GZ_SIM_VISIBLE OutfeedManager
   absl::Status RemoveProduct(gz::sim::Entity model_entity,
                              gz::sim::EntityComponentManager& ecm);
 
-  // An outfeed request is a notification from the calling RPC that we would
+  // OutfeedCmdData is a notification from the calling RPC that we would
   // like to remove some objects from simulataion.
-  struct OutfeedRequest {
-    // The bounds around the outfeed position to remove an object from. If the
-    // source is set to be a resource name, then this is ignored.
-    gz::math::Vector3d bounds;
-
-    // The prefix of the Intrinsic world object name for the models that should
-    // be removed. If the source is set to be a resource name, then this is
-    // derived from the outfeed object.
-    std::string world_name_prefix;
-
-    // The source of the outfeed request. Either the name of a resource or the
-    // world space position from which we'd like to remove objects.
-    gz::math::Vector3d source;
-
-    // The callback to use with the status of spawning this object. If the
-    // status is absl::OkStatus(), then the object is successfully spawned.
-    std::function<void(const absl::Status&)> callback;
-  };
-  intrinsic::ConcurrentQueue<OutfeedRequest> to_be_outfed_;
+  intrinsic::ConcurrentQueue<OutfeedCmdData> to_be_outfed_;
 
   std::unique_ptr<gz::sim::SdfEntityCreator> entity_creator_ = nullptr;
 
