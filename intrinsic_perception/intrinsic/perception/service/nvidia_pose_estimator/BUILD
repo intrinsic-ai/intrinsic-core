@@ -118,7 +118,6 @@ py_library(
     name = "nvidia_pose_estimator_asset_utils_lib",
     srcs = ["util/asset_utils.py"],
     deps = [
-        ":nvidia_pose_estimator_model_asset_utils_lib",
         "//intrinsic/storage/content_addressable_storage/python:client_helpers",
         "//intrinsic_perception/intrinsic/perception/service/ioc_train_service/proto:ioc_pose_estimator_params_py_pb2",
         "//intrinsic_sdk/intrinsic/assets:id_utils_py",
@@ -126,13 +125,18 @@ py_library(
         "@ai_intrinsic_sdks_pip_deps//numpy",
         "@ai_intrinsic_sdks_pip_deps//trimesh",
         "@com_github_grpc_grpc//src/python/grpcio/grpc:grpcio",
-        "@com_google_protobuf//:protobuf_python",
         "@intrinsic_apis//intrinsic/assets/proto:id_py_pb2",
         "@intrinsic_apis//intrinsic/assets/proto:installed_assets_py_pb2",
         "@intrinsic_apis//intrinsic/assets/proto:view_py_pb2",
         "@intrinsic_apis//intrinsic/perception/proto/v1:perception_model_py_pb2",
         "@intrinsic_apis//intrinsic/storage/content_addressable_storage/proto:cas_service_py_pb2_grpc",
     ],
+)
+
+py_library(
+    name = "nvidia_pose_estimator_asset_cache_lib",
+    srcs = ["util/asset_cache.py"],
+    deps = ["//intrinsic_sdk/intrinsic/assets:id_utils_py"],
 )
 
 py_library(
@@ -189,6 +193,7 @@ py_library(
         "configs/default_config.textproto",
     ],
     deps = [
+        ":nvidia_pose_estimator_asset_cache_lib",
         ":nvidia_pose_estimator_asset_utils_lib",
         ":nvidia_pose_estimator_config_utils_lib",
         ":nvidia_pose_estimator_data_classes_lib",

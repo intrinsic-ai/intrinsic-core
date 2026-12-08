@@ -263,6 +263,20 @@ on `50051`:
 --------------------------------------------------
 ```
 
+**CAD models and asset reloading.** Each request re-reads the asset from the registry, so
+re-registering an asset applies without a restart (keeping the cached CAD model when only the
+prompt or threshold changed) and uninstalling it takes effect immediately. Without an asset
+registry, a request for `<package>.<name>` uses `/tmp/cad_models/<package>.<name>.ply` (or `.obj`)
+inside the container, so mount your models there, e.g. `-v "$PWD/cad_models":/tmp/cad_models`. In
+a cluster, the same file is used for an asset that is not installed or has no CAD file in CAS (if
+an asset's CAD file is in CAS but no CAS address is configured, the request fails instead of
+falling back to local files). Local files are converted to binary `.ply` in `/tmp/cad_cache/`,
+outside the mounted directory, leaving the original untouched; editing a local file takes effect on
+the next request. If the asset's CAD model changes or is deleted while `RunPoseEstimation` waits for
+the GPU, it reloads and retries up to twice (returning `ABORTED` if it still keeps changing, or
+`INVALID_ARGUMENT` if the asset no longer has a CAD model). It returns `UNAVAILABLE` if the registry
+is down and the asset is not cached.
+
 ### 2.5. Debug Artifacts and Visualization Publishing
 
 `DebugConfig.publish_visualization` (**enabled by default** in `configs/default_config.textproto`)

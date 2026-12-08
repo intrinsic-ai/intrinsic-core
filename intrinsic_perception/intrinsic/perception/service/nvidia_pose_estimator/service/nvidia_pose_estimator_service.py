@@ -17,8 +17,11 @@
 # ruff: noqa: E402
 from __future__ import annotations
 
+from collections.abc import Iterator
 from collections.abc import Sequence
+import contextlib
 import dataclasses
+import functools
 import gc
 import logging
 import os
@@ -28,11 +31,14 @@ import threading
 import time
 import types
 from typing import Any
+from typing import cast
+from typing import NoReturn
 
 import cv2
 import grpc
 
 from intrinsic_perception.intrinsic.perception.service.nvidia_pose_estimator.proto import nvidia_service_config_pb2
+from intrinsic_perception.intrinsic.perception.service.nvidia_pose_estimator.util import asset_cache
 from intrinsic_perception.intrinsic.perception.service.nvidia_pose_estimator.util import asset_utils
 from intrinsic_perception.intrinsic.perception.service.nvidia_pose_estimator.util import config_utils
 from intrinsic_perception.intrinsic.perception.service.nvidia_pose_estimator.util import data_classes
@@ -83,6 +89,11 @@ from intrinsic.platform.pubsub.python import pubsub
 from intrinsic.storage.content_addressable_storage.proto import cas_service_pb2_grpc
 
 _PACKAGE_DIR = pathlib.Path(__file__).resolve().parent.parent
+# Where users place (and may mount) manual fallback CAD files.
+_LOCAL_CAD_DIR = pathlib.Path("/tmp/cad_models")
+# Where the asset cache writes converted CAD models; see asset_cache. Kept out
+# of _LOCAL_CAD_DIR, which holds the user's CAD files and may be a mount.
+_CAD_CACHE_DIR = pathlib.Path("/tmp/cad_cache")
 _INSTALLED_ASSETS_INTERFACE = "grpc://intrinsic_proto.assets.v1.InstalledAssets"
 CAS_ADDRESS = os.environ.get(
     "CAS_ADDRESS",
@@ -99,10 +110,20 @@ _METERS_UNIT_THRESHOLD: float = 2.0
 _METERS_TO_MM: float = 1000.0
 # Service manifest requests one GPU, which is always seen as device 0.
 _CUDA_DEVICE_ID: int = 0
+# Reload retries when an asset's CAD model changes while waiting for the GPU.
+_MAX_ASSET_CHANGE_RETRIES: int = 2
 
 
 class _ClientCancelledError(Exception):
   """Raised when the client disconnects or times out before GPU execution."""
+
+
+class _AssetChangedError(Exception):
+  """Raised when a request's CAD model is retired before GPU execution."""
+
+
+class _RegistryUnavailableError(Exception):
+  """Raised when the asset registry is unavailable and the asset not cached."""
 
 
 def _clear_gpu_cache() -> None:
@@ -377,7 +398,11 @@ class CustomFoundationPoseRegistry(fp_pose.FoundationPoseRegistry):
           self.estimators.pop(k) for k in list(self.estimators) if k[:2] == key
       ]
     for estimator in stale:
-      estimator.close()
+      # One failing close must not keep the others open.
+      try:
+        estimator.close()
+      except Exception:  # pylint: disable=broad-except
+        logging.exception("Failed to close an evicted estimator for %s.", key)
 
   def close(self) -> None:
     """Closes all cached FoundationPose estimators while keeping registered CAD paths."""
@@ -468,15 +493,11 @@ class NvidiaPoseEstimatorService(
       ) = None,
   ):
     self._config = config_utils.resolve_service_config(config, _PACKAGE_DIR)
-    self._asset_prompt_cache: dict[str, tuple[str | None, float | None]] = {}
-    self._cad_model_cache: dict[str, pathlib.Path] = {}
-    # Upstream obj_id allocated to each CAD file, so that distinct or updated
-    # meshes never share an upstream cache entry. Guarded by _cache_lock.
-    self._cad_obj_ids: dict[pathlib.Path, int] = {}
-    self._cad_file_stats: dict[pathlib.Path, tuple[int, int]] = {}
-    self._next_cad_obj_id: int = 1
-    self._cache_lock = threading.RLock()
     self._gpu_lock = threading.Lock()
+    # Pose estimator assets and their CAD models. Retired CAD models are only
+    # torn down under _gpu_lock (see _reclaim_cads_locked), so never during an
+    # inference.
+    self._assets = asset_cache.AssetCache(_CAD_CACHE_DIR)
 
     # Outside a cluster there is no asset registry or CAS to talk to; the
     # pipeline then reads weights from MODELS_DIR.
@@ -658,6 +679,8 @@ class NvidiaPoseEstimatorService(
     """Releases all models and per-asset caches from GPU VRAM.
 
     The handles are reset to None, so the next request reloads the models.
+    Cached assets and their CAD files stay: the next request registers the
+    CAD models again.
     """
     if self._pose_registry is not None:
       self._pose_registry.reset()
@@ -678,11 +701,6 @@ class NvidiaPoseEstimatorService(
     self._pose_renderer = None
     self._processor = None
     self._fs_engine = None
-    with self._cache_lock:
-      self._cad_model_cache.clear()
-      self._asset_prompt_cache.clear()
-      self._cad_obj_ids.clear()
-      self._cad_file_stats.clear()
     _clear_gpu_cache()
 
   def warmup(
@@ -715,31 +733,124 @@ class NvidiaPoseEstimatorService(
     inference_parameters.Unpack(override)
     return override
 
+  def _load_asset(
+      self, asset_key: str, asset_id: id_pb2.Id
+  ) -> asset_cache.CachedAsset | None:
+    """Returns the asset from the cache, reloading it if it changed."""
+    return self._assets.load(
+        asset_key, functools.partial(self._fetch_asset, asset_key, asset_id)
+    )
+
+  def _fetch_asset(
+      self,
+      asset_key: str,
+      asset_id: id_pb2.Id,
+      current: asset_cache.CachedAsset | None,
+  ) -> tuple[asset_cache.AssetSpec, asset_cache.CadWriter | None] | None:
+    """Fetches an asset spec and CAD writer, or None to keep `current`."""
+    try:
+      installed_asset = asset_utils.fetch_installed_asset(
+          asset_id, self._assets_client
+      )
+    except grpc.RpcError as e:
+      # For a cached asset the fetch is only a freshness check (NOT_FOUND is
+      # already handled in fetch_installed_asset), so keep it on any RPC error.
+      if current is not None:
+        logging.warning(
+            "Failed to refresh asset '%s' from registry; using the cached"
+            " asset: %s",
+            asset_key,
+            e,
+        )
+        return None
+      if cast(grpc.Call, e).code() in (
+          grpc.StatusCode.UNAVAILABLE,
+          grpc.StatusCode.DEADLINE_EXCEEDED,
+      ):
+        raise _RegistryUnavailableError(
+            f"Cannot fetch asset '{asset_key}': the asset registry is"
+            f" unavailable: {e}"
+        ) from e
+      raise
+    version, prompt, threshold = None, None, None
+    cad_hash, cad_source, write_cad = None, None, None
+    if installed_asset is not None:
+      perception_model = model_asset_utils.unpack_perception_model(
+          installed_asset
+      )
+      version = installed_asset.metadata.id_version.version or None
+      prompt, threshold = asset_utils.extract_prompt(perception_model)
+      cad = asset_utils.cad_hash(perception_model)
+      if cad is not None:
+        if self._cas_stub is None:
+          raise RuntimeError(
+              f"The CAD model of asset '{asset_key}' is in CAS, but no CAS"
+              " address is configured; set CAS_ADDRESS."
+          )
+        cad_hash, cad_source = cad.hash, cad.source
+        write_cad = functools.partial(
+            asset_utils.write_cas_cad, self._cas_stub, perception_model
+        )
+    if cad_hash is None:
+      local_path = asset_utils.find_local_cad(
+          asset_key=asset_key, out_dir=_LOCAL_CAD_DIR
+      )
+      if local_path is not None:
+        cad_hash = asset_utils.hash_local_cad(local_path)
+        cad_source = str(local_path)
+        write_cad = functools.partial(asset_utils.write_local_cad, local_path)
+    spec = asset_cache.AssetSpec(
+        version=version,
+        prompt=prompt,
+        threshold=threshold,
+        cad_hash=cad_hash,
+        cad_source=cad_source,
+    )
+    return spec, write_cad
+
+  def _reclaim_cads_locked(self) -> None:
+    """Tears down retired CAD models and runs gc.collect() under _gpu_lock."""
+    reclaimed = self._assets.pop_reclaimable()
+    for cad in reclaimed:
+      try:
+        self._evict_cad(cad.obj_id)
+      except Exception:  # pylint: disable=broad-except
+        logging.exception("Failed to evict CAD model obj_id=%d.", cad.obj_id)
+      try:
+        cad.path.unlink(missing_ok=True)
+      except OSError as e:
+        logging.warning("Failed to remove CAD file '%s': %s", cad.path, e)
+    if reclaimed:
+      # Mirrors upstream PoseEstimator._release so evicted estimators free VRAM.
+      gc.collect()
+
+  @contextlib.contextmanager
+  def _locked_gpu(self) -> Iterator[None]:
+    """Holds _gpu_lock, tearing down retired CAD models on entry and exit."""
+    with self._gpu_lock:
+      self._reclaim_cads_locked()
+      try:
+        yield
+      finally:
+        self._reclaim_cads_locked()
+
+  def _evict_cad(self, obj_id: int) -> None:
+    """Evicts a CAD model's mesh and estimators from renderer and registry."""
+    mesh_key = path_resolver.pipeline_mesh_key(obj_id)
+    if self._pose_renderer is not None:
+      self._pose_renderer.evict_cad(mesh_key)
+    if self._pose_registry is not None:
+      self._pose_registry.evict_cad(mesh_key)
+
   def _resolve_prompt(
       self,
-      asset_id: id_pb2.Id | None = None,
+      spec: asset_cache.AssetSpec,
       request_config: (
           nvidia_service_config_pb2.NvidiaPoseEstimatorServiceConfig | None
       ) = None,
   ) -> tuple[str, float]:
-    """Resolves the SAM3 prompt and confidence threshold for one request."""
-    prompt, threshold = None, None
-    if asset_id is not None and asset_id.name:
-      asset_key = id_utils.id_from_proto(asset_id)
-      with self._cache_lock:
-        cached = self._asset_prompt_cache.get(asset_key)
-      if cached is not None:
-        prompt, threshold = cached
-      else:
-        local_cache: dict[str, tuple[str | None, float | None]] = {}
-        prompt, threshold = asset_utils.resolve_prompt(
-            asset_id=asset_id,
-            assets_client=self._assets_client,
-            prompt_cache=local_cache,
-        )
-        if asset_key in local_cache:
-          with self._cache_lock:
-            self._asset_prompt_cache[asset_key] = local_cache[asset_key]
+    """Resolves prompt and threshold from override, asset, or config."""
+    prompt, threshold = spec.prompt, spec.threshold
 
     if request_config is not None:
       request_sam3 = request_config.sam3_detection
@@ -1020,36 +1131,6 @@ class NvidiaPoseEstimatorService(
       )
     return reprojected_depth
 
-  def _obj_id_for_cad(self, cad_model_path: pathlib.Path | None) -> int:
-    """Returns the upstream obj_id for a CAD file, allocating one if new or modified."""
-    if cad_model_path is None or not cad_model_path.is_file():
-      raise ValueError(f"CAD model file does not exist: {cad_model_path}")
-    key = cad_model_path.resolve()
-    st = key.stat()
-    file_sig = (st.st_mtime_ns, st.st_size)
-    old_obj_id = None
-    with self._cache_lock:
-      if key not in self._cad_obj_ids:
-        obj_id = self._next_cad_obj_id
-        self._next_cad_obj_id += 1
-        self._cad_obj_ids[key] = obj_id
-        self._cad_file_stats[key] = file_sig
-      elif self._cad_file_stats.get(key) != file_sig:
-        old_obj_id = self._cad_obj_ids[key]
-        obj_id = self._next_cad_obj_id
-        self._next_cad_obj_id += 1
-        self._cad_obj_ids[key] = obj_id
-        self._cad_file_stats[key] = file_sig
-      current_obj_id = self._cad_obj_ids[key]
-    # Evict CAD outside _cache_lock in case file is modified on disk.
-    if old_obj_id is not None:
-      old_mesh_key = path_resolver.pipeline_mesh_key(old_obj_id)
-      if self._pose_renderer is not None:
-        self._pose_renderer.evict_cad(old_mesh_key)
-      if self._pose_registry is not None:
-        self._pose_registry.evict_cad(old_mesh_key)
-    return current_obj_id
-
   def _estimate_poses(
       self,
       views: Sequence[image_utils.CameraFrame] | image_utils.CameraFrame,
@@ -1058,6 +1139,8 @@ class NvidiaPoseEstimatorService(
       cad_model_path: pathlib.Path | None = None,
       confidence_threshold: float | None = None,
       inference_config: fp_inference_config.InferenceConfig | None = None,
+      *,
+      obj_id: int,
   ) -> tuple[list[data_classes.PipelinePrediction], dict[str, Any]]:
     """Runs full in-memory estimation pipeline for the target prompt and views.
 
@@ -1071,6 +1154,7 @@ class NvidiaPoseEstimatorService(
         when `inference_config` is None.
       inference_config: Validated pipeline config (service defaults merged with
         any per-request override). Built from the service config when None.
+      obj_id: Upstream id to cache the CAD model's mesh and estimators under.
 
     Returns:
       The kept predictions and a routing/debug info dictionary.
@@ -1115,10 +1199,8 @@ class NvidiaPoseEstimatorService(
     if self._pose_estimator is None or self._processor is None:
       raise RuntimeError("Perception pipeline is not initialized.")
 
-    mesh_key = path_resolver.pipeline_mesh_key(
-        self._obj_id_for_cad(cad_model_path)
-    )
-    dataset, obj_id = mesh_key
+    mesh_key = path_resolver.pipeline_mesh_key(obj_id)
+    dataset, _ = mesh_key
     logging.info(
         "Pose estimation with CAD model %s (obj_id=%d)",
         cad_model_path,
@@ -1267,7 +1349,14 @@ class NvidiaPoseEstimatorService(
     Raises:
       ValueError: If request validation fails (missing `asset_id`, camera views,
         CAD model, or invalid `debug.artifact_dir`).
-      RuntimeError: If an internal pipeline or inference error occurs.
+      model_asset_utils.ModelAssetError: If the asset carries no
+        PerceptionModel, i.e. is not a pose estimator.
+      _RegistryUnavailableError: If the asset registry is unavailable and the
+        asset is not cached.
+      _AssetChangedError: If the asset got a new CAD model or was deleted
+        while waiting for the GPU across all retry attempts.
+      RuntimeError: If loading the asset, the pipeline or the inference fails
+        unexpectedly.
     """
     t0 = time.perf_counter()
     logging.info("RunPoseEstimation called")
@@ -1299,164 +1388,213 @@ class NvidiaPoseEstimatorService(
               f" '..' traversal: {request_config.debug.artifact_dir!r}"
           )
 
-      prompt, custom_conf_thresh = self._resolve_prompt(
-          asset_id=asset_id, request_config=request_config
-      )
-      # Per-request overrides are client input: merge and validate them here
-      # so a bad override is rejected as INVALID_ARGUMENT before taking the
-      # GPU lock. build_inference_config raises ValueError on bad values.
+      asset_key = id_utils.id_from_proto(asset_id)
+      # Per-request overrides are client input: merge them once here; fields are
+      # validated per load below before taking the GPU lock.
       effective_config = (
           nvidia_service_config_pb2.NvidiaPoseEstimatorServiceConfig()
       )
       effective_config.CopyFrom(self._config)
       if request_config is not None:
         effective_config.MergeFrom(request_config)
-      inference_config = config_utils.build_inference_config(
-          effective_config,
-          sam3_confidence_threshold_override=custom_conf_thresh,
-      )
-      asset_key = id_utils.id_from_proto(asset_id)
-      with self._cache_lock:
-        cad_model_path = self._cad_model_cache.get(asset_key)
-        if cad_model_path is not None and not cad_model_path.is_file():
-          self._cad_model_cache.pop(asset_key, None)
-          cad_model_path = None
-      if cad_model_path is None:
-        cad_model_path = asset_utils.get_local_cad_path_from_asset(
-            asset_id=asset_id,
-            assets_client=self._assets_client,
-            cas_stub=self._cas_stub,
-            cad_cache={},
-        )
-        if cad_model_path is None or not cad_model_path.is_file():
+    except Exception as e:
+      self._abort_setup_error(error=e, context=context, start_time=t0)
+
+    attempt = 0
+    while True:
+      try:
+        asset = self._load_asset(asset_key, asset_id)
+        if asset is None:
           raise ValueError(f"No CAD model found for asset '{display_name}'.")
-        with self._cache_lock:
-          self._cad_model_cache[asset_key] = cad_model_path
-    except ValueError as e:
+        prompt, custom_conf_thresh = self._resolve_prompt(
+            asset.spec, request_config=request_config
+        )
+        # build_inference_config raises ValueError on bad override or threshold.
+        inference_config = config_utils.build_inference_config(
+            effective_config,
+            sam3_confidence_threshold_override=custom_conf_thresh,
+        )
+      except Exception as e:
+        self._abort_setup_error(error=e, context=context, start_time=t0)
+
+      try:
+        with self._locked_gpu():
+          if context is not None and not context.is_active():
+            # Raise a dedicated exception rather than calling context.abort()
+            # inside the try block: grpcio's ServicerContext.abort() raises
+            # Exception(), which would otherwise be caught by `except Exception`
+            # below and overwritten with StatusCode.INTERNAL.
+            raise _ClientCancelledError(
+                "Client cancelled or timed out while waiting for GPU lock."
+            )
+          # Retired CAD models are only torn down under _gpu_lock, so one that
+          # is still the asset's here stays valid until the lock is released.
+          current = self._assets.get(asset_key)
+          if current is None or current.cad is not asset.cad:
+            if attempt < _MAX_ASSET_CHANGE_RETRIES:
+              attempt += 1
+              logging.info(
+                  "Asset '%s' changed while waiting for the GPU; reloading and"
+                  " retrying (%d/%d).",
+                  display_name,
+                  attempt,
+                  _MAX_ASSET_CHANGE_RETRIES,
+              )
+              continue
+            raise _AssetChangedError(
+                f"Asset '{display_name}' got a new CAD model or was deleted"
+                " while this request waited for the GPU; retry the request."
+            )
+          cad = asset.cad
+          if self._pose_estimator is None or self._processor is None:
+            self._init_perception_pipeline()
+          if self._fs_engine is None:
+            self._init_foundation_stereo()
+
+          predictions, routing_info = self._estimate_poses(
+              views=views,
+              base_camera_idx=0,
+              prompt=prompt,
+              cad_model_path=cad.path,
+              inference_config=inference_config,
+              obj_id=cad.obj_id,
+          )
+
+          all_estimates = sorted(
+              predictions, key=lambda p: p.score, reverse=True
+          )
+
+          # effective_config already has the per-request debug override merged.
+          debug_cfg = effective_config.debug
+          debug_dir = (
+              debug_cfg.artifact_dir
+              if debug_cfg.HasField("artifact_dir")
+              else None
+          )
+          publish_vis = debug_cfg.publish_visualization
+
+          if debug_dir or publish_vis:
+            debug_utils.save_debug_artifacts(
+                artifact_dir=debug_dir,
+                routing_info=routing_info,
+                target_name=display_name,
+                prompt=prompt,
+                obj_id=cad.obj_id,
+                estimates=[
+                    {
+                        "id": display_name,
+                        "score": p.score,
+                        "fp_score": p.fp_score,
+                        "visibility_score": p.visibility_score,
+                    }
+                    for p in all_estimates
+                ],
+                views=views,
+                pose_renderer=self._pose_renderer,
+                cad_model_path=cad.path,
+                confidence_threshold=custom_conf_thresh,
+                depth_source=_DepthSource.Name(self._depth_source),
+                detection_image_pub=(
+                    self._detection_image_pub if publish_vis else None
+                ),
+                pose_image_pub=self._pose_image_pub if publish_vis else None,
+            )
+
+        response = v1_pose_estimation_service_pb2.RunPoseEstimationResponse()
+        for pred in all_estimates:
+          pe = response.pose_estimates.add()
+          pe.id = display_name
+          pe.score = pred.score
+          pose_mat = pred.pose_matrix_4x4
+          rotation = rotation3.Rotation3.from_matrix(
+              pose_mat[:3, :3], rtol=1e-05, atol=1e-05
+          )
+          pe.camera_t_target.CopyFrom(
+              proto_conversion.pose_to_proto(
+                  pose3.Pose3(
+                      rotation=rotation3.Rotation3(
+                          quat=rotation.quaternion, normalize=True
+                      ),
+                      translation=pose_mat[:3, 3],
+                  )
+              )
+          )
+        logging.info(
+            "RunPoseEstimation completed in %.3fs (%d pose estimates).",
+            time.perf_counter() - t0,
+            len(response.pose_estimates),
+        )
+        return response
+      except _ClientCancelledError as e:
+        logging.warning("%s (after %.3fs)", e, time.perf_counter() - t0)
+        if context is not None:
+          context.abort(grpc.StatusCode.CANCELLED, str(e))
+        raise
+      except _AssetChangedError as e:
+        logging.warning("%s (after %.3fs)", e, time.perf_counter() - t0)
+        if context is not None:
+          context.abort(grpc.StatusCode.ABORTED, str(e))
+        raise
+      except Exception as e:
+        logging.error(
+            "Error in RunPoseEstimation after %.3fs: %s",
+            time.perf_counter() - t0,
+            e,
+            exc_info=True,
+        )
+        if context is not None:
+          context.abort(grpc.StatusCode.INTERNAL, str(e))
+        raise RuntimeError(f"Pose estimation failed: {e}") from e
+
+  @staticmethod
+  def _abort_setup_error(
+      error: Exception,
+      context: grpc.ServicerContext | None,
+      start_time: float,
+  ) -> NoReturn:
+    """Logs a request-preparation error, aborts the RPC context, and raises."""
+    if isinstance(error, (ValueError, model_asset_utils.ModelAssetError)):
       logging.error(
           "Invalid argument in RunPoseEstimation after %.3fs: %s",
-          time.perf_counter() - t0,
-          e,
+          time.perf_counter() - start_time,
+          error,
           exc_info=True,
       )
       if context is not None:
-        context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(e))
-      raise
-
-    try:
-      with self._gpu_lock:
-        if context is not None and not context.is_active():
-          # Raise a dedicated exception rather than calling context.abort()
-          # inside the try block: grpcio's ServicerContext.abort() raises
-          # Exception(), which would otherwise be caught by `except Exception`
-          # below and overwritten with StatusCode.INTERNAL.
-          raise _ClientCancelledError(
-              "Client cancelled or timed out while waiting for GPU lock."
-          )
-        if self._pose_estimator is None or self._processor is None:
-          self._init_perception_pipeline()
-        if self._fs_engine is None:
-          self._init_foundation_stereo()
-
-        predictions, routing_info = self._estimate_poses(
-            views=views,
-            base_camera_idx=0,
-            prompt=prompt,
-            cad_model_path=cad_model_path,
-            inference_config=inference_config,
-        )
-
-        all_estimates = sorted(predictions, key=lambda p: p.score, reverse=True)
-
-        # effective_config already has the per-request debug override merged.
-        debug_cfg = effective_config.debug
-        debug_dir = (
-            debug_cfg.artifact_dir
-            if debug_cfg.HasField("artifact_dir")
-            else None
-        )
-        publish_vis = debug_cfg.publish_visualization
-
-        if debug_dir or publish_vis:
-          resolved_obj_id = routing_info.get("obj_id")
-          if resolved_obj_id is None:
-            resolved_obj_id = self._obj_id_for_cad(cad_model_path)
-          debug_utils.save_debug_artifacts(
-              artifact_dir=debug_dir,
-              routing_info=routing_info,
-              target_name=display_name,
-              prompt=prompt,
-              obj_id=resolved_obj_id,
-              estimates=[
-                  {
-                      "id": display_name,
-                      "score": p.score,
-                      "fp_score": p.fp_score,
-                      "visibility_score": p.visibility_score,
-                  }
-                  for p in all_estimates
-              ],
-              views=views,
-              pose_renderer=self._pose_renderer,
-              cad_model_path=cad_model_path,
-              confidence_threshold=custom_conf_thresh,
-              depth_source=_DepthSource.Name(self._depth_source),
-              detection_image_pub=(
-                  self._detection_image_pub if publish_vis else None
-              ),
-              pose_image_pub=self._pose_image_pub if publish_vis else None,
-          )
-
-      response = v1_pose_estimation_service_pb2.RunPoseEstimationResponse()
-      for pred in all_estimates:
-        pe = response.pose_estimates.add()
-        pe.id = display_name
-        pe.score = pred.score
-        pose_mat = pred.pose_matrix_4x4
-        rotation = rotation3.Rotation3.from_matrix(
-            pose_mat[:3, :3], rtol=1e-05, atol=1e-05
-        )
-        pe.camera_t_target.CopyFrom(
-            proto_conversion.pose_to_proto(
-                pose3.Pose3(
-                    rotation=rotation3.Rotation3(
-                        quat=rotation.quaternion, normalize=True
-                    ),
-                    translation=pose_mat[:3, 3],
-                )
-            )
-        )
-      logging.info(
-          "RunPoseEstimation completed in %.3fs (%d pose estimates).",
-          time.perf_counter() - t0,
-          len(response.pose_estimates),
-      )
-      return response
-    except _ClientCancelledError as e:
-      logging.warning("%s (after %.3fs)", e, time.perf_counter() - t0)
-      if context is not None:
-        context.abort(grpc.StatusCode.CANCELLED, str(e))
-      raise
-    except Exception as e:
-      logging.error(
-          "Error in RunPoseEstimation after %.3fs: %s",
-          time.perf_counter() - t0,
-          e,
-          exc_info=True,
+        context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(error))
+      raise error
+    if isinstance(error, _RegistryUnavailableError):
+      logging.warning(
+          "%s (after %.3fs)", error, time.perf_counter() - start_time
       )
       if context is not None:
-        context.abort(grpc.StatusCode.INTERNAL, str(e))
-      raise RuntimeError(f"Pose estimation failed: {e}") from e
+        context.abort(grpc.StatusCode.UNAVAILABLE, str(error))
+      raise error
+    logging.error(
+        "Error preparing RunPoseEstimation after %.3fs: %s",
+        time.perf_counter() - start_time,
+        error,
+        exc_info=True,
+    )
+    if context is not None:
+      context.abort(
+          grpc.StatusCode.INTERNAL,
+          f"Failed to prepare pose estimation: {type(error).__name__}: {error}",
+      )
+    raise RuntimeError(f"Pose estimation setup failed: {error}") from error
 
   def DeletePoseEstimation(
       self,
       request: v1_pose_estimation_service_pb2.DeletePoseEstimationRequest,
       context: grpc.ServicerContext | None = None,
   ) -> empty_pb2.Empty:
-    """Drops one asset's cached prompt, CAD model, mesh and estimators.
+    """Drops one asset from the cache.
 
-    The models are shared by every asset and stay loaded. The asset's obj_id is
-    also evicted so a re-downloaded CAD model at the same path gets a fresh id.
+    Never waits for an inference. Its CAD model's file, mesh and estimators
+    are torn down right away if the GPU is idle, else by the running inference
+    before it releases the GPU. A request for the asset still waiting for the
+    GPU reloads and retries up to `_MAX_ASSET_CHANGE_RETRIES` times before
+    failing with ABORTED. The models are shared by every asset and stay loaded.
     """
     if not request.HasField("asset_id") or not request.asset_id.name:
       return empty_pb2.Empty()
@@ -1468,27 +1606,10 @@ class NvidiaPoseEstimatorService(
         context.abort(grpc.StatusCode.INVALID_ARGUMENT, str(e))
       raise
     logging.info("Dropping cached state for asset '%s'.", asset_key)
-    with self._gpu_lock:
-      with self._cache_lock:
-        self._asset_prompt_cache.pop(asset_key, None)
-        cad_path = self._cad_model_cache.pop(asset_key, None)
-        obj_id = None
-        if cad_path:
-          resolved_cad = cad_path.resolve()
-          obj_id = self._cad_obj_ids.pop(resolved_cad, None)
-          self._cad_file_stats.pop(resolved_cad, None)
-      if cad_path:
-        try:
-          cad_path.unlink(missing_ok=True)
-        except OSError as e:
-          logging.warning(
-              "Failed to remove cached CAD file '%s': %s", cad_path, e
-          )
-      if obj_id is None:
-        return empty_pb2.Empty()
-      mesh_key = path_resolver.pipeline_mesh_key(obj_id)
-      if self._pose_renderer is not None:
-        self._pose_renderer.evict_cad(mesh_key)
-      if self._pose_registry is not None:
-        self._pose_registry.evict_cad(mesh_key)
+    self._assets.remove(asset_key)
+    if self._gpu_lock.acquire(blocking=False):
+      try:
+        self._reclaim_cads_locked()
+      finally:
+        self._gpu_lock.release()
     return empty_pb2.Empty()
