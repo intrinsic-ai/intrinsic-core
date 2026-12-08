@@ -14,6 +14,7 @@
 
 load("//bazel:cc_macros.bzl", "cc_binary")
 load("//intrinsic_sdk/bazel:cc_oci_image.bzl", "cc_oci_image")
+load("//intrinsic_sdk/bazel:container.bzl", "container_layer")
 
 package(default_visibility = [
     "//visibility:private",
@@ -74,18 +75,19 @@ filegroup(
     ],
 )
 
+# Place waitforservices under the runtime intrinsic path so the container's
+# intrinsic symlink resolves it.
+container_layer(
+    name = "waitforservices_layer",
+    directory = "/intrinsic_runtime/intrinsic/kubernetes/waitforservices",
+    files = ["//intrinsic/kubernetes/waitforservices"],
+)
+
 cc_oci_image(
     name = "world-image",
     binary = ":world_binary",
     data_path = "/",
-    files = [
-        "//intrinsic/kubernetes/waitforservices",
-    ],
-
-    # TODO(b/477580650): Remove once waitforservices is migrated out of google3.
-    symlinks = {
-        "/intrinsic_runtime/intrinsic/kubernetes/waitforservices/waitforservices": "/google3/intrinsic/kubernetes/waitforservices/waitforservices",
-    },
+    extra_tars = [":waitforservices_layer"],
     visibility = [
         "//intrinsic_runtime/kubernetes/intrinsic_base:__pkg__",
     ],
