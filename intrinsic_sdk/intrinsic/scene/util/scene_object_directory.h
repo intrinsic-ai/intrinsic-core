@@ -16,7 +16,6 @@
 #define INTRINSIC_SCENE_UTIL_SCENE_OBJECT_DIRECTORY_H_
 
 #include <memory>
-#include <optional>
 
 #include "absl/base/nullability.h"
 #include "absl/status/status.h"
@@ -33,16 +32,17 @@ namespace intrinsic::scene_object {
 // its `geometries/` subdirectory.
 struct SceneObjectDirectory {
   intrinsic_proto::scene_object::v1::SceneObject scene_object;
-  std::optional<google::protobuf::FileDescriptorSet> file_descriptor_set;
   std::unique_ptr<geo::GeometryLibrary> geometry_library;
 };
 
 // Loads a SceneObject directory from `<input_dir>/` containing
-// `scene_object.pbtxt`, optional `file_descriptor_set.binpb`, and
-// `geometries/<hash>` files resolved by a `GeometryLibrary` rooted at
-// `<input_dir>/geometries`.
+// `scene_object.pbtxt` and `geometries/<hash>` files resolved by a
+// `GeometryLibrary` rooted at `<input_dir>/geometries`.
+// When `fds` is non-null, resolves expanded `google.protobuf.Any`
+// `user_data` entries using `*fds`.
 absl::StatusOr<SceneObjectDirectory> ReadSceneObjectDirectory(
-    absl::string_view input_dir);
+    absl::string_view input_dir,
+    const google::protobuf::FileDescriptorSet* absl_nullable fds = nullptr);
 
 // Writes a SceneObject directory into `<output_dir>/`.
 // When `source_geometries` is non-null, re-serializes referenced geometries and
@@ -51,9 +51,10 @@ absl::StatusOr<SceneObjectDirectory> ReadSceneObjectDirectory(
 // analytic primitives remain inline. When `source_geometries` is non-null,
 // cached `generated_renderable` blobs on inline geometries (including nested
 // inline provenance) and non-inline provenance are stripped.
-// When `source_geometries` is null, updates `scene_object.pbtxt` in place. When
-// `fds` is null, any existing `file_descriptor_set.binpb` in `<output_dir>/` is
-// preserved.
+// When `source_geometries` is null, updates `scene_object.pbtxt` in place.
+// When `fds` is non-null, uses `*fds` only to validate and format expanded
+// `user_data` in `scene_object.pbtxt`; `WriteSceneObjectDirectory` does not
+// write `file_descriptor_set.binpb`.
 absl::Status WriteSceneObjectDirectory(
     const intrinsic_proto::scene_object::v1::SceneObject& scene_object,
     const geo::GeometryDeserializer* absl_nullable source_geometries,

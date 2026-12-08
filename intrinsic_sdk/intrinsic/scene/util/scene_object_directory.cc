@@ -18,7 +18,6 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
-#include <optional>
 #include <string>
 #include <system_error>
 
@@ -46,7 +45,6 @@ namespace intrinsic::scene_object {
 namespace {
 
 using GeometryProto = ::intrinsic_proto::geometry::v1::Geometry;
-using ::intrinsic::DataLossErrorBuilder;
 using ::intrinsic::InternalErrorBuilder;
 using ::intrinsic::InvalidArgumentErrorBuilder;
 using ::intrinsic::NotFoundErrorBuilder;
@@ -57,8 +55,6 @@ using ::intrinsic_proto::scene_object::v1::Entity;
 using ::intrinsic_proto::scene_object::v1::SceneObject;
 
 constexpr absl::string_view kSceneObjectPbtxtFilename = "scene_object.pbtxt";
-constexpr absl::string_view kSceneObjectFdsFilename =
-    "file_descriptor_set.binpb";
 constexpr absl::string_view kSceneObjectGeometriesDir = "geometries";
 
 // Reads all bytes from regular file `file_path`.
@@ -145,7 +141,8 @@ void StripCachedRenderablesAndNonInlineProvenance(SceneObject& scene_object) {
 }  // namespace
 
 absl::StatusOr<SceneObjectDirectory> ReadSceneObjectDirectory(
-    absl::string_view input_dir) {
+    absl::string_view input_dir,
+    const google::protobuf::FileDescriptorSet* absl_nullable fds) {
   const std::filesystem::path dir_path(input_dir);
   std::error_code error_code;
   if (!std::filesystem::is_directory(dir_path, error_code) || error_code) {
@@ -164,22 +161,8 @@ absl::StatusOr<SceneObjectDirectory> ReadSceneObjectDirectory(
   SceneObjectDirectory directory{
       .geometry_library = GetFileSystemGeometryLibrary(geometries_dir),
   };
-  if (std::filesystem::exists(dir_path / kSceneObjectFdsFilename, error_code)) {
-    INTR_ASSIGN_OR_RETURN(const std::string fds_bytes,
-                          ReadFileToString(dir_path / kSceneObjectFdsFilename));
-    if (!directory.file_descriptor_set.emplace().ParseFromString(fds_bytes)) {
-      return DataLossErrorBuilder()
-             << "Failed to parse " << kSceneObjectFdsFilename
-             << " from: " << dir_path.string();
-    }
-  } else {
-    INTR_RET_CHECK(!error_code) << "Failed to stat descriptor set.";
-  }
-  INTR_ASSIGN_OR_RETURN(
-      directory.scene_object,
-      ParseSceneObjectPbtxt(pbtxt, directory.file_descriptor_set.has_value()
-                                       ? &*directory.file_descriptor_set
-                                       : nullptr));
+  INTR_ASSIGN_OR_RETURN(directory.scene_object,
+                        ParseSceneObjectPbtxt(pbtxt, fds));
   return directory;
 }
 
@@ -209,16 +192,6 @@ absl::Status WriteSceneObjectDirectory(
                         FormatSceneObjectPbtxt(directory_object, fds));
   INTR_RETURN_IF_ERROR(
       WriteStringToFile(dir_path / kSceneObjectPbtxtFilename, pbtxt));
-  if (fds != nullptr) {
-    if (!directory_object.user_data().empty()) {
-      INTR_RETURN_IF_ERROR(WriteStringToFile(dir_path / kSceneObjectFdsFilename,
-                                             fds->SerializeAsString()));
-    } else {
-      std::error_code remove_ec;
-      std::filesystem::remove(dir_path / kSceneObjectFdsFilename, remove_ec);
-      INTR_RET_CHECK(!remove_ec) << "Failed to remove stale descriptor set.";
-    }
-  }
   return absl::OkStatus();
 }
 
