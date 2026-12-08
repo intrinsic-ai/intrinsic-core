@@ -417,7 +417,7 @@ RealtimeStatusOr<JointStatePVA> CartesianAdmittanceController::ComputeControl(
       *jacobian_pinv_ * cartesian_acceleration_command_in_base_frame_ +
       jacobian_pinv_time_derivative_ * cartesian_velocity_command;
 
-  // Joint nullspace PD control law for redundant manipulators.
+  // Joint nullspace PD + feedforward control law for redundant manipulators.
   if (njoints_ > 6 && nullspace_reference_.has_value()) {
     INTRINSIC_RT_ASSIGN_OR_RETURN(
         eigenmath::MatrixNMd jacobian_transpose_pinv,
@@ -429,18 +429,23 @@ RealtimeStatusOr<JointStatePVA> CartesianAdmittanceController::ComputeControl(
         eigenmath::MatrixNMd::Identity(njoints_, njoints_) -
         jacobian_->transpose() * jacobian_transpose_pinv;
 
-    // Compute nullspace-invariant feedback.
-    eigenmath::VectorNd qdd_desired_nullspace =
+    // Compute the desired nullspace tracking acceleration using a PD +
+    // feedforward law:
+    //   qdd_ns = qdd_ref - K_ns * (q - q_ref) - D_ns * (qd - qd_ref)
+    // Projecting into the nullspace and adding N * qdd_ns tracks the nullspace
+    // reference trajectory without disturbing the primary task-space
+    // acceleration (J * N = 0 for undamped pseudo-inverse).
+    const eigenmath::VectorNd qdd_desired_nullspace =
         nullspace_projector *
-        (nullspace_reference_->joint_state.acceleration +
+        (nullspace_reference_->joint_state.acceleration -
          nullspace_reference_->nullspace_stiffness *
              (joint_space_motion_reference_.position -
-              nullspace_reference_->joint_state.position) +
+              nullspace_reference_->joint_state.position) -
          nullspace_reference_->nullspace_damping *
-             joint_space_motion_reference_.velocity -
-         nullspace_reference_->joint_state.velocity);
+             (joint_space_motion_reference_.velocity -
+              nullspace_reference_->joint_state.velocity));
 
-    joint_space_motion_reference_.acceleration -= qdd_desired_nullspace;
+    joint_space_motion_reference_.acceleration += qdd_desired_nullspace;
   }
 
   // Forward integration of joint accelerations. Important: the integration

@@ -314,18 +314,23 @@ RealtimeStatusOr<JointStateA> CartesianImpedanceController::ComputeControl(
       *jacobian_pinv_ * (cartesian_acceleration_command_ -
                          jacobian_time_derivative_ * joint_state.velocity);
 
-  // Joint nullspace PD control law for redundant manipulators.
+  // Joint nullspace PD + feedforward control law for redundant manipulators.
   if (njoints_ > 6) {
     eigenmath::MatrixNMd nullspace_projector =
         eigenmath::MatrixNMd::Identity(njoints_, njoints_) -
         (*jacobian_pinv_) * (*jacobian_);
-    // Compute nullspace-invariant feedback.
-    joint_acceleration_command -=
+    // Compute the desired nullspace tracking acceleration using a PD +
+    // feedforward law:
+    //   qdd_ns = qdd_ref - K_ns * (q - q_ref) - D_ns * (qd - qd_ref)
+    // Projecting through N = I - J^+ * J and adding N * qdd_ns tracks the
+    // nullspace reference trajectory without disturbing the primary task-space
+    // acceleration (J * N = 0 for undamped J^+).
+    joint_acceleration_command +=
         nullspace_projector *
-        (nullspace_reference_->joint_state.acceleration +
+        (nullspace_reference_->joint_state.acceleration -
          nullspace_reference_->nullspace_stiffness *
              (joint_state.position -
-              nullspace_reference_->joint_state.position) +
+              nullspace_reference_->joint_state.position) -
          nullspace_reference_->nullspace_damping *
              (joint_state.velocity -
               nullspace_reference_->joint_state.velocity));
