@@ -25,10 +25,10 @@ import (
 
 	"intrinsic/kubernetes/intrinsic"
 	simoutfeedserver "intrinsic/simulation/resources/simoutfeedserver"
+	"intrinsic/stats/go/telemetry"
 	"intrinsic/util/proto/protoio"
 
 	log "github.com/golang/glog"
-	"go.opencensus.io/plugin/ocgrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/credentials/insecure"
@@ -72,17 +72,17 @@ func main() {
 		log.Infof("Connecting to simulator: %s", simAddr)
 		connectParams := backoff.DefaultConfig
 		connectParams.MaxDelay = *flagSimRetryInterval
-		if conn, err := grpc.Dial(simAddr,
+		opts := append(telemetry.NewOtelGRPCClientOptions(),
 			grpc.WithTransportCredentials(insecure.NewCredentials()),
 			grpc.WithDefaultCallOptions(),
-			grpc.WithStatsHandler(new(ocgrpc.ClientHandler)),
 			grpc.WithConnectParams(
 				grpc.ConnectParams{
 					Backoff:           connectParams,
 					MinConnectTimeout: 1 * time.Second,
 				},
 			),
-		); err == nil {
+		)
+		if conn, err := grpc.Dial(simAddr, opts...); err == nil {
 			simClient = simoutfeedgrpcpb.NewOutfeedServiceClient(conn)
 		} else {
 			log.Exitf("grpc.Dial(%q) failed: %v", simAddr, err)
@@ -101,7 +101,7 @@ func main() {
 	}
 	log.Infof("Server is now listening at %q", address)
 
-	s := grpc.NewServer()
+	s := grpc.NewServer(telemetry.NewOtelGRPCServerOptions()...)
 	outfeedgrpcpb.RegisterOutfeedServer(s, ss)
 	sstategrpcpb.RegisterServiceStateServer(s, ss)
 	reflection.Register(s)

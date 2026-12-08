@@ -25,10 +25,10 @@ import (
 
 	"intrinsic/kubernetes/intrinsic"
 	simspawnerserver "intrinsic/simulation/resources/simspawnerserver"
+	"intrinsic/stats/go/telemetry"
 	"intrinsic/util/proto/protoio"
 
 	log "github.com/golang/glog"
-	"go.opencensus.io/plugin/ocgrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/credentials/insecure"
@@ -74,7 +74,7 @@ func main() {
 	}
 	log.Infof("Server is now listening at %q", address)
 
-	s := grpc.NewServer()
+	s := grpc.NewServer(telemetry.NewOtelGRPCServerOptions()...)
 
 	simClient := func() simspawnergrpcpb.SpawnerServiceClient {
 		if rc.GetLevel() != rcpb.RuntimeContext_PHYSICS_SIM {
@@ -89,17 +89,17 @@ func main() {
 		connectParams := backoff.DefaultConfig
 		connectParams.MaxDelay = *flagSimRetryInterval
 
-		if conn, err := grpc.Dial(simAddr,
+		opts := append(telemetry.NewOtelGRPCClientOptions(),
 			grpc.WithTransportCredentials(insecure.NewCredentials()),
 			grpc.WithDefaultCallOptions(),
-			grpc.WithStatsHandler(new(ocgrpc.ClientHandler)),
 			grpc.WithConnectParams(
 				grpc.ConnectParams{
 					Backoff:           connectParams,
 					MinConnectTimeout: 1 * time.Second,
 				},
 			),
-		); err == nil {
+		)
+		if conn, err := grpc.Dial(simAddr, opts...); err == nil {
 			return simspawnergrpcpb.NewSpawnerServiceClient(conn)
 		} else {
 			log.Exitf("grpc.Dial(%q) failed: %v", simAddr, err)
