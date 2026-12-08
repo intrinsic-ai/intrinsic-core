@@ -38,10 +38,10 @@ import (
 	"intrinsic/longrunning/go/operations"
 	"intrinsic/resources/service/resourcetyperuntime"
 	"intrinsic/resources/service/resourceworld"
+	"intrinsic/stats/go/telemetry"
 
 	log "github.com/golang/glog"
 	"github.com/pkg/errors"
-	"go.opencensus.io/plugin/ocgrpc"
 	"go.opencensus.io/trace"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -649,10 +649,10 @@ func getDynamicReconfigurationClient(ctx context.Context, name string, port int3
 		render.ResourceNamespace,
 		port,
 	)
-	conn, err := grpc.NewClient(address,
-		grpc.WithStatsHandler(new(ocgrpc.ClientHandler)),
+	opts := append(telemetry.NewOtelGRPCClientOptions(),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
 	)
+	conn, err := grpc.NewClient(address, opts...)
 	if err != nil {
 		return nil, errors.Wrapf(err, "failed to create dynamic reconfiguration client connection for %q at %q", name, address)
 	}
