@@ -24,10 +24,10 @@ import (
 
 	"intrinsic/assets/deploy/render"
 	"intrinsic/assets/syncutils"
+	"intrinsic/stats/go/telemetry"
 	"intrinsic/util/status/extstatus"
 
 	log "github.com/golang/glog"
-	"go.opencensus.io/plugin/ocgrpc"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -393,10 +393,12 @@ func (s *server) upsertServiceHandler(ctx context.Context, cm *corev1.ConfigMap)
 		return
 	}
 
+	opts := append(telemetry.NewOtelGRPCClientOptions(),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	)
 	clientConn, err := grpc.NewClient(
 		serverAddress(render.ResourceContainerName(instanceName), servicePort),
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithStatsHandler(new(ocgrpc.ClientHandler)),
+		opts...,
 	)
 	if err != nil {
 		sh.registrationErrorMessage = fmt.Sprintf("failed to create ServiceState client for %q: %v.", instanceName, err.Error())
