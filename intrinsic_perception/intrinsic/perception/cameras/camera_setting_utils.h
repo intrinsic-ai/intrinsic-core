@@ -119,18 +119,25 @@ P::ValueType ClampAndRoundToIncrement(typename P::ValueType value,
   const ValueType max = properties.range->maximum;
   const ValueType inc = properties.increment;
 
+  if (!(min <= max)) {
+    return value;
+  }
+
   value = std::clamp(value, min, max);
   if (inc <= 0) {
     return value;
   }
 
   if constexpr (std::is_integral_v<ValueType>) {
-    const ValueType rem = (value - min) % inc;
-    ValueType result = value - rem;
-    if (rem > inc / 2 && result <= max - inc) {
-      result += inc;
+    using Unsigned = std::make_unsigned_t<ValueType>;
+    const Unsigned u_inc = static_cast<Unsigned>(inc);
+    const Unsigned u_rem =
+        (static_cast<Unsigned>(value) - static_cast<Unsigned>(min)) % u_inc;
+    Unsigned u_result = static_cast<Unsigned>(value) - u_rem;
+    if (u_rem > u_inc / 2 && static_cast<Unsigned>(max) - u_result >= u_inc) {
+      u_result += u_inc;
     }
-    return result;
+    return static_cast<ValueType>(u_result);
   } else {
     const ValueType steps = std::ceil((value - min) / inc - 0.5);
     if (!(steps < 1.0 / std::numeric_limits<ValueType>::epsilon())) {
