@@ -421,7 +421,7 @@ function main() {
 
     echo "Installing Istio CLI version ${ISTIO_VERSION}..."
     local istio_tarball="${WORK_DIR}/istioctl-${ISTIO_VERSION}-linux-amd64.tar.gz"
-    curl -fsSL "https://storage.googleapis.com/istio-release/releases/${ISTIO_VERSION}/istioctl-${ISTIO_VERSION}-linux-amd64.tar.gz" -o "${istio_tarball}"
+    curl -fsSL "https://github.com/istio/istio/releases/download/${ISTIO_VERSION}/istioctl-${ISTIO_VERSION}-linux-amd64.tar.gz" -o "${istio_tarball}"
     echo "${ISTIO_SHA256}  ${istio_tarball}" | sha256sum -c --quiet
     run_silent sudo tar -C /usr/local/bin -zxf "${istio_tarball}" istioctl
 
