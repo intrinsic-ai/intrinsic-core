@@ -260,6 +260,22 @@ cc_library(
 )
 
 cc_library(
+    name = "oriented_bounding_box",
+    srcs = ["oriented_bounding_box.cc"],
+    hdrs = ["oriented_bounding_box.h"],
+    deps = [
+        "//intrinsic_sdk/intrinsic/eigenmath",
+        "//intrinsic_sdk/intrinsic/marshal:riegeli_proto_coder",
+        "//intrinsic_sdk/intrinsic/math:pose3",
+        "//intrinsic_sdk/intrinsic/math:proto_conversion",
+        "//intrinsic_sdk/intrinsic/util/status:ret_check",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "@abseil-cpp//absl/status:statusor",
+        "@intrinsic_apis//intrinsic/geometry/proto:oriented_bounding_box_cc_proto",
+    ],
+)
+
+cc_library(
     name = "renderable",
     srcs = ["renderable.cc"],
     hdrs = ["renderable.h"],

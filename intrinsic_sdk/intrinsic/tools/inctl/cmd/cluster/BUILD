@@ -17,7 +17,6 @@ load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 package(default_visibility = [
     "//intrinsic/tools:__subpackages__",
     "//intrinsic/tools/inctl:__subpackages__",
-    "//intrinsic/tools/inctl/cmd/cluster:__pkg__",
     "//intrinsic_sdk/intrinsic/tools:__subpackages__",
 ])
 
@@ -31,15 +30,14 @@ go_library(
         "mode.go",
         "poweroff.go",
         "reboot.go",
+        "syslog.go",
         "upgrade.go",
         "ups.go",
-        "//intrinsic/tools/inctl/cmd/cluster:syslog.go",
     ],
     importpath = "intrinsic/tools/inctl/cmd/cluster/cluster",
     visibility = [
         "//intrinsic/tools:__subpackages__",
         "//intrinsic/tools/inctl:__subpackages__",
-        "//intrinsic/tools/inctl/cmd/cluster:__pkg__",
         "//intrinsic_sdk/intrinsic/tools:__subpackages__",
     ],
     deps = [

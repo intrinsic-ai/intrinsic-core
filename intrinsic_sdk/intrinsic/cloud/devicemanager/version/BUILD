@@ -20,8 +20,5 @@ go_library(
     name = "version",
     srcs = ["version.go"],
     importpath = "intrinsic/cloud/devicemanager/version",
-    visibility = [
-        "//intrinsic/tools/inctl/cmd/cluster:__subpackages__",
-        "//intrinsic_sdk/intrinsic/tools/inctl/cmd/cluster:__subpackages__",
-    ],
+    visibility = ["//intrinsic_sdk/intrinsic/tools/inctl/cmd/cluster:__subpackages__"],
 )
