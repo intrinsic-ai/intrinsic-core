@@ -40,6 +40,7 @@ service_def {
       settings {
         args: "intrinsic_motion_planning/intrinsic/motion_planning/service/motion_planner_service_assetized_main"
         args: "--cas_grpc_service_address=content-addressable-storage.app-intrinsic-base.svc.cluster.local:9747"
+        args: "--opencensus_metrics_port=9101"
         args: "--opencensus_tracing=true"
         security_context: {
           posix_capabilities: {
@@ -74,6 +75,7 @@ service_def {
       settings {
         args: "intrinsic_motion_planning/intrinsic/motion_planning/service/motion_planner_service_assetized_main"
         args: "--cas_grpc_service_address=content-addressable-storage.app-intrinsic-base.svc.cluster.local:9747"
+        args: "--opencensus_metrics_port=9101"
         args: "--opencensus_tracing=true"
         security_context: {
           posix_capabilities: {
