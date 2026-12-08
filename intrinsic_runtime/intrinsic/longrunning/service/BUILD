@@ -52,7 +52,6 @@ go_library(
         "//intrinsic_sdk/intrinsic/util:flag",
         "@com_github_golang_glog//:glog",
         "@com_google_cloud_go_longrunning//autogen/longrunningpb",
-        "@io_opencensus_go//plugin/ocgrpc",
         "@org_golang_google_grpc//:grpc",
         "@org_golang_google_grpc//credentials/insecure",
         "@org_golang_google_grpc//reflection",

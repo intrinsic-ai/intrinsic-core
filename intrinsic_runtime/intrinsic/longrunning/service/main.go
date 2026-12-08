@@ -28,7 +28,6 @@ import (
 	"intrinsic/longrunning/go/proxy"
 
 	log "github.com/golang/glog"
-	"go.opencensus.io/plugin/ocgrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/reflection"
@@ -64,7 +63,6 @@ func main() {
 		telemetry.WithTracing(*opencensusTracing), // on-prem!
 		telemetry.WithProbability(*traceProbability),
 		telemetry.EnableMetrics(*prometheusPort),
-		telemetry.WithViews(append(ocgrpc.DefaultClientViews, ocgrpc.DefaultServerViews...)),
 	)
 	defer telem.Shutdown(ctx)
 
@@ -73,9 +71,10 @@ func main() {
 		if addr == "" {
 			log.ExitContextf(ctx, "Found an empty proxy address in grpc_proxy")
 		}
-		conn, err := grpc.NewClient(addr,
+		opts := append(telemetry.NewOtelGRPCClientOptions(),
 			grpc.WithTransportCredentials(insecure.NewCredentials()),
 		)
+		conn, err := grpc.NewClient(addr, opts...)
 		if err != nil {
 			log.ExitContextf(ctx, "Unable to connect to proxy %q: %v", addr, err)
 		}
@@ -85,9 +84,10 @@ func main() {
 		if addr == "" {
 			log.ExitContextf(ctx, "Found an empty proxy address in transient_grpc_proxy")
 		}
-		conn, err := grpc.NewClient(addr,
+		opts := append(telemetry.NewOtelGRPCClientOptions(),
 			grpc.WithTransportCredentials(insecure.NewCredentials()),
 		)
+		conn, err := grpc.NewClient(addr, opts...)
 		if err != nil {
 			log.ExitContextf(ctx, "Unable to connect to transient proxy %q: %v", addr, err)
 		}
@@ -102,10 +102,11 @@ func main() {
 		log.ExitContextf(ctx, "Failed to listen on %s: %v", serverAddress, err)
 	}
 
-	server := grpc.NewServer(
+	serverOpts := append(telemetry.NewOtelGRPCServerOptions(),
 		grpc.MaxRecvMsgSize(grpcMaxReceiveMessageSize),
 		grpc.MaxSendMsgSize(grpcMaxSendMessageSize),
 	)
+	server := grpc.NewServer(serverOpts...)
 
 	lrogrpcpb.RegisterOperationsServer(server, service)
 	reflection.Register(server)
