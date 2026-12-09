@@ -255,7 +255,8 @@ func proxyHandler(backendConn *grpc.ClientConn, allowedServices []string, state 
 		}
 
 		// E. Bidirectional Data Pipe
-		errChan := make(chan error, 2)
+		c2sErrChan := make(chan error, 1)
+		s2cErrChan := make(chan error, 1)
 
 		// Goroutine: Client -> Backend
 		go func() {
@@ -266,36 +267,44 @@ func proxyHandler(backendConn *grpc.ClientConn, allowedServices []string, state 
 					if errors.Is(err, io.EOF) {
 						// ClientStream.SendMsg returns io.EOF when the backend aborts the stream;
 						// the authoritative gRPC status is retrieved by the Backend -> Client goroutine.
-						errChan <- nil
+						c2sErrChan <- nil
 						return
 					}
-					errChan <- err
+					c2sErrChan <- err
 					return
 				}
 				backendStream.CloseSend()
-				errChan <- nil
+				c2sErrChan <- nil
 				return
 			}
 
 			for {
+				if clientCtx.Err() != nil {
+					c2sErrChan <- nil
+					return
+				}
 				f := &rawFrame{}
 				err := serverStream.RecvMsg(f)
 				if errors.Is(err, io.EOF) {
 					// Client is done sending. Close the sending direction of the backend stream.
 					backendStream.CloseSend()
-					errChan <- nil
+					c2sErrChan <- nil
 					return
 				}
 				if err != nil {
-					errChan <- err
+					c2sErrChan <- err
+					return
+				}
+				if clientCtx.Err() != nil {
+					c2sErrChan <- nil
 					return
 				}
 				if err := backendStream.SendMsg(f); err != nil {
 					if errors.Is(err, io.EOF) {
-						errChan <- nil
+						c2sErrChan <- nil
 						return
 					}
-					errChan <- err
+					c2sErrChan <- err
 					return
 				}
 			}
@@ -306,11 +315,11 @@ func proxyHandler(backendConn *grpc.ClientConn, allowedServices []string, state 
 			// Fetch headers HERE, concurrently, to prevent deadlocking the Unary request phase
 			header, err := backendStream.Header()
 			if err != nil {
-				errChan <- err
+				s2cErrChan <- err
 				return
 			}
 			if err := serverStream.SendHeader(header); err != nil {
-				errChan <- err
+				s2cErrChan <- err
 				return
 			}
 
@@ -318,27 +327,51 @@ func proxyHandler(backendConn *grpc.ClientConn, allowedServices []string, state 
 				f := &rawFrame{}
 				err := backendStream.RecvMsg(f)
 				if err == io.EOF {
-					errChan <- nil
+					s2cErrChan <- nil
 					return
 				}
 				if err != nil {
-					errChan <- err
+					s2cErrChan <- err
 					return
 				}
 				if err := serverStream.SendMsg(f); err != nil {
-					errChan <- err
+					s2cErrChan <- err
 					return
 				}
 			}
 		}()
 
-		// E. Wait for completion and finalize Trailers
-		for range 2 {
-			if err := <-errChan; err != nil {
-				// On error, cancel the backend context to tear down the other goroutine safely
+		// F. Wait for completion and finalize Trailers
+		var c2sDone, s2cDone bool
+		var proxyErr error
+		for !s2cDone {
+			select {
+			case err := <-c2sErrChan:
+				c2sDone = true
+				c2sErrChan = nil
+				if err != nil {
+					proxyErr = err
+					clientCancel()
+					s2cErr := <-s2cErrChan
+					s2cDone = true
+					if initialReqFrame != nil && serverStream.Context().Err() == nil && s2cErr != nil && status.Code(s2cErr) != codes.Canceled {
+						proxyErr = s2cErr
+					}
+				}
+			case err := <-s2cErrChan:
+				s2cDone = true
+				proxyErr = err
 				clientCancel()
+				if !c2sDone && initialReqFrame != nil {
+					<-c2sErrChan
+					c2sDone = true
+				}
+			}
+		}
 
-				st, ok := status.FromError(err)
+		if proxyErr != nil {
+			if isUnaryFallbackMethod(serviceName, methodName) && serverStream.Context().Err() == nil {
+				st, ok := status.FromError(proxyErr)
 				if ok && (st.Code() == codes.Unimplemented || (st.Code() == codes.FailedPrecondition && strings.Contains(st.Message(), "install a Gazebo Simulator"))) {
 					switch {
 					case serviceName == dynamicReconfigService && methodName == applyConfigMethod:
@@ -349,8 +382,8 @@ func proxyHandler(backendConn *grpc.ClientConn, allowedServices []string, state 
 						return handleServiceStateFallback(serverStream, methodName, st.Code())
 					}
 				}
-				return err
 			}
+			return proxyErr
 		}
 
 		// If ApplyConfiguration succeeded on the backend, update state too
