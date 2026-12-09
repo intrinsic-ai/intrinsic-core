@@ -2316,11 +2316,8 @@ class Retry(Node):
 
   @property
   def retry_counter(self) -> blackboard_value.BlackboardValue:
-    return blackboard_value.BlackboardValue(
-        fields=wrappers_pb2.Int64Value.DESCRIPTOR.fields_by_name,
-        name=self._retry_counter_key,
-        toplevel_value_type=wrappers_pb2.Int64Value,
-        parent=None,
+    return blackboard_value.BlackboardValue.create_toplevel_value(
+        wrappers_pb2.Int64Value, self._retry_counter_key
     )
 
   @utils.classproperty
@@ -2984,11 +2981,8 @@ class Loop(Node):
 
   @property
   def loop_counter(self) -> blackboard_value.BlackboardValue:
-    return blackboard_value.BlackboardValue(
-        fields=wrappers_pb2.Int64Value.DESCRIPTOR.fields_by_name,
-        name=self._loop_counter_key,
-        toplevel_value_type=wrappers_pb2.Int64Value,
-        parent=None,
+    return blackboard_value.BlackboardValue.create_toplevel_value(
+        wrappers_pb2.Int64Value, self._loop_counter_key
     )
 
   @property
@@ -3449,11 +3443,8 @@ class Data(Node):
     self.validate()
     if self._operation == Data.OperationType.CREATE_OR_UPDATE:
       if self._world_query is not None:
-        return blackboard_value.BlackboardValue(
-            any_list_pb2.AnyList.DESCRIPTOR.fields_by_name,
-            self._blackboard_key,
-            any_list_pb2.AnyList,
-            None,
+        return blackboard_value.BlackboardValue.create_toplevel_value(
+            any_list_pb2.AnyList, self._blackboard_key
         )
 
       if self._proto is not None:
@@ -3470,19 +3461,13 @@ class Data(Node):
               'Cannot create BlackboardValue for Data node containing an Any'
               ' proto (no descriptor available).'
           )
-        return blackboard_value.BlackboardValue(
-            contained_proto.DESCRIPTOR.fields_by_name,
-            self._blackboard_key,
-            contained_proto.__class__,
-            None,
+        return blackboard_value.BlackboardValue.create_toplevel_value(
+            contained_proto.__class__, self._blackboard_key
         )
 
       if self._protos is not None:
-        return blackboard_value.BlackboardValue(
-            any_list_pb2.AnyList.DESCRIPTOR.fields_by_name,
-            self._blackboard_key,
-            any_list_pb2.AnyList,
-            None,
+        return blackboard_value.BlackboardValue.create_toplevel_value(
+            any_list_pb2.AnyList, self._blackboard_key
         )
 
     return None
@@ -5020,7 +5005,7 @@ class BehaviorTree:
           ' processes with parameters.'
       )
 
-    pool, message_classes = (
+    _, message_classes = (
         skill_utils.generate_proto_infra_from_filedescriptorset(
             self._description.parameter_description.parameter_descriptor_fileset
         )
@@ -5028,13 +5013,9 @@ class BehaviorTree:
     full_name = (
         self._description.parameter_description.parameter_message_full_name
     )
-    descriptor = pool.FindMessageTypeByName(full_name)
 
-    return blackboard_value.BlackboardValue(
-        descriptor.fields_by_name,
-        'params',
-        message_classes[full_name],
-        None,
+    return blackboard_value.BlackboardValue.create_toplevel_value(
+        message_classes[full_name], 'params'
     )
 
   def dot_graph(self) -> graphviz.Digraph:

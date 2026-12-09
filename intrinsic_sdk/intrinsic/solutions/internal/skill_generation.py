@@ -776,12 +776,8 @@ class GeneratedSkill(provided.SkillBase):
 
   @property
   def result(self) -> blackboard_value.BlackboardValue:
-    msg = self._info.create_result_message()
-    return blackboard_value.BlackboardValue(
-        msg.DESCRIPTOR.fields_by_name,
-        self._return_value_key,
-        self._info.get_result_message_type(),
-        None,
+    return blackboard_value.BlackboardValue.create_toplevel_value(
+        self._info.get_result_message_type(), self._return_value_key
     )
 
   def _set_params(self, **kwargs) -> list[str]:
