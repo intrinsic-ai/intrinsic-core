@@ -33,7 +33,6 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
 #include "absl/synchronization/mutex.h"
-#include "absl/time/time.h"
 #include "google/longrunning/operations.pb.h"
 #include "google/protobuf/any.pb.h"
 #include "google/protobuf/field_mask.pb.h"
@@ -142,9 +141,6 @@ class ClipsExecutor {
   absl::Mutex* GetClipsMutex() const ABSL_LOCK_RETURNED(clips_->mutex()) {
     return clips_->mutex();
   }
-
-  virtual intrinsic_proto::data_logger::Context GetStateLogContext(
-      std::string_view operation_name) ABSL_LOCKS_EXCLUDED(clips_->mutex());
 
   void SetSkillServiceClientCreatorForTest(
       SkillServiceClientCreator skill_service_client_creator_mock) {
@@ -290,14 +286,6 @@ class ClipsExecutor {
   GetOperationMetadata(absl::string_view operation_name)
       ABSL_LOCKS_EXCLUDED(clips_->mutex());
 
-  virtual absl::StatusOr<google::protobuf::Any> GetOperationReturnValue(
-      absl::string_view operation_name) const
-      ABSL_LOCKS_EXCLUDED(clips_->mutex());
-
-  absl::StatusOr<intrinsic_proto::status::ExtendedStatus>
-  GetOperationExtendedStatusWithLegacyErrors(
-      absl::string_view operation_name) const;
-
   virtual absl::StatusOr<clips::Symbol> GetProcessTreeId(
       absl::string_view operation_name)
       ABSL_ASSERT_EXCLUSIVE_LOCK(clips_->mutex());
@@ -310,14 +298,6 @@ class ClipsExecutor {
   virtual absl::StatusOr<intrinsic_proto::executive::BehaviorTree>
   GetProcessTreeNoLock(absl::string_view operation_name)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(clips_->mutex());
-
-  // Retrieves the current run metadata sequence number.
-  // TODO(b/493547558): Remove superseded individual state getters
-  // (GetRunMetadataSequenceNumber, ...) once remaining callers/tests are
-  // migrated to GetOperation / GetOperationMetadata.
-  virtual absl::StatusOr<uint64_t> GetRunMetadataSequenceNumber(
-      absl::string_view operation_name) ABSL_LOCKS_EXCLUDED(clips_->mutex());
-
 
   virtual absl::StatusOr<google::protobuf::Any> GetBlackboardValue(
       absl::string_view key, absl::string_view scope,
@@ -390,19 +370,6 @@ class ClipsExecutor {
   // sure that the span is ended otherwise.
   absl::StatusOr<clips::TraceSpanReferenceId> StartExecutionSpan();
 
-  // Retrieves the current execution duration for the current operation. An
-  // operation must be active to have a valid execution duration.
-  // The duration is the time from start to finishing the operation, but without
-  // counting suspended intervals.
-  virtual absl::StatusOr<absl::Duration> GetExecutionDuration(
-      std::string_view operation_name) ABSL_LOCKS_EXCLUDED(clips_->mutex());
-
-  // Retrieves the start time looking for a running span of the operation. Thus
-  // this will result in a valid start time from the time the operation is
-  // started until it is finished.
-  virtual absl::StatusOr<absl::Time> GetStartTime(
-      std::string_view operation_name) ABSL_LOCKS_EXCLUDED(clips_->mutex());
-
   clips::TraceSpanManager* GetSpanManager() { return span_mgr_.get(); }
 
   virtual absl::Status SetClipsTracing(
@@ -421,9 +388,6 @@ class ClipsExecutor {
   virtual absl::Status SetDebugSettings(
       const intrinsic_proto::executive::DebugSettings& settings)
       ABSL_LOCKS_EXCLUDED(clips_->mutex());
-
-  virtual absl::StatusOr<std::string> GetSceneId(
-      absl::string_view operation_name) ABSL_LOCKS_EXCLUDED(clips_->mutex());
 
  protected:
   ClipsExecutor();  // Only for testing via Mock.
@@ -487,8 +451,6 @@ class ClipsExecutor {
   absl::StatusOr<intrinsic_proto::executive::RunMetadata::State>
   GetOperationStateNoLock(absl::string_view operation_name)
       ABSL_ASSERT_EXCLUSIVE_LOCK(clips_->mutex());
-  absl::StatusOr<absl::Time> GetStartTimeNoLock(std::string_view operation_name)
-      ABSL_EXCLUSIVE_LOCKS_REQUIRED(clips_->mutex());
   // Get the fact for the given NodeIdentifier node.
   // The function returns the node fact, if the node fact can be found, its
   // referred tree exists and - when operation_name is not empty - if the node

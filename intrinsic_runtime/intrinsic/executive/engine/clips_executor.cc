@@ -1229,12 +1229,6 @@ intrinsic_proto::data_logger::Context ClipsExecutor::GetStateLogContextNoLock(
   return *proto;
 }
 
-intrinsic_proto::data_logger::Context ClipsExecutor::GetStateLogContext(
-    std::string_view operation_name) ABSL_LOCKS_EXCLUDED(clips_->mutex()) {
-  absl::MutexLock lock(*clips_->mutex());
-  return GetStateLogContextNoLock(operation_name);
-}
-
 absl::StatusOr<google::protobuf::Any> ClipsExecutor::GetBlackboardValue(
     absl::string_view key, absl::string_view scope,
     absl::string_view operation_name) ABSL_LOCKS_EXCLUDED(clips_->mutex()) {
@@ -1453,30 +1447,6 @@ absl::StatusOr<BehaviorTree> ClipsExecutor::GetProcessTreeNoLock(
   return run_metadata->behavior_tree();
 }
 
-
-absl::StatusOr<uint64_t> ClipsExecutor::GetRunMetadataSequenceNumber(
-    absl::string_view operation_name) ABSL_LOCKS_EXCLUDED(clips_->mutex()) {
-  absl::MutexLock lock(*clips_->mutex());
-  INTR_ASSIGN_OR_RETURN(
-      clips::Fact operation_fact,
-      clips_->GetUniqueFact("operation-envelope", {{"name", operation_name}}));
-
-  INTR_ASSIGN_OR_RETURN(clips::Value run_metadata_id_val,
-                        operation_fact.GetSlotValue("run-metadata-proto"));
-  INTR_ASSIGN_OR_RETURN(int64_t run_metadata_id,
-                        run_metadata_id_val.GetInteger());
-
-  INTR_ASSIGN_OR_RETURN(
-      clips::Value sequence_number_val,
-      proto_mgr_->GetFieldValue(clips::ProtoMessageId(run_metadata_id),
-                                "sequence_number"));
-  INTR_ASSIGN_OR_RETURN(int64_t sequence_number,
-                        sequence_number_val.GetInteger());
-
-  return static_cast<uint64_t>(sequence_number);
-}
-
-
 absl::StatusOr<std::string> ClipsExecutor::GetProcessTreeScope(
     absl::string_view operation_name) ABSL_LOCKS_EXCLUDED(clips_->mutex()) {
   absl::MutexLock lock(*clips_->mutex());
@@ -1527,35 +1497,6 @@ ClipsExecutor::GetOperationStateNoLock(absl::string_view operation_name)
       metadata_ptr->operation_state();
 
   return operation_state;
-}
-
-absl::StatusOr<google::protobuf::Any> ClipsExecutor::GetOperationReturnValue(
-    absl::string_view operation_name) const {
-  absl::MutexLock lock(*clips_->mutex());
-  INTR_ASSIGN_OR_RETURN(
-      clips::Fact operation_fact,
-      clips_->GetUniqueFact("operation-envelope", {{"name", operation_name}}));
-  INTR_ASSIGN_OR_RETURN(clips::Value return_proto_id_val,
-                        operation_fact.GetSlotValue("return-value-proto"));
-  INTR_ASSIGN_OR_RETURN(int64_t return_proto_id,
-                        return_proto_id_val.GetInteger());
-  INTR_ASSIGN_OR_RETURN(
-      google::protobuf::Any return_any,
-      proto_mgr_->CastToAny(clips::ProtoMessageId(return_proto_id)));
-  return return_any;
-}
-
-absl::StatusOr<intrinsic_proto::status::ExtendedStatus>
-ClipsExecutor::GetOperationExtendedStatusWithLegacyErrors(
-    absl::string_view operation_name) const
-    ABSL_LOCKS_EXCLUDED(clips_->mutex()) {
-  absl::MutexLock lock(*clips_->mutex());
-  if (operation_extended_status_with_legacy_errors_.contains(operation_name)) {
-    return operation_extended_status_with_legacy_errors_.at(operation_name);
-  }
-  return absl::NotFoundError(absl::StrFormat(
-      "Operation name %s has not reported an error or does not exist",
-      operation_name));
 }
 
 absl::Status ClipsExecutor::CreateBreakpoint(
@@ -2430,65 +2371,6 @@ ClipsExecutor::StartExecutionSpan() {
   return execution_span_id;
 }
 
-absl::StatusOr<absl::Duration> ClipsExecutor::GetExecutionDuration(
-    std::string_view operation_name) ABSL_LOCKS_EXCLUDED(clips_->mutex()) {
-  absl::MutexLock lock(*clips_->mutex());
-
-  std::vector<clips::Fact> time_meas_fact = clips_->QueryFacts(
-      "time-measurement", {{"operation-name", operation_name}});
-  if (time_meas_fact.size() != 1) {
-    return absl::FailedPreconditionError(
-        absl::StrFormat("Exactly one time-measurement fact should have "
-                        "been found for %s, found %d. Is no operation loaded?",
-                        operation_name, time_meas_fact.size()));
-  }
-
-  INTR_ASSIGN_OR_RETURN(clips::Value duration_val,
-                        time_meas_fact.front().GetSlotValue("duration"));
-  INTR_ASSIGN_OR_RETURN(double duration, duration_val.GetDouble());
-
-  INTR_ASSIGN_OR_RETURN(intrinsic_proto::executive::RunMetadata::State state,
-                        GetOperationStateNoLock(operation_name));
-  if (duration <= 0.0 &&
-      (state == intrinsic_proto::executive::RunMetadata::ACCEPTED ||
-       state == intrinsic_proto::executive::RunMetadata::PREPARING)) {
-    return absl::FailedPreconditionError("Execution not started");
-  }
-  return absl::Seconds(duration);
-}
-
-absl::StatusOr<absl::Time> ClipsExecutor::GetStartTimeNoLock(
-    std::string_view operation_name)
-    ABSL_EXCLUSIVE_LOCKS_REQUIRED(clips_->mutex()) {
-  std::vector<clips::Fact> desired_fact = clips_->QueryFacts(
-      "time-measurement", {{"operation-name", operation_name}});
-  if (desired_fact.size() != 1) {
-    return absl::InvalidArgumentError(absl::StrFormat(
-        "Requested time-measurement is not unique, but returned %d results.",
-        desired_fact.size()));
-  }
-
-  INTR_ASSIGN_OR_RETURN(clips::Values start_time_vals,
-                        desired_fact.front().GetSlotValues("start-time"));
-  INTR_ASSIGN_OR_RETURN(int64_t start_s, start_time_vals[0].GetInteger());
-  INTR_ASSIGN_OR_RETURN(int64_t start_ns, start_time_vals[1].GetInteger());
-  if (start_s == 0 && start_ns == 0) {
-    return absl::FailedPreconditionError(
-        "start-time is not set. Is the operation not started?");
-  }
-  google::protobuf::Timestamp ts;
-  ts.set_seconds(start_s);
-  ts.set_nanos(start_ns);
-  INTR_ASSIGN_OR_RETURN(absl::Time start_time, ToAbslTime(ts));
-  return start_time;
-}
-
-absl::StatusOr<absl::Time> ClipsExecutor::GetStartTime(
-    std::string_view operation_name) ABSL_LOCKS_EXCLUDED(clips_->mutex()) {
-  absl::MutexLock lock(*clips_->mutex());
-  return GetStartTimeNoLock(operation_name);
-}
-
 void ClipsExecutor::Run(StopToken stop_token)
     ABSL_LOCKS_EXCLUDED(clips_->mutex()) {
   auto local_init_status = InitExecutor();
@@ -2659,18 +2541,6 @@ absl::Status ClipsExecutor::SetDebugSettings(
                              .status());
   }
   return absl::OkStatus();
-}
-
-absl::StatusOr<std::string> ClipsExecutor::GetSceneId(
-    absl::string_view operation_name) {
-  absl::MutexLock lock(*clips_->mutex());
-  INTR_ASSIGN_OR_RETURN(
-      clips::Fact op_fact,
-      clips_->GetUniqueFact("operation-envelope", {{"name", operation_name}}),
-      _ << "Is an operation loaded?");
-  INTR_ASSIGN_OR_RETURN(clips::Value scene_id_val,
-                        op_fact.GetSlotValue("scene-id"));
-  return scene_id_val.GetString();
 }
 
 }  // namespace executive
