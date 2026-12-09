@@ -101,6 +101,9 @@ void ZenohHandle::Initialize() {
   this->imw_destroy_session_when_unused =
       ::intrinsic::imw_destroy_session_when_unused;
   this->imw_is_initialized = ::intrinsic::imw_is_initialized;
+  this->imw_is_shm_enabled = ::intrinsic::imw_is_shm_enabled;
+  this->imw_create_shm_provider = ::intrinsic::imw_create_shm_provider;
+  this->imw_destroy_shm_provider = ::intrinsic::imw_destroy_shm_provider;
   this->imw_create_publisher = ::intrinsic::imw_create_publisher;
   this->imw_destroy_publisher = ::intrinsic::imw_destroy_publisher;
   this->imw_publish = ::intrinsic::imw_publish;

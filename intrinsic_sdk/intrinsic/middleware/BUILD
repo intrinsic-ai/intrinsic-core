@@ -26,4 +26,8 @@ cc_library(
         "imw.h",
     ],
     visibility = ["//visibility:public"],
+    deps = [
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+    ],
 )

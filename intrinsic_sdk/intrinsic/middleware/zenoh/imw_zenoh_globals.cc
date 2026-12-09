@@ -22,6 +22,8 @@
 #include "absl/base/thread_annotations.h"
 #include "absl/cleanup/cleanup.h"
 #include "absl/log/log.h"
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "absl/synchronization/mutex.h"
 #include "intrinsic_sdk/intrinsic/middleware/imw.h"
 #include "intrinsic_sdk/intrinsic/middleware/zenoh/imw_zenoh.h"
@@ -333,6 +335,28 @@ imw_ret_t imw_destroy_session_when_unused() {
 bool imw_is_initialized() {
   absl::MutexLock lock(&IMWZenoh::init_fini_mutex_);
   return *g_imw_zenoh_singleton != nullptr;
+}
+
+bool imw_is_shm_enabled() {
+  const std::shared_ptr<IMWZenoh> singleton = GetSingleton();
+  return singleton != nullptr && singleton->is_shm_enabled();
+}
+
+absl::StatusOr<imw_shm_provider_id_t> imw_create_shm_provider(
+    const imw_shm_provider_options_t& options) {
+  const std::shared_ptr<IMWZenoh> singleton = GetSingleton();
+  if (singleton == nullptr) {
+    return absl::FailedPreconditionError("IMW is not initialized");
+  }
+  return singleton->create_shm_provider(options);
+}
+
+absl::Status imw_destroy_shm_provider(imw_shm_provider_id_t provider_id) {
+  const std::shared_ptr<IMWZenoh> singleton = GetSingleton();
+  if (singleton == nullptr) {
+    return absl::FailedPreconditionError("IMW is not initialized");
+  }
+  return singleton->destroy_shm_provider(provider_id);
 }
 
 imw_ret_t imw_create_publisher(const char* keyexpr, const char* qos) {

@@ -22,6 +22,7 @@
 #include <type_traits>
 
 #include "absl/log/log.h"
+#include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
 #include "intrinsic_sdk/intrinsic/middleware/imw.h"
@@ -90,6 +91,15 @@ struct ZenohHandle {
   std::add_pointer_t<imw_ret_t()> imw_destroy_session_when_unused;
 
   std::add_pointer_t<bool()> imw_is_initialized;
+
+  std::add_pointer_t<bool()> imw_is_shm_enabled;
+
+  std::add_pointer_t<absl::StatusOr<imw_shm_provider_id_t>(
+      const imw_shm_provider_options_t& options)>
+      imw_create_shm_provider;
+
+  std::add_pointer_t<absl::Status(imw_shm_provider_id_t provider_id)>
+      imw_destroy_shm_provider;
 
   std::add_pointer_t<imw_ret_t(const char* keyexpr, const char* qos)>
       imw_create_publisher;

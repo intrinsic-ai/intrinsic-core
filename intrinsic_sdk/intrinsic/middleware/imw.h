@@ -18,6 +18,9 @@
 #include <stddef.h>  // for size_t
 #include <stdint.h>  // for uint64_t
 
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
+
 namespace intrinsic {
 
 typedef enum imw_ret {
@@ -160,6 +163,10 @@ imw_ret_t imw_fini();
 imw_ret_t imw_destroy_session_when_unused();
 bool imw_is_initialized();
 
+// Returns true if IMW is initialized and shared memory is enabled in the
+// active session's Zenoh config.
+bool imw_is_shm_enabled();
+
 // Opaque handle identifying a session-scoped SHM provider. Value 0 is reserved
 // as an invalid sentinel.
 using imw_shm_provider_id_t = uint64_t;
@@ -175,6 +182,36 @@ struct imw_shm_provider_options_t {
   // (MutableBuffer::kAlignment up to portable page size).
   size_t alignment_bytes = kImwMinShmProviderAlignmentBytes;
 };
+
+// Creates a session-scoped POSIX SHM provider (requires SHM enabled in config)
+// and returns a unique non-zero handle ID for it. Does not pin the session;
+// session teardown destroys all active providers. Non-zero
+// `options.pool_size_bytes` is rounded up to a multiple of
+// `options.alignment_bytes` (default 256 bytes, MutableBuffer::kAlignment).
+//
+// Possible error status codes:
+//   - absl::StatusCode::kFailedPrecondition: IMW is not initialized or session
+//     is tearing down.
+//   - absl::StatusCode::kUnimplemented: SHM is disabled in the session config.
+//   - absl::StatusCode::kInvalidArgument: `options.pool_size_bytes` is zero or
+//     overflows alignment, or `options.alignment_bytes` is not a power of two
+//     in [256, 4096] bytes.
+//   - absl::StatusCode::kInternal: Zenoh layout or POSIX SHM provider creation
+//     failed.
+absl::StatusOr<imw_shm_provider_id_t> imw_create_shm_provider(
+    const imw_shm_provider_options_t& options);
+
+// Destroys the SHM provider identified by `provider_id`.
+//
+// Possible status codes:
+//   - absl::StatusCode::kOk: Provider destroyed.
+//   - absl::StatusCode::kFailedPrecondition: IMW is not initialized or session
+//     is tearing down.
+//   - absl::StatusCode::kInvalidArgument: `provider_id` is
+//     `kImwInvalidShmProviderId` (0).
+//   - absl::StatusCode::kNotFound: No active provider exists with
+//     `provider_id`.
+absl::Status imw_destroy_shm_provider(imw_shm_provider_id_t provider_id);
 
 imw_ret_t imw_create_publisher(const char* keyexpr, const char* qos);
 imw_ret_t imw_destroy_publisher(const char* keyexpr);
