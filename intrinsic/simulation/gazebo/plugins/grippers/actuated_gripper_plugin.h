@@ -161,8 +161,19 @@ class ActuatedGripperPlugin final : public ::gz::sim::System,
     Entity joint_entity;
     ::gz::math::PID pid;
     std::unique_ptr<GravityCompensator> gravity_compensator;
+    std::string joint_name;
+    bool auto_compute_gains = false;
   };
   std::vector<ControlledJoint> joints_;
+
+  // Recomputes auto-computed PID gains when the rigid-attachment topology or
+  // physics step size changes (e.g., when custom fingers are dynamically
+  // attached or detached at runtime).
+  void MaybeUpdateAutoComputedPIDGains(const UpdateInfo& info,
+                                       const EntityComponentManager& ecm);
+  std::vector<Entity> pid_topology_signature_;
+  double last_pid_dt_sec_ = -1.0;
+  bool pid_gains_initialized_ = false;
 
   // Called to configure joints_ in `Configure(...)`.
   static absl::StatusOr<std::vector<ControlledJoint>> ConfigureJoints(
@@ -220,6 +231,8 @@ class ActuatedGripperPlugin final : public ::gz::sim::System,
   FRIEND_TEST(ActuatedGripperPluginTest, InvalidConfigure);
   FRIEND_TEST(ActuatedGripperPluginTest, GraspWithoutContact);
   FRIEND_TEST(ActuatedGripperPluginTest, GraspAndRelease);
+  FRIEND_TEST(ActuatedGripperPluginTest,
+              AutoComputedGainsUpdateOnFingerAttachAndIgnoreGraspedPayload);
 };
 
 }  // namespace simulation

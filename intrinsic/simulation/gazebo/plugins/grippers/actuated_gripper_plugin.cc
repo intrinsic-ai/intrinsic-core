@@ -15,6 +15,7 @@
 #include "intrinsic/simulation/gazebo/plugins/grippers/actuated_gripper_plugin.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <limits>
 #include <memory>
@@ -24,6 +25,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/container/flat_hash_set.h"
 #include "absl/log/check.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
@@ -59,6 +61,7 @@
 #include "intrinsic/simulation/gazebo/plugins/grippers/pid_joint_util.h"
 #include "intrinsic/simulation/gazebo/plugins/grippers/pinch_gripper_server_impl.h"
 #include "intrinsic/simulation/gazebo/plugins/joint_device_util.h"
+#include "intrinsic/simulation/gazebo/plugins/link_device_util.h"
 #include "intrinsic/util/macros.h"
 #include "intrinsic/util/status/status_builder.h"
 #include "intrinsic/util/status/status_macros.h"
@@ -135,7 +138,9 @@ ActuatedGripperPlugin::ConfigureJoints(Entity gripper_entity,
 
     joints.push_back({.joint_entity = joint.joint_entity,
                       .pid = std::move(joint.pid),
-                      .gravity_compensator = std::move(gravity_compensator)});
+                      .gravity_compensator = std::move(gravity_compensator),
+                      .joint_name = std::move(joint.joint_name),
+                      .auto_compute_gains = joint.auto_compute_gains});
   }
 
   for (auto& joint : joints) {
@@ -342,6 +347,58 @@ void ActuatedGripperPlugin::DestroyGPIOGripperConnection() {
   gpio_connection_ = nullptr;
 }
 
+void ActuatedGripperPlugin::MaybeUpdateAutoComputedPIDGains(
+    const UpdateInfo& info, const EntityComponentManager& ecm) {
+  const bool has_auto_joint = std::any_of(
+      joints_.begin(), joints_.end(),
+      [](const ControlledJoint& j) { return j.auto_compute_gains; });
+  if (!has_auto_joint) {
+    return;
+  }
+
+  const double dt_sec = std::chrono::duration<double>(info.dt).count();
+  const absl::flat_hash_set<Entity> exclude_joints =
+      fixed_joint_gripper_->ExcludedPayloadJoints();
+  std::vector<Entity> current_topology_signature =
+      GetRigidAttachmentTopologySignature(ecm, exclude_joints);
+
+  if (pid_gains_initialized_ &&
+      current_topology_signature == pid_topology_signature_ &&
+      dt_sec == last_pid_dt_sec_) {
+    return;
+  }
+
+  bool all_succeeded = true;
+  for (auto& joint : joints_) {
+    if (!joint.auto_compute_gains) {
+      continue;
+    }
+    absl::StatusOr<::gz::math::PID> updated_pid = ComputeDynamicStablePID(
+        joint.joint_entity, ecm, dt_sec, exclude_joints);
+    if (!updated_pid.ok()) {
+      all_succeeded = false;
+      LOG_EVERY_N_SEC(WARNING, 5)
+          << "Failed to recompute PID gains for joint '" << joint.joint_name
+          << "': " << updated_pid.status();
+      continue;
+    }
+    if (updated_pid->PGain() != joint.pid.PGain() ||
+        updated_pid->DGain() != joint.pid.DGain()) {
+      joint.pid.SetPGain(updated_pid->PGain());
+      joint.pid.SetDGain(updated_pid->DGain());
+      LOG(INFO) << "Updated PID gains for joint '" << joint.joint_name
+                << "', kp = " << joint.pid.PGain()
+                << ", kd = " << joint.pid.DGain();
+    }
+  }
+
+  if (all_succeeded) {
+    pid_topology_signature_ = std::move(current_topology_signature);
+    last_pid_dt_sec_ = dt_sec;
+    pid_gains_initialized_ = true;
+  }
+}
+
 void ActuatedGripperPlugin::PreUpdate(const UpdateInfo& info,
                                       EntityComponentManager& ecm) {
   {
@@ -350,6 +407,8 @@ void ActuatedGripperPlugin::PreUpdate(const UpdateInfo& info,
       return;
     }
   }
+
+  MaybeUpdateAutoComputedPIDGains(info, ecm);
 
   const double desired_position = [&]() {
     absl::MutexLock lock(command_mutex_);

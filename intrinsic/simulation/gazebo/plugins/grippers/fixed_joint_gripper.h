@@ -85,6 +85,10 @@ class FixedJointGripper {
   const std::vector<::gz::sim::Entity>& CollisionTestEntities() const {
     return collision_test_entities_;
   }
+  // Returns the set of payload joints owned by this gripper (active or pending
+  // removal) that must be excluded when computing rigid attachments belonging
+  // to the gripper itself.
+  absl::flat_hash_set<::gz::sim::Entity> ExcludedPayloadJoints() const;
 
   // Processes command_ and update the joints and links related to the grasping
   // status. Intended to be called in PreUpdate. Depending on the last
@@ -115,10 +119,6 @@ class FixedJointGripper {
  private:
   void UpdateContactSensorDataComponent(
       ::gz::sim::EntityComponentManager& ecm) const;
-
-  // Returns the set of payload joints owned by this gripper (active or pending
-  // removal) that must be excluded when computing the contact surface.
-  absl::flat_hash_set<::gz::sim::Entity> ExcludedPayloadJoints() const;
 
   // Recomputes tool_link_entities_ and collision_test_entities_ from the
   // current rigid-attachment topology of the ECM, and updates the
