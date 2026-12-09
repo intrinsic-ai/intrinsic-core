@@ -259,13 +259,6 @@ class ClipsExecutor {
                                     uint32_t start_node_id)
       ABSL_LOCKS_EXCLUDED(clips_->mutex());
 
-  // TODO(b/493547558): Remove UpdateInitialMetadata once remaining test
-  // callers are migrated to GetOperationMetadata.
-  virtual absl::Status UpdateInitialMetadata(
-      std::string_view operation_name,
-      intrinsic_proto::executive::RunMetadata* metadata)
-      ABSL_EXCLUSIVE_LOCKS_REQUIRED(clips_->mutex());
-
   virtual absl::Status SetSkillTraceHandling(
       absl::string_view operation_name,
       intrinsic_proto::executive::RunMetadata::TracingInfo::SkillTraceHandling

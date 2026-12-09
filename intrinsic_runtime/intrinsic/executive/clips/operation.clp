@@ -73,12 +73,8 @@
   ; Its metadata Any field is *never set*. This is tracked independently in
   ; run-metadata-proto and will have to be serialized on request.
   (slot operation-proto (type INTEGER))
-  ; An instance of the RunMetadata proto from this operation. Holds the current
-  ; state of the behavior tree.
-  ; TODO(493547558, 493546738): For now only the behavior_tree field is updated.
-  ; This will be adapted, so that the full RunMetadata proto is a correct
-  ; representation of the current state. Anything besides the behavior_tree
-  ; field must *not* be touched.
+  ; The authoritative RunMetadata proto of this operation, kept in sync via the
+  ; run-metadata-proto-* tracking slots (see state_proto_update.clp).
   (slot run-metadata-proto (type INTEGER))
 
   ; span-reference-id to the currently active tracing span
