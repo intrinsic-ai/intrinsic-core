@@ -31,6 +31,7 @@ go_library(
         "//intrinsic/storage/hot_shared_state/proto:application_service_go_proto",
         "//intrinsic_sdk/intrinsic/assets:idutils",
         "//intrinsic_sdk/intrinsic/assets/errors:report",
+        "@intrinsic_apis//intrinsic/resources/proto:resource_handle_go_proto",
         "@intrinsic_apis//intrinsic/resources/proto:resource_registry_go_proto",
         "@intrinsic_apis//intrinsic/util/status:extended_status_go_proto",
         "@intrinsic_apis//intrinsic/world/proto:object_world_updates_go_proto",

@@ -17,8 +17,10 @@
 package assetinfointernal
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"slices"
 
 	"intrinsic/assets/dependencies/graph"
 	"intrinsic/assets/dependencies/runtimegraph"
@@ -33,6 +35,7 @@ import (
 
 	aiipb "intrinsic/assets/proto/v1alpha1/asset_info_internal_go_proto"
 	gridpb "intrinsic/resources/proto/geometric_resource_data_go_proto"
+	rhpb "intrinsic/resources/proto/resource_handle_go_proto"
 	ripb "intrinsic/resources/proto/resource_instance_go_proto"
 	rrpb "intrinsic/resources/proto/resource_registry_go_proto"
 	rtrpb "intrinsic/resources/proto/resource_type_runtime_go_proto"
@@ -186,6 +189,26 @@ func (s *Server) CheckSolutionValidity(ctx context.Context, request *aiipb.Check
 		resp.ValidationErrors = rep.ToExtendedStatus().Proto()
 	}
 	return resp, nil
+}
+
+func (s *Server) ListResourceHandles(ctx context.Context, _ *aiipb.ListResourceHandlesRequest) (*aiipb.ListResourceHandlesResponse, error) {
+	ris, _, err := s.rr.ResourceInstancesAsMap(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+
+	var handles []*rhpb.ResourceHandle
+	for _, ri := range ris {
+		if rh := ri.GetResourceHandle(); rh != nil {
+			handles = append(handles, rh)
+		}
+	}
+	slices.SortFunc(handles, func(a, b *rhpb.ResourceHandle) int {
+		return cmp.Compare(a.GetName(), b.GetName())
+	})
+	return &aiipb.ListResourceHandlesResponse{
+		ResourceHandles: handles,
+	}, nil
 }
 
 func validateConfigMessageTypes(r *report.Report, ris []*ripb.ResourceInstance, rtrs []*rtrpb.ResourceTypeRuntime) error {

@@ -50,8 +50,7 @@
 #include "intrinsic/executive/engine/skill_instance.h"
 #include "intrinsic/executive/proto/behavior_call.pb.h"
 #include "intrinsic/executive/proto/behavior_tree.pb.h"
-#include "intrinsic/resources/client/resource_registry_client_interface.h"
-#include "intrinsic/resources/proto/resource_registry.pb.h"
+#include "intrinsic/resources/proto/resource_handle.pb.h"
 #include "intrinsic/skills/internal/skill_registry_client_interface.h"
 #include "intrinsic/skills/proto/skills.pb.h"
 #include "intrinsic/stats/scoped_span.h"
@@ -109,7 +108,6 @@ absl::StatusOr<bool> HasAnnotatedResolvedDependency(
 
 SkillClientGenerator::SkillClientGenerator(
     skills::SkillRegistryClientInterface* skillreg_client,
-    resources::ResourceRegistryClientInterface* resourcereg_client,
     std::optional<absl::Duration> skill_service_connect_timeout,
     intrinsic_proto::assets::v1::InstalledAssetsReader::StubInterface*
         installed_assets,
@@ -118,7 +116,6 @@ SkillClientGenerator::SkillClientGenerator(
         asset_info_internal,
     clips::Environment* environment, clips::ProtobufManager* proto_manager)
     : skillreg_client_(skillreg_client),
-      resourcereg_client_(resourcereg_client),
       skill_service_connect_timeout_(skill_service_connect_timeout),
       installed_assets_(installed_assets),
       asset_info_internal_(std::move(asset_info_internal)),
@@ -495,21 +492,23 @@ absl::Status SkillClientGenerator::GetAndCacheSkills() {
 }
 
 absl::Status SkillClientGenerator::GetAndCacheResources() {
-  if (resourcereg_client_ == nullptr) {
+  if (asset_info_internal_ == nullptr) {
     return absl::FailedPreconditionError(
-        "Cannot fetch resources without resource registry client");
+        "Cannot fetch resources without AssetInfoInternal stub");
   }
-  INTR_ASSIGN_OR_RETURN(
-      std::vector<intrinsic_proto::resources::ResourceInstance> instances,
-      resourcereg_client_->ListResources({}),
-      _.LogError().SetPrepend() << "Failed to fetch resources: ");
+  grpc::ClientContext context;
+  ConfigureClientContext(&context);
+  intrinsic_proto::assets::v1alpha1::ListResourceHandlesRequest request;
+  intrinsic_proto::assets::v1alpha1::ListResourceHandlesResponse response;
+  INTR_RETURN_IF_ERROR(ToAbslStatus(asset_info_internal_->ListResourceHandles(
+                           &context, request, &response)))
+          .LogError()
+          .SetPrepend()
+      << "Failed to fetch resource handles: ";
   resource_handles_.clear();
-  for (const intrinsic_proto::resources::ResourceInstance& instance :
-       instances) {
-    if (instance.has_resource_handle()) {
-      const auto& handle = instance.resource_handle();
-      resource_handles_[handle.name()] = handle;
-    }
+  for (const intrinsic_proto::resources::ResourceHandle& handle :
+       response.resource_handles()) {
+    resource_handles_[handle.name()] = handle;
   }
   return absl::OkStatus();
 }

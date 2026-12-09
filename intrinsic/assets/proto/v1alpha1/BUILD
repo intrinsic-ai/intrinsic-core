@@ -29,6 +29,7 @@ proto_library(
         "//intrinsic/resources/proto:geometric_resource_data_proto",
         "//intrinsic/resources/proto:resource_type_runtime_proto",
         "@intrinsic_apis//intrinsic/assets/proto:id_proto",
+        "@intrinsic_apis//intrinsic/resources/proto:resource_handle_proto",
         "@intrinsic_apis//intrinsic/util/status:extended_status_proto",
     ],
 )
@@ -73,6 +74,7 @@ go_proto_library(
         "//intrinsic/resources/proto:geometric_resource_data_go_proto",
         "//intrinsic/resources/proto:resource_type_runtime_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto:id_go_proto",
+        "@intrinsic_apis//intrinsic/resources/proto:resource_handle_go_proto",
         "@intrinsic_apis//intrinsic/util/status:extended_status_go_proto",
     ],
 )

@@ -322,8 +322,6 @@ ClipsExecutor::ClipsExecutor(ClipsExecutorCreateOptions create_options)
       span_mgr_(clips::TraceSpanManager::Create(clips_.get()).value()),
       blackboard_(*clips_, *proto_mgr_),
       skill_registry_client_(std::move(create_options.skill_registry_client)),
-      resource_registry_client_(
-          std::move(create_options.resource_registry_client)),
       installed_assets_stub_(std::move(create_options.installed_assets_stub)),
       code_execution_service_stub_(
           std::move(create_options.code_execution_service_stub)),
@@ -347,7 +345,7 @@ ClipsExecutor::ClipsExecutor(ClipsExecutorCreateOptions create_options)
       config_(create_options.config),
       loop_manually_(create_options.loop_manually) {
   skill_client_generator_ = std::make_unique<SkillClientGenerator>(
-      skill_registry_client_.get(), resource_registry_client_.get(),
+      skill_registry_client_.get(),
       ToAbslDurationNoValidation(config_.grpc_client_connection_timeout()),
       installed_assets_stub_.get(),
       std::move(create_options.asset_info_internal_stub), clips_.get(),
@@ -376,8 +374,7 @@ ClipsExecutor::ClipsExecutor()
           /*world_updater_stub=*/nullptr)),
       clips_pub_sub_(std::make_unique<ClipsPubSub>(proto_mgr_.get())) {
   skill_client_generator_ = std::make_unique<SkillClientGenerator>(
-      nullptr, nullptr, std::nullopt, nullptr, nullptr, clips_.get(),
-      proto_mgr_.get());
+      nullptr, std::nullopt, nullptr, nullptr, clips_.get(), proto_mgr_.get());
   skill_dispatcher_ = std::make_unique<ClipsSkillDispatcher>(
       clips_->GetAssertFacade(), proto_mgr_.get(), span_mgr_.get(),
       skill_client_generator_.get(),

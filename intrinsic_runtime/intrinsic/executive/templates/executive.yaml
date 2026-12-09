@@ -54,7 +54,6 @@ spec:
             - --google_cloud_project={{ .Values.project }}
             - --enable_internal_logging={{ eq .Values.project "giza-workcells" }}
             - --skill_registry_address=skill-registry.app-intrinsic-base.svc.cluster.local:8080
-            - --resource_registry_address=resource-registry.app-intrinsic-base.svc.cluster.local:8080
             - --installed_assets_service_address=istio-ingressgateway.app-ingress.svc.cluster.local:80
             {{- if .Values.feature_options.enable_python_task_node }}
             - --code_execution_service_address=code-execution.app-intrinsic-app-chart.svc.cluster.local:8080

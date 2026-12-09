@@ -64,7 +64,6 @@
 #include "intrinsic/frontend/solution_service/proto/solution_service.grpc.pb.h"
 #include "intrinsic/frontend/solution_service/proto/status.pb.h"
 #include "intrinsic/logging/proto/context.pb.h"
-#include "intrinsic/resources/client/resource_registry_client_interface.h"
 #include "intrinsic/simulation/service/proto/first_party/simulation_service.grpc.pb.h"
 #include "intrinsic/skills/internal/skill_registry_client_interface.h"
 #include "intrinsic/stats/scoped_span.h"
@@ -89,8 +88,6 @@ class ClipsExecutor {
     intrinsic_proto::executive::ExecutiveConfig config;
     std::shared_ptr<intrinsic::skills::SkillRegistryClientInterface>
         skill_registry_client;
-    std::shared_ptr<intrinsic::resources::ResourceRegistryClientInterface>
-        resource_registry_client;
     std::shared_ptr<
         intrinsic_proto::assets::v1::InstalledAssetsReader::StubInterface>
         installed_assets_stub;
@@ -551,8 +548,6 @@ class ClipsExecutor {
 
   std::shared_ptr<intrinsic::skills::SkillRegistryClientInterface>
       skill_registry_client_;
-  std::shared_ptr<intrinsic::resources::ResourceRegistryClientInterface>
-      resource_registry_client_;
   std::unique_ptr<SkillClientGenerator> skill_client_generator_;
   std::unique_ptr<ClipsSkillDispatcher> skill_dispatcher_;
   std::shared_ptr<

@@ -35,10 +35,8 @@ message ExecutiveConfig {
   // Uses a reasonable default, if set to 0.
   uint32 clips_run_limit = 43;
 
-  // Skill and resource registries to interact with the
-  // skill run-time, required.
+  // Skill registry address to interact with the skill run-time, required.
   string skill_registry_address = 3;
-  string resource_registry_address = 45;
 
   // Address to call the InstalledAssets service.
   string installed_assets_service_address = 51;
@@ -133,7 +131,7 @@ message ExecutiveConfig {
   repeated NoOpAction noop_actions = 29;
 
   reserved 4, 5, 6, 7, 8, 9, 10, 11, 16, 17, 19, 20, 22, 25, 31, 37, 27, 42, 21,
-      28, 38, 46, 23, 32;
+      28, 38, 45, 46, 23, 32;
   reserved "edit_world_id", "exec_world_id", "geometry_service_address",
       "init_world_id", "world_pbtxt_filename", "world_gzf_filename",
       "clips_action_library_file", "engine_type", "enable_clips_tracing",
@@ -142,5 +140,6 @@ message ExecutiveConfig {
       "equipment_registry_address", "equipment_registry_pbtxt",
       "task_planner_address", "installer_service_address",
       "use_extended_status_only", "clips_enable_is_holding",
-      "domain_pbtxt_file", "skill_registry_pbtxt", "data_service_address";
+      "domain_pbtxt_file", "skill_registry_pbtxt", "data_service_address",
+      "resource_registry_address";
 }

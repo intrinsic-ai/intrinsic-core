@@ -41,7 +41,6 @@
 #include "intrinsic/executive/engine/skill_instance.h"
 #include "intrinsic/executive/proto/behavior_call.pb.h"
 #include "intrinsic/executive/proto/behavior_tree.pb.h"
-#include "intrinsic/resources/client/resource_registry_client_interface.h"
 #include "intrinsic/resources/proto/resource_handle.pb.h"
 #include "intrinsic/skills/internal/skill_registry_client_interface.h"
 #include "intrinsic/skills/proto/skills.pb.h"
@@ -62,7 +61,6 @@ class SkillClientGenerator {
 
   SkillClientGenerator(
       skills::SkillRegistryClientInterface* skillreg_client,
-      resources::ResourceRegistryClientInterface* resourcereg_client,
       std::optional<absl::Duration> skill_service_connect_timeout,
       intrinsic_proto::assets::v1::InstalledAssetsReader::StubInterface*
           installed_assets,
@@ -218,8 +216,6 @@ class SkillClientGenerator {
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(skills_mutex_);
 
   skills::SkillRegistryClientInterface* skillreg_client_;  // externally owned.
-  resources::ResourceRegistryClientInterface*
-      resourcereg_client_;  // externally owned.
   // Timeout for the skill service client connection. Used in production.
   // If set, a real skill service client will be created.
   // Mutually exclusive with skill_service_client_creator_mock_ during

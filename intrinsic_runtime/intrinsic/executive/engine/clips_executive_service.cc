@@ -74,8 +74,6 @@
 #include "intrinsic/logging/errors/proto/error_report.pb.h"
 #include "intrinsic/logging/proto/log_item.pb.h"
 #include "intrinsic/logging/proto/logger_service.pb.h"
-#include "intrinsic/resources/client/resource_registry_client.h"
-#include "intrinsic/resources/client/resource_registry_client_interface.h"
 #include "intrinsic/simulation/service/proto/first_party/simulation_service.grpc.pb.h"
 #include "intrinsic/skills/internal/skill_registry_client.h"
 #include "intrinsic/skills/internal/skill_registry_client_interface.h"
@@ -102,8 +100,6 @@
 
 ABSL_FLAG(std::string, skill_registry_address, "",
           "Address of the skill registry service in the form 'host:port'.");
-ABSL_FLAG(std::string, resource_registry_address, "",
-          "Address of the resource registry service in the form 'host:port'.");
 ABSL_FLAG(std::string, installed_assets_service_address, "",
           "Address of the installed assets service in the form 'host:port'.");
 ABSL_FLAG(
@@ -195,10 +191,6 @@ absl::Status ValidateExecutiveConfig(
     return absl::FailedPreconditionError(
         "No skill registry address in executive config");
   }
-  if (config.resource_registry_address().empty()) {
-    return absl::FailedPreconditionError(
-        "No resource registry address in executive config");
-  }
   if (config.world_id().empty()) {
     return absl::FailedPreconditionError("No world_id in executive config");
   }
@@ -231,8 +223,6 @@ BuildExecutiveConfig() {
       grpc_connect_timeout, config.mutable_grpc_client_connection_timeout()));
   config.set_skill_registry_address(
       absl::GetFlag(FLAGS_skill_registry_address));
-  config.set_resource_registry_address(
-      absl::GetFlag(FLAGS_resource_registry_address));
   config.set_installed_assets_service_address(
       absl::GetFlag(FLAGS_installed_assets_service_address));
   config.set_asset_info_internal_service_address(
@@ -400,13 +390,6 @@ absl::Status ClipsExecutiveService::InitExecutor() {
       intrinsic::skills::CreateSkillRegistryClient(
           config.skill_registry_address(), grpc_connect_timeout));
 
-  INTR_ASSIGN_OR_RETURN(
-      std::unique_ptr<intrinsic::resources::ResourceRegistryClientInterface>
-          resource_registry_client,
-      intrinsic::resources::CreateResourceRegistryClient(
-          config.resource_registry_address(), absl::Seconds(60),
-          grpc_connect_timeout));
-
   std::unique_ptr<
       intrinsic_proto::assets::v1::InstalledAssetsReader::StubInterface>
       installed_assets_stub;
@@ -436,7 +419,8 @@ absl::Status ClipsExecutiveService::InitExecutor() {
         std::shared_ptr<grpc::Channel> asset_info_internal_channel,
         connect::CreateClientChannel(
             config.asset_info_internal_service_address(),
-            absl::Now() + grpc_connect_timeout));
+            absl::Now() + grpc_connect_timeout,
+            connect::UnlimitedMessageSizeGrpcChannelArgs()));
     asset_info_internal_stub =
         intrinsic_proto::assets::v1alpha1::AssetInfoInternal::NewStub(
             asset_info_internal_channel);
@@ -531,7 +515,6 @@ absl::Status ClipsExecutiveService::InitExecutor() {
         intrinsic::executive::ClipsExecutor::Create(
             {.config = std::move(config),
              .skill_registry_client = std::move(skill_registry_client),
-             .resource_registry_client = std::move(resource_registry_client),
              .installed_assets_stub = std::move(installed_assets_stub),
              .asset_info_internal_stub = std::move(asset_info_internal_stub),
              .code_execution_service_stub =
