@@ -866,7 +866,7 @@ oci.pull(
 # majority of C++ images built with Bazel and is smaller and less exposed.
 oci.pull(
     name = "distroless_cc",
-    digest = "sha256:2ff50a5ca32d33e00b1889977ea63e1baec14ae20cc6e0d4eb7559cf788934a0",
+    digest = "sha256:d3060f1f46d2e4b2e11b5dfc1244df4402ec9f3e3cc2ecca5eae6bd1ee76890a",
     image = "gcr.io/distroless/cc",
     platforms = ["linux/amd64"],
 )
