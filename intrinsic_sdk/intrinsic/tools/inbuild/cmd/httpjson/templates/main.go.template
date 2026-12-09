@@ -55,13 +55,28 @@ func main() {
 		log.Fatalf("Failed to read runtime context: %v", err)
 	}
 
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
 	// Enable resolving Any messages
-	resolver, err := any.NewAnyResolver(ingressAddress, ingressAddress)
+	{{- if .UseInstalledAssetsResolver }}
+	anyRes, err := any.NewAnyResolver(ingressAddress)
 	if err != nil {
 		log.Fatalf("Failed to create AnyResolver: %v", err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	iaRes, err := any.NewInstalledAssetsResolver(ingressAddress)
+	if err != nil {
+		log.Fatalf("Failed to create InstalledAssetsResolver: %v", err)
+	}
+	iaRes.StartBackgroundRefresh(ctx)
+	defer iaRes.Close()
+	resolver := any.NewGreedyResolver([]any.Resolver{anyRes, iaRes})
+	{{- else }}
+	resolver, err := any.NewAnyResolver(ingressAddress)
+	if err != nil {
+		log.Fatalf("Failed to create AnyResolver: %v", err)
+	}
+	{{- end }}
 
 	mux := runtime.NewServeMux(serialization.NewGatewayMarshalerOptions(resolver)...)
 

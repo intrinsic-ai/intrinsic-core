@@ -33,6 +33,11 @@ _attrs = {
         doc = "The fully qualified name of an annotated gRPC service (deprecated - use services)",
         configurable = False,
     ),
+    "incompatible_use_installed_assets_resolver": attr.bool(
+        default = True,
+        doc = "Use InstalledAssetsResolver to resolve google.protobuf.Any messages from the InstalledAssets service (deprecated in intrinsic_http_image). This default and attribute will be removed in a future release.",
+        configurable = False,
+    ),
     "openapi_yaml": attr.label(
         default = None,
         allow_single_file = True,
@@ -58,7 +63,8 @@ def _intrinsic_http_image_impl(
         proto,
         go_proto,
         services,
-        openapi_yaml):
+        openapi_yaml,
+        incompatible_use_installed_assets_resolver):
     # Backwards compatibility normalization
     if grpc_service and go_proto:
         services = {go_proto: grpc_service}
@@ -86,8 +92,9 @@ def _intrinsic_http_image_impl(
     # Generate main.go using `inbuild httpservice generate`
     _gen_http_bridge(
         name = gen_name,
-        services = services,
+        incompatible_use_installed_assets_resolver = incompatible_use_installed_assets_resolver,
         openapi_path = openapi_yaml,
+        services = services,
     )
 
     go_binary(

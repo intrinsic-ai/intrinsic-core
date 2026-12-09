@@ -15,90 +15,31 @@
 package any
 
 import (
-	"context"
-	"log/slog"
-	"math/rand/v2"
-	"sync"
-	"time"
-
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
 )
 
-const (
-	// Update cached data regularly for Solution Builders who are sideloading
-	// assets with new versions of proto messages as they build a solution.
-	cacheRefreshMinInterval = 30 * time.Second
-	cacheRefreshMaxInterval = 45 * time.Second
-)
-
-func cacheRefreshInterval() time.Duration {
-	return cacheRefreshMinInterval + rand.N(cacheRefreshMaxInterval-cacheRefreshMinInterval)
-}
-
 // AnyResolver implements the MessageTypeResolver and ExtensionTypeResolver interfaces.
 type AnyResolver struct {
 	greedyResolver *GreedyResolver
-	iaResolver     *InstalledAssetsResolver
-	cancel         context.CancelFunc
-	wg             sync.WaitGroup
 }
 
 // NewAnyResolver creates and returns a new instance of AnyResolver.
-func NewAnyResolver(protoRegistryAddress string, installedAssetsAddress string) (*AnyResolver, error) {
+func NewAnyResolver(protoRegistryAddress string) (*AnyResolver, error) {
 	protoRegistryResolver, err := NewProtoRegistryResolver(protoRegistryAddress)
 	if err != nil {
 		return nil, err
 	}
-	installedAssetsResolver, err := NewInstalledAssetsResolver(installedAssetsAddress)
-	if err != nil {
-		return nil, err
-	}
 
-	ctx, cancel := context.WithCancel(context.Background())
-
-	r := &AnyResolver{
+	return &AnyResolver{
 		greedyResolver: NewGreedyResolver([]Resolver{
 			// Try the ProtoRegistry resolver first because it has a unique type url prefix,
 			// and it returns NotFound immediately if the URL lacks that prefix.
 			protoRegistryResolver,
-			// Try InstalledAssets service next because many Any types in our APIs are
-			// meant to hold parameters and configs for installed assets.
-			installedAssetsResolver,
 			// Last result, see if it is already in our global types
 			protoregistry.GlobalTypes,
 		}),
-		iaResolver: installedAssetsResolver,
-		cancel:     cancel,
-	}
-
-	r.wg.Add(1)
-	go r.backgroundLoop(ctx)
-
-	return r, nil
-}
-
-func (a *AnyResolver) Close() {
-	a.cancel()
-	a.wg.Wait()
-}
-
-func (a *AnyResolver) backgroundLoop(ctx context.Context) {
-	defer a.wg.Done()
-	timer := time.NewTimer(cacheRefreshInterval())
-	defer timer.Stop()
-
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-timer.C:
-			if err := a.iaResolver.RefreshInstalledAssets(); err != nil {
-				slog.ErrorContext(ctx, "Failed to refresh installed assets", "err", err)
-			}
-			timer.Reset(cacheRefreshInterval())
-		}
-	}
+	}, nil
 }
 
 // FindExtensionByName looks up a extension field by the field's full name.

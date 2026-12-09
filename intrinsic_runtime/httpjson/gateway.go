@@ -43,14 +43,17 @@ func run(ctx context.Context, cliArgs *arguments.CLIArguments) error {
 	slog.Info("Launching http-gateway listening to HTTP requests", "port", cliArgs.HttpPort)
 
 	// Enable gRPC-gateway to resolve Any messages
-	anyRes, err := any.NewAnyResolver(cliArgs.ProtoRegistryAddress, cliArgs.InstalledAssetsAddress)
+	anyRes, err := any.NewAnyResolver(cliArgs.ProtoRegistryAddress)
 	if err != nil {
 		return err
 	}
-	defer anyRes.Close()
 
-	var resolver any.Resolver = anyRes
+	iaRes, err := any.NewInstalledAssetsResolver(cliArgs.InstalledAssetsAddress)
+	if err != nil {
+		return err
+	}
 
+	var resolvers []any.Resolver
 	if cliArgs.EnableHttpGatewayPubsub {
 		fdsPaths := []string{
 			"intrinsic-core/intrinsic/tools/introspect/gzmsgs_descriptor_set_transitive_set_sci.proto.bin",
@@ -61,11 +64,12 @@ func run(ctx context.Context, cliArgs *arguments.CLIArguments) error {
 		if err != nil {
 			return fmt.Errorf("failed to create FileDescriptorSetResolver: %w", err)
 		}
-		resolver = any.NewGreedyResolver([]any.Resolver{
-			fdsRes,
-			anyRes,
-		})
+		resolvers = append(resolvers, fdsRes)
 	}
+	iaRes.StartBackgroundRefresh(ctx)
+	defer iaRes.Close()
+	resolvers = append(resolvers, anyRes, iaRes)
+	resolver := any.NewGreedyResolver(resolvers)
 
 	jsonProtoAnyMarshaller := runtime.JSONPb{
 		MarshalOptions: protojson.MarshalOptions{

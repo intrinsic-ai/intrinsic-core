@@ -29,11 +29,12 @@ import (
 )
 
 var (
-	flagServiceGoImportPath string
-	flagGrpcService         string
-	flagOpenAPIPath         string
-	flagOutput              string
-	flagHttpServices        []string
+	flagServiceGoImportPath                    string
+	flagGrpcService                            string
+	flagOpenAPIPath                            string
+	flagOutput                                 string
+	flagHttpServices                           []string
+	flagIncompatibleUseInstalledAssetsResolver bool
 )
 
 //go:embed templates/main.go.template
@@ -61,6 +62,7 @@ func resetGenerateCommand() {
 	GenerateMainCmd.Flags().StringVar(&flagOpenAPIPath, "openapi_path", "", "Path to a generated OpenAPI specification.")
 	GenerateMainCmd.Flags().StringVar(&flagOutput, "output", "main.go", "Name of the golang file to generate.")
 	GenerateMainCmd.Flags().StringSliceVar(&flagHttpServices, "http_service", nil, "Mapping of gRPC service FQN and Go proto import path, formatted as <service_fqn>:<import_path>. Can be specified multiple times.")
+	GenerateMainCmd.Flags().BoolVar(&flagIncompatibleUseInstalledAssetsResolver, "incompatible_use_installed_assets_resolver", true, "Use InstalledAssetsResolver to resolve google.protobuf.Any messages (deprecated in intrinsic_http_image).")
 }
 
 type HttpServiceMapping struct {
@@ -135,6 +137,10 @@ func run(cmd *cobra.Command, args []string) error {
 		seen[key] = true
 	}
 
+	if flagIncompatibleUseInstalledAssetsResolver {
+		fmt.Fprintln(os.Stderr, "WARNING: Using InstalledAssetsResolver in intrinsic_http_image (--incompatible_use_installed_assets_resolver=true) is deprecated and will be removed in a future release.")
+	}
+
 	fmt.Printf("Generating HTTP/JSON golang binary for %d services...\n", len(services))
 
 	// Read and Base64 encode the OpenAPI spec file
@@ -145,7 +151,7 @@ func run(cmd *cobra.Command, args []string) error {
 	openAPIB64 := base64.StdEncoding.EncodeToString(openAPIBytes)
 
 	// Use all collected information to generate a main file
-	err = generateMainDotGo(flagOutput, openAPIB64, services)
+	err = generateMainDotGo(flagOutput, openAPIB64, services, flagIncompatibleUseInstalledAssetsResolver)
 	if err != nil {
 		return err
 	}
@@ -202,7 +208,7 @@ func buildTemplateServices(mappings []*HttpServiceMapping) ([]ServiceTemplateInf
 }
 
 // Generate output_dir/main.go for the http bridge
-func generateMainDotGo(outputPath string, openAPIB64 string, mappings []*HttpServiceMapping) error {
+func generateMainDotGo(outputPath string, openAPIB64 string, mappings []*HttpServiceMapping, useInstalledAssetsResolver bool) error {
 	// Parse the template content
 	tmpl, err := template.New("main").Parse(mainTemplateContent)
 	if err != nil {
@@ -222,11 +228,13 @@ func generateMainDotGo(outputPath string, openAPIB64 string, mappings []*HttpSer
 
 	// Evaluate the template using an anonymous struct with field names matching those expected by the template
 	data := struct {
-		OpenAPIB64 string
-		Services   []ServiceTemplateInfo
+		OpenAPIB64                 string
+		Services                   []ServiceTemplateInfo
+		UseInstalledAssetsResolver bool
 	}{
-		OpenAPIB64: openAPIB64,
-		Services:   services,
+		OpenAPIB64:                 openAPIB64,
+		Services:                   services,
+		UseInstalledAssetsResolver: useInstalledAssetsResolver,
 	}
 
 	return tmpl.Execute(f, data)

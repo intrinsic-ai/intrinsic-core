@@ -18,9 +18,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math"
+	"math/rand/v2"
 	"strings"
 	"sync"
+	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -35,6 +38,17 @@ import (
 	"intrinsic/util/proto/registryutil"
 )
 
+const (
+	// Update cached data regularly for Solution Builders who are sideloading
+	// assets with new versions of proto messages as they build a solution.
+	cacheRefreshMinInterval = 30 * time.Second
+	cacheRefreshMaxInterval = 45 * time.Second
+)
+
+func cacheRefreshInterval() time.Duration {
+	return cacheRefreshMinInterval + rand.N(cacheRefreshMaxInterval-cacheRefreshMinInterval)
+}
+
 // cacheEntry holds the resolved types and the version string for an asset.
 type cacheEntry struct {
 	version string
@@ -47,6 +61,10 @@ type InstalledAssetsResolver struct {
 	// Key: id of installed asset, value: cacheEntry struct.
 	typeCache map[string]cacheEntry
 	mu        sync.RWMutex
+
+	loopMu sync.Mutex
+	cancel context.CancelFunc
+	done   chan struct{}
 }
 
 // NewInstalledAssetsResolver returns a new InstalledAssetsResolver instance.
@@ -67,6 +85,58 @@ func NewInstalledAssetsResolver(installedAssetsAddress string) (*InstalledAssets
 		client:    iagrpcpb.NewInstalledAssetsClient(grpcClient),
 		typeCache: make(map[string]cacheEntry),
 	}, nil
+}
+
+// StartBackgroundRefresh starts a background goroutine that periodically calls
+// RefreshInstalledAssets until ctx is canceled or Close is called.
+func (r *InstalledAssetsResolver) StartBackgroundRefresh(ctx context.Context) {
+	r.loopMu.Lock()
+	defer r.loopMu.Unlock()
+	if r.done != nil {
+		return
+	}
+	loopCtx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	r.cancel = cancel
+	r.done = done
+	go func() {
+		defer close(done)
+		r.backgroundLoop(loopCtx)
+	}()
+}
+
+// Close stops the background refresh goroutine, if running, and waits for it to exit.
+func (r *InstalledAssetsResolver) Close() {
+	r.loopMu.Lock()
+	cancel := r.cancel
+	done := r.done
+	r.cancel = nil
+	r.done = nil
+	r.loopMu.Unlock()
+
+	if cancel != nil {
+		cancel()
+	}
+	if done != nil {
+		<-done
+	}
+}
+
+func (r *InstalledAssetsResolver) backgroundLoop(ctx context.Context) {
+	timer := time.NewTimer(cacheRefreshInterval())
+	defer timer.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+			if err := r.RefreshInstalledAssets(); err != nil {
+				slog.ErrorContext(ctx, "Failed to refresh installed assets", "err", err)
+			}
+			timer.Reset(cacheRefreshInterval())
+		}
+	}
 }
 
 // FindMessageByName looks up a message by its full name.
@@ -110,6 +180,7 @@ func (r *InstalledAssetsResolver) FindExtensionByNumber(message protoreflect.Ful
 	return nil, fmt.Errorf("InstalledAssetsResolver.FindExtensionByNumber(%s, %d) not supported: %w", message, field, protoregistry.NotFound)
 }
 
+// RefreshInstalledAssets fetches descriptors for newly installed or updated assets from the InstalledAssets service.
 func (r *InstalledAssetsResolver) RefreshInstalledAssets() error {
 	idsToFetch := []*id_go_proto.Id{}
 	ctx := context.Background()
