@@ -568,6 +568,9 @@ absl::Status AbbHardwareModule::PrepareDigitalIo() {
   }
   // Stop any previous IO exchange, e.g. when called again from ClearFaults.
   INTR_RETURN_IF_ERROR(dio_->Stop());
+  // PrepareController expects RAPID to be stopped, e.g. to load modules. The
+  // state machine is started again afterwards.
+  INTR_RETURN_IF_ERROR(rws_client_->StopExecution());
   // Remote writes are only needed when outputs are written over RWS.
   const bool require_remote_write_outputs =
       abb_config_.digital_io->transport() ==

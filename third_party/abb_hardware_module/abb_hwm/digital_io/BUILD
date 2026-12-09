@@ -54,6 +54,8 @@ cc_library(
     features = ["-use_header_modules"],  # Incompatible with -fexceptions.
     deps = [
         ":digital_io_backend",
+        ":egm_digital_io_backend",
+        ":egm_io_handshake",
         ":egm_rapid_data_channel",
         ":rws_digital_io_backend",
         ":rws_signal_api",
@@ -127,5 +129,44 @@ cc_library(
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:string_view",
+    ],
+)
+
+cc_library(
+    name = "egm_digital_io_backend",
+    srcs = ["egm_digital_io_backend.cc"],
+    hdrs = ["egm_digital_io_backend.h"],
+    copts = [
+        "-fexceptions",
+    ],
+    features = ["-use_header_modules"],  # Incompatible with -fexceptions.
+    deps = [
+        ":digital_io_backend",
+        ":digital_io_types",
+        ":egm_io_handshake",
+        ":egm_rapid_data_channel",
+        "//intrinsic_control/intrinsic/icon/testing:realtime_annotations",
+        "//intrinsic_control/intrinsic/icon/utils:realtime_status",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "//third_party/abb_hardware_module/abb_hwm:abb_elog",
+        "//third_party/abb_hardware_module/abb_hwm:rws_client",
+        "//third_party/abb_hardware_module/abb_hwm/rapid:egm_io_rapid_modules",
+        "@abseil-cpp//absl/log",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/strings:string_view",
+    ],
+)
+
+cc_library(
+    name = "egm_io_handshake",
+    srcs = ["egm_io_handshake.cc"],
+    hdrs = ["egm_io_handshake.h"],
+    deps = [
+        ":digital_io_types",
+        ":egm_rapid_data_channel",
+        "//intrinsic_control/intrinsic/icon/testing:realtime_annotations",
+        "//third_party/abb_hardware_module/abb_hwm:egm_serialization",
     ],
 )

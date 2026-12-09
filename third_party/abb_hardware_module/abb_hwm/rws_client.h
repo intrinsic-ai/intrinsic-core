@@ -260,13 +260,27 @@ class RwsClient {
       absl::string_view path,
       absl::string_view subprotocol) INTRINSIC_NON_REALTIME_ONLY;
 
+  // Uploads a file to the controller's file system, e.g. to "$HOME/x.mod".
+  // Overwrites an existing file.
+  absl::Status PutFile(absl::string_view path, absl::string_view content)
+      INTRINSIC_NON_REALTIME_ONLY;
+  // Loads the RAPID module file at `module_path` (e.g. "$HOME/x.mod") into
+  // `task`, replacing a loaded module of the same name. RAPID execution must be
+  // stopped and edit mastership is required.
+  // Note: errors in the module do not fail the request. They are reported in
+  // the event log (e.g. 40322 "Load error" for syntax errors, 40160 "Errors in
+  // RAPID program" for semantic errors).
+  absl::Status LoadModule(absl::string_view task,
+                          absl::string_view module_path)
+      INTRINSIC_NON_REALTIME_ONLY;
+
   // Ends the RWS session. The controller only allows a limited number of
   // sessions, so clients that are not used for the lifetime of the process
   // should log out. The client must not be used afterwards.
   absl::Status Logout() INTRINSIC_NON_REALTIME_ONLY;
 
-  // Get event logs from the ABB controller. You can specify the desiderd level
-  // of severeity, default errors only.
+  // Get the latest event logs from the ABB controller, newest first. You can
+  // specify the desiderd level of severeity, default errors only.
   absl::StatusOr<std::vector<AbbEventLogEntry>> GetElogs(
       AbbEventLogEntry::Level level = AbbEventLogEntry::Level::ERROR)
       INTRINSIC_NON_REALTIME_ONLY;
@@ -296,6 +310,9 @@ class RwsClient {
     userp->append(static_cast<char*>(contents), size * nmemb);
     return size * nmemb;
   }
+  absl::StatusOr<json> GetWithHeaders(absl::string_view url,
+                                      curl_slist* headers)
+      INTRINSIC_NON_REALTIME_ONLY;
   absl::StatusOr<json> ParseResponseAndCheckForErrors(
       absl::string_view response) INTRINSIC_NON_REALTIME_ONLY;
   absl::Status SetEgmSignals(
@@ -314,6 +331,8 @@ class RwsClient {
   struct curl_slist* accept_header_list_ = nullptr;
   struct curl_slist* content_type_header_list_ = nullptr;
   struct curl_slist* accept_xml_header_list_ = nullptr;
+  struct curl_slist* accept_v21_header_list_ = nullptr;
+  struct curl_slist* file_header_list_ = nullptr;
   std::string base_url_;
 
   std::atomic<bool> is_connected_;

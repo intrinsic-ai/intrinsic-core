@@ -43,6 +43,10 @@ constexpr char kAcceptJsonHeader[] = "accept: application/hal+json;v=2.0";
 constexpr char kContentTypeHeader[] =
     "Content-Type: application/x-www-form-urlencoded;v=2.0";
 constexpr char kAcceptXmlHeader[] = "accept: application/xhtml+xml;v=2.0";
+// Listing the event log newest first requires RWS 2.1 (RobotWare 7.2 or newer).
+constexpr char kAcceptJsonV21Header[] = "accept: application/hal+json;v=2.1";
+constexpr char kFileContentTypeHeader[] =
+    "Content-Type: application/octet-stream;v=2.0";
 
 constexpr absl::string_view kSubscriptionUrl = "/subscription";
 constexpr absl::string_view kLogoutUrl = "/logout";
@@ -88,7 +92,7 @@ constexpr absl::string_view kStateMachineEgmModuleUrl =
 constexpr absl::string_view kStateMachineMainModuleUrl =
     "/rw/rapid/tasks/T_ROB1/modules/TRobMain";
 
-// Get the 15 latest logs from the controller
+// Get the 15 latest logs from the controller, newest first.
 constexpr absl::string_view kGetElogsUrl =
     "/rw/elog/0?lang=en&order=lifo&limit=15";
 
@@ -216,7 +220,8 @@ absl::Status RwsClient::WaitForStateMachineState(
 
 absl::StatusOr<std::vector<AbbEventLogEntry>> RwsClient::GetElogs(
     AbbEventLogEntry::Level level) {
-  INTR_ASSIGN_OR_RETURN(auto response, Get(kGetElogsUrl),
+  INTR_ASSIGN_OR_RETURN(auto response,
+                        GetWithHeaders(kGetElogsUrl, accept_v21_header_list_),
                         _.LogError().SetPrepend() << "Failed to get elogs: ");
   return ParseAbbEventLog(response["_embedded"]["resources"], level);
 }
@@ -247,6 +252,14 @@ void RwsClient::CurlCleanup() {
     curl_slist_free_all(accept_xml_header_list_);
     accept_xml_header_list_ = nullptr;
   }
+  if (accept_v21_header_list_ != nullptr) {
+    curl_slist_free_all(accept_v21_header_list_);
+    accept_v21_header_list_ = nullptr;
+  }
+  if (file_header_list_ != nullptr) {
+    curl_slist_free_all(file_header_list_);
+    file_header_list_ = nullptr;
+  }
 }
 
 absl::Status RwsClient::CurlInit() {
@@ -272,6 +285,11 @@ absl::Status RwsClient::CurlInit() {
       curl_slist_append(content_type_header_list_, kAcceptJsonHeader);
   accept_xml_header_list_ =
       curl_slist_append(accept_xml_header_list_, kAcceptXmlHeader);
+  accept_v21_header_list_ =
+      curl_slist_append(accept_v21_header_list_, kAcceptJsonV21Header);
+  file_header_list_ =
+      curl_slist_append(file_header_list_, kFileContentTypeHeader);
+  file_header_list_ = curl_slist_append(file_header_list_, kAcceptJsonHeader);
 
   return absl::OkStatus();
 }
@@ -333,13 +351,18 @@ absl::StatusOr<json> RwsClient::ParseResponseAndCheckForErrors(
 }
 
 absl::StatusOr<json> RwsClient::Get(absl::string_view url) {
+  return GetWithHeaders(url, accept_header_list_);
+}
+
+absl::StatusOr<json> RwsClient::GetWithHeaders(absl::string_view url,
+                                               curl_slist* headers) {
   std::string response;
   {
     std::lock_guard lock(curl_mutex_);
     curl_easy_setopt(curl_, CURLOPT_URL, absl::StrCat(base_url_, url).c_str());
     curl_easy_setopt(curl_, CURLOPT_HTTPGET, 1L);
     curl_easy_setopt(curl_, CURLOPT_WRITEDATA, &response);
-    curl_easy_setopt(curl_, CURLOPT_HTTPHEADER, accept_header_list_);
+    curl_easy_setopt(curl_, CURLOPT_HTTPHEADER, headers);
 
     CURLcode res = curl_easy_perform(curl_);
     if (res != CURLE_OK) {
@@ -896,6 +919,50 @@ absl::StatusOr<std::unique_ptr<RwsWebSocket>> RwsClient::OpenWebSocket(
                      curl_easy_strerror(res), ", HTTP status ", response_code));
   }
   return socket;
+}
+
+absl::Status RwsClient::PutFile(absl::string_view path,
+                                absl::string_view content) {
+  std::string response;
+  long response_code = 0;
+  {
+    std::lock_guard lock(curl_mutex_);
+    curl_easy_setopt(curl_, CURLOPT_URL,
+                     absl::StrCat(base_url_, "/fileservice/", path).c_str());
+    curl_easy_setopt(curl_, CURLOPT_CUSTOMREQUEST, "PUT");
+    curl_easy_setopt(curl_, CURLOPT_POSTFIELDS, content.data());
+    curl_easy_setopt(curl_, CURLOPT_POSTFIELDSIZE,
+                     static_cast<long>(content.size()));
+    curl_easy_setopt(curl_, CURLOPT_WRITEDATA, &response);
+    curl_easy_setopt(curl_, CURLOPT_HTTPHEADER, file_header_list_);
+    CURLcode res = curl_easy_perform(curl_);
+    // Restore the defaults expected by the other requests.
+    curl_easy_setopt(curl_, CURLOPT_CUSTOMREQUEST, nullptr);
+    curl_easy_setopt(curl_, CURLOPT_POSTFIELDSIZE, -1L);
+    if (res != CURLE_OK) {
+      return absl::InternalError(
+          absl::StrCat("Curl returned an error when uploading ", path, ": ",
+                       curl_easy_strerror(res)));
+    }
+    curl_easy_getinfo(curl_, CURLINFO_RESPONSE_CODE, &response_code);
+  }
+  if (response_code != 200 && response_code != 201) {
+    return absl::InternalError(absl::StrCat("Failed to upload ", path,
+                                            ", HTTP status ", response_code,
+                                            ": ", response));
+  }
+  return absl::OkStatus();
+}
+
+absl::Status RwsClient::LoadModule(absl::string_view task,
+                                   absl::string_view module_path) {
+  INTR_ASSIGN_OR_RETURN(
+      auto response,
+      Post(absl::StrCat("/rw/rapid/tasks/", task, "/loadmod"),
+           absl::StrCat("modulepath=", module_path, "&replace=TRUE")),
+      _.LogError().SetPrepend()
+          << "Failed to load module " << module_path << ": ");
+  return absl::OkStatus();
 }
 
 absl::Status RwsClient::Logout() {
