@@ -29,6 +29,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <utility>
 
 #include "absl/cleanup/cleanup.h"
 #include "absl/log/log.h"
@@ -300,8 +301,23 @@ absl::Status TcpServer::OpenPort(size_t connection_queue_size) {
     return UnavailableError(
         RealtimeStatus::StrCat("Failed to create socket: ", strerror(errno)));
   }
+  auto close_on_error = absl::MakeCleanup([this] {
+    if (sockfd_ >= 0) {
+      close(sockfd_);
+      sockfd_ = -1;
+    }
+  });
 
-  struct sockaddr_in servaddr;
+  if (reuse_address_) {
+    constexpr int kReuseAddr = 1;
+    if (setsockopt(sockfd_, SOL_SOCKET, SO_REUSEADDR, &kReuseAddr,
+                   sizeof(kReuseAddr)) < 0) {
+      return UnavailableError(absl::StrCat(
+          connection_name_, ": Failed to set SO_REUSEADDR: ", strerror(errno)));
+    }
+  }
+
+  struct sockaddr_in servaddr{};
   servaddr.sin_family = AF_INET;
   servaddr.sin_addr.s_addr = INADDR_ANY;
   servaddr.sin_port = htons(port_);
@@ -310,6 +326,20 @@ absl::Status TcpServer::OpenPort(size_t connection_queue_size) {
     return UnavailableError(absl::StrCat(connection_name_,
                                          ": Failed to bind to port ", port_,
                                          ": ", strerror(errno)));
+  }
+
+  // When port 0 is passed, bind() lets the OS assign an ephemeral port; query
+  // getsockname() to retrieve the actual port number for GetPort().
+  uint16_t bound_port = port_;
+  if (bound_port == 0) {
+    struct sockaddr_in bound_addr{};
+    socklen_t bound_len = sizeof(bound_addr);
+    if (getsockname(sockfd_, reinterpret_cast<struct sockaddr*>(&bound_addr),
+                    &bound_len) < 0) {
+      return UnavailableError(absl::StrCat(
+          connection_name_, ": Failed to get bound port: ", strerror(errno)));
+    }
+    bound_port = ntohs(bound_addr.sin_port);
   }
 
   if (listen(sockfd_, connection_queue_size) < 0) {
@@ -322,9 +352,11 @@ absl::Status TcpServer::OpenPort(size_t connection_queue_size) {
       status < 0) {
     return absl::InternalError(absl::Substitute(
         "$0: Failed to set socket on port $1 to non-blocking: $2",
-        connection_name_, port_, strerror(errno)));
+        connection_name_, bound_port, strerror(errno)));
   }
 
+  port_ = bound_port;
+  std::move(close_on_error).Cancel();
   return absl::OkStatus();
 }
 
