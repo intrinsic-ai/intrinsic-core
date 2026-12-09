@@ -41,14 +41,6 @@ options {
 
   }
 }
-dependencies {
-  required_equipment {
-    key: "robot"
-    value {
-      capability_names: "intrinsic_proto.icon.v1.IconApi"
-    }
-  }
-}
 parameter {
   message_full_name: "intrinsic_proto.skills.EnableRealtimeControlParams"
   default_value {

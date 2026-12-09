@@ -16,9 +16,20 @@ syntax = "proto3";
 
 package intrinsic_proto.skills;
 
+import "intrinsic/assets/proto/field_metadata.proto";
+import "intrinsic/assets/proto/v1/resolved_dependency.proto";
+
 option go_package = "intrinsic/icon/skills/enable_realtime_control_go_proto";
 
 message EnableRealtimeControlParams {
+  // The robot ICON service to enable. After enabling, the joint positions of
+  // all of its arm parts are updated in the world.
+  intrinsic_proto.assets.v1.ResolvedDependency robot = 2
+      [(intrinsic_proto.assets.field_metadata).dependency = {
+        requires: "grpc://intrinsic_proto.icon.v1.IconApi",
+        skill_annotations: { fallback_manifest_dependency_key: "robot" }
+      }];
+
   // Set to 'true' to attempt a fault reset before enabling movement.
   //
   // Avoid using this as much as possible. Clearing faults should be a

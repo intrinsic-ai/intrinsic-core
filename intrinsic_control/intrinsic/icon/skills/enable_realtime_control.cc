@@ -14,7 +14,11 @@
 
 #include "intrinsic/icon/skills/enable_realtime_control.h"
 
+#include <algorithm>
 #include <memory>
+#include <string>
+#include <utility>
+#include <vector>
 
 #include "absl/base/attributes.h"
 #include "absl/log/log.h"
@@ -23,32 +27,26 @@
 #include "google/protobuf/message.h"
 #include "intrinsic/icon/cc_client/client.h"
 #include "intrinsic/icon/cc_client/operational_status.h"
-#include "intrinsic/icon/equipment/channel_factory.h"
-#include "intrinsic/icon/equipment/equipment_utils.h"
+#include "intrinsic/icon/equipment/resolved_dependency_utils.h"
 #include "intrinsic/icon/proto/part_status.pb.h"
 #include "intrinsic/icon/skills/enable_realtime_control.pb.h"
 #include "intrinsic/icon/utils/arm_utils.h"
-#include "intrinsic/resources/proto/resource_handle.pb.h"
-#include "intrinsic/skills/cc/equipment_pack.h"
 #include "intrinsic/skills/cc/skill_interface.h"
-#include "intrinsic/skills/internal/kinematic_object_for_position_part.h"
-#include "intrinsic/skills/proto/equipment.pb.h"
 #include "intrinsic/skills/proto/footprint.pb.h"
 #include "intrinsic/skills/proto/skill_service.pb.h"
-#include "intrinsic/skills/proto/skills.pb.h"
 #include "intrinsic/stats/scoped_span.h"
 #include "intrinsic/util/status/status_builder.h"
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/world/objects/kinematic_object.h"
 #include "intrinsic/world/objects/object_world_client.h"
+#include "intrinsic/world/objects/object_world_ids.h"
 
 namespace intrinsic {
 namespace skills {
 
 // static
 std::unique_ptr<SkillInterface> EnableRealtimeControl::CreateSkill() {
-  return std::make_unique<EnableRealtimeControl>(
-      std::make_unique<icon::DefaultChannelFactory>());
+  return std::make_unique<EnableRealtimeControl>();
 }
 
 absl::StatusOr<intrinsic_proto::skills::Footprint>
@@ -68,24 +66,15 @@ EnableRealtimeControl::Execute(const ExecuteRequest& request,
       auto params,
       request.params<intrinsic_proto::skills::EnableRealtimeControlParams>());
 
-  // const google::protobuf::Map<std::string,
-  // intrinsic_proto::resources::ResourceHandle>& resource_handles,
-  const EquipmentPack equipment_pack = context.equipment();
-
-  INTR_ASSIGN_OR_RETURN(
-      const intrinsic_proto::resources::ResourceHandle equipment,
-      equipment_pack.GetHandle(kEquipmentSlot), _.LogError());
+  INTR_ASSIGN_OR_RETURN(icon::IconResolvedDependency icon_resolved_dependency,
+                        icon::ConnectToIconResolvedDependency(params.robot()),
+                        _.LogError());
+  const std::string& server_name = icon_resolved_dependency.server_name;
 
   LOG(INFO) << "Executing EnableRealtimeControl with [ clear_faults = "
-            << params.clear_faults() << "] on " << equipment.name() << ".";
+            << params.clear_faults() << "] on " << server_name << ".";
 
-  INTR_ASSIGN_OR_RETURN(
-      icon::IconEquipment icon_equipment,
-      icon::ConnectToIconEquipment(equipment_pack, kEquipmentSlot,
-                                   *icon_channel_factory_),
-      _.LogError());
-
-  intrinsic::icon::Client icon_client(icon_equipment.channel);
+  icon::Client icon_client(icon_resolved_dependency.channel);
   INTR_ASSIGN_OR_RETURN(auto icon_status, icon_client.GetOperationalStatus(),
                         _.LogError());
   LOG(INFO) << "ICON server is " << icon_status << ".";
@@ -100,24 +89,34 @@ EnableRealtimeControl::Execute(const ExecuteRequest& request,
       }
       ABSL_FALLTHROUGH_INTENDED;
     case icon::OperationalState::kDisabled:
-      LOG(INFO) << "Enabling " << equipment.name();
+      LOG(INFO) << "Enabling " << server_name;
       INTR_RETURN_IF_ERROR(icon_client.Enable()).LogError();
       LOG(INFO) << "Enabling done";
       break;
     default:
       return intrinsic::InternalErrorBuilder().LogError()
-             << equipment.name()
-             << "is in state: " << absl::StrCat(icon_status.state());
+             << server_name
+             << " is in state: " << absl::StrCat(icon_status.state());
   }
 
-  if (icon_equipment.position_part_name.has_value()) {
-    INTR_ASSIGN_OR_RETURN(
-        intrinsic_proto::icon::PartStatus part_status,
-        icon_client.GetSinglePartStatus(*icon_equipment.position_part_name));
-    world::ObjectWorldClient& world = context.object_world();
+  // Update the joint positions of all arm parts in the world, in a
+  // deterministic order.
+  const auto arm_parts_it =
+      icon_resolved_dependency.parts.find(icon::kHalArmPartTypeName);
+  if (arm_parts_it == icon_resolved_dependency.parts.end()) {
+    return nullptr;
+  }
+  std::vector<std::pair<std::string, std::string>> arm_parts(
+      arm_parts_it->second.begin(), arm_parts_it->second.end());
+  std::sort(arm_parts.begin(), arm_parts.end());
+
+  world::ObjectWorldClient& world = context.object_world();
+  for (const auto& [part_name, hardware_resource_name] : arm_parts) {
+    INTR_ASSIGN_OR_RETURN(intrinsic_proto::icon::PartStatus part_status,
+                          icon_client.GetSinglePartStatus(part_name));
     INTR_ASSIGN_OR_RETURN(
         world::KinematicObject robot_object,
-        KinematicObjectForPositionPart(kEquipmentSlot, equipment_pack, world));
+        world.GetKinematicObject(WorldObjectName(hardware_resource_name)));
     INTR_RETURN_IF_ERROR(world.UpdateJointPositions(
         robot_object, icon::GetSensedJointPosition(part_status)));
   }

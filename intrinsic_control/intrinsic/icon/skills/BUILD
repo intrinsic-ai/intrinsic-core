@@ -443,7 +443,6 @@ cc_skill(
 skill_manifest(
     name = "enable_realtime_control_manifest",
     src = "enable_realtime_control_manifest.textproto",
-    incompatible_disallow_manifest_dependencies = False,
     visibility = [
         "//intrinsic:public_asset_users",
         "//intrinsic:release_tooling",
@@ -473,6 +472,10 @@ proto_library(
     visibility = [
         "//intrinsic:public_asset_users",
     ],
+    deps = [
+        "@intrinsic_apis//intrinsic/assets/proto:field_metadata_proto",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:resolved_dependency_proto",
+    ],
 )
 
 cc_proto_library(
@@ -486,6 +489,10 @@ go_proto_library(
     name = "enable_realtime_control_go_proto",
     importpath = "intrinsic/icon/skills/enable_realtime_control_go_proto",
     protos = [":enable_realtime_control_proto"],
+    deps = [
+        "@intrinsic_apis//intrinsic/assets/proto:field_metadata_go_proto",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:resolved_dependency_go_proto",
+    ],
 )
 
 cc_library(
@@ -494,31 +501,25 @@ cc_library(
     hdrs = ["enable_realtime_control.h"],
     deps = [
         ":enable_realtime_control_cc_proto",
-        "//intrinsic/skills/internal:kinematic_object_for_position_part",
         "//intrinsic/stats:scoped_span",
         "//intrinsic_control/intrinsic/icon/cc_client:client",
         "//intrinsic_control/intrinsic/icon/cc_client:operational_status",
-        "//intrinsic_control/intrinsic/icon/equipment:channel_factory",
-        "//intrinsic_control/intrinsic/icon/equipment:equipment_utils",
+        "//intrinsic_control/intrinsic/icon/equipment:resolved_dependency_utils",
         "//intrinsic_control/intrinsic/icon/utils:arm_utils",
-        "//intrinsic_sdk/intrinsic/skills/cc:equipment_pack",
         "//intrinsic_sdk/intrinsic/skills/cc:skill_interface",
-        "//intrinsic_sdk/intrinsic/skills/cc:skill_interface_utils",
         "//intrinsic_sdk/intrinsic/util/status:status_builder",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "//intrinsic_sdk/intrinsic/world/objects:kinematic_object",
         "//intrinsic_sdk/intrinsic/world/objects:object_world_client",
+        "//intrinsic_sdk/intrinsic/world/objects:object_world_ids",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
         "@com_google_protobuf//:protobuf",
         "@intrinsic_apis//intrinsic/icon/proto:part_status_cc_proto",
-        "@intrinsic_apis//intrinsic/resources/proto:resource_handle_cc_proto",
-        "@intrinsic_apis//intrinsic/skills/proto:equipment_cc_proto",
         "@intrinsic_apis//intrinsic/skills/proto:footprint_cc_proto",
         "@intrinsic_apis//intrinsic/skills/proto:skill_service_cc_proto",
-        "@intrinsic_apis//intrinsic/skills/proto:skills_cc_proto",
     ],
 )
 
@@ -601,7 +602,6 @@ cc_library(
 skill_manifest(
     name = "update_robot_joint_positions_manifest",
     src = "update_robot_joint_positions_manifest.textproto",
-    incompatible_disallow_manifest_dependencies = False,
     visibility = [
         "//intrinsic:public_asset_users",
         "//intrinsic:release_tooling",
@@ -631,6 +631,10 @@ proto_library(
     visibility = [
         "//intrinsic:public_asset_users",
     ],
+    deps = [
+        "@intrinsic_apis//intrinsic/assets/proto:field_metadata_proto",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:resolved_dependency_proto",
+    ],
 )
 
 cc_proto_library(
@@ -648,6 +652,10 @@ go_proto_library(
     name = "update_robot_joint_positions_go_proto",
     importpath = "intrinsic/icon/skills/update_robot_joint_positions_go_proto",
     protos = [":update_robot_joint_positions_proto"],
+    deps = [
+        "@intrinsic_apis//intrinsic/assets/proto:field_metadata_go_proto",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:resolved_dependency_go_proto",
+    ],
 )
 
 cc_library(
@@ -657,22 +665,21 @@ cc_library(
     deps = [
         ":update_robot_joint_positions_cc_proto",
         "//intrinsic_control/intrinsic/icon/cc_client:client",
-        "//intrinsic_control/intrinsic/icon/equipment:channel_factory",
-        "//intrinsic_control/intrinsic/icon/equipment:equipment_utils",
+        "//intrinsic_control/intrinsic/icon/equipment:resolved_dependency_utils",
         "//intrinsic_control/intrinsic/icon/utils:arm_utils",
         "//intrinsic_sdk/intrinsic/eigenmath",
-        "//intrinsic_sdk/intrinsic/skills/cc:equipment_pack",
         "//intrinsic_sdk/intrinsic/skills/cc:skill_interface",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "//intrinsic_sdk/intrinsic/world/objects:kinematic_object",
         "//intrinsic_sdk/intrinsic/world/objects:object_world_client",
+        "//intrinsic_sdk/intrinsic/world/objects:object_world_ids",
         "@abseil-cpp//absl/log",
+        "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings",
         "@com_google_protobuf//:protobuf",
         "@intrinsic_apis//intrinsic/icon/proto:part_status_cc_proto",
-        "@intrinsic_apis//intrinsic/skills/proto:equipment_cc_proto",
         "@intrinsic_apis//intrinsic/skills/proto:skill_service_cc_proto",
-        "@intrinsic_apis//intrinsic/skills/proto:skills_cc_proto",
     ],
 )
 

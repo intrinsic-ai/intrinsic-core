@@ -38,19 +38,9 @@ options {
     create_skill: "::intrinsic::skills::UpdateRobotJointPositions::CreateSkill"
   }
 }
-dependencies {
-  required_equipment {
-    key: "robot"
-    value {
-      capability_names: "intrinsic_proto.icon.v1.IconApi"
-    }
-  }
-}
 parameter {
   message_full_name: "intrinsic_proto.skills.UpdateRobotJointPositionsParameters"
   default_value {
-    [type.googleapis.com/intrinsic_proto.skills.UpdateRobotJointPositionsParameters] {
-      part: "arm"
-    }
+    type_url: "type.googleapis.com/intrinsic_proto.skills.UpdateRobotJointPositionsParameters"
   }
 }
