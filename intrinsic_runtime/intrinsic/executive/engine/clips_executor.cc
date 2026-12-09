@@ -1822,7 +1822,13 @@ absl::StatusOr<std::string> ClipsExecutor::CallConductorPrepareProcessStart(
     if (!rpc_result.ok()) {
       INTR_RET_CHECK_OK(
           clips_->RetractFact(std::move(conductor_preparation_fact)));
-      return rpc_result.status();
+      // Do not pass on the conductor's status code. E.g., UNAVAILABLE would
+      // make clients retry the start although the executive is available.
+      return CreateStatus(
+          21101,
+          absl::StrFormat("Conductor failed to prepare for process start: %s",
+                          rpc_result.status().ToString()),
+          absl::StatusCode::kFailedPrecondition);
     }
 
     INTR_RET_CHECK_OK(clips_->ModifyFact(
