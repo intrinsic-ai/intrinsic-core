@@ -78,7 +78,6 @@ helm_chart(
     lint_test = False,
     templates = [
         # keep-sorted start
-        "//intrinsic/frontend/onprem:solution-service-template",
         "//intrinsic/kubernetes/workcell_spec:workcell-cluster-service-template",
         "//intrinsic/platform/pubsub/kvstore_grpc:kvservice-template",
         "//intrinsic/platform/pubsub:fds-template",
@@ -92,6 +91,7 @@ helm_chart(
         "//intrinsic_runtime/intrinsic/scene/service:scene_object_import_template",  # needed for scene_object_import
         "//intrinsic_runtime/intrinsic/world/binary:world-template",
         "//intrinsic_runtime/intrinsic/world/service/updater:world_updater_template",
+        "//intrinsic_runtime/solution_service:solution-service-template",
         # keep-sorted end
     ] + [
         # keep-sorted start

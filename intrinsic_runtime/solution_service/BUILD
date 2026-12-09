@@ -83,3 +83,9 @@ container_image(
         "//intrinsic_runtime/kubernetes/intrinsic_base:__pkg__",
     ],
 )
+
+filegroup(
+    name = "solution-service-template",
+    srcs = ["templates/solution-service.yaml"],
+    visibility = ["//intrinsic_runtime/kubernetes/intrinsic_base:__pkg__"],
+)
