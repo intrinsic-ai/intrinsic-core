@@ -614,7 +614,7 @@ bazel_dep(name = "libzmq", version = "4.3.5.bcr.7")
 # Bump m4 past 1.4.21.bcr.4 (from rules_foreign_cc) for rules_cc_autoconf 0.35.0 compatibility.
 bazel_dep(name = "m4", version = "1.4.21.bcr.8")
 bazel_dep(name = "magic_enum", version = "0.9.8")  
-bazel_dep(name = "mcap", version = "2.1.3")  
+bazel_dep(name = "mcap", version = "2.2.0")  
 bazel_dep(name = "meshoptimizer", version = "1.3.bcr.1")
 bazel_dep(name = "nanopb", version = "0.3.9.10")  
 bazel_dep(name = "nlohmann_json", version = "3.12.0.bcr.2", repo_name = "com_github_nlohmann_json")
