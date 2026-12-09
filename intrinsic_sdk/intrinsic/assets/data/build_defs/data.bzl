@@ -17,6 +17,7 @@
 load("@bazel_lib//lib:paths.bzl", "to_rlocation_path")
 load("@bazel_skylib//lib:paths.bzl", "paths")
 load("@com_google_protobuf//bazel/common:proto_info.bzl", "ProtoInfo")
+load("//intrinsic/assets/build_defs:allowlists.bzl", "in_allowlist")  
 load("//intrinsic_sdk/intrinsic/assets/build_defs:asset.bzl", "AssetInfo", "AssetLocalInfo")
 load("//intrinsic_sdk/intrinsic/util/proto/build_defs:descriptor_set.bzl", "ProtoSourceCodeInfo", "gen_source_code_info_descriptor_set")
 
@@ -25,7 +26,31 @@ DataAssetInfo = provider(
     fields = ["bundle_tar"],
 )
 
+# See //intrinsic_sdk/bazel/flags/README.md for the policy that governs
+# incompatible change flags.
+def _intrinsic_data_initializer(incompatible_disallow_exclude_data_from_bundle = None, **_kwargs):
+    # Targets that do not set the attribute follow the flag of the same name.
+    if incompatible_disallow_exclude_data_from_bundle == None:
+        incompatible_disallow_exclude_data_from_bundle = select({
+            Label("//intrinsic_sdk/bazel/flags:incompatible_disallow_exclude_data_from_bundle_enabled"): True,
+            "//conditions:default": False,
+        })
+    return {
+        "incompatible_disallow_exclude_data_from_bundle": incompatible_disallow_exclude_data_from_bundle,
+    }
+
 def _intrinsic_data_impl(ctx):
+    if ctx.attr.exclude_data_from_bundle and ctx.attr.incompatible_disallow_exclude_data_from_bundle:
+        fail(("exclude_data_from_bundle is deprecated and will be removed. Bundle data directly by omitting " +
+              "exclude_data_from_bundle. To temporarily allow it, set " +
+              "incompatible_disallow_exclude_data_from_bundle = False on this target or build with --%s=false.") %
+             Label("//intrinsic_sdk/bazel/flags:incompatible_disallow_exclude_data_from_bundle"))
+
+
+    if ctx.attr.exclude_data_from_bundle and not in_allowlist(ctx, "exclude_data_from_bundle"):
+        fail("exclude_data_from_bundle is not allowed for this target because it is not in the allowlist.")
+
+
     inputs = []
     transitive_inputs = []
 
@@ -139,7 +164,17 @@ intrinsic_data = rule(
             allow_empty = True,
             allow_files = True,
             mandatory = False,
-            doc = "Referenced data files to exclude from the output tar bundle.",
+            doc = "Deprecated: Bundle data directly by omitting this attribute. " +
+                  "Referenced data files to exclude from the output tar bundle. " +
+                  "Requires incompatible_disallow_exclude_data_from_bundle to be False.",
+        ),
+        "incompatible_disallow_exclude_data_from_bundle": attr.bool(
+            mandatory = False,
+            doc = "If True, fails when the deprecated exclude_data_from_bundle attribute is used. " +
+                  "Defaults to the value of the " +
+                  "incompatible_disallow_exclude_data_from_bundle build flag in " +
+                  "//intrinsic_sdk/bazel/flags. " +
+                  "See the README.md there for the incompatible changes policy.",
         ),
         "manifest": attr.label(
             allow_single_file = [".textproto", ".txtpb"],
@@ -162,4 +197,5 @@ intrinsic_data = rule(
     },
     provides = [DataAssetInfo, AssetInfo, AssetLocalInfo],
     doc = "Bundles a Data asset into a tar file.",
+    initializer = _intrinsic_data_initializer,
 )

@@ -15,6 +15,13 @@
 """Provides way to define allowlists used in starlark rules"""
 
 _LISTS = {
+    # TODO: b/591551883 - remove exclude_data_from_bundle from intrinsic_data
+    # after the 1.40.20270104 PR cutoff (for 1.41.20270201).
+    "exclude_data_from_bundle": [
+        # keep-sorted start
+        "//intrinsic/assets/data/build_defs/tests:data_test_exclude_file",
+        # keep-sorted end
+    ],
     # TODO: b/402283805 - migrate users of resource_set_shim to other
     # alternatives, such as intrinsic_solution or other offline processing.
     "resource_set_shim": [
