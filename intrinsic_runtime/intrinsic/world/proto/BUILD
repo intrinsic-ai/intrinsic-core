@@ -28,7 +28,7 @@ proto_library(
 go_proto_library(
     name = "ppr_component_go_proto",
     importpath = "intrinsic/world/proto/ppr_component_go_proto",
-    protos = [":ppr_component_proto"],
+    proto = ":ppr_component_proto",
     visibility = ["//intrinsic:internal_api_users"],
 )
 
@@ -52,14 +52,14 @@ proto_library(
     name = "world_entity_proto",
     srcs = ["world_entity.proto"],
     deps = [
-        ":attachment_component_proto",
-        ":collections_component_proto",
-        ":collections_member_component_proto",
-        ":collision_component_proto",
-        ":ppr_component_proto",
-        ":projector_component_proto",
-        ":robot_component_proto",
-        ":user_data_component_proto",
+        "//intrinsic_runtime/intrinsic/world/proto:attachment_component_proto",
+        "//intrinsic_runtime/intrinsic/world/proto:collections_component_proto",
+        "//intrinsic_runtime/intrinsic/world/proto:collections_member_component_proto",
+        "//intrinsic_runtime/intrinsic/world/proto:collision_component_proto",
+        "//intrinsic_runtime/intrinsic/world/proto:ppr_component_proto",
+        "//intrinsic_runtime/intrinsic/world/proto:projector_component_proto",
+        "//intrinsic_runtime/intrinsic/world/proto:robot_component_proto",
+        "//intrinsic_runtime/intrinsic/world/proto:user_data_component_proto",
         "@intrinsic_apis//intrinsic/world/proto:geometry_component_proto",
         "@intrinsic_apis//intrinsic/world/proto:kinematics_component_proto",
         "@intrinsic_apis//intrinsic/world/proto:physics_component_proto",
@@ -71,13 +71,12 @@ proto_library(
 go_proto_library(
     name = "world_entity_go_proto",
     importpath = "intrinsic/world/proto/world_entity_go_proto",
-    protos = [":world_entity_proto"],
+    proto = ":world_entity_proto",
     deps = [
         ":attachment_component_go_proto",
         ":collections_component_go_proto",
         ":collections_member_component_go_proto",
         ":collision_component_go_proto",
-        ":generic_action_go_proto",
         ":ppr_component_go_proto",
         ":projector_component_go_proto",
         ":robot_component_go_proto",
@@ -122,7 +121,7 @@ py_proto_library(
 go_proto_library(
     name = "attachment_component_go_proto",
     importpath = "intrinsic/world/proto/attachment_component_go_proto",
-    protos = ["attachment_component_proto"],
+    proto = ":attachment_component_proto",
     deps = [
         "@intrinsic_apis//intrinsic/math/proto:pose_go_proto",
     ],
@@ -146,13 +145,13 @@ py_proto_library(
 go_proto_library(
     name = "collections_component_go_proto",
     importpath = "intrinsic/world/proto/collections_component_go_proto",
-    protos = ["collections_component_proto"],
+    proto = ":collections_component_proto",
 )
 
 proto_library(
     name = "collections_member_component_proto",
     srcs = ["collections_member_component.proto"],
-    deps = [":collections_component_proto"],
+    deps = ["//intrinsic_runtime/intrinsic/world/proto:collections_component_proto"],
 )
 
 cc_proto_library(
@@ -168,7 +167,7 @@ py_proto_library(
 go_proto_library(
     name = "collections_member_component_go_proto",
     importpath = "intrinsic/world/proto/collections_member_component_go_proto",
-    protos = ["collections_member_component_proto"],
+    proto = ":collections_member_component_proto",
     deps = [":collections_component_go_proto"],
 )
 
@@ -190,14 +189,14 @@ py_proto_library(
 go_proto_library(
     name = "collision_component_go_proto",
     importpath = "intrinsic/world/proto/collision_component_go_proto",
-    protos = ["collision_component_proto"],
+    proto = ":collision_component_proto",
 )
 
 proto_library(
     name = "robot_component_proto",
     srcs = ["robot_component.proto"],
     deps = [
-        ":generic_action_proto",
+        "//intrinsic_runtime/intrinsic/world/proto:generic_action_proto",
         "@intrinsic_apis//intrinsic/icon/proto:cart_space_proto",
         "@intrinsic_apis//intrinsic/world/proto:robot_payload_proto",
     ],
@@ -211,7 +210,7 @@ cc_proto_library(
 go_proto_library(
     name = "robot_component_go_proto",
     importpath = "intrinsic/world/proto/robot_component_go_proto",
-    protos = ["robot_component_proto"],
+    proto = ":robot_component_proto",
     deps = [
         ":generic_action_go_proto",
         "@intrinsic_apis//intrinsic/icon/proto:cart_space_go_proto",
@@ -233,7 +232,7 @@ cc_proto_library(
 go_proto_library(
     name = "user_data_component_go_proto",
     importpath = "intrinsic/world/proto/user_data_component_go_proto",
-    protos = ["user_data_component_proto"],
+    proto = ":user_data_component_proto",
 )
 
 proto_library(
@@ -249,15 +248,15 @@ cc_proto_library(
 go_proto_library(
     name = "projector_component_go_proto",
     importpath = "intrinsic/world/proto/projector_component_go_proto",
-    protos = ["projector_component_proto"],
+    proto = ":projector_component_proto",
 )
 
 proto_library(
     name = "world_fragment_proto",
     srcs = ["world_fragment.proto"],
     deps = [
-        ":world_entity_proto",
         "//intrinsic/world/collision:collision_context_proto",
+        "//intrinsic_runtime/intrinsic/world/proto:world_entity_proto",
     ],
 )
 
@@ -277,7 +276,7 @@ cc_proto_library(
 go_proto_library(
     name = "tf_associations_go_proto",
     importpath = "intrinsic/world/proto/tf_associations_go_proto",
-    protos = ["tf_associations_proto"],
+    proto = ":tf_associations_proto",
     deps = [
         "@intrinsic_apis//intrinsic/world/proto:geometry_component_go_proto",
     ],
@@ -286,7 +285,7 @@ go_proto_library(
 go_proto_library(
     name = "world_fragment_go_proto",
     importpath = "intrinsic/world/proto/world_fragment_go_proto",
-    protos = [":world_fragment_proto"],
+    proto = ":world_fragment_proto",
     deps = [
         ":world_entity_go_proto",
         "//intrinsic/world/collision:collision_context_go_proto",
@@ -317,7 +316,7 @@ cc_proto_library(
 go_proto_library(
     name = "generic_action_go_proto",
     importpath = "intrinsic/world/proto/generic_action_go_proto",
-    protos = ["generic_action_proto"],
+    proto = ":generic_action_proto",
     deps = [
         "@intrinsic_apis//intrinsic/hardware/gpio/v1:signal_go_proto",
     ],
@@ -326,4 +325,10 @@ go_proto_library(
 py_proto_library(
     name = "tf_associations_py_pb2",
     deps = [":tf_associations_proto"],
+)
+
+go_proto_library(
+    name = "acl_spec_go_proto",
+    importpath = "intrinsic/world/proto/acl_spec_go_proto",
+    proto = ":acl_spec_proto",
 )

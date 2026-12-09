@@ -83,7 +83,7 @@ cc_library(
         "//intrinsic/world/component:robot_component",
         "//intrinsic/world/component:simulation_component",
         "//intrinsic/world/component:user_data_component",
-        "//intrinsic/world/proto:robot_component_cc_proto",
+        "//intrinsic_runtime/intrinsic/world/proto:robot_component_cc_proto",
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/math:pose3",
         "//intrinsic_sdk/intrinsic/scene:user_data_keys",

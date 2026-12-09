@@ -154,7 +154,7 @@ cc_library(
         "//intrinsic/world:kinematic_world_views",
         "//intrinsic/world/collision:collision_checker",
         "//intrinsic/world/collision:collision_context_cc_proto",
-        "//intrinsic/world/proto:collections_component_cc_proto",
+        "//intrinsic_runtime/intrinsic/world/proto:collections_component_cc_proto",
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/math:pose3",
         "//intrinsic_sdk/intrinsic/util:macros",

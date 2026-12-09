@@ -134,7 +134,7 @@ cc_library(
         "//intrinsic/resources/proto:geometric_resource_data_cc_proto",
         "//intrinsic/world",
         "//intrinsic/world/objects:object_world",
-        "//intrinsic/world/proto:world_fragment_cc_proto",
+        "//intrinsic_runtime/intrinsic/world/proto:world_fragment_cc_proto",
         "//intrinsic_sdk/intrinsic/geometry/storage:gzf_storage",
         "//intrinsic_sdk/intrinsic/math:pose3",
         "//intrinsic_sdk/intrinsic/scene/util:scene_object_gzf",

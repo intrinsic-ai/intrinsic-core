@@ -59,8 +59,8 @@ cc_library(
     deps = [
         ":tf_echo_guard_interfaces",
         "//intrinsic/world",
-        "//intrinsic/world/proto:tf_associations_cc_proto",
         "//intrinsic/world/util:tf_frame_util",
+        "//intrinsic_runtime/intrinsic/world/proto:tf_associations_cc_proto",
         "//intrinsic_runtime/intrinsic/world/service:world_mutex",
         "//intrinsic_runtime/intrinsic/world/service:world_storage",
         "//intrinsic_sdk/intrinsic/platform/pubsub",

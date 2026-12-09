@@ -355,7 +355,7 @@ cc_test(
     size = "large",
     srcs = ["motion_planner_service_test.cc"],
     data = [
-        "//intrinsic/world/test_data:4_robots_cube_object_world",
+        "//intrinsic_runtime/intrinsic/world/test_data:4_robots_cube_object_world",
     ],
     shard_count = 10,
     tags = [

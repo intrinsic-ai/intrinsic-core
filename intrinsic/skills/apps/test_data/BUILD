@@ -13,7 +13,7 @@
 # limitations under the License.
 
 # Test data for skill implementations.
-load("//intrinsic/world/build_def:sdf_world.bzl", "sdf_world")
+load("//intrinsic_runtime/intrinsic/world/build_def:sdf_world.bzl", "sdf_world")
 
 package(default_visibility = [
     "//visibility:public",

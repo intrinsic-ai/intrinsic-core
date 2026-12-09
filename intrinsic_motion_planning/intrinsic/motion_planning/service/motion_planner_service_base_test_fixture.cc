@@ -158,11 +158,12 @@ absl::Status SetCartesianLimitsInWorld(World& world,
 absl::StatusOr<WorldHashMap<std::string, World>> CreateDefault4RobotsCubeWorld(
     bool set_infinite_jerk_limits) {
   WorldHashMap<std::string, World> worlds;
-  INTR_ASSIGN_OR_RETURN(const std::string world_gzf_filename,
-                        intrinsic::testing::ResolveRlocation(
-                            BAZEL_CURRENT_REPOSITORY,
-                            "intrinsic-core/intrinsic/world/test_data/"
-                            "4_robots_cube_object_world.gzf"));
+  INTR_ASSIGN_OR_RETURN(
+      const std::string world_gzf_filename,
+      intrinsic::testing::ResolveRlocation(
+          BAZEL_CURRENT_REPOSITORY,
+          "intrinsic-core/intrinsic_runtime/intrinsic/world/test_data/"
+          "4_robots_cube_object_world.gzf"));
   INTR_ASSIGN_OR_RETURN(auto gz_file, GZFile::Open(world_gzf_filename));
   INTR_ASSIGN_OR_RETURN(World world, World::FromFile(*gz_file));
   INTR_RETURN_IF_ERROR(SetCartesianLimitsInWorld(

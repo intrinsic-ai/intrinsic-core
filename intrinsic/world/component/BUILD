@@ -21,7 +21,7 @@ cc_library(
     srcs = ["attachment_component.cc"],
     hdrs = ["attachment_component.h"],
     deps = [
-        "//intrinsic/world/proto:attachment_component_cc_proto",
+        "//intrinsic_runtime/intrinsic/world/proto:attachment_component_cc_proto",
         "//intrinsic_sdk/intrinsic/math:pose3",
         "//intrinsic_sdk/intrinsic/math:proto_conversion",
         "//intrinsic_sdk/intrinsic/util:proto_time",
@@ -38,7 +38,7 @@ cc_library(
     srcs = ["collections_component.cc"],
     hdrs = ["collections_component.h"],
     deps = [
-        "//intrinsic/world/proto:collections_component_cc_proto",
+        "//intrinsic_runtime/intrinsic/world/proto:collections_component_cc_proto",
         "//intrinsic_sdk/intrinsic/util/status:status_builder",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "//intrinsic_sdk/intrinsic/world:entity_id",
@@ -55,8 +55,8 @@ cc_library(
     srcs = ["collections_member_component.cc"],
     hdrs = ["collections_member_component.h"],
     deps = [
-        "//intrinsic/world/proto:collections_component_cc_proto",
-        "//intrinsic/world/proto:collections_member_component_cc_proto",
+        "//intrinsic_runtime/intrinsic/world/proto:collections_component_cc_proto",
+        "//intrinsic_runtime/intrinsic/world/proto:collections_member_component_cc_proto",
         "//intrinsic_sdk/intrinsic/util/status:status_builder",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "//intrinsic_sdk/intrinsic/world:entity_id",
@@ -73,7 +73,7 @@ cc_library(
     srcs = ["collision_component.cc"],
     hdrs = ["collision_component.h"],
     deps = [
-        "//intrinsic/world/proto:collision_component_cc_proto",
+        "//intrinsic_runtime/intrinsic/world/proto:collision_component_cc_proto",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "//intrinsic_sdk/intrinsic/world:entity_id",
         "//intrinsic_sdk/intrinsic/world/hashing",
@@ -102,10 +102,10 @@ cc_library(
     hdrs = ["robot_component.h"],
     deps = [
         "//intrinsic/world:kinematic_world_views",
-        "//intrinsic/world/proto:generic_action_cc_proto",
-        "//intrinsic/world/proto:robot_component_cc_proto",
         "//intrinsic_control/intrinsic/icon/proto:cart_space_conversion",
         "//intrinsic_kinematics/intrinsic/kinematics/types:cartesian_limits",
+        "//intrinsic_runtime/intrinsic/world/proto:generic_action_cc_proto",
+        "//intrinsic_runtime/intrinsic/world/proto:robot_component_cc_proto",
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/util:aggregate_type",
         "//intrinsic_sdk/intrinsic/util:eigen",
@@ -128,7 +128,7 @@ cc_library(
     srcs = ["user_data_component.cc"],
     hdrs = ["user_data_component.h"],
     deps = [
-        "//intrinsic/world/proto:user_data_component_cc_proto",
+        "//intrinsic_runtime/intrinsic/world/proto:user_data_component_cc_proto",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "//intrinsic_sdk/intrinsic/world/hashing",
         "@abseil-cpp//absl/status",
@@ -142,7 +142,7 @@ cc_library(
     srcs = ["ppr_component.cc"],
     hdrs = ["ppr_component.h"],
     deps = [
-        "//intrinsic/world/proto:ppr_component_cc_proto",
+        "//intrinsic_runtime/intrinsic/world/proto:ppr_component_cc_proto",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
@@ -154,7 +154,7 @@ cc_library(
     srcs = ["projector_component.cc"],
     hdrs = ["projector_component.h"],
     deps = [
-        "//intrinsic/world/proto:projector_component_cc_proto",
+        "//intrinsic_runtime/intrinsic/world/proto:projector_component_cc_proto",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",

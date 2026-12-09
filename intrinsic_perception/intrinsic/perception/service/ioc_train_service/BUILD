@@ -25,8 +25,6 @@ py_library(
     name = "ioc_train_service_lib",
     srcs = ["service/ioc_train_service.py"],
     deps = [
-        "//intrinsic/world/python:geometry_component_utils",
-        "//intrinsic/world/python:geometry_types",
         "//intrinsic_perception/intrinsic/perception/service/ioc_train_service/proto:ioc_pose_estimator_params_py_pb2",
         "//intrinsic_perception/intrinsic/perception/service/ioc_train_service/proto:ioc_train_service_config_py_pb2",
         "//intrinsic_runtime/intrinsic/geometry/api/python:conversion_utils",
@@ -34,6 +32,8 @@ py_library(
         "//intrinsic_sdk/intrinsic/assets/dependencies:utils_py",
         "//intrinsic_sdk/intrinsic/math/python:proto_conversion",
         "//intrinsic_sdk/intrinsic/util/proto:descriptors_py",
+        "//intrinsic_sdk/intrinsic/world/python:geometry_component_utils",
+        "//intrinsic_sdk/intrinsic/world/python:geometry_types",
         "@ai_intrinsic_sdks_pip_deps//numpy",
         "@com_github_grpc_grpc//src/python/grpcio/grpc:grpcio",
         "@com_google_googleapis//google/longrunning:operations_py_proto",

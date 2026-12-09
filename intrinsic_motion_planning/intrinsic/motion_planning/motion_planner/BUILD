@@ -451,7 +451,7 @@ cc_test(
     srcs = ["motion_planner_test.cc"],
     data = [
         "//intrinsic/skills/apps/test_data:ur5e_world",
-        "//intrinsic/world/test_data:4_robots_cube_world",
+        "//intrinsic_runtime/intrinsic/world/test_data:4_robots_cube_world",
     ],
     shard_count = 50,
     tags = [

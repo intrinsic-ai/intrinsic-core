@@ -26,7 +26,7 @@ proto_library(
     srcs = ["resource_type.proto"],
     deps = [
         "//intrinsic/config/proto:version_proto",
-        "//intrinsic/world/proto:world_fragment_proto",
+        "//intrinsic_runtime/intrinsic/world/proto:world_fragment_proto",
         "@com_google_googleapis//google/api:field_behavior_proto",
         "@com_google_protobuf//:any_proto",
         "@com_google_protobuf//:descriptor_proto",
@@ -43,7 +43,7 @@ go_proto_library(
     protos = [":resource_type_proto"],
     deps = [
         "//intrinsic/config/proto:version_go_proto",
-        "//intrinsic/world/proto:world_fragment_go_proto",
+        "//intrinsic_runtime/intrinsic/world/proto:world_fragment_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto:id_go_proto",
         "@intrinsic_apis//intrinsic/resources/proto:resource_service_definition_go_proto",
         "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_go_proto",
@@ -142,7 +142,7 @@ proto_library(
     srcs = ["resource_type_runtime.proto"],
     deps = [
         "//intrinsic/assets/proto:installation_origin_proto",
-        "//intrinsic/world/proto:world_fragment_proto",
+        "//intrinsic_runtime/intrinsic/world/proto:world_fragment_proto",
         "@com_google_protobuf//:any_proto",
         "@com_google_protobuf//:descriptor_proto",
         "@intrinsic_apis//intrinsic/assets/data/proto/v1:data_asset_proto",
@@ -162,7 +162,7 @@ go_proto_library(
     protos = [":resource_type_runtime_proto"],
     deps = [
         "//intrinsic/assets/proto:installation_origin_go_proto",
-        "//intrinsic/world/proto:world_fragment_go_proto",
+        "//intrinsic_runtime/intrinsic/world/proto:world_fragment_go_proto",
         "@intrinsic_apis//intrinsic/assets/data/proto/v1:data_asset_go_proto",
         "@intrinsic_apis//intrinsic/assets/processes/proto:process_asset_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto:metadata_go_proto",
@@ -224,7 +224,7 @@ proto_library(
     name = "geometric_resource_data_proto",
     srcs = ["geometric_resource_data.proto"],
     deps = [
-        "//intrinsic/world/proto:world_fragment_proto",
+        "//intrinsic_runtime/intrinsic/world/proto:world_fragment_proto",
         "@com_google_protobuf//:any_proto",
         "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_config_proto",
         "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_proto",
@@ -237,7 +237,7 @@ go_proto_library(
     importpath = "intrinsic/resources/proto/geometric_resource_data_go_proto",
     protos = [":geometric_resource_data_proto"],
     deps = [
-        "//intrinsic/world/proto:world_fragment_go_proto",
+        "//intrinsic_runtime/intrinsic/world/proto:world_fragment_go_proto",
         "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_config_go_proto",
         "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_go_proto",
         "@intrinsic_apis//intrinsic/world/proto:object_world_updates_go_proto",

@@ -27,7 +27,7 @@ proto_library(
     visibility = ["//intrinsic:public_api_users"],
     deps = [
         "//intrinsic/resources/proto:geometric_resource_data_proto",
-        "//intrinsic/world/proto:ppr_component_proto",
+        "//intrinsic_runtime/intrinsic/world/proto:ppr_component_proto",
         "@com_google_googleapis//google/api:annotations_proto",
         "@com_google_googleapis//google/rpc:status_proto",
         "@com_google_protobuf//:any_proto",
@@ -77,7 +77,7 @@ go_proto_library(
     visibility = ["//intrinsic:public_api_users"],
     deps = [
         "//intrinsic/resources/proto:geometric_resource_data_go_proto",
-        "//intrinsic/world/proto:ppr_component_go_proto",
+        "//intrinsic_runtime/intrinsic/world/proto:ppr_component_go_proto",
         "@intrinsic_apis//intrinsic/icon/proto:cart_space_go_proto",
         "@intrinsic_apis//intrinsic/kinematics/types:joint_limits_go_proto",
         "@intrinsic_apis//intrinsic/kubernetes/generator/proto:auth_options_go_proto",

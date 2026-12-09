@@ -228,7 +228,7 @@ cc_test(
     srcs = ["preplan_motion_test.cc"],
     data = [
         ":preplan_motion_manifest",
-        "//intrinsic/world/test_data:4_robots_cube_world",
+        "//intrinsic_runtime/intrinsic/world/test_data:4_robots_cube_world",
     ],
     deps = [
         ":move_robot_cc_proto",
@@ -388,7 +388,7 @@ cc_test(
     srcs = ["move_robot_test.cc"],
     data = [
         ":move_robot_manifest",
-        "//intrinsic/world/test_data:4_robots_cube_world",
+        "//intrinsic_runtime/intrinsic/world/test_data:4_robots_cube_world",
     ],
     flaky = 1,
     shard_count = 10,
