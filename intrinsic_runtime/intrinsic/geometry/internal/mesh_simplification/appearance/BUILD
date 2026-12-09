@@ -22,7 +22,9 @@ cc_library(
     name = "glb_appearance_simplifier",
     srcs = ["glb_appearance_simplifier.cc"],
     hdrs = ["glb_appearance_simplifier.h"],
-    visibility = ["//intrinsic_runtime/intrinsic/geometry:__subpackages__"],
+    visibility = [
+        "//intrinsic_runtime/intrinsic/geometry:__subpackages__",
+    ],
     deps = [
         ":remapped_triangles",
         ":uv_seams",

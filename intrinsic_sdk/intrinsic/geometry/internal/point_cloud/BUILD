@@ -27,7 +27,6 @@ exports_files(
         "test_data/example_point_cloud.ply",
     ],
     visibility = [
-        "//intrinsic/geometry:__subpackages__",
         "//intrinsic_runtime/intrinsic/geometry:__subpackages__",
         "//intrinsic_sdk/intrinsic/geometry:__subpackages__",
     ],
