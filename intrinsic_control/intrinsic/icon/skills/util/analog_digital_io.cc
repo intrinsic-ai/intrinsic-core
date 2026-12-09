@@ -65,6 +65,8 @@ constexpr const absl::Duration kIconClientTimeout = absl::Seconds(5);
 constexpr const absl::Duration kGpioClientTimeout = absl::Seconds(5);
 constexpr const absl::Duration kIconSetOutputTimeout = absl::Seconds(5);
 
+// TODO(b/592910800): Keep `<block>.<idx>` signal names in sync with
+// `IconGPIOService` if signal names become part-scoped.
 GpioAnalogDigitalIO::GpioRequests CreateGpioRequests(
     absl::Span<const AnalogDigitalIOInterface::DigitalOutputBlock>
         digital_output_blocks,
@@ -140,6 +142,8 @@ IconAnalogDigitalIO::Create(absl::Span<const std::string> adio_part_names,
   icon::Client client(icon_channel);
   INTR_ASSIGN_OR_RETURN(auto robot_config, client.GetConfig());
 
+  // TODO(b/592910800): Accept `part_name` per block instead of resolving it
+  // from globally unique block names.
   INTR_ASSIGN_OR_RETURN(auto block_to_part_name,
                         GetBlockToPartNameMap(adio_part_names, robot_config,
                                               {.digital_in = true,
@@ -408,6 +412,8 @@ absl::Status GpioAnalogDigitalIO::SetOutputs(const GpioRequests& requests) {
   return session_result;
 }
 
+// TODO(b/592910800): Keep `<block>.<idx>` signal names in sync with
+// `IconGPIOService` if signal names become part-scoped.
 absl::Status GpioAnalogDigitalIO::WaitForInput(
     absl::string_view input_block_name, const DigitalBlockMask& input_mask,
     const DigitalBlockValues& values, absl::Duration timeout) {

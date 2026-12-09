@@ -95,6 +95,8 @@ AioReadInput::Execute(const ExecuteRequest& request, ExecuteContext& context) {
   icon::Client icon_client(adio_resolved_dependency.channel);
   INTR_ASSIGN_OR_RETURN(auto config, icon_client.GetConfig());
 
+  // TODO(b/592910800): Read `part_name` from skill params instead of mapping
+  // `block_name` across all ADIO parts.
   INTR_ASSIGN_OR_RETURN(
       auto block_to_part_name,
       GetBlockToPartNameMap(adio_part_names, config, {.analog_in = true}));

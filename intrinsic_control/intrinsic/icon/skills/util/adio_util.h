@@ -50,6 +50,8 @@ struct BlockTypeOptions {
 //
 // If the parts contain any ADIO blocks that have the same name as another ADIO
 // block, the function will return an error.
+// TODO(b/592910800): Remove block-to-part mapping once ADIO skills specify
+// `part_name` directly.
 absl::StatusOr<absl::flat_hash_map<std::string, std::string>>
 GetBlockToPartNameMap(absl::Span<const std::string> part_names,
                       const icon::RobotConfig& robot_config,
