@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef INTRINSIC_WORLD_GZFILE_GZFILE_H_
-#define INTRINSIC_WORLD_GZFILE_GZFILE_H_
+#ifndef INTRINSIC_SCENE_GZFILE_GZFILE_H_
+#define INTRINSIC_SCENE_GZFILE_GZFILE_H_
 
 #include <cstdint>
 #include <cstdio>
@@ -27,7 +27,7 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
 #include "absl/types/optional.h"
-#include "intrinsic/world/gzfile/chunk_entry.h"
+#include "intrinsic/scene/gzfile/chunk_entry.h"
 #include "ortools/base/strong_int.h"
 #include "zip.h"
 #include "zipconf.h"
@@ -139,4 +139,4 @@ inline bool operator<(const ChunkId& lhs, const ChunkId& rhs) {
 
 }  // namespace intrinsic
 
-#endif  // INTRINSIC_WORLD_GZFILE_GZFILE_H_
+#endif  // INTRINSIC_SCENE_GZFILE_GZFILE_H_

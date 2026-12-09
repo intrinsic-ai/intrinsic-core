@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef INTRINSIC_WORLD_GZFILE_CHUNK_ENTRY_H_
-#define INTRINSIC_WORLD_GZFILE_CHUNK_ENTRY_H_
+#ifndef INTRINSIC_SCENE_GZFILE_CHUNK_ENTRY_H_
+#define INTRINSIC_SCENE_GZFILE_CHUNK_ENTRY_H_
 
 #include <cstdint>
 #include <string>
@@ -63,4 +63,4 @@ class ChunkEntry {
 
 }  // namespace intrinsic
 
-#endif  // INTRINSIC_WORLD_GZFILE_CHUNK_ENTRY_H_
+#endif  // INTRINSIC_SCENE_GZFILE_CHUNK_ENTRY_H_

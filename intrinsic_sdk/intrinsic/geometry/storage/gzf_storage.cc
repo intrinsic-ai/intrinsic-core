@@ -38,9 +38,9 @@
 #include "intrinsic/geometry/storage/geometry_deserializer.h"
 #include "intrinsic/geometry/storage/geometry_library.h"
 #include "intrinsic/geometry/storage/geometry_serializer.h"
+#include "intrinsic/scene/gzfile/chunk_entry.h"
+#include "intrinsic/scene/gzfile/gzfile.h"
 #include "intrinsic/util/status/status_macros.h"
-#include "intrinsic/world/gzfile/chunk_entry.h"
-#include "intrinsic/world/gzfile/gzfile.h"
 
 namespace intrinsic::geo {
 namespace {

@@ -36,6 +36,7 @@
 #include "intrinsic/geometry/storage/gzf_storage.h"
 #include "intrinsic/geometry/storage/in_memory_storage.h"
 #include "intrinsic/icon/release/portable/init_intrinsic.h"
+#include "intrinsic/scene/gzfile/gzfile.h"
 #include "intrinsic/scene/proto/v1/scene_object.pb.h"
 #include "intrinsic/scene/sdf/scene_object_from_sdf.h"
 #include "intrinsic/scene/sdf/sdf_path_resolver.h"
@@ -46,7 +47,6 @@
 #include "intrinsic/scene/validate/scene_object_validation.h"
 #include "intrinsic/util/macros.h"
 #include "intrinsic/util/status/status_macros.h"
-#include "intrinsic/world/gzfile/gzfile.h"
 #include "ortools/base/helpers.h"
 
 ABSL_FLAG(std::string, input_sdf_file, "",

@@ -24,6 +24,7 @@
 #include "intrinsic/geometry/storage/geometry_library.h"
 #include "intrinsic/geometry/storage/gzf_storage.h"
 #include "intrinsic/icon/release/portable/init_intrinsic.h"
+#include "intrinsic/scene/gzfile/gzfile.h"
 #include "intrinsic/scene/usd/scene_object_from_usd.h"
 #include "intrinsic/scene/usd/utils.h"
 #include "intrinsic/scene/util/scene_object_gzf.h"
@@ -31,7 +32,6 @@
 #include "intrinsic/scene/validate/scene_object_validation.h"
 #include "intrinsic/util/macros.h"
 #include "intrinsic/util/status/status_macros.h"
-#include "intrinsic/world/gzfile/gzfile.h"
 #include "ortools/base/helpers.h"
 
 // `usd_file_converter` is an executable for converting a USD file to our

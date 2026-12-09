@@ -59,7 +59,7 @@ absl::StatusOr<WorldServers> InitializeWorldServiceFromSceneObject(
 // with a world service.
 //
 // Worlds can be sourced from a few places:
-//   - Golden files via intrinsic/world/gzfile/gzfile.h
+//   - Golden files via intrinsic/scene/gzfile/gzfile.h
 //   - Built via World::CreateEmptyWorld() and world/test/world_test_utils.h
 absl::StatusOr<WorldServers> InitializeWorldService(World world);
 

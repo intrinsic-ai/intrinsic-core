@@ -24,9 +24,9 @@
 #include "absl/strings/str_cat.h"
 #include "google/protobuf/io/coded_stream.h"
 #include "google/protobuf/io/zero_copy_stream_impl_lite.h"
+#include "intrinsic/scene/gzfile/chunk_entry.h"
+#include "intrinsic/scene/gzfile/gzfile.h"
 #include "intrinsic/scene/proto/v1/scene_object.pb.h"
-#include "intrinsic/world/gzfile/chunk_entry.h"
-#include "intrinsic/world/gzfile/gzfile.h"
 
 namespace intrinsic::scene_object {
 namespace {

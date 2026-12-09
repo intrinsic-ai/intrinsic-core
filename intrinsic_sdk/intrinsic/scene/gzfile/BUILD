@@ -13,6 +13,7 @@
 # limitations under the License.
 
 load("//bazel:cc_macros.bzl", "cc_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 cc_library(
     name = "gzfile",
@@ -37,5 +38,16 @@ cc_library(
         "@or_tools//ortools/base:file",
         "@or_tools//ortools/base:path",
         "@or_tools//ortools/base:strong_int",
+    ],
+)
+
+go_library(
+    name = "gzffile",
+    srcs = ["gzffile.go"],
+    importpath = "intrinsic/scene/gzfile/gzffile",
+    visibility = ["//intrinsic_sdk/intrinsic/assets/scene_objects:__pkg__"],
+    deps = [
+        "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_go_proto",
+        "@org_golang_google_protobuf//proto",
     ],
 )

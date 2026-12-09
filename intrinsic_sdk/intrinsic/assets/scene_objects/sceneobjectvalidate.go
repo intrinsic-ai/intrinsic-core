@@ -23,7 +23,7 @@ import (
 	"intrinsic/assets/errors/report"
 	"intrinsic/assets/idutils"
 	"intrinsic/assets/metadatautils"
-	"intrinsic/scene/util/go/gzffile"
+	"intrinsic/scene/gzfile/gzffile"
 	"intrinsic/scene/validate/go/sceneobjectvalidation"
 
 	"google.golang.org/protobuf/reflect/protodesc"

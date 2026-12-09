@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "intrinsic/world/gzfile/gzfile.h"
+#include "intrinsic/scene/gzfile/gzfile.h"
 
 #include <cerrno>
 #include <cstdint>
@@ -39,8 +39,8 @@
 #include "absl/strings/str_format.h"
 #include "absl/strings/str_split.h"
 #include "absl/strings/string_view.h"
+#include "intrinsic/scene/gzfile/chunk_entry.h"
 #include "intrinsic/util/status/status_macros.h"
-#include "intrinsic/world/gzfile/chunk_entry.h"
 #include "ortools/base/filesystem.h"
 #include "ortools/base/options.h"
 #include "ortools/base/path.h"

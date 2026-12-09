@@ -30,6 +30,7 @@
 #include "intrinsic/geometry/storage/dummy_storage.h"
 #include "intrinsic/geometry/storage/gzf_storage.h"
 #include "intrinsic/icon/release/portable/init_intrinsic.h"
+#include "intrinsic/scene/gzfile/gzfile.h"
 #include "intrinsic/scene/proto/v1/scene_object.pb.h"
 #include "intrinsic/scene/proto/v1/scene_object_updates.pb.h"
 #include "intrinsic/scene/util/object_user_data.h"
@@ -40,7 +41,6 @@
 #include "intrinsic/util/proto/descriptors.h"
 #include "intrinsic/util/proto/dynamic_message_parser.h"
 #include "intrinsic/util/status/status_macros.h"
-#include "intrinsic/world/gzfile/gzfile.h"
 #include "ortools/base/helpers.h"
 #include "ortools/base/options.h"
 

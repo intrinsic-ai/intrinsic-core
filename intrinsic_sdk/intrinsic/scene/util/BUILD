@@ -21,7 +21,7 @@ cc_library(
     srcs = ["scene_object_gzf.cc"],
     hdrs = ["scene_object_gzf.h"],
     deps = [
-        "//intrinsic_sdk/intrinsic/world/gzfile",
+        "//intrinsic_sdk/intrinsic/scene/gzfile",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
