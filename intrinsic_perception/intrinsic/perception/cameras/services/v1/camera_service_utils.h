@@ -141,6 +141,22 @@ absl::StatusOr<ParsedCaptureRequest> ParseCaptureRequest(
     const intrinsic_proto::perception::v1::CaptureRequest& request,
     absl::Duration default_timeout = CaptureArgs::kDefaultTimeout);
 
+// Logs a `WARNING` if `request` sets fields ignored by `CaptureStream`
+// (`capture_result_location`, `store_image_buffers_separately == true`, or
+// `context`), explaining that `CaptureStream` publishes inline `CaptureResult`
+// messages over PubSub and ignores them.
+void WarnOnUnusedCaptureStreamFields(
+    const intrinsic_proto::perception::v1::CaptureRequest& request);
+
+// Validates the KeyValueStore storage options in `request` without opening a
+// store or mutating storage. Returns `InvalidArgumentError` if:
+// - `request.store_image_buffers_separately()` is true without
+//   `request.has_capture_result_location()`, or
+// - `request.has_capture_result_location()` is true and
+//   `request.capture_result_location()` fails `ValidateStorageLocation`.
+absl::Status ValidateCaptureRequestStorage(
+    const intrinsic_proto::perception::v1::CaptureRequest& request);
+
 // Allocates a `ConsumerStreamState` for a new stream consumer, claiming the
 // lowest-numbered unoccupied `<base_topic>/stream_<N>` slot in
 // `occupied_slots` (or appending `<base_topic>/stream_<N+1>`). Callers must

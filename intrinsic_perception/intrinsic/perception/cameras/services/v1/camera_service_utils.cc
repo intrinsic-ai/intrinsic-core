@@ -102,7 +102,7 @@ absl::flat_hash_set<std::string> CollectSeparateBufferKeys(
         buf_loc.key().empty()) {
       continue;
     }
-    if (!ValidateKeyValueStoreKey(buf_loc.key()).ok() ||
+    if (!ValidateStorageLocation(buf_loc).ok() ||
         !absl::StartsWith(buf_loc.key(), expected_prefix)) {
       LOG(WARNING) << "Ignoring unexpected prior buffer key '" << buf_loc.key()
                    << "' outside prefix '" << expected_prefix
@@ -334,8 +334,6 @@ absl::Status EncodeAndStoreCaptureResultInKeyValueStore(
     intrinsic_proto::perception::v1::CaptureResponse& response) {
   const absl::Time deadline = ToDeadline(kDefaultKeyValueStoreTimeout);
   const auto& location = request.capture_result_location();
-  INTR_RETURN_IF_ERROR(ValidateKeyValueStoreKey(
-      location.key(), "CaptureRequest capture_result_location.key"));
   INTR_ASSIGN_OR_RETURN(
       std::shared_ptr<KeyValueStore> kvstore,
       ResolveKeyValueStore(location.store(), kvstore_factory));
@@ -358,12 +356,7 @@ absl::Status EncodeAndStoreCaptureResultImpl(
     CaptureResultRef&& capture_result, KeyValueStoreFactoryRef kvstore_factory,
     const intrinsic_proto::perception::v1::CaptureRequest& request,
     intrinsic_proto::perception::v1::CaptureResponse& response) {
-  if (!request.has_capture_result_location() &&
-      request.store_image_buffers_separately()) {
-    return absl::InvalidArgumentError(
-        "CaptureRequest.store_image_buffers_separately requires "
-        "capture_result_location to be set.");
-  }
+  INTR_RETURN_IF_ERROR(ValidateCaptureRequestStorage(request));
   const EncodingBySensorId encoding_by_sensor_id =
       FromProto(request.post_processing_by_sensor_id()).second;
   if (!request.has_capture_result_location()) {
@@ -432,6 +425,40 @@ absl::StatusOr<ParsedCaptureRequest> ParseCaptureRequest(
           },
       .encoding_by_sensor_id = std::move(encoding_by_sensor_id),
   };
+}
+
+void WarnOnUnusedCaptureStreamFields(
+    const intrinsic_proto::perception::v1::CaptureRequest& request) {
+  std::vector<absl::string_view> unused_fields;
+  unused_fields.reserve(3);
+  if (request.has_capture_result_location()) {
+    unused_fields.push_back("capture_result_location");
+  }
+  if (request.store_image_buffers_separately()) {
+    unused_fields.push_back("store_image_buffers_separately");
+  }
+  if (request.has_context()) {
+    unused_fields.push_back("context");
+  }
+  if (unused_fields.empty()) {
+    return;
+  }
+  LOG(WARNING) << "CaptureStream publishes inline CaptureResult messages over "
+                  "PubSub and ignores unused CaptureRequest field(s): "
+               << absl::StrJoin(unused_fields, ", ") << ".";
+}
+
+absl::Status ValidateCaptureRequestStorage(
+    const intrinsic_proto::perception::v1::CaptureRequest& request) {
+  if (!request.has_capture_result_location()) {
+    if (request.store_image_buffers_separately()) {
+      return absl::InvalidArgumentError(
+          "CaptureRequest.store_image_buffers_separately requires "
+          "capture_result_location to be set.");
+    }
+    return absl::OkStatus();
+  }
+  return ValidateStorageLocation(request.capture_result_location());
 }
 
 std::unique_ptr<ConsumerStreamState> AllocateConsumerStreamState(

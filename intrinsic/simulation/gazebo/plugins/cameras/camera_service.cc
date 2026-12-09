@@ -531,6 +531,7 @@ grpc::Status GazeboCameraGrpcService::Capture(
     intrinsic_proto::perception::v1::CaptureResponse* response) {
   INTR_ASSIGN_OR_RETURN_GRPC(ParsedCaptureRequest parsed_request,
                              ParseGazeboCaptureRequest(*request));
+  INTR_RETURN_IF_ERROR_GRPC(ValidateCaptureRequestStorage(*request));
   const std::string camera_handle =
       CanonicalString(parsed_request.camera_identifier);
 

@@ -58,6 +58,23 @@ constexpr double kRetryDelayFactor = 2.0;
 
 constexpr absl::Duration kDeletePollTimeout = absl::Milliseconds(100);
 
+absl::Status ValidateKeyValueStoreName(absl::string_view store) {
+  if (store.empty()) {
+    return absl::OkStatus();
+  }
+  INTR_RETURN_IF_ERROR(
+      ValidateKeyValueStoreKey(store, "storage_location.store"));
+  const absl::string_view root = store.substr(0, store.find('/'));
+  if (root == "in" || absl::StartsWith(root, "@") || root == "interipc_ps" ||
+      root == "interipc_kv" || root == "kv_store_repl") {
+    return absl::InvalidArgumentError(absl::StrCat(
+        "storage_location.store must not target reserved Zenoh namespace "
+        "('in', '@*', 'interipc_ps', 'interipc_kv', or 'kv_store_repl'): ",
+        store));
+  }
+  return absl::OkStatus();
+}
+
 absl::Status ValidateRawWriteOptions(const KeyValueStoreWriteOptions& options,
                                      bool buffer_valid,
                                      absl::string_view buffer_type_name) {
@@ -65,9 +82,7 @@ absl::Status ValidateRawWriteOptions(const KeyValueStoreWriteOptions& options,
     return absl::InvalidArgumentError(
         "KeyValueStoreWriteOptions::storage_location key must not be empty.");
   }
-  INTR_RETURN_IF_ERROR(ValidateKeyValueStoreKey(
-      options.storage_location->key(),
-      "KeyValueStoreWriteOptions::storage_location.key"));
+  INTR_RETURN_IF_ERROR(ValidateStorageLocation(*options.storage_location));
   if (!buffer_valid) {
     return absl::InvalidArgumentError(
         absl::StrCat("Cannot set an invalid ", buffer_type_name, "."));
@@ -137,21 +152,16 @@ absl::Status ValidateKeyValueStoreKey(absl::string_view key,
   return absl::OkStatus();
 }
 
+absl::Status ValidateStorageLocation(
+    const intrinsic_proto::kvstore::StorageLocation& location) {
+  INTR_RETURN_IF_ERROR(ValidateKeyValueStoreKey(location.key()));
+  return ValidateKeyValueStoreName(location.store());
+}
+
 absl::StatusOr<absl_nonnull std::shared_ptr<KeyValueStore>>
 ResolveKeyValueStore(absl::string_view store,
                      std::optional<KeyValueStoreFactoryRef> kvstore_factory) {
-  if (!store.empty()) {
-    INTR_RETURN_IF_ERROR(
-        ValidateKeyValueStoreKey(store, "storage_location.store"));
-    const absl::string_view root = store.substr(0, store.find('/'));
-    if (root == "in" || absl::StartsWith(root, "@") || root == "interipc_ps" ||
-        root == "interipc_kv" || root == "kv_store_repl") {
-      return absl::InvalidArgumentError(absl::StrCat(
-          "storage_location.store must not target reserved Zenoh namespace "
-          "('in', '@*', 'interipc_ps', 'interipc_kv', or 'kv_store_repl'): ",
-          store));
-    }
-  }
+  INTR_RETURN_IF_ERROR(ValidateKeyValueStoreName(store));
   INTR_ASSIGN_OR_RETURN(std::shared_ptr<KeyValueStore> kvstore,
                         kvstore_factory.has_value()
                             ? (*kvstore_factory)(store)
@@ -203,8 +213,7 @@ absl::StatusOr<int> WaitForKeyDeletion(
 absl::StatusOr<ImmutableBuffer> GetRawBufferWithRetry(
     const intrinsic_proto::kvstore::StorageLocation& location,
     const KeyValueStoreReadOptions& options) {
-  INTR_RETURN_IF_ERROR(
-      ValidateKeyValueStoreKey(location.key(), "StorageLocation.key"));
+  INTR_RETURN_IF_ERROR(ValidateStorageLocation(location));
   if (options.timeout <= absl::ZeroDuration()) {
     return absl::DeadlineExceededError(
         absl::StrCat("Timed out before reading raw key: ", location.key()));

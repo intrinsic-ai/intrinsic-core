@@ -52,6 +52,14 @@ absl::Status ValidateKeyValueStoreKey(
     absl::string_view key,
     absl::string_view field_name = "storage_location.key");
 
+// Validates `location.key()` (via `ValidateKeyValueStoreKey`) and optional
+// `location.store()`. An empty `store` is valid (selecting the default store);
+// otherwise `store` must satisfy the same literal key rules and must not target
+// reserved Zenoh/system root namespaces (`"in"`, any `"@"`-prefixed root,
+// `"interipc_ps"`, `"interipc_kv"`, or `"kv_store_repl"`).
+absl::Status ValidateStorageLocation(
+    const intrinsic_proto::kvstore::StorageLocation& location);
+
 // Resolves a non-null `KeyValueStore` for `store`, falling back to
 // `OpenDefaultKeyValueStore()` when `kvstore_factory` is `std::nullopt`.
 // When `store` is non-empty, validates it with `ValidateKeyValueStoreKey` and
@@ -92,8 +100,8 @@ absl::StatusOr<T> GetWithTransientKeyNotFoundRetry(
   return *std::move(result);
 }
 
-// Fetches a raw byte buffer from `location` (whose `key` must be a valid
-// literal KeyValueStore key) in KeyValueStore, retrying transient `NotFound`
+// Fetches a raw byte buffer from `location` (validated via
+// `ValidateStorageLocation`) in KeyValueStore, retrying transient `NotFound`
 // replies within a short bounded window (capped by `options.timeout`). Uses
 // `OpenDefaultKeyValueStore()` lazily when `options.kvstore_factory` is
 // `std::nullopt`, and allocates from `*options.buffer_allocator` when non-null
@@ -103,8 +111,8 @@ absl::StatusOr<ImmutableBuffer> GetRawBufferWithRetry(
     const KeyValueStoreReadOptions& options = {});
 
 // Writes `buffer` (taking ownership unconditionally) to
-// `*options.storage_location` (which must be populated with a valid literal
-// KeyValueStore `key`).
+// `*options.storage_location` (which must be populated and pass
+// `ValidateStorageLocation`).
 // - For `Mode::kDeleteAndVerify` (default), deletes any prior entry at
 //   `*options.storage_location`, polls `WaitForKeyDeletion` until `NotFound`,
 //   and writes via `SetRawWithVerification` (`kFirstReply`).

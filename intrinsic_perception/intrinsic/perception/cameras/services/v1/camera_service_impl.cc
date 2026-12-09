@@ -173,6 +173,7 @@ grpc::Status CameraServiceImpl::Capture(
   const absl::Time capture_start_time = absl::Now();
   INTR_ASSIGN_OR_RETURN_GRPC(const ParsedCaptureRequest parsed_request,
                              ParseCaptureRequest(*request));
+  INTR_RETURN_IF_ERROR_GRPC(ValidateCaptureRequestStorage(*request));
   const CameraIdentifier& camera_identifier = parsed_request.camera_identifier;
   CaptureResult capture;
   {
