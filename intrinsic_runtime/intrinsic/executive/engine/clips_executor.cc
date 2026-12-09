@@ -2008,9 +2008,10 @@ void ClipsExecutor::WaitForLoop() {
   }
 }
 
-absl::Status ClipsExecutor::SetExecutionMode(
+absl::Status ClipsExecutor::SetModes(
     absl::string_view operation_name,
-    intrinsic_proto::executive::ExecutionMode mode)
+    intrinsic_proto::executive::ExecutionMode execution_mode,
+    intrinsic_proto::executive::SimulationMode simulation_mode)
     ABSL_LOCKS_EXCLUDED(clips_->mutex()) {
   absl::MutexLock lock(*clips_->mutex());
   INTR_RETURN_IF_ERROR(RunStatus());
@@ -2018,76 +2019,51 @@ absl::Status ClipsExecutor::SetExecutionMode(
       GetOperationStateNoLock(operation_name),
       {intrinsic_proto::executive::RunMetadata::ACCEPTED,
        intrinsic_proto::executive::RunMetadata::SUSPENDED}))
-      << "Cannot set execution mode in current state";
-  switch (mode) {
-    case intrinsic_proto::executive::EXECUTION_MODE_NORMAL: {
-      INTR_RETURN_IF_ERROR(
-          clips_
-              ->AssertFact("operation-update-mode",
-                           {{"operation-name", operation_name},
-                            {"target-execution-mode", clips::Symbol("NORMAL")}})
-              .status());
-      break;
-    }
-    case intrinsic_proto::executive::EXECUTION_MODE_STEP_WISE: {
-      INTR_RETURN_IF_ERROR(clips_
-                               ->AssertFact("operation-update-mode",
-                                            {{"operation-name", operation_name},
-                                             {"target-execution-mode",
-                                              clips::Symbol("STEP-WISE")}})
-                               .status());
-      break;
-    }
-    default: {
-      return absl::InvalidArgumentError("Invalid mode");
-    }
+      << "Cannot set execution or simulation mode in current state";
+  if (simulation_mode !=
+      intrinsic_proto::executive::SIMULATION_MODE_UNSPECIFIED) {
+    INTR_RETURN_IF_ERROR(VerifyCompatibleState(
+        GetOperationStateNoLock(operation_name),
+        {intrinsic_proto::executive::RunMetadata::ACCEPTED}))
+        << "Cannot set simulation mode in current state";
   }
-  return absl::OkStatus();
-}
 
-absl::Status ClipsExecutor::SetSimulationMode(
-    absl::string_view operation_name,
-    intrinsic_proto::executive::SimulationMode mode)
-    ABSL_LOCKS_EXCLUDED(clips_->mutex()) {
-  absl::MutexLock lock(*clips_->mutex());
-  INTR_RETURN_IF_ERROR(RunStatus());
-  INTR_RETURN_IF_ERROR(VerifyCompatibleState(
-      GetOperationStateNoLock(operation_name),
-      {intrinsic_proto::executive::RunMetadata::ACCEPTED}))
-      << "Cannot set simulation mode in current state";
-  switch (mode) {
-    case intrinsic_proto::executive::SIMULATION_MODE_REALITY: {
-      INTR_RETURN_IF_ERROR(clips_
-                               ->AssertFact("operation-update-mode",
-                                            {{"operation-name", operation_name},
-                                             {"target-simulation-mode",
-                                              clips::Symbol("REALITY")}})
-                               .status());
+  clips::Symbol target_execution_mode("NONE");
+  switch (execution_mode) {
+    case intrinsic_proto::executive::EXECUTION_MODE_UNSPECIFIED:
       break;
-    }
-    case intrinsic_proto::executive::SIMULATION_MODE_PREVIEW: {
-      INTR_RETURN_IF_ERROR(clips_
-                               ->AssertFact("operation-update-mode",
-                                            {{"operation-name", operation_name},
-                                             {"target-simulation-mode",
-                                              clips::Symbol("PREVIEW")}})
-                               .status());
+    case intrinsic_proto::executive::EXECUTION_MODE_NORMAL:
+      target_execution_mode = clips::Symbol("NORMAL");
       break;
-    }
-    case intrinsic_proto::executive::SIMULATION_MODE_FAST_PREVIEW: {
-      INTR_RETURN_IF_ERROR(clips_
-                               ->AssertFact("operation-update-mode",
-                                            {{"operation-name", operation_name},
-                                             {"target-simulation-mode",
-                                              clips::Symbol("FAST-PREVIEW")}})
-                               .status());
+    case intrinsic_proto::executive::EXECUTION_MODE_STEP_WISE:
+      target_execution_mode = clips::Symbol("STEP-WISE");
       break;
-    }
-    default: {
-      return absl::InvalidArgumentError("Invalid mode");
-    }
+    default:
+      return absl::InvalidArgumentError("Invalid execution mode");
   }
-  return absl::OkStatus();
+  clips::Symbol target_simulation_mode("NONE");
+  switch (simulation_mode) {
+    case intrinsic_proto::executive::SIMULATION_MODE_UNSPECIFIED:
+      break;
+    case intrinsic_proto::executive::SIMULATION_MODE_REALITY:
+      target_simulation_mode = clips::Symbol("REALITY");
+      break;
+    case intrinsic_proto::executive::SIMULATION_MODE_PREVIEW:
+      target_simulation_mode = clips::Symbol("PREVIEW");
+      break;
+    case intrinsic_proto::executive::SIMULATION_MODE_FAST_PREVIEW:
+      target_simulation_mode = clips::Symbol("FAST-PREVIEW");
+      break;
+    default:
+      return absl::InvalidArgumentError("Invalid simulation mode");
+  }
+
+  return clips_
+      ->AssertFact("operation-update-mode",
+                   {{"operation-name", operation_name},
+                    {"target-execution-mode", target_execution_mode},
+                    {"target-simulation-mode", target_simulation_mode}})
+      .status();
 }
 
 absl::Status ClipsExecutor::SetStartNode(absl::string_view operation_name,

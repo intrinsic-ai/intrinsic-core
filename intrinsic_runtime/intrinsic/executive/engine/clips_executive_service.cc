@@ -858,22 +858,16 @@ absl::Status ClipsExecutiveService::SetStartOperationModes(
     INTR_RETURN_IF_ERROR(executor_->SetStartNode(request->name(), "", 0));
   }
 
-  if (request->execution_mode() !=
+  intrinsic_proto::executive::ExecutionMode execution_mode =
+      request->execution_mode();
+  if (execution_mode ==
       intrinsic_proto::executive::EXECUTION_MODE_UNSPECIFIED) {
-    INTR_RETURN_IF_ERROR(executor_->SetExecutionMode(
-        request->name(), request->execution_mode()));
-  } else {
-    INTR_RETURN_IF_ERROR(executor_->SetExecutionMode(
-        request->name(), intrinsic_proto::executive::EXECUTION_MODE_NORMAL));
+    execution_mode = intrinsic_proto::executive::EXECUTION_MODE_NORMAL;
   }
-
-  // If request simulation mode is unspecified, use the same mode as the
-  // previous execution.
-  if (request->simulation_mode() !=
-      intrinsic_proto::executive::SIMULATION_MODE_UNSPECIFIED) {
-    INTR_RETURN_IF_ERROR(executor_->SetSimulationMode(
-        request->name(), request->simulation_mode()));
-  }
+  // If request simulation mode is unspecified, the same mode as the
+  // previous execution **is used**.
+  INTR_RETURN_IF_ERROR(executor_->SetModes(request->name(), execution_mode,
+                                           request->simulation_mode()));
 
   if (request->skill_trace_handling() !=
       intrinsic_proto::executive::RunMetadata::TracingInfo::
@@ -1034,8 +1028,9 @@ grpc::Status ClipsExecutiveService::ResumeOperation(
   absl::MutexLock lock_executor(executor_mutex_);
   if (resume_mode ==
       intrinsic_proto::executive::ResumeOperationRequest::CONTINUE) {
-    INTR_RETURN_IF_ERROR_GRPC(executor_->SetExecutionMode(
-        request->name(), intrinsic_proto::executive::EXECUTION_MODE_NORMAL));
+    INTR_RETURN_IF_ERROR_GRPC(executor_->SetModes(
+        request->name(), intrinsic_proto::executive::EXECUTION_MODE_NORMAL,
+        intrinsic_proto::executive::SIMULATION_MODE_UNSPECIFIED));
   }
 
   LOG(INFO) << "Resuming process tree execution...";

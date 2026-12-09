@@ -239,14 +239,12 @@ class ClipsExecutor {
   // RequestToStart/RequestToResume/RequestToSuspend has been called.
   virtual void WaitForLoop() ABSL_EXCLUSIVE_LOCKS_REQUIRED(clips_->mutex());
 
-  virtual absl::Status SetSimulationMode(
+  // Requests to set the execution and simulation mode of the operation with a
+  // single update. A mode that is unspecified is left unchanged.
+  virtual absl::Status SetModes(
       absl::string_view operation_name,
-      intrinsic_proto::executive::SimulationMode mode)
-      ABSL_LOCKS_EXCLUDED(clips_->mutex());
-
-  virtual absl::Status SetExecutionMode(
-      absl::string_view operation_name,
-      intrinsic_proto::executive::ExecutionMode mode)
+      intrinsic_proto::executive::ExecutionMode execution_mode,
+      intrinsic_proto::executive::SimulationMode simulation_mode)
       ABSL_LOCKS_EXCLUDED(clips_->mutex());
 
   virtual absl::Status SetStartNode(absl::string_view operation_name,
