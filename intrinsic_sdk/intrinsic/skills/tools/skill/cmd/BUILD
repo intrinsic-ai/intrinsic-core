@@ -47,7 +47,6 @@ go_library(
     importpath = "intrinsic/skills/tools/skill/cmd/dialerutil",
     visibility = [
         "//intrinsic/tools/inctl/cmd:__pkg__",
-        "//intrinsic/tools/inctl/cmd/logs:__pkg__",
         "//intrinsic_sdk/intrinsic/skills:__subpackages__",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd:__pkg__",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd/cluster:__pkg__",

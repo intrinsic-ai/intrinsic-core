@@ -26,11 +26,13 @@ import (
 
 	"intrinsic/assets/cmdutils"
 	"intrinsic/assets/idutils"
+	"intrinsic/tools/inctl/auth/auth"
 	"intrinsic/tools/inctl/cmd/root"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"golang.org/x/sync/errgroup"
+	"google.golang.org/grpc"
 	"google.golang.org/protobuf/encoding/prototext"
 
 	srvpb "intrinsic/assets/services/proto/service_manifest_go_proto"
@@ -84,7 +86,28 @@ var (
 
 	localViper = viper.New()
 	cmdFlags   = cmdutils.NewCmdFlagsWithViper(localViper)
+
+	// LogsCmd is the parent `inctl logs` command.
+	LogsCmd = showLogs
 )
+
+// DialClusterWithContext opens a gRPC connection to the cluster resolved from
+// k8sContext, using the shared org/project flags for auth and lookup.
+func DialClusterWithContext(ctx context.Context, k8sContext string) (*grpc.ClientConn, error) {
+	clusterName, err := getClusterName(ctx, &cmdParams{
+		projectName: cmdFlags.GetFlagProject(),
+		org:         cmdFlags.GetFlagOrganization(),
+		context:     k8sContext,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("could not resolve cluster name: %w", err)
+	}
+	conn, err := auth.NewCloudConnection(ctx, auth.WithFlagValues(localViper), auth.WithCluster(clusterName))
+	if err != nil {
+		return nil, fmt.Errorf("failed to create cloud connection: %w", err)
+	}
+	return conn, nil
+}
 
 type targetInfo struct {
 	resourceType resourceType
