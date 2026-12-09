@@ -30,6 +30,24 @@ def _non_module_deps_impl(ctx):
         urls = ["https://github.com/torresl-google/coal/archive/refs/tags/v1.0.1.tar.gz"],
     )
 
+    # Chrome for Testing Headless Shell, used for frontend unit tests.
+    # Find new versions at https://googlechromelabs.github.io/chrome-for-testing/
+    http_archive(
+        name = "chrome_headless_shell_linux",
+        build_file_content = """exports_files(["chrome-headless-shell"])
+
+filegroup(
+    name = "all",
+    srcs = glob(["**"], exclude = ["**/*.log"]),
+    visibility = ["//visibility:public"],
+)""",
+        sha256 = "175781202ddace36fc99c5f7ea3d610bb43a6e0bebe318ac61fd4480b0d3f693",
+        strip_prefix = "chrome-headless-shell-linux64",
+        urls = [
+            "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.59/linux64/chrome-headless-shell-linux64.zip",
+        ],
+    )
+
 
 
 
