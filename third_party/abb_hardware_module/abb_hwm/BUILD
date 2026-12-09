@@ -82,6 +82,7 @@ cc_library(
         "//third_party/abb_hardware_module/abb_hwm/digital_io:digital_io_signal_check",
         "//third_party/abb_hardware_module/abb_hwm/digital_io:digital_io_types",
         "//third_party/abb_hardware_module/abb_hwm/digital_io:egm_rapid_data_channel",
+        "//third_party/abb_hardware_module/abb_hwm/digital_io:io_timing_log",
         "//third_party/abb_hardware_module/utils:rate_monitor",
         "@abseil-cpp//absl/cleanup",
         "@abseil-cpp//absl/container:flat_hash_map",
@@ -144,6 +145,8 @@ cc_library(
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/time",
     ],
     alwayslink = 1,
 )

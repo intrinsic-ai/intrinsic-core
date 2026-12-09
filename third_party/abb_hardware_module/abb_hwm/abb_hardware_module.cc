@@ -559,6 +559,9 @@ absl::Status AbbHardwareModule::InitDigitalIo() {
       MakeDigitalIoBackend(*abb_config_.digital_io,
                            abb_config_.robot_controller_ip,
                            abb_config_.rws_port, egm_channel_, rws_client_));
+  if (abb_config_.digital_io->log_timing()) {
+    io_timing_log_ = std::make_unique<IoTimingLog>();
+  }
   return absl::OkStatus();
 }
 
@@ -992,6 +995,9 @@ RealtimeStatus AbbHardwareModule::ApplyCommand() {
 
   if (dio_ != nullptr) {
     ReadDigitalOutputCommand();
+    if (io_timing_log_ != nullptr) {
+      io_timing_log_->OnCommand(dio_cmd_, egm_robot_);
+    }
     INTRINSIC_RT_RETURN_IF_ERROR(dio_->WriteOutputs(dio_cmd_));
   }
 
@@ -1019,6 +1025,9 @@ RealtimeStatus AbbHardwareModule::ReadStatus() {
   if (dio_ != nullptr) {
     INTRINSIC_RT_RETURN_IF_ERROR(dio_->ReadInputs(dio_state_));
     WriteDigitalIoStatus();
+    if (io_timing_log_ != nullptr) {
+      io_timing_log_->OnStatus(egm_robot_, dio_state_);
+    }
   }
   INTRINSIC_RT_RETURN_IF_ERROR(
       EgmRobotHasCorrectlySizedJointData(egm_robot_, abb_config_.num_dofs));

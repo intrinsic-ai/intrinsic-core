@@ -128,6 +128,10 @@ message DigitalIoConfig {
   // EGM transport: period [ms] at which input values are refreshed. Defaults
   // to 20. The RWS transport receives input changes as events instead.
   optional uint32 input_refresh_ms = 5;
+  // Logs one line per change of the first output and the first input, with the
+  // EGM sequence number, to measure IO latency in controller cycles (see
+  // digital_io/io_timing_log.h). For tests; off by default.
+  optional bool log_timing = 6;
 }
 
 message AbbConfig {

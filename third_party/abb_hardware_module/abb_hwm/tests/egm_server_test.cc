@@ -362,4 +362,16 @@ TEST(EgmSequenceCheckerTest, AcceptableSequence) {
   // skip a tolerable amount of messages
   ASSERT_TRUE(seq_checker.CheckSequenceNumber(10).ok());
 }
+
+TEST(SignedSeqnoStepTest, NormalForwardStep) {
+  EXPECT_EQ(SignedSeqnoStep(/*current=*/11, /*last=*/10), 1);
+}
+
+TEST(SignedSeqnoStepTest, WrapsAroundUint32Max) {
+  EXPECT_EQ(SignedSeqnoStep(/*current=*/1, /*last=*/4294967294u), 3);
+}
+
+TEST(SignedSeqnoStepTest, BackwardStepIsNegative) {
+  EXPECT_EQ(SignedSeqnoStep(/*current=*/9, /*last=*/10), -1);
+}
 }  // namespace

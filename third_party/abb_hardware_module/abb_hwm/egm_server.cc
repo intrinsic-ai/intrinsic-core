@@ -1,11 +1,18 @@
 #include "third_party/abb_hardware_module/abb_hwm/egm_server.h"
 
+#include <algorithm>
+#include <array>
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "absl/log/log.h"
 #include "absl/status/status.h"
+#include "absl/strings/str_cat.h"
+#include "absl/strings/str_join.h"
+#include "absl/time/clock.h"
+#include "absl/time/time.h"
 #include "intrinsic/icon/utils/realtime_status.h"
 #include "intrinsic/icon/utils/realtime_status_or.h"
 #include "intrinsic/util/status/status_macros.h"
@@ -17,6 +24,22 @@
 #include "third_party/abb_hardware_module/abb_hwm/udp_server.h"
 
 namespace abb_hardware_module {
+
+constexpr absl::Duration kEgmLinkStatsPeriod = absl::Seconds(10);
+// Upper limits of the arrival gap buckets in EgmLinkStats.
+constexpr std::array<int, 5> kArrivalGapLimitsMs = {6, 12, 20, 40, 100};
+
+// "<=6/12/20/40/100/>100", derived from kArrivalGapLimitsMs so the printed
+// labels can't drift out of sync with it.
+std::string ArrivalGapBucketLabels() {
+  std::vector<std::string> labels;
+  labels.push_back(absl::StrCat("<=", kArrivalGapLimitsMs.front()));
+  for (size_t i = 1; i < kArrivalGapLimitsMs.size(); ++i) {
+    labels.push_back(absl::StrCat(kArrivalGapLimitsMs[i]));
+  }
+  labels.push_back(absl::StrCat(">", kArrivalGapLimitsMs.back()));
+  return absl::StrJoin(labels, "/");
+}
 
 intrinsic::icon::RealtimeStatusOr<egm_data::EgmRobot>
 EgmServer::GetDataFromRobot() {
@@ -45,6 +68,7 @@ void EgmServer::SetDataToRobot(const egm_data::EgmSensor& egm_sensor) {
 std::string EgmServer::HandleEgmMessage(const std::string& message) {
   abb::egm::EgmRobot egm_robot_proto;
   egm_robot_proto.ParseFromString(message);
+  RecordLinkStats(egm_robot_proto.header(), absl::Now());
   egm_data::EgmRobot* egm_robot = from_robot_.GetFreeBuffer();
   FromProto(egm_robot_proto, egm_robot);
   from_robot_.CommitFreeBuffer();
@@ -57,6 +81,50 @@ std::string EgmServer::HandleEgmMessage(const std::string& message) {
     return egm_sensor_proto.SerializeAsString();
   }
   return "";
+}
+
+void EgmServer::RecordLinkStats(const abb::egm::EgmHeader& header,
+                                absl::Time arrival) {
+  EgmLinkStats& stats = link_stats_;
+  if (stats.last_arrival != absl::InfinitePast()) {
+    const absl::Duration arrival_gap = arrival - stats.last_arrival;
+    stats.max_arrival_gap = std::max(stats.max_arrival_gap, arrival_gap);
+    size_t bucket = 0;
+    while (bucket < kArrivalGapLimitsMs.size() &&
+           arrival_gap > absl::Milliseconds(kArrivalGapLimitsMs[bucket])) {
+      ++bucket;
+    }
+    ++stats.arrival_gap_counts[bucket];
+    stats.max_send_time_gap_ms = std::max(
+        stats.max_send_time_gap_ms, header.tm() - stats.last_send_time_ms);
+    const int32_t seqno_step = SignedSeqnoStep(header.seqno(), stats.last_seqno);
+    if (seqno_step > 0) {
+      stats.max_seqno_step =
+          std::max(stats.max_seqno_step, static_cast<uint32_t>(seqno_step));
+    }
+  }
+  if (stats.window_start == absl::InfinitePast()) stats.window_start = arrival;
+  ++stats.messages;
+  stats.last_arrival = arrival;
+  stats.last_send_time_ms = header.tm();
+  stats.last_seqno = header.seqno();
+
+  if (arrival - stats.window_start >= kEgmLinkStatsPeriod) {
+    LOG(INFO) << "EGM link, last "
+              << absl::FormatDuration(arrival - stats.window_start) << ": "
+              << stats.messages << " messages; max gap between messages: "
+              << absl::ToDoubleMilliseconds(stats.max_arrival_gap)
+              << " ms arrival, " << stats.max_send_time_gap_ms
+              << " ms controller send time, " << stats.max_seqno_step
+              << " sequence numbers; arrival gaps " << ArrivalGapBucketLabels()
+              << " ms: " << absl::StrJoin(stats.arrival_gap_counts, "/");
+    stats.window_start = arrival;
+    stats.messages = 0;
+    stats.max_arrival_gap = absl::ZeroDuration();
+    stats.max_send_time_gap_ms = 0;
+    stats.max_seqno_step = 0;
+    stats.arrival_gap_counts = {};
+  }
 }
 
 absl::Status EgmServer::Init() {

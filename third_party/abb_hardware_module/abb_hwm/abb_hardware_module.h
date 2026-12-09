@@ -30,6 +30,7 @@
 #include "third_party/abb_hardware_module/abb_hwm/digital_io/digital_io_backend.h"
 #include "third_party/abb_hardware_module/abb_hwm/digital_io/digital_io_types.h"
 #include "third_party/abb_hardware_module/abb_hwm/digital_io/egm_rapid_data_channel.h"
+#include "third_party/abb_hardware_module/abb_hwm/digital_io/io_timing_log.h"
 #include "third_party/abb_hardware_module/abb_hwm/egm_data.h"
 #include "third_party/abb_hardware_module/abb_hwm/egm_server.h"
 #include "third_party/abb_hardware_module/abb_hwm/rws_client.h"
@@ -123,6 +124,8 @@ class AbbHardwareModule final
   DigitalIoSignals dio_signals_;
   DigitalOutputCommand dio_cmd_;
   DigitalIoState dio_state_;
+  // Only set if digital_io.log_timing is.
+  std::unique_ptr<IoTimingLog> io_timing_log_;
 
   absl::Status ApplyEgmSettings(const ::intrinsic_proto::icon::EgmConfig&
                                     egm_config) INTRINSIC_NON_REALTIME_ONLY;

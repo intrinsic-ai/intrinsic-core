@@ -170,3 +170,17 @@ cc_library(
         "//third_party/abb_hardware_module/abb_hwm:egm_serialization",
     ],
 )
+
+cc_library(
+    name = "io_timing_log",
+    srcs = ["io_timing_log.cc"],
+    hdrs = ["io_timing_log.h"],
+    deps = [
+        ":digital_io_types",
+        "//intrinsic_control/intrinsic/icon/testing:realtime_annotations",
+        "//intrinsic_control/intrinsic/icon/utils:core_time",
+        "//intrinsic_control/intrinsic/icon/utils:log",
+        "//intrinsic_control/intrinsic/icon/utils:time",
+        "//third_party/abb_hardware_module/abb_hwm:egm_serialization",
+    ],
+)
