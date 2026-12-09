@@ -79,15 +79,6 @@ def _is_generated_signature(signature: Signature) -> bool:
   return False
 
 
-def _partition_message_full_name(full_name: str) -> tuple[str, str]:
-  package, _, name = full_name.rpartition(".")
-  if not package:
-    raise ValueError(f"{full_name} has an empty package")
-  if not name:
-    raise ValueError(f"{full_name} has an empty name")
-  return package, name
-
-
 @dataclasses.dataclass(kw_only=True, frozen=True)
 class FieldSpecBase:
   """Base class for all field specs.
@@ -125,7 +116,7 @@ class FieldSpec(FieldSpecBase):
       the full name of a well-known message type (see
       ProtoBuilder.get_well_known_types()).
     repeated: True if the field should be repeated (cannot be combined with
-      'optional').
+      'optional'). Do not set explicitly when using 'type=TYPE_FROM_ARG'.
     optional: True if the field should be optional (cannot be combined with
       'repeated').
     unit: Unit of the field (e.g., "m" for meters or "rad" for radian). If
@@ -160,9 +151,9 @@ class FieldSpec(FieldSpecBase):
       raise ValueError(
           "A field cannot be repeated and optional at the same time"
       )
-    if any(c.isspace() for c in self.type):
+    if any(c.isspace() for c in str(self.type)):
       raise ValueError(f"Field type '{self.type}' cannot contain whitespace")
-    if self.type.startswith("map<"):
+    if str(self.type).startswith("map<"):
       raise ValueError(
           f"FieldSpec cannot be used for map type '{self.type}'. "
           "Use MapFieldSpec instead."
@@ -214,9 +205,9 @@ class MapFieldSpec(FieldSpecBase):
 
   def __post_init__(self):
     super().__post_init__()
-    if any(c.isspace() for c in self.key_type):
+    if any(c.isspace() for c in str(self.key_type)):
       raise ValueError(f"Key type '{self.key_type}' cannot contain whitespace")
-    if any(c.isspace() for c in self.value_type):
+    if any(c.isspace() for c in str(self.value_type)):
       raise ValueError(
           f"Value type '{self.value_type}' cannot contain whitespace"
       )
@@ -762,9 +753,9 @@ class ProtoBuilder:
           if isinstance(field, FieldSpec):
             if field.has_field_metadata:
               imports_to_add.add(_FIELD_METADATA_FILE)
-            used_types.add(field.type)
+            used_types.add(str(field.type))
           elif isinstance(field, MapFieldSpec):
-            used_types.add(field.value_type)
+            used_types.add(str(field.value_type))
           elif isinstance(field, DependencySpec):
             imports_to_add.add(_RESOLVED_DEPENDENCY_FILE)
             imports_to_add.add(_FIELD_METADATA_FILE)
