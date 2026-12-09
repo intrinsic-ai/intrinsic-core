@@ -125,7 +125,8 @@ message DigitalIoConfig {
   // EGM transport: time [ms] after which an unacknowledged frame is re-sent.
   // Defaults to 200.
   optional uint32 ack_timeout_ms = 4;
-  // Period [ms] at which input values are refreshed. Defaults to 20.
+  // EGM transport: period [ms] at which input values are refreshed. Defaults
+  // to 20. The RWS transport receives input changes as events instead.
   optional uint32 input_refresh_ms = 5;
 }
 

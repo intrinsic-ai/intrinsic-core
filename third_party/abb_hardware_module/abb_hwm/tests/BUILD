@@ -86,3 +86,28 @@ cc_test(
         "@com_google_protobuf//:protobuf",
     ],
 )
+
+cc_test(
+    name = "rws_digital_io_backend_test",
+    srcs = ["rws_digital_io_backend_test.cc"],
+    deps = [
+        "//third_party/abb_hardware_module/abb_hwm/digital_io:digital_io_types",
+        "//third_party/abb_hardware_module/abb_hwm/digital_io:rws_digital_io_backend",
+        "//third_party/abb_hardware_module/abb_hwm/digital_io:rws_signal_api",
+        "@abseil-cpp//absl/container:flat_hash_map",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/time",
+        "@com_google_googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "rws_signal_api_test",
+    srcs = ["rws_signal_api_test.cc"],
+    deps = [
+        "//third_party/abb_hardware_module/abb_hwm/digital_io:rws_signal_api",
+        "@com_google_googletest//:gtest_main",
+    ],
+)

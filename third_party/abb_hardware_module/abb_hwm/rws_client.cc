@@ -1,20 +1,30 @@
 #include "third_party/abb_hardware_module/abb_hwm/rws_client.h"
 
+#include <poll.h>
+
+#include <cerrno>
+#include <cmath>
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <regex>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/str_join.h"
 #include "absl/strings/string_view.h"
+#include "absl/strings/strip.h"
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
 #include "include/curl/curl.h"
 #include "include/curl/easy.h"
+#include "include/curl/header.h"
+#include "include/curl/websockets.h"
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/util/thread/thread_options.h"
 #include "intrinsic/util/thread/thread_utils.h"
@@ -34,7 +44,21 @@ constexpr char kContentTypeHeader[] =
     "Content-Type: application/x-www-form-urlencoded;v=2.0";
 constexpr char kAcceptXmlHeader[] = "accept: application/xhtml+xml;v=2.0";
 
+constexpr absl::string_view kSubscriptionUrl = "/subscription";
 constexpr absl::string_view kLogoutUrl = "/logout";
+
+// Sets the options shared by all handles of an RWS session.
+void SetSessionOptions(CURL* curl) {
+  // Skip certificate verification for peer and host
+  curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
+  curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
+  curl_easy_setopt(curl, CURLOPT_COOKIEFILE, "");  // Enable cookie handling
+  curl_easy_setopt(curl, CURLOPT_USERPWD, "Default User:robotics");
+  curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS,
+                   300L);  // connect phase: 300ms
+  curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS,
+                   1000L);  // requests following connect: 1000ms
+}
 
 constexpr absl::string_view kStartExecutionDataParameters =
     "regain=continue&execmode=continue&cycle=asis&condition=none&stopatbp="
@@ -235,18 +259,10 @@ absl::Status RwsClient::CurlInit() {
     return absl::InternalError("Failed to initialize curl.");
   }
 
-  // Skip certificate verification for peer and host
-  curl_easy_setopt(curl_, CURLOPT_SSL_VERIFYPEER, 0L);
-  curl_easy_setopt(curl_, CURLOPT_SSL_VERIFYHOST, 0L);
-  curl_easy_setopt(curl_, CURLOPT_COOKIEFILE, "");  // Enable cookie handling
+  SetSessionOptions(curl_);
   curl_easy_setopt(curl_, CURLOPT_WRITEFUNCTION,
                    WriteCallback);  // Set callback function
-  curl_easy_setopt(curl_, CURLOPT_USERPWD, "Default User:robotics");
   curl_easy_setopt(curl_, CURLOPT_FAILONERROR, 0L);
-  curl_easy_setopt(curl_, CURLOPT_CONNECTTIMEOUT_MS,
-                   300L);  // connect phase: 300ms
-  curl_easy_setopt(curl_, CURLOPT_TIMEOUT_MS,
-                   1000L);  // requests following connect: 1000ms
 
   accept_header_list_ =
       curl_slist_append(accept_header_list_, kAcceptJsonHeader);
@@ -759,12 +775,191 @@ void RwsClient::StopConnectionCheckThread() {
 
 bool RwsClient::IsConnected() { return is_connected_; }
 
+absl::StatusOr<RwsSubscription> RwsClient::CreateSubscription(
+    const std::vector<std::string>& resources, int priority) {
+  std::vector<std::string> parameters;
+  for (size_t i = 1; i <= resources.size(); ++i) {
+    parameters.push_back(absl::StrCat("resources=", i, "&", i, "=",
+                                      resources[i - 1], "&", i,
+                                      "-p=", priority));
+  }
+  const std::string post_data = absl::StrJoin(parameters, "&");
+  std::string response;
+  long response_code = 0;
+  std::string location;
+  {
+    std::lock_guard lock(curl_mutex_);
+    curl_easy_setopt(curl_, CURLOPT_URL,
+                     absl::StrCat(base_url_, kSubscriptionUrl).c_str());
+    curl_easy_setopt(curl_, CURLOPT_POSTFIELDS, post_data.c_str());
+    curl_easy_setopt(curl_, CURLOPT_WRITEDATA, &response);
+    curl_easy_setopt(curl_, CURLOPT_HTTPHEADER, content_type_header_list_);
+    CURLcode res = curl_easy_perform(curl_);
+    if (res != CURLE_OK) {
+      return absl::InternalError(
+          absl::StrCat("Curl returned an error when creating a subscription: ",
+                       curl_easy_strerror(res)));
+    }
+    curl_easy_getinfo(curl_, CURLINFO_RESPONSE_CODE, &response_code);
+    curl_header* header = nullptr;
+    if (curl_easy_header(curl_, "Location", 0, CURLH_HEADER, -1, &header) ==
+        CURLHE_OK) {
+      location = header->value;
+    }
+  }
+  if (response_code != 201 || location.empty()) {
+    return absl::InternalError(
+        absl::StrCat("Failed to create subscription, HTTP status ",
+                     response_code, ": ", response));
+  }
+  // The location is an absolute URL, e.g. "wss://<host>:<port>/poll/<id>".
+  // Only its path is used, the host may be an alias of the controller.
+  absl::string_view path = location;
+  if (!absl::ConsumePrefix(&path, "wss://") || path.find('/') == path.npos) {
+    return absl::InternalError(
+        absl::StrCat("Unexpected subscription location: ", location));
+  }
+  path.remove_prefix(path.find('/'));
+  return RwsSubscription{.id = std::string(path.substr(path.rfind('/') + 1)),
+                         .socket_path = std::string(path)};
+}
+
+absl::Status RwsClient::DeleteSubscription(absl::string_view id) {
+  std::string response;
+  long response_code = 0;
+  {
+    std::lock_guard lock(curl_mutex_);
+    curl_easy_setopt(
+        curl_, CURLOPT_URL,
+        absl::StrCat(base_url_, kSubscriptionUrl, "/", id).c_str());
+    curl_easy_setopt(curl_, CURLOPT_HTTPGET, 1L);
+    curl_easy_setopt(curl_, CURLOPT_CUSTOMREQUEST, "DELETE");
+    curl_easy_setopt(curl_, CURLOPT_WRITEDATA, &response);
+    curl_easy_setopt(curl_, CURLOPT_HTTPHEADER, accept_header_list_);
+    CURLcode res = curl_easy_perform(curl_);
+    curl_easy_setopt(curl_, CURLOPT_CUSTOMREQUEST, nullptr);
+    if (res != CURLE_OK) {
+      return absl::InternalError(
+          absl::StrCat("Curl returned an error when deleting subscription ", id,
+                       ": ", curl_easy_strerror(res)));
+    }
+    curl_easy_getinfo(curl_, CURLINFO_RESPONSE_CODE, &response_code);
+  }
+  if (response_code != 200 && response_code != 204) {
+    return absl::InternalError(absl::StrCat("Failed to delete subscription ",
+                                            id, ", HTTP status ", response_code,
+                                            ": ", response));
+  }
+  return absl::OkStatus();
+}
+
+absl::StatusOr<std::unique_ptr<RwsWebSocket>> RwsClient::OpenWebSocket(
+    absl::string_view path, absl::string_view subprotocol) {
+  absl::string_view host_and_port = base_url_;
+  if (!absl::ConsumePrefix(&host_and_port, "https://")) {
+    return absl::FailedPreconditionError(
+        absl::StrCat("WebSockets require an https base URL: ", base_url_));
+  }
+  CURL* curl = curl_easy_init();
+  if (curl == nullptr) {
+    return absl::InternalError("Failed to initialize curl.");
+  }
+  // Owns `curl` from here on.
+  auto socket = std::make_unique<RwsWebSocket>(curl);
+  SetSessionOptions(curl);
+  {
+    // Join the session of this client.
+    std::lock_guard lock(curl_mutex_);
+    curl_slist* cookies = nullptr;
+    curl_easy_getinfo(curl_, CURLINFO_COOKIELIST, &cookies);
+    for (curl_slist* cookie = cookies; cookie != nullptr;
+         cookie = cookie->next) {
+      curl_easy_setopt(curl, CURLOPT_COOKIELIST, cookie->data);
+    }
+    curl_slist_free_all(cookies);
+  }
+  const std::string url = absl::StrCat("wss://", host_and_port, path);
+  curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+  curl_easy_setopt(curl, CURLOPT_CONNECT_ONLY, 2L);  // WebSocket upgrade.
+  const std::string protocol_header =
+      absl::StrCat("Sec-WebSocket-Protocol: ", subprotocol);
+  curl_slist* headers = curl_slist_append(nullptr, protocol_header.c_str());
+  curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+  CURLcode res = curl_easy_perform(curl);
+  curl_easy_setopt(curl, CURLOPT_HTTPHEADER, nullptr);
+  curl_slist_free_all(headers);
+  long response_code = 0;
+  curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &response_code);
+  if (res != CURLE_OK || response_code != 101) {
+    return absl::UnavailableError(
+        absl::StrCat("Failed to open WebSocket ", url, ": ",
+                     curl_easy_strerror(res), ", HTTP status ", response_code));
+  }
+  return socket;
+}
+
 absl::Status RwsClient::Logout() {
   // Stop the connection check first: its next request would log back in and
   // open a new session.
   StopConnectionCheckThread();
   INTR_ASSIGN_OR_RETURN(auto response, Get(kLogoutUrl),
                         _.LogError().SetPrepend() << "Failed to log out: ");
+  return absl::OkStatus();
+}
+
+RwsWebSocket::~RwsWebSocket() {
+  size_t sent = 0;
+  curl_ws_send(curl_, "", 0, &sent, 0, CURLWS_CLOSE);
+  curl_easy_cleanup(curl_);
+}
+
+absl::StatusOr<std::optional<std::string>> RwsWebSocket::Receive(
+    absl::Duration timeout) {
+  const absl::Time deadline = absl::Now() + timeout;
+  char buffer[4096];
+  while (true) {
+    size_t received = 0;
+    const curl_ws_frame* frame = nullptr;
+    CURLcode res =
+        curl_ws_recv(curl_, buffer, sizeof(buffer), &received, &frame);
+    if (res == CURLE_AGAIN) {
+      const absl::Duration remaining = deadline - absl::Now();
+      if (remaining <= absl::ZeroDuration()) {
+        return std::nullopt;
+      }
+      INTR_RETURN_IF_ERROR(WaitUntilReadable(remaining));
+      continue;
+    }
+    if (res != CURLE_OK) {
+      return absl::UnavailableError(
+          absl::StrCat("WebSocket receive failed: ", curl_easy_strerror(res)));
+    }
+    if (frame->flags & CURLWS_CLOSE) {
+      return absl::UnavailableError("WebSocket closed by the controller.");
+    }
+    // Pings are answered by curl.
+    if ((frame->flags & (CURLWS_TEXT | CURLWS_BINARY | CURLWS_CONT)) == 0) {
+      continue;
+    }
+    partial_message_.append(buffer, received);
+    if (frame->bytesleft == 0 && (frame->flags & CURLWS_CONT) == 0) {
+      return std::exchange(partial_message_, std::string());
+    }
+  }
+}
+
+absl::Status RwsWebSocket::WaitUntilReadable(absl::Duration timeout) {
+  curl_socket_t socket = CURL_SOCKET_BAD;
+  curl_easy_getinfo(curl_, CURLINFO_ACTIVESOCKET, &socket);
+  if (socket == CURL_SOCKET_BAD) {
+    return absl::UnavailableError("WebSocket is not connected.");
+  }
+  pollfd poll_fd = {.fd = socket, .events = POLLIN, .revents = 0};
+  const int timeout_ms =
+      static_cast<int>(std::ceil(absl::ToDoubleMilliseconds(timeout)));
+  if (poll(&poll_fd, 1, timeout_ms) < 0 && errno != EINTR) {
+    return absl::UnavailableError("Waiting for WebSocket data failed.");
+  }
   return absl::OkStatus();
 }
 

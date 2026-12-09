@@ -55,12 +55,59 @@ cc_library(
     deps = [
         ":digital_io_backend",
         ":egm_rapid_data_channel",
+        ":rws_digital_io_backend",
+        ":rws_signal_api",
         "//intrinsic_control/intrinsic/icon/testing:realtime_annotations",
         "//third_party/abb_hardware_module/abb_hwm:abb_config_cc_proto",
         "//third_party/abb_hardware_module/abb_hwm:rws_client",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings:string_view",
+    ],
+)
+
+cc_library(
+    name = "rws_signal_api",
+    srcs = ["rws_signal_api.cc"],
+    hdrs = ["rws_signal_api.h"],
+    copts = [
+        "-fexceptions",
+    ],
+    features = ["-use_header_modules"],  # Incompatible with -fexceptions.
+    deps = [
+        "//intrinsic_control/intrinsic/icon/testing:realtime_annotations",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "//third_party/abb_hardware_module/abb_hwm:rws_client",
+        "@abseil-cpp//absl/log",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/time",
+    ],
+)
+
+cc_library(
+    name = "rws_digital_io_backend",
+    srcs = ["rws_digital_io_backend.cc"],
+    hdrs = ["rws_digital_io_backend.h"],
+    deps = [
+        ":digital_io_backend",
+        ":digital_io_types",
+        ":rws_signal_api",
+        "//intrinsic_control/intrinsic/icon/testing:realtime_annotations",
+        "//intrinsic_control/intrinsic/icon/utils:async_buffer",
+        "//intrinsic_control/intrinsic/icon/utils:realtime_status",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "//intrinsic_sdk/intrinsic/util/thread",
+        "//intrinsic_sdk/intrinsic/util/thread:stop_token",
+        "//intrinsic_sdk/intrinsic/util/thread:thread_options",
+        "//intrinsic_sdk/intrinsic/util/thread:thread_utils",
+        "@abseil-cpp//absl/container:flat_hash_map",
+        "@abseil-cpp//absl/log",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/time",
     ],
 )
 
