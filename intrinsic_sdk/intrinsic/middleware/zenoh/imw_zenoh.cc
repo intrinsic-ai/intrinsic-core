@@ -20,8 +20,11 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <atomic>
+#include <bit>
 #include <cstdint>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -37,6 +40,7 @@
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
 #include "absl/time/time.h"
+#include "intrinsic_sdk/intrinsic/middleware/buffers/mutable_buffer.h"
 #include "intrinsic_sdk/intrinsic/middleware/zenoh/imw_zenoh_data_callback_context.h"
 #include "intrinsic_sdk/intrinsic/middleware/zenoh/imw_zenoh_liveliness_get_context.h"
 #include "intrinsic_sdk/intrinsic/middleware/zenoh/imw_zenoh_liveliness_token.h"
@@ -339,6 +343,85 @@ bool ValidateQueryArgs(const z_owned_session_t& session,
   return true;
 }
 
+// Derive Zenoh's minimum power-of-two SHM provider alignment from
+// MutableBuffer::kAlignment. Zenoh's POSIX Talc backend requires every
+// requested allocation alignment to be <= the provider's alignment and
+// automatically aligns all allocations to it while preserving exact length.
+static_assert(std::has_single_bit(MutableBuffer::kAlignment),
+              "MutableBuffer::kAlignment must be a power of two");
+static_assert(IMWZenoh::kMinShmProviderAlignmentBytes ==
+                  MutableBuffer::kAlignment,
+              "Minimum SHM provider alignment must match "
+              "MutableBuffer::kAlignment");
+static_assert(std::has_single_bit(IMWZenoh::kMaxShmProviderAlignmentBytes),
+              "Maximum SHM provider alignment must be a power of two");
+static_assert(IMWZenoh::kMaxShmProviderAlignmentBytes >=
+                  IMWZenoh::kMinShmProviderAlignmentBytes,
+              "Maximum SHM provider alignment must be >= minimum alignment");
+static_assert(std::numeric_limits<size_t>::digits <=
+                  std::numeric_limits<uint8_t>::max(),
+              "size_t bit width must fit in uint8_t alignment exponent");
+
+struct AlignedShmProviderLayout {
+  size_t pool_size_bytes = 0;
+  size_t alignment_bytes = 0;
+  uint8_t alignment_pow = 0;
+};
+
+std::string ToStdString(const z_loaned_string_t* str) {
+  if (str == nullptr) {
+    return std::string();
+  }
+  const char* data = z_string_data(str);
+  const size_t len = z_string_len(str);
+  if (data == nullptr || len == 0) {
+    return std::string();
+  }
+  return std::string(data, len);
+}
+
+std::string GetZenohLastError() {
+  z_view_string_t last_error;
+  zc_get_last_error(&last_error);
+  return ToStdString(z_loan(last_error));
+}
+
+absl::StatusOr<AlignedShmProviderLayout> ValidateAndAlignShmProviderOptions(
+    const IMWZenoh::ShmProviderOptions& options) {
+  if (!std::has_single_bit(options.alignment_bytes) ||
+      options.alignment_bytes < MutableBuffer::kAlignment ||
+      options.alignment_bytes > IMWZenoh::kMaxShmProviderAlignmentBytes) {
+    return absl::InvalidArgumentError(
+        absl::StrCat("SHM provider alignment must be a power of two in [",
+                     MutableBuffer::kAlignment, ", ",
+                     IMWZenoh::kMaxShmProviderAlignmentBytes, "] bytes (got ",
+                     options.alignment_bytes, ")"));
+  }
+  if (options.pool_size_bytes == 0) {
+    return absl::InvalidArgumentError("SHM pool size must be non-zero");
+  }
+  const size_t align_mask = options.alignment_bytes - 1;
+  if (options.pool_size_bytes >
+      std::numeric_limits<size_t>::max() - align_mask) {
+    return absl::InvalidArgumentError(
+        absl::StrCat("SHM pool size ", options.pool_size_bytes, " overflows ",
+                     options.alignment_bytes, "-byte alignment"));
+  }
+  return AlignedShmProviderLayout{
+      .pool_size_bytes = (options.pool_size_bytes + align_mask) & ~align_mask,
+      .alignment_bytes = options.alignment_bytes,
+      .alignment_pow =
+          static_cast<uint8_t>(std::countr_zero(options.alignment_bytes)),
+  };
+}
+
+// Process-wide monotonic ID generator so idle-session recreation cannot reuse
+// a provider ID from a prior session (preventing cross-session ABA aliasing).
+IMWZenoh::ShmProviderId NextShmProviderId() {
+  static std::atomic<IMWZenoh::ShmProviderId> next_id{1};
+  return next_id.fetch_add(1, std::memory_order_relaxed);
+}
+
 absl::StatusOr<std::string> ReadZenohConfigJson(
     const z_loaned_config_t* zenoh_config, const char* key) {
   if (zenoh_config == nullptr) {
@@ -359,13 +442,7 @@ absl::StatusOr<std::string> ReadZenohConfigJson(
         " from Zenoh config (z_result=", static_cast<int>(res), ")"));
   }
   absl::Cleanup drop = [&]() { z_drop(z_move(value_str)); };
-  const z_loaned_string_t* loaned = z_loan(value_str);
-  const char* data = z_string_data(loaned);
-  const size_t len = z_string_len(loaned);
-  if (data == nullptr || len == 0) {
-    return std::string();
-  }
-  return std::string(data, len);
+  return ToStdString(z_loan(value_str));
 }
 
 absl::Duration ReadDefaultQueryTimeout(const z_loaned_config_t* zenoh_config) {
@@ -532,18 +609,23 @@ imw_ret_t IMWZenoh::create_session(const char* config) {
   }
 
   active_queries_ = IMWZenohQueryTable::Create();
-  if (shm_enabled.ok()) {
-    shm_enabled_ = *shm_enabled;
-  } else {
-    if (shm_enabled.status().code() != absl::StatusCode::kNotFound) {
-      LOG(WARNING) << "Disabling SHM due to Zenoh config error: "
-                   << shm_enabled.status();
-    }
-    shm_enabled_ = false;
+  if (introspection_enable_ && !introspection_init()) {
+    // Tear down the partially opened session so a retried create_session()
+    // starts fresh instead of returning IMW_OK on a half-initialized
+    // instance.
+    destroy_session();
+    return IMW_ERROR;
   }
 
-  if (introspection_enable_) {
-    if (!introspection_init()) return IMW_ERROR;
+  if (!shm_enabled.ok() &&
+      shm_enabled.status().code() != absl::StatusCode::kNotFound) {
+    LOG(WARNING) << "Disabling SHM due to Zenoh config error: "
+                 << shm_enabled.status();
+  }
+  {
+    absl::MutexLock lock(&shm_provider_mutex_);
+    session_open_ = true;
+    shm_enabled_ = shm_enabled.value_or(false);
   }
 
   return IMW_OK;
@@ -648,17 +730,21 @@ imw_ret_t IMWZenoh::destroy_session() {
     return IMW_ERROR;
   }
 
+  {
+    absl::MutexLock lock(&shm_provider_mutex_);
+    session_open_ = false;
+    shm_enabled_ = false;
+  }
+
   // Let's be nice and close all our pending publishers and subscriptions
   {
-    if (introspection_enable_) {
+    if (introspection_enable_ && introspection_thread_.joinable()) {
       // First, let's shut down introspection. This will mark the introspection
       // publisher for destruction, which we'll handle in the next block.
       // We must do this before locking the publishers mutex, so that the
       // introspection thread can finish its current work (if any) to exit.
       introspection_thread_exit_requested_.Notify();
-      if (introspection_thread_.joinable()) {
-        introspection_thread_.join();
-      }
+      introspection_thread_.join();
     }
 
     absl::MutexLock lock(&publishers_mutex_);
@@ -728,8 +814,153 @@ imw_ret_t IMWZenoh::destroy_session() {
   active_queries_->BeginShutdownAndJoinReaper();
   z_drop(z_move(session_));
   active_queries_->DrainRemaining();
-  shm_enabled_ = false;
+  absl::flat_hash_map<ShmProviderId, std::shared_ptr<ShmProvider>>
+      providers_to_destroy;
+  {
+    // Wait for any in-flight create_shm_provider() to observe
+    // session_open_ == false and drop its uncommitted provider before
+    // teardown completes.
+    absl::MutexLock create_lock(&shm_provider_create_mutex_);
+    absl::MutexLock lock(&shm_provider_mutex_);
+    providers_to_destroy.swap(shm_providers_);
+  }
+  if (!providers_to_destroy.empty()) {
+    const size_t released_count = providers_to_destroy.size();
+    size_t released_pool_bytes = 0;
+    for (const auto& [id, shm_provider] : providers_to_destroy) {
+      released_pool_bytes += shm_provider->pool_size_bytes;
+    }
+    providers_to_destroy.clear();
+    LOG(INFO) << "Released " << released_count
+              << " Zenoh POSIX SHM provider(s) during session teardown "
+                 "(total pool size "
+              << released_pool_bytes << " bytes)";
+  }
   return IMW_OK;
+}
+
+IMWZenoh::ShmProvider::ShmProvider() {
+  z_internal_shm_provider_null(&provider);
+}
+
+IMWZenoh::ShmProvider::~ShmProvider() {
+  if (z_internal_check(provider)) {
+    z_drop(z_move(provider));
+  }
+}
+
+bool IMWZenoh::is_shm_enabled() const {
+  absl::MutexLock lock(&shm_provider_mutex_);
+  return session_open_ && shm_enabled_;
+}
+
+absl::Status IMWZenoh::ValidateShmCreateLocked() const {
+  if (!session_open_) {
+    return absl::FailedPreconditionError(
+        "Invalid session in IMWZenoh::create_shm_provider");
+  }
+  if (!shm_enabled_) {
+    return absl::UnimplementedError(
+        absl::StrCat("Cannot create SHM provider: ", Z_CONFIG_SHARED_MEMORY_KEY,
+                     " is false in session Zenoh config"));
+  }
+  return absl::OkStatus();
+}
+
+absl::StatusOr<IMWZenoh::ShmProviderId> IMWZenoh::create_shm_provider(
+    const ShmProviderOptions& options) {
+  {
+    absl::MutexLock lock(&shm_provider_mutex_);
+    if (absl::Status status = ValidateShmCreateLocked(); !status.ok()) {
+      return status;
+    }
+  }
+
+  const absl::StatusOr<AlignedShmProviderLayout> validated =
+      ValidateAndAlignShmProviderOptions(options);
+  if (!validated.ok()) {
+    return validated.status();
+  }
+
+  absl::MutexLock create_lock(&shm_provider_create_mutex_);
+  {
+    absl::MutexLock lock(&shm_provider_mutex_);
+    if (absl::Status status = ValidateShmCreateLocked(); !status.ok()) {
+      return status;
+    }
+  }
+
+  z_owned_memory_layout_t layout;
+  z_internal_memory_layout_null(&layout);
+  absl::Cleanup drop_layout = [&]() { z_drop(z_move(layout)); };
+  const z_result_t layout_result =
+      z_memory_layout_new(&layout, validated->pool_size_bytes,
+                          z_alloc_alignment_t{validated->alignment_pow});
+  if (layout_result != Z_OK || !z_internal_check(layout)) {
+    const std::string zenoh_error =
+        (layout_result != Z_OK) ? GetZenohLastError() : "";
+    return absl::InternalError(
+        absl::StrCat("Failed to create Zenoh SHM memory layout of ",
+                     validated->pool_size_bytes,
+                     " bytes (alignment=", validated->alignment_bytes,
+                     ", z_result=", static_cast<int>(layout_result),
+                     ", zenoh_error=\"", zenoh_error, "\")"));
+  }
+
+  auto shm_provider = std::make_shared<ShmProvider>();
+  const z_result_t result = z_posix_shm_provider_with_layout_new(
+      &shm_provider->provider, z_loan(layout));
+  if (result != Z_OK || !z_internal_check(shm_provider->provider)) {
+    const std::string zenoh_error = (result != Z_OK) ? GetZenohLastError() : "";
+    shm_provider.reset();
+    return absl::InternalError(absl::StrCat(
+        "Failed to create Zenoh POSIX SHM provider of ",
+        validated->pool_size_bytes, " bytes (z_result=",
+        static_cast<int>(result), ", zenoh_error=\"", zenoh_error, "\")"));
+  }
+  shm_provider->pool_size_bytes = validated->pool_size_bytes;
+  shm_provider->alignment_bytes = validated->alignment_bytes;
+
+  ShmProviderId provider_id = kInvalidShmProviderId;
+  {
+    absl::MutexLock lock(&shm_provider_mutex_);
+    if (absl::Status status = ValidateShmCreateLocked(); !status.ok()) {
+      return status;
+    }
+    provider_id = NextShmProviderId();
+    shm_providers_.emplace(provider_id, std::move(shm_provider));
+  }
+
+  LOG(INFO) << "Created Zenoh POSIX SHM provider " << provider_id
+            << " with pool size " << validated->pool_size_bytes
+            << " bytes (alignment " << validated->alignment_bytes << " bytes)";
+  return provider_id;
+}
+
+absl::Status IMWZenoh::destroy_shm_provider(ShmProviderId provider_id) {
+  std::shared_ptr<ShmProvider> provider_to_destroy;
+  {
+    absl::MutexLock lock(&shm_provider_mutex_);
+    if (!session_open_) {
+      return absl::FailedPreconditionError(
+          "Invalid session in IMWZenoh::destroy_shm_provider");
+    }
+    if (provider_id == kInvalidShmProviderId) {
+      return absl::InvalidArgumentError("SHM provider ID must be non-zero");
+    }
+    auto it = shm_providers_.find(provider_id);
+    if (it == shm_providers_.end()) {
+      return absl::NotFoundError(
+          absl::StrCat("No SHM provider exists with ID ", provider_id));
+    }
+    provider_to_destroy = std::move(it->second);
+    shm_providers_.erase(it);
+  }
+  const size_t released_pool_size = provider_to_destroy->pool_size_bytes;
+  provider_to_destroy.reset();
+  LOG(INFO) << "Released Zenoh POSIX SHM provider " << provider_id
+            << " (pool size " << released_pool_size << " bytes)";
+  return absl::OkStatus();
 }
 
 imw_ret_t IMWZenoh::create_publisher(const char* keyexpr, const char* qos) {

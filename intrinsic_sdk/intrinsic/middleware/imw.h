@@ -159,6 +159,23 @@ imw_ret_t imw_fini();
 // from inside an active Zenoh query reply callback.
 imw_ret_t imw_destroy_session_when_unused();
 bool imw_is_initialized();
+
+// Opaque handle identifying a session-scoped SHM provider. Value 0 is reserved
+// as an invalid sentinel.
+using imw_shm_provider_id_t = uint64_t;
+inline constexpr imw_shm_provider_id_t kImwInvalidShmProviderId = 0;
+inline constexpr size_t kImwMinShmProviderAlignmentBytes = 256;
+inline constexpr size_t kImwMaxShmProviderAlignmentBytes = 4096;
+
+struct imw_shm_provider_options_t {
+  // Total pool capacity in bytes (must be non-zero; rounded up to a multiple of
+  // `alignment_bytes`).
+  size_t pool_size_bytes = 0;
+  // Power-of-two byte alignment in [256, 4096] bytes
+  // (MutableBuffer::kAlignment up to portable page size).
+  size_t alignment_bytes = kImwMinShmProviderAlignmentBytes;
+};
+
 imw_ret_t imw_create_publisher(const char* keyexpr, const char* qos);
 imw_ret_t imw_destroy_publisher(const char* keyexpr);
 imw_ret_t imw_publish(const char* keyexpr, const void* bytes,
