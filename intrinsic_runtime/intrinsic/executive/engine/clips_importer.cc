@@ -171,8 +171,6 @@ absl::Status PerformPostImportValidation(
         pre_import_issues,
     SkillClientGenerator& skill_client_generator, Environment& env,
     ProtobufManager& proto_manager,
-    intrinsic_proto::status::ExtendedStatus* absl_nullable
-        diagnostics_for_import,
     const absl::flat_hash_set<std::string>& ignore_asset_ids)
     ABSL_EXCLUSIVE_LOCKS_REQUIRED(env.mutex()) {
   // Validation step 3: Post-import validation. Validate everything that
@@ -214,9 +212,6 @@ absl::Status PerformPostImportValidation(
                     "operation '"
                  << operation_name << "': " << s;
     }
-    if (diagnostics_for_import != nullptr) {
-      *diagnostics_for_import = std::move(es);
-    }
   }
   return absl::OkStatus();
 }
@@ -228,8 +223,6 @@ absl::Status ImportProcessTree(
     std::string_view operation_name, Environment* absl_nonnull env,
     ProtobufManager* absl_nonnull proto_manager,
     SkillClientGenerator* absl_nonnull skill_client_generator,
-    intrinsic_proto::status::ExtendedStatus* absl_nullable
-        diagnostics_for_import,
     bool test_skip_parameter_validation)
     ABSL_EXCLUSIVE_LOCKS_REQUIRED(env->mutex()) {
 
@@ -273,8 +266,7 @@ absl::Status ImportProcessTree(
   if (absl::GetFlag(FLAGS_validate_on_import)) {
     RETURN_IF_ERROR(PerformPostImportValidation(
         behavior_tree, operation_name, pre_import_issues,
-        *skill_client_generator, *env, *proto_manager, diagnostics_for_import,
-        ignore_asset_ids));
+        *skill_client_generator, *env, *proto_manager, ignore_asset_ids));
   }
 
   return absl::OkStatus();

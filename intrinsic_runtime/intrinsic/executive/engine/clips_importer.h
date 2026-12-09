@@ -24,7 +24,6 @@
 #include "intrinsic/executive/clips_cpp/protobuf.h"
 #include "intrinsic/executive/engine/skill_client_generator.h"
 #include "intrinsic/executive/proto/behavior_tree.pb.h"
-#include "intrinsic/util/status/extended_status.pb.h"
 
 namespace intrinsic {
 namespace executive {
@@ -34,18 +33,14 @@ namespace clips {
 // 'operation_name' into env and proto_manager.
 // Prior to the import makes sure that skill-infos are correctly loaded from the
 // workcell, so that the import can find these. Skills descriptions are not
-// expected to change while the operation is loaded.
-// If diagnostics_for_import is given, this is filled with any diagnostics that
-// did not prevent the tree from being imported, for example a warning if a
-// proto compatibility test fails. This is independent from the returned Status.
-// In particular there can be diagnostics when a tree is successfully imported.
+// expected to change while the operation is loaded. Validation issues that do
+// not prevent the import (e.g. warnings) are not part of the returned Status as
+// they are stored in the operation's RunMetadata.diagnostics.
 absl::Status ImportProcessTree(
     intrinsic_proto::executive::BehaviorTree behavior_tree,
     std::string_view operation_name, Environment* absl_nonnull env,
     ProtobufManager* absl_nonnull proto_manager,
     SkillClientGenerator* absl_nonnull skill_client_generator,
-    intrinsic_proto::status::ExtendedStatus* absl_nullable
-        diagnostics_for_import = nullptr,
     bool test_skip_parameter_validation = false)
     ABSL_EXCLUSIVE_LOCKS_REQUIRED(env->mutex());
 

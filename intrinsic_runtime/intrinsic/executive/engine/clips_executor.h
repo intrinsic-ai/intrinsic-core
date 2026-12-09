@@ -27,7 +27,6 @@
 #include <variant>
 #include <vector>
 
-#include "absl/base/nullability.h"
 #include "absl/base/thread_annotations.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/status/status.h"
@@ -222,22 +221,15 @@ class ClipsExecutor {
 
   // Create a new operation in CLIPS. The given tree is imported as the process
   // tree for the operation.
-  // TODO(b/493547558): Remove `diagnostics_for_create` from CreateOperation and
-  // CreateOperationFromProcessId (and `diagnostics_for_import` from
-  // ImportProcessTree); diagnostics are now written directly into RunMetadata.
   virtual absl::Status CreateOperation(
       absl::string_view operation_name,
       const intrinsic_proto::executive::BehaviorTree& process_tree,
-      intrinsic_proto::status::ExtendedStatus* absl_nullable
-          diagnostics_for_create,
       bool test_skip_parameter_validation = false)
       ABSL_LOCKS_EXCLUDED(clips_->mutex());
 
   // Same as CreateOperation, but retrieves the BehaviorTree from process_id.
   virtual absl::Status CreateOperationFromProcessId(
       absl::string_view operation_name, intrinsic_proto::assets::Id process_id,
-      intrinsic_proto::status::ExtendedStatus* absl_nullable
-          diagnostics_for_create,
       bool test_skip_parameter_validation = false)
       ABSL_LOCKS_EXCLUDED(clips_->mutex());
 

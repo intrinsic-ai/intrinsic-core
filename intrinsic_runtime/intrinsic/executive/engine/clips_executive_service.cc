@@ -567,8 +567,7 @@ grpc::Status ClipsExecutiveService::CreateOperation(
     case intrinsic_proto::executive::CreateOperationRequest::kBehaviorTree:
       LOG(INFO) << "Loading behavior tree";
       INTR_RETURN_IF_ERROR_GRPC(
-          executor_->CreateOperation(operation_name, request->behavior_tree(),
-                                     /*diagnostics_for_create=*/nullptr));
+          executor_->CreateOperation(operation_name, request->behavior_tree()));
       break;
 
     case intrinsic_proto::executive::CreateOperationRequest::kProcessId: {
@@ -584,8 +583,7 @@ grpc::Status ClipsExecutiveService::CreateOperation(
           _ << "The requested process_id must be a valid asset id.");
       LOG(INFO) << "Loading behavior tree from: " << process_id_str;
       INTR_RETURN_IF_ERROR_GRPC(executor_->CreateOperationFromProcessId(
-          operation_name, request->process_id(),
-          /*diagnostics_for_create=*/nullptr));
+          operation_name, request->process_id()));
     } break;
 
     default:

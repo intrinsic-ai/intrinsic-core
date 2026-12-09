@@ -37,7 +37,6 @@
 #include "absl/base/attributes.h"
 #include "absl/base/log_severity.h"
 #include "absl/base/no_destructor.h"
-#include "absl/base/nullability.h"
 #include "absl/base/thread_annotations.h"
 #include "absl/cleanup/cleanup.h"
 #include "absl/flags/flag.h"
@@ -2259,11 +2258,10 @@ absl::Status ClipsExecutor::SetSkillTraceHandling(
   return absl::OkStatus();
 }
 
-absl::Status ClipsExecutor::CreateOperation(
-    absl::string_view operation_name, const BehaviorTree& process_tree,
-    intrinsic_proto::status::ExtendedStatus* absl_nullable
-        diagnostics_for_create,
-    bool test_skip_parameter_validation) ABSL_LOCKS_EXCLUDED(clips_->mutex()) {
+absl::Status ClipsExecutor::CreateOperation(absl::string_view operation_name,
+                                            const BehaviorTree& process_tree,
+                                            bool test_skip_parameter_validation)
+    ABSL_LOCKS_EXCLUDED(clips_->mutex()) {
   absl::MutexLock lock(*clips_->mutex());
   INTR_RETURN_IF_ERROR(RunStatus());
 
@@ -2277,20 +2275,17 @@ absl::Status ClipsExecutor::CreateOperation(
 
   INTR_RETURN_IF_ERROR(clips::ImportProcessTree(
       process_tree, operation_name, clips_.get(), proto_mgr_.get(),
-      skill_client_generator_.get(), diagnostics_for_create,
-      test_skip_parameter_validation));
+      skill_client_generator_.get(), test_skip_parameter_validation));
   clips_->NotifyRunner();
   return absl::OkStatus();
 }
 
 absl::Status ClipsExecutor::CreateOperationFromProcessId(
     absl::string_view operation_name, intrinsic_proto::assets::Id process_id,
-    intrinsic_proto::status::ExtendedStatus* absl_nullable
-        diagnostics_for_create,
     bool test_skip_parameter_validation) ABSL_LOCKS_EXCLUDED(clips_->mutex()) {
   INTR_ASSIGN_OR_RETURN(intrinsic_proto::executive::BehaviorTree tree_proto,
                         skill_client_generator_->GetProcessAsset(process_id));
-  return CreateOperation(operation_name, tree_proto, diagnostics_for_create,
+  return CreateOperation(operation_name, tree_proto,
                          test_skip_parameter_validation);
 }
 
