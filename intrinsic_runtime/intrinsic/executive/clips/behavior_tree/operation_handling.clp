@@ -510,6 +510,53 @@
   )
 )
 
+; The operation-update-mode, -skill-trace-handling and -start-node facts are
+; requests that stay pending until the next run. If there are several pending
+; requests of one kind for an operation, e.g., from a start that failed and its
+; retry, the older ones are discarded and the update rules wait for that.
+
+(defrule operation-mode-update-discard-older
+  "Of several pending mode updates only the latest is applied"
+  (declare (salience ?*SALIENCE-HIGHER*))
+  ?older <- (operation-update-mode
+              (operation-name ?operation-name)
+              (timestamp $?older-time))
+  ?newer <- (operation-update-mode
+              (operation-name ?operation-name)
+              (timestamp $?newer-time&:(not (time> ?older-time ?newer-time))))
+  (test (neq ?older ?newer))  ; a fact must not discard itself
+ =>
+  (retract ?older)
+)
+
+(defrule operation-skill-trace-handling-update-discard-older
+  "Of several pending skill trace handling updates only the latest is applied"
+  (declare (salience ?*SALIENCE-HIGHER*))
+  ?older <- (operation-update-skill-trace-handling
+              (operation-name ?operation-name)
+              (timestamp $?older-time))
+  ?newer <- (operation-update-skill-trace-handling
+              (operation-name ?operation-name)
+              (timestamp $?newer-time&:(not (time> ?older-time ?newer-time))))
+  (test (neq ?older ?newer))  ; a fact must not discard itself
+ =>
+  (retract ?older)
+)
+
+(defrule operation-start-node-update-discard-older
+  "Of several pending start node updates only the latest is applied"
+  (declare (salience ?*SALIENCE-HIGHER*))
+  ?older <- (operation-update-start-node
+              (operation-name ?operation-name)
+              (timestamp $?older-time))
+  ?newer <- (operation-update-start-node
+              (operation-name ?operation-name)
+              (timestamp $?newer-time&:(not (time> ?older-time ?newer-time))))
+  (test (neq ?older ?newer))  ; a fact must not discard itself
+ =>
+  (retract ?older)
+)
+
 (defrule operation-mode-update
   "Transition to new simulation mode from external request"
   (declare (salience ?*SALIENCE-HIGHER*))
@@ -519,7 +566,11 @@
   ?uf <- (operation-update-mode
            (operation-name ?operation-name)
            (target-simulation-mode ?target-sim-mode)
-           (target-execution-mode ?target-exec-mode))
+           (target-execution-mode ?target-exec-mode)
+           (timestamp $?update-time))
+  (not (operation-update-mode
+         (operation-name ?operation-name)
+         (timestamp $?other-time&:(neq ?other-time ?update-time))))
  =>
   (if (eq ?target-exec-mode NONE)
    then (bind ?target-exec-mode ?current-exec-mode)
@@ -549,7 +600,11 @@
   ?of <- (operation-envelope (name ?operation-name))
   ?uf <- (operation-update-skill-trace-handling
            (operation-name ?operation-name)
-           (target-handling ?target-handling))
+           (target-handling ?target-handling)
+           (timestamp $?update-time))
+  (not (operation-update-skill-trace-handling
+         (operation-name ?operation-name)
+         (timestamp $?other-time&:(neq ?other-time ?update-time))))
  =>
   (modify ?of (skill-trace-handling ?target-handling))
   (retract ?uf)
@@ -570,7 +625,11 @@
   ?uf <- (operation-update-start-node
            (operation-name ?operation-name)
            (tree-id ?new-start-tree-id&~nil)
-           (node-id ?new-start-node-id&~0))
+           (node-id ?new-start-node-id&~0)
+           (timestamp $?update-time))
+  (not (operation-update-start-node
+         (operation-name ?operation-name)
+         (timestamp $?other-time&:(neq ?other-time ?update-time))))
 
   (test (neq ?cur-start-tree-id ?new-start-tree-id))
  =>
@@ -601,7 +660,11 @@
   ?uf <- (operation-update-start-node
            (operation-name ?operation-name)
            (tree-id ?start-tree-id&~nil)
-           (node-id ?new-start-node-id&~0))
+           (node-id ?new-start-node-id&~0)
+           (timestamp $?update-time))
+  (not (operation-update-start-node
+         (operation-name ?operation-name)
+         (timestamp $?other-time&:(neq ?other-time ?update-time))))
  =>
   ; Start tree does not change, start node might
   (modify ?cur-st (start-node-id ?new-start-node-id))
@@ -615,7 +678,11 @@
   ?uf <- (operation-update-start-node
            (operation-name ?operation-name)
            (tree-id ?start-tree-id&~nil)
-           (node-id ?start-node-id&~0))
+           (node-id ?start-node-id&~0)
+           (timestamp $?update-time))
+  (not (operation-update-start-node
+         (operation-name ?operation-name)
+         (timestamp $?other-time&:(neq ?other-time ?update-time))))
   (not (behavior-tree-node (id ?start-node-id) (tree-id ?start-tree-id)))
  =>
   (printout error (str-cat "operation-update-start-node requested for tree id '"
@@ -639,7 +706,11 @@
 
   ?uf <- (operation-update-start-node
            (operation-name ?operation-name)
-           (tree-id nil))
+           (tree-id nil)
+           (timestamp $?update-time))
+  (not (operation-update-start-node
+         (operation-name ?operation-name)
+         (timestamp $?other-time&:(neq ?other-time ?update-time))))
  =>
   ; Reset to run the full operation tree
   (modify ?cur-st (start-node-id ?cur-start-tree-root))
@@ -654,7 +725,11 @@
   ?uf <- (operation-update-start-node
            (operation-name ?operation-name)
            (tree-id ?tree-id&~nil)
-           (node-id 0))
+           (node-id 0)
+           (timestamp $?update-time))
+  (not (operation-update-start-node
+         (operation-name ?operation-name)
+         (timestamp $?other-time&:(neq ?other-time ?update-time))))
  =>
   (printout error (str-cat "operation-update-start-node requested for tree id '"
                            ?tree-id "' without valid start node-id (0 given).")

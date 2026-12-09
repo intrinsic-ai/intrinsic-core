@@ -213,6 +213,10 @@
 
   (slot tree-id (type SYMBOL))
   (slot node-id (type INTEGER))
+
+  ; Time of the request as [0]=seconds, [1]=nanoseconds. Of several pending
+  ; updates for an operation only the latest one is applied.
+  (multislot timestamp (type INTEGER) (cardinality 2 2) (default-dynamic (now)))
 )
 
 ; Update the modes of the operation. simulation-mode indicates, if actions
@@ -229,6 +233,10 @@
   (slot target-execution-mode (type SYMBOL)
                     (allowed-values NONE NORMAL STEP-WISE)
                     (default NONE))
+
+  ; Time of the request as [0]=seconds, [1]=nanoseconds. Of several pending
+  ; updates for an operation only the latest one is applied.
+  (multislot timestamp (type INTEGER) (cardinality 2 2) (default-dynamic (now)))
 )
 
 ; Update the skill-trace-handling of the operation. By default skill traces are
@@ -241,6 +249,10 @@
   (slot target-handling (type SYMBOL)
                         (allowed-values UNSPECIFIED LINK EMBED)
                         (default ?NONE))
+
+  ; Time of the request as [0]=seconds, [1]=nanoseconds. Of several pending
+  ; updates for an operation only the latest one is applied.
+  (multislot timestamp (type INTEGER) (cardinality 2 2) (default-dynamic (now)))
 )
 
 ; --------------------------------- FUNCTIONS ---------------------------------
