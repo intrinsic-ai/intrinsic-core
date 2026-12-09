@@ -147,20 +147,29 @@ RealtimeStatusOr<RealTimeConstraints> ToRealTimeConstraints(
     const CartesianLimits& default_cartesian_limits, int njoints);
 
 // Subtracts deadband from vector-valued measurement.
-// Treats the deadband values as principal axes of an n-dimensional
-// hyperellipsoid. In comparison to classical per-degree-of-freedom deadband
-// subtraction, this formulation creates a "smooth" deadband surface in between
-// the different main coordinate directions. When considering wrench
-// measurements as living in the Euclidean space Rn, this formulation represents
-// the deadband as a generalized n-dimensional hyperellipsoid in the space of
-// all possible measurements, centered around zero and with principal axes
-// defined by the deadband vector.  Returns error status in case of dimension
-// mismatch.
+// Treats the non-negative deadband values as principal axes of an
+// n-dimensional hyperellipsoid. In comparison to classical
+// per-degree-of-freedom deadband subtraction, this formulation creates a
+// "smooth" deadband surface in between the different main coordinate
+// directions. When considering wrench measurements as living in the Euclidean
+// space Rn, this formulation represents the deadband as a generalized
+// n-dimensional hyperellipsoid in the space of all possible measurements,
+// centered around zero and with principal axes defined by the deadband vector.
+// Returns error status in case of dimension mismatch, empty vectors, or
+// negative deadband entries.
 template <typename Vector>
 RealtimeStatus ApplyDeadband(const Vector& band, Vector& measured) {
   if (band.size() != measured.size()) {
     return icon::InvalidArgumentError(
         "Deadband and measurement have different dimensions.");
+  }
+  if (band.size() == 0) {
+    return icon::InvalidArgumentError(
+        "Deadband and measurement must not be empty.");
+  }
+  if (band.minCoeff() < 0.0) {
+    return icon::InvalidArgumentError(
+        "Deadband must not contain negative values.");
   }
   // Project deadband values in direction of the individual measurement
   // `meas`. This results in a Rn vector pointing from the origin to the point
