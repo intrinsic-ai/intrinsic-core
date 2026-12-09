@@ -532,6 +532,27 @@ absl::Status SimulationServiceImpl::GetSimulatorWorldInfo(
   return runtime_->GetSimulatorWorldInfo(context, request, response);
 }
 
+absl::Status SimulationServiceImpl::UpdateSimulator(
+    ::grpc::ServerContext* context,
+    const ::intrinsic_proto::simulation::first_party::UpdateSimulatorRequest*
+        request,
+    ::intrinsic_proto::simulation::first_party::UpdateSimulatorResponse*
+        response) {
+  absl::ReaderMutexLock l(runtime_mutex_);
+  if (runtime_ == nullptr) {
+    return absl::FailedPreconditionError(kNoRuntimeErrorMessage);
+  }
+  return runtime_->UpdateSimulator(context, request, response);
+}
+
+void SimulationServiceImpl::SetWorldUpdateAckTimeoutForTesting(
+    absl::Duration timeout) {
+  absl::ReaderMutexLock l(runtime_mutex_);
+  if (runtime_ != nullptr) {
+    runtime_->SetWorldUpdateAckTimeoutForTesting(timeout);
+  }
+}
+
 void SimulationServiceImpl::ForceCancelStream() {
   stream_context_mutex_.AssertHeld();
   if (active_stream_data_.has_value()) {

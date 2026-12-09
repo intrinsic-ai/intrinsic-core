@@ -300,9 +300,8 @@ SimulatorWorldManager::SimulatorWorldManager(
 
 SimulatorWorldManager::~SimulatorWorldManager() = default;
 
-absl::Status SimulatorWorldManager::StopUpdatesAndResetWorld(
-    const grpc::ServerContext* context, std::string_view start_world_id,
-    bool ignore_disabled_object_deletion_error) {
+absl::Status SimulatorWorldManager::PauseUpdates(
+    const grpc::ServerContext* context) {
   if (world_updater_service_ != nullptr) {
     INTR_RETURN_IF_ERROR(CallWorldServiceWithRetries(
         "WorldUpdater.Pause", context, [this](grpc::ClientContext& ctx) {
@@ -311,6 +310,13 @@ absl::Status SimulatorWorldManager::StopUpdatesAndResetWorld(
           return ToAbslStatus(world_updater_service_->Pause(&ctx, req, &resp));
         }));
   }
+  return absl::OkStatus();
+}
+
+absl::Status SimulatorWorldManager::StopUpdatesAndResetWorld(
+    const grpc::ServerContext* context, std::string_view start_world_id,
+    bool ignore_disabled_object_deletion_error) {
+  INTR_RETURN_IF_ERROR(PauseUpdates(context));
 
   // Reset the simulator world by cloning it from the start world.
   INTR_RETURN_IF_ERROR(CloneSimWorldWithServerContext(
@@ -361,10 +367,25 @@ std::string SimulatorWorldManager::generation_id() const {
   return generation_id_;
 }
 
-void SimulatorWorldManager::UpdateGenerationId() {
+std::string SimulatorWorldManager::GenerateNextGenerationIdLocked() {
+  return absl::StrCat(simulator_world_id_, "_", absl::ToUnixMicros(absl::Now()),
+                      "_", ++generation_counter_);
+}
+
+std::string SimulatorWorldManager::UpdateGenerationId() {
   absl::MutexLock lock(&generation_mutex_);
-  generation_id_ =
-      absl::StrCat(simulator_world_id_, "_", absl::ToUnixMicros(absl::Now()));
+  generation_id_ = GenerateNextGenerationIdLocked();
+  return generation_id_;
+}
+
+std::string SimulatorWorldManager::GenerateNextGenerationId() {
+  absl::MutexLock lock(&generation_mutex_);
+  return GenerateNextGenerationIdLocked();
+}
+
+void SimulatorWorldManager::SetGenerationId(std::string_view generation_id) {
+  absl::MutexLock lock(&generation_mutex_);
+  generation_id_ = std::string(generation_id);
 }
 
 }  // namespace simulation

@@ -35,6 +35,7 @@ proto_library(
         "@com_google_protobuf//:wrappers_proto",
         "@intrinsic_apis//intrinsic/config/proto:operation_mode_proto",
         "@intrinsic_apis//intrinsic/kubernetes/generator/proto:auth_options_proto",
+        "@intrinsic_apis//intrinsic/simulation/service/proto/v1:simulator_world_sync_proto",
         "@intrinsic_apis//intrinsic/world/proto:object_world_updates_proto",
     ],
 )
@@ -74,6 +75,7 @@ go_proto_library(
     deps = [
         "@intrinsic_apis//intrinsic/config/proto:operation_mode_go_proto",
         "@intrinsic_apis//intrinsic/kubernetes/generator/proto:auth_options_go_proto",
+        "@intrinsic_apis//intrinsic/simulation/service/proto/v1:simulator_world_sync_go_proto",
         "@intrinsic_apis//intrinsic/world/proto:object_world_updates_go_proto",
         "@org_golang_google_genproto_googleapis_rpc//status",
         "@org_golang_google_protobuf//types/known/durationpb",

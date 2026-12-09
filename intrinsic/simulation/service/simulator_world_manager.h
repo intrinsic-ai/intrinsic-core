@@ -15,6 +15,7 @@
 #ifndef INTRINSIC_SIMULATION_SERVICE_SIMULATOR_WORLD_MANAGER_H_
 #define INTRINSIC_SIMULATION_SERVICE_SIMULATOR_WORLD_MANAGER_H_
 
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <string>
@@ -72,6 +73,24 @@ class SimulatorWorldManager {
   [[nodiscard]] std::string generation_id() const
       ABSL_LOCKS_EXCLUDED(generation_mutex_);
 
+  // Updates and returns the new generation ID for the simulator world.
+  std::string UpdateGenerationId() ABSL_LOCKS_EXCLUDED(generation_mutex_);
+
+  // Generates a fresh unique generation ID without updating `generation_id()`.
+  // Call `SetGenerationId()` to commit it once the corresponding edit succeeds.
+  [[nodiscard]] std::string GenerateNextGenerationId()
+      ABSL_LOCKS_EXCLUDED(generation_mutex_);
+
+  // Commits `generation_id` as the current generation ID for the simulator
+  // world.
+  void SetGenerationId(std::string_view generation_id)
+      ABSL_LOCKS_EXCLUDED(generation_mutex_);
+
+  // Pauses the WorldUpdater so external edits to the simulator world do not
+  // race with incoming simulator state updates. Pose updates must be restarted
+  // by calling `RestartUpdates()` after the edit completes.
+  absl::Status PauseUpdates(const ::grpc::ServerContext* absl_nullable context);
+
   // Pauses the WorldUpdater, resets the simulator world by cloning it from the
   // starting world, and updates generation ID. Pose updates must be restarted
   // by calling `RestartUpdates()` after the reset process is complete.
@@ -91,7 +110,8 @@ class SimulatorWorldManager {
           world_updater_service,
       std::string_view simulator_world_id);
 
-  void UpdateGenerationId() ABSL_LOCKS_EXCLUDED(generation_mutex_);
+  std::string GenerateNextGenerationIdLocked()
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(generation_mutex_);
 
   const std::shared_ptr<
       intrinsic_proto::world::ObjectWorldService::StubInterface>
@@ -102,6 +122,7 @@ class SimulatorWorldManager {
 
   mutable absl::Mutex generation_mutex_;
   std::string generation_id_ ABSL_GUARDED_BY(generation_mutex_);
+  uint64_t generation_counter_ ABSL_GUARDED_BY(generation_mutex_) = 0;
 };
 
 }  // namespace simulation

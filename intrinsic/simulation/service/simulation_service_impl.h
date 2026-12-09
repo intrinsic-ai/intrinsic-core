@@ -25,6 +25,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/synchronization/mutex.h"
+#include "absl/time/time.h"
 #include "absl/types/span.h"
 #include "google/protobuf/empty.pb.h"
 #include "grpcpp/server_context.h"
@@ -180,6 +181,16 @@ class SimulationServiceImpl {
       const ::intrinsic_proto::simulation::v1::GetSimulatorWorldInfoRequest*
           request,
       ::intrinsic_proto::simulation::v1::SimulatorWorldInfo* response)
+      ABSL_LOCKS_EXCLUDED(runtime_mutex_);
+
+  absl::Status UpdateSimulator(
+      ::grpc::ServerContext* context,
+      const ::intrinsic_proto::simulation::first_party::UpdateSimulatorRequest*
+          request,
+      ::intrinsic_proto::simulation::first_party::UpdateSimulatorResponse*
+          response) ABSL_LOCKS_EXCLUDED(runtime_mutex_);
+
+  void SetWorldUpdateAckTimeoutForTesting(absl::Duration timeout)
       ABSL_LOCKS_EXCLUDED(runtime_mutex_);
 
  private:

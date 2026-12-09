@@ -22,6 +22,7 @@ import "google/protobuf/wrappers.proto";
 import "google/rpc/status.proto";
 import "intrinsic/config/proto/operation_mode.proto";
 import "intrinsic/kubernetes/generator/proto/auth_options.proto";
+import "intrinsic/simulation/service/proto/v1/simulator_world_sync.proto";
 import "intrinsic/world/proto/object_world_updates.proto";
 
 option go_package = "intrinsic/simulation/service/proto/first_party/simulation_service_go_proto";
@@ -129,6 +130,17 @@ service SimulationService {
   // request object
   rpc RunVisualization(VisualizeWorldUpdatesRequest)
       returns (google.protobuf.Empty) {}
+
+  // Applies a batch update to the simulator world and keeps it
+  // in sync with the corresponding world in the ObjectWorldService.
+  //
+  // Returns an appropriate error if not all the updates could be applied. On
+  // validation or simulator rejection errors, no updates are applied; on
+  // timeout, cancellation, communication, or rollback failures, simulator state
+  // may be unknown and `ResetSimulation` is recommended.
+  // Returns success if updates are empty.
+  rpc UpdateSimulator(UpdateSimulatorRequest)
+      returns (UpdateSimulatorResponse) {}
 }
 
 // Request for resetting the current simulation.
@@ -278,3 +290,11 @@ message RefreshConnectedSimulatorResponse {
   // cluster.
   optional SimulatorStatus simulator_status = 1;
 }
+
+message UpdateSimulatorRequest {
+  // Ordered updates to apply to the simulator world and forward to the
+  // connected simulator.
+  repeated intrinsic_proto.simulation.v1.WorldUpdate simulator_updates = 1;
+}
+
+message UpdateSimulatorResponse {}

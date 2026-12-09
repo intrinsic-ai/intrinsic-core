@@ -16,6 +16,9 @@
 #define INTRINSIC_SIMULATION_SERVICE_SIMULATION_RUNTIME_H_
 
 #include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
 #include <vector>
 
 #include "absl/base/nullability.h"
@@ -25,8 +28,10 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/synchronization/mutex.h"
+#include "absl/time/time.h"
 #include "absl/types/span.h"
 #include "google/protobuf/empty.pb.h"
+#include "google/protobuf/repeated_ptr_field.h"
 #include "grpcpp/server_context.h"
 #include "grpcpp/support/sync_stream.h"
 #include "intrinsic/assets/proto/v1/asset_instances.grpc.pb.h"
@@ -167,6 +172,21 @@ class SimulationRuntime {
       ::intrinsic_proto::simulation::v1::SimulatorWorldInfo* absl_nonnull
           response);
 
+  absl::Status UpdateSimulator(
+      ::grpc::ServerContext* absl_nonnull context,
+      const ::intrinsic_proto::simulation::first_party::
+          UpdateSimulatorRequest* absl_nonnull request,
+      ::intrinsic_proto::simulation::first_party::
+          UpdateSimulatorResponse* absl_nonnull response)
+      ABSL_LOCKS_EXCLUDED(simulator_mutex_, sync_update_mutex_,
+                          sync_stream_mutex_);
+
+  void SetWorldUpdateAckTimeoutForTesting(absl::Duration timeout)
+      ABSL_LOCKS_EXCLUDED(sync_stream_mutex_) {
+    absl::MutexLock l(&sync_stream_mutex_);
+    world_update_ack_timeout_ = timeout;
+  }
+
  private:
   explicit SimulationRuntime(
       absl::StatusOr<std::unique_ptr<Simulator>> simulator,
@@ -202,6 +222,13 @@ class SimulationRuntime {
   absl::Status GetSimulatorStatusInternal(ResponseType* response)
       ABSL_LOCKS_EXCLUDED(simulator_mutex_);
 
+  absl::Status SendWorldUpdatesToSimulator(
+      const ::grpc::ServerContext& context, std::string_view generation_id,
+      const google::protobuf::RepeatedPtrField<
+          ::intrinsic_proto::simulation::v1::WorldUpdate>& updates)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(sync_update_mutex_)
+          ABSL_LOCKS_EXCLUDED(sync_stream_mutex_);
+
   mutable absl::Mutex simulator_mutex_;
   absl::StatusOr<std::unique_ptr<Simulator>> simulator_
       ABSL_GUARDED_BY(simulator_mutex_);
@@ -217,6 +244,32 @@ class SimulationRuntime {
   const std::vector<ConnectionParams> manual_application_layer_targets_;
 
   std::unique_ptr<SimulatorWorldManager> simulator_world_manager_;
+
+  struct ActiveSyncStream {
+    ::grpc::ServerReaderWriter<
+        ::intrinsic_proto::simulation::v1::WorldMessage,
+        ::intrinsic_proto::simulation::v1::SimulatorSceneMessage>* stream =
+        nullptr;
+    absl::flat_hash_set<::intrinsic_proto::simulation::v1::WorldUpdateType>
+        supported_world_updates;
+  };
+
+  // Serializes concurrent `UpdateSimulator` calls so Pause/Clone/BatchUpdate/
+  // Resume and `SyncWorld` writes do not interleave. Acquired before
+  // `sync_stream_mutex_`.
+  absl::Mutex sync_update_mutex_;
+  // Guards the active `SyncWorld` stream session and `WorldUpdateAck` handoff
+  // between `SyncSimulatorWorld` (reader thread) and `UpdateSimulator` (writer
+  // thread).
+  absl::Mutex sync_stream_mutex_;
+  std::optional<ActiveSyncStream> active_sync_stream_
+      ABSL_GUARDED_BY(sync_stream_mutex_);
+  std::string pending_world_update_ack_generation_id_
+      ABSL_GUARDED_BY(sync_stream_mutex_);
+  std::optional<::intrinsic_proto::simulation::v1::WorldUpdateAck>
+      received_world_update_ack_ ABSL_GUARDED_BY(sync_stream_mutex_);
+  absl::Duration world_update_ack_timeout_ ABSL_GUARDED_BY(sync_stream_mutex_) =
+      absl::Seconds(10);
 };
 
 }  // namespace simulation

@@ -14,14 +14,18 @@
 
 #include "intrinsic/simulation/service/simulation_runtime.h"
 
+#include <algorithm>
 #include <chrono>  // NOLINT(build/c++11)
 #include <memory>
 #include <optional>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
+#include "absl/cleanup/cleanup.h"
+#include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/functional/function_ref.h"
 #include "absl/log/log.h"
@@ -33,12 +37,15 @@
 #include "absl/time/time.h"
 #include "absl/types/span.h"
 #include "google/protobuf/empty.pb.h"
+#include "google/protobuf/repeated_ptr_field.h"
 #include "google/protobuf/wrappers.pb.h"
 #include "grpcpp/client_context.h"
 #include "grpcpp/server_context.h"
 #include "intrinsic/assets/proto/v1/asset_instances.grpc.pb.h"
 #include "intrinsic/icon/cc_client/client.h"
 #include "intrinsic/icon/cc_client/operational_status.h"
+#include "intrinsic/math/pose3.h"
+#include "intrinsic/math/proto_conversion.h"
 #include "intrinsic/simulation/service/asset_instances_utils.h"
 #include "intrinsic/simulation/service/proto/first_party/simulation_service.pb.h"
 #include "intrinsic/simulation/service/simulator.h"
@@ -50,8 +57,12 @@
 #include "intrinsic/util/status/status_conversion_grpc.h"
 #include "intrinsic/util/status/status_conversion_rpc.h"
 #include "intrinsic/util/status/status_macros.h"
+#include "intrinsic/world/objects/object_entity_filter.h"
 #include "intrinsic/world/objects/object_world_client.h"
+#include "intrinsic/world/objects/object_world_ids.h"
+#include "intrinsic/world/objects/world_object.h"
 #include "intrinsic/world/proto/object_world_service.pb.h"
+#include "intrinsic/world/proto/object_world_updates.pb.h"
 #include "intrinsic/world/service/objects/object_world_updates_utils.h"
 
 namespace intrinsic {
@@ -85,6 +96,11 @@ constexpr absl::Duration kSimulatorRetryPause = absl::Milliseconds(250);
 // Deadline for querying the simulator status in `GetSimulatorStatus` if not
 // provided in the client context.
 constexpr absl::Duration kSimulatorStatusTimeout = absl::Seconds(10);
+
+// Brief grace period to allow a reconnecting simulator SyncWorld stream to
+// complete its handshake before returning UNAVAILABLE.
+constexpr absl::Duration kSyncStreamConnectGracePeriod =
+    absl::Milliseconds(200);
 
 // Calls `call_simulator` and calls it again while it returns UNAVAILABLE, e.g.,
 // because the simulator is still starting up and the ingress cannot reach it
@@ -825,14 +841,45 @@ absl::Status SimulationRuntime::SyncSimulatorWorld(
     return absl::AbortedError("Failed to write session_ack to stream.");
   }
 
+  {
+    ActiveSyncStream active{.stream = stream};
+    for (int raw_type : session_init.capabilities().supported_world_updates()) {
+      if (::intrinsic_proto::simulation::v1::WorldUpdateType_IsValid(
+              raw_type) &&
+          raw_type != ::intrinsic_proto::simulation::v1::
+                          WORLD_UPDATE_TYPE_UNSPECIFIED) {
+        active.supported_world_updates.insert(
+            static_cast<::intrinsic_proto::simulation::v1::WorldUpdateType>(
+                raw_type));
+      }
+    }
+    absl::MutexLock lock(&sync_stream_mutex_);
+    active_sync_stream_ = std::move(active);
+  }
+  auto cleanup = absl::MakeCleanup([this, stream]() {
+    absl::MutexLock lock(&sync_stream_mutex_);
+    if (active_sync_stream_.has_value() &&
+        active_sync_stream_->stream == stream) {
+      active_sync_stream_.reset();
+    }
+  });
+
   // Run the read loop until client disconnects or stream is cancelled
   ::intrinsic_proto::simulation::v1::SimulatorSceneMessage msg;
   while (stream->Read(&msg)) {
-    // Since WorldUpdate and SimulatorUpdate are placeholders, we log and
-    // discard.
     if (msg.has_simulator_updates()) {
       LOG_EVERY_N_SEC(INFO, 1)
           << "Received simulator updates placeholder (ignored)";
+    } else if (msg.has_world_update_ack()) {
+      absl::MutexLock lock(&sync_stream_mutex_);
+      if (!pending_world_update_ack_generation_id_.empty() &&
+          msg.world_update_ack().simulator_world_generation_id() ==
+              pending_world_update_ack_generation_id_) {
+        received_world_update_ack_ = msg.world_update_ack();
+      } else {
+        LOG(WARNING) << "Received unexpected WorldUpdateAck for generation ID "
+                     << msg.world_update_ack().simulator_world_generation_id();
+      }
     }
   }
 
@@ -847,6 +894,462 @@ absl::Status SimulationRuntime::GetSimulatorWorldInfo(
     ::intrinsic_proto::simulation::v1::SimulatorWorldInfo* absl_nonnull
         response) {
   response->set_simulator_world_id(simulator_world_id());
+  return absl::OkStatus();
+}
+
+namespace {
+
+std::optional<intrinsic_proto::simulation::v1::WorldUpdateType>
+WorldUpdateTypeForUpdate(
+    const intrinsic_proto::simulation::v1::WorldUpdate& update) {
+  switch (update.update_case()) {
+    case intrinsic_proto::simulation::v1::WorldUpdate::kAttachObject:
+      return intrinsic_proto::simulation::v1::WORLD_UPDATE_TYPE_ATTACH_OBJECT;
+    case intrinsic_proto::simulation::v1::WorldUpdate::UPDATE_NOT_SET:
+      return std::nullopt;
+  }
+  return std::nullopt;
+}
+
+std::string_view WorldUpdateTypeLabel(
+    intrinsic_proto::simulation::v1::WorldUpdateType type) {
+  switch (type) {
+    case intrinsic_proto::simulation::v1::WORLD_UPDATE_TYPE_ATTACH_OBJECT:
+      return "AttachObject";
+    case intrinsic_proto::simulation::v1::WORLD_UPDATE_TYPE_UNSPECIFIED:
+    case intrinsic_proto::simulation::v1::
+        WorldUpdateType_INT_MIN_SENTINEL_DO_NOT_USE_:
+    case intrinsic_proto::simulation::v1::
+        WorldUpdateType_INT_MAX_SENTINEL_DO_NOT_USE_:
+      break;
+  }
+  return intrinsic_proto::simulation::v1::WorldUpdateType_Name(type);
+}
+
+// Fetches the requested objects from `sim_world` in a single `ListObjects` RPC
+// and indexes them by object name.
+absl::StatusOr<absl::flat_hash_map<std::string, world::WorldObject>>
+FetchObjectsByName(const world::ObjectWorldClient& sim_world,
+                   const absl::flat_hash_set<std::string_view>& names) {
+  absl::flat_hash_map<std::string, world::WorldObject> by_name;
+  if (names.empty()) {
+    return by_name;
+  }
+  std::vector<intrinsic_proto::world::ObjectReference> refs;
+  refs.reserve(names.size());
+  for (std::string_view name : names) {
+    refs.emplace_back().mutable_by_name()->set_object_name(name);
+  }
+  INTR_ASSIGN_OR_RETURN(std::vector<world::WorldObject> objects,
+                        sim_world.ListObjects(std::move(refs)));
+  by_name.reserve(objects.size());
+  for (world::WorldObject& obj : objects) {
+    std::string name = obj.Name().value();
+    by_name.emplace(std::move(name), std::move(obj));
+  }
+  return by_name;
+}
+
+// Returns true if `object` contains a link entity named `entity_name` (i.e. an
+// entity that is not a frame, joint, or sensor).
+bool HasLinkEntity(const world::WorldObject& object,
+                   std::string_view entity_name) {
+  for (const auto& frame : object.Proto().frames()) {
+    if (frame.name() == entity_name) {
+      return false;
+    }
+  }
+  for (const auto& [_, entity] : object.Proto().entities()) {
+    if (entity.name() == entity_name) {
+      return !entity.has_kinematics_component() &&
+             !entity.has_sensor_component();
+    }
+  }
+  return false;
+}
+
+}  // namespace
+
+// Translates simulator-level `WorldUpdate`s into equivalent `sim_world`
+// `ObjectWorldUpdates` (currently used to keep `sim_world` hierarchy/poses in
+// sync for visualization) and normalizes any pose fields in `normalized_out`.
+absl::StatusOr<intrinsic_proto::world::ObjectWorldUpdates>
+BuildObjectWorldUpdatesForSimWorld(
+    const world::ObjectWorldClient& sim_world,
+    const google::protobuf::RepeatedPtrField<
+        intrinsic_proto::simulation::v1::WorldUpdate>& simulator_updates,
+    google::protobuf::RepeatedPtrField<
+        intrinsic_proto::simulation::v1::WorldUpdate>& normalized_out) {
+  absl::flat_hash_set<std::string_view> names_to_fetch;
+  for (const intrinsic_proto::simulation::v1::WorldUpdate& update :
+       simulator_updates) {
+    if (update.has_attach_object()) {
+      const auto& attach = update.attach_object();
+      if (!attach.object_name().empty()) {
+        names_to_fetch.insert(attach.object_name());
+      }
+      if (!attach.parent_object_name().empty()) {
+        names_to_fetch.insert(attach.parent_object_name());
+      }
+    }
+  }
+  INTR_ASSIGN_OR_RETURN(const auto objects_by_name,
+                        FetchObjectsByName(sim_world, names_to_fetch));
+  auto lookup_object =
+      [&objects_by_name](
+          std::string_view name) -> absl::StatusOr<const world::WorldObject*> {
+    auto it = objects_by_name.find(name);
+    if (it == objects_by_name.end()) {
+      return absl::NotFoundError(
+          absl::StrCat("Object '", name, "' not found in simulator world."));
+    }
+    return &it->second;
+  };
+
+  intrinsic_proto::world::ObjectWorldUpdates world_updates;
+  absl::flat_hash_map<std::string, std::string> pending_parent_by_object_id;
+
+  for (const intrinsic_proto::simulation::v1::WorldUpdate& update :
+       simulator_updates) {
+    switch (update.update_case()) {
+      case intrinsic_proto::simulation::v1::WorldUpdate::kAttachObject: {
+        const auto& attach = update.attach_object();
+        if (attach.object_name().empty()) {
+          return absl::InvalidArgumentError(
+              "AttachObjectUpdate.object_name must be set.");
+        }
+        if (attach.parent_object_name().empty()) {
+          return absl::InvalidArgumentError(
+              "AttachObjectUpdate.parent_object_name must be set.");
+        }
+        if (attach.object_name() == attach.parent_object_name()) {
+          return absl::InvalidArgumentError(absl::StrCat(
+              "Cannot attach object '", attach.object_name(), "' to itself."));
+        }
+
+        std::optional<Pose3d> parent_entity_t_object;
+        if (attach.has_parent_entity_t_object()) {
+          INTR_ASSIGN_OR_RETURN(
+              parent_entity_t_object,
+              intrinsic_proto::FromProtoNormalized(
+                  attach.parent_entity_t_object()),
+              _ << "Invalid AttachObjectUpdate.parent_entity_t_object: ");
+          if (!parent_entity_t_object->translation().allFinite()) {
+            return absl::InvalidArgumentError(
+                "AttachObjectUpdate.parent_entity_t_object position must be "
+                "finite.");
+          }
+        }
+
+        INTR_ASSIGN_OR_RETURN(const world::WorldObject* parent_ptr,
+                              lookup_object(attach.parent_object_name()));
+        INTR_ASSIGN_OR_RETURN(const world::WorldObject* object_ptr,
+                              lookup_object(attach.object_name()));
+        const world::WorldObject& parent = *parent_ptr;
+        const world::WorldObject& object = *object_ptr;
+
+        if (object.Id() == RootObjectId()) {
+          return absl::InvalidArgumentError("Cannot attach the root object.");
+        }
+        if (object.Id() == parent.Id()) {
+          return absl::InvalidArgumentError(absl::StrCat(
+              "Cannot attach object '", object.Name().value(), "' to itself."));
+        }
+        if (parent.Id() == RootObjectId() &&
+            !attach.parent_entity_name().empty()) {
+          return absl::InvalidArgumentError(
+              "AttachObjectUpdate.parent_entity_name must be empty when "
+              "attaching to root.");
+        }
+        if (auto sim_comp = object.GetSimulationComponent();
+            sim_comp.has_value() && (*sim_comp)->is_static()) {
+          return absl::FailedPreconditionError(
+              absl::StrCat("Cannot dynamically attach static object '",
+                           object.Name().value(), "' in the simulator world."));
+        }
+        if (parent.Id() != RootObjectId() &&
+            !attach.parent_entity_name().empty() &&
+            !HasLinkEntity(parent, attach.parent_entity_name())) {
+          return absl::NotFoundError(absl::StrCat(
+              "Link entity '", attach.parent_entity_name(),
+              "' not found in parent object '", parent.Name().value(), "'."));
+        }
+
+        std::string current_parent_id = object.ParentId().value();
+        if (auto it = pending_parent_by_object_id.find(object.Id().value());
+            it != pending_parent_by_object_id.end()) {
+          current_parent_id = it->second;
+        }
+
+        const world::ObjectEntityFilter parent_filter =
+            attach.parent_entity_name().empty()
+                ? world::ObjectEntityFilter::BaseEntity()
+                : world::ObjectEntityFilter().IncludeEntityName(
+                      attach.parent_entity_name());
+
+        if (parent.Id() != RootObjectId() ||
+            current_parent_id != RootObjectId().value()) {
+          auto* reparent =
+              world_updates.add_updates()->mutable_reparent_object();
+          reparent->mutable_object()->set_id(object.Id().value());
+          reparent->mutable_parent_object()->mutable_reference()->set_id(
+              parent.Id().value());
+          *reparent->mutable_parent_object()->mutable_entity_filter() =
+              parent_filter.ToProto();
+        }
+        if (parent_entity_t_object.has_value()) {
+          auto* tf = world_updates.add_updates()->mutable_update_transform();
+          tf->mutable_node_a()->set_id(parent.Id().value());
+          *tf->mutable_node_a_filter() = parent_filter.ToProto();
+          tf->mutable_node_b()->set_id(object.Id().value());
+          *tf->mutable_node_b_filter() =
+              world::ObjectEntityFilter::BaseEntity().ToProto();
+          tf->mutable_node_to_update()->set_id(object.Id().value());
+          *tf->mutable_a_t_b() = ToProto(*parent_entity_t_object);
+        }
+
+        pending_parent_by_object_id[object.Id().value()] = parent.Id().value();
+
+        auto* normalized = normalized_out.Add();
+        *normalized = update;
+        if (attach.has_parent_entity_name() &&
+            attach.parent_entity_name().empty()) {
+          normalized->mutable_attach_object()->clear_parent_entity_name();
+        }
+        if (parent_entity_t_object.has_value()) {
+          *normalized->mutable_attach_object()
+               ->mutable_parent_entity_t_object() =
+              ToProto(*parent_entity_t_object);
+        }
+        break;
+      }
+      case intrinsic_proto::simulation::v1::WorldUpdate::UPDATE_NOT_SET: {
+        return absl::InvalidArgumentError(
+            "WorldUpdate must specify an update.");
+      }
+    }
+  }
+  return world_updates;
+}
+
+absl::Status SimulationRuntime::UpdateSimulator(
+    ::grpc::ServerContext* absl_nonnull context,
+    const ::intrinsic_proto::simulation::first_party::
+        UpdateSimulatorRequest* absl_nonnull request,
+    ::intrinsic_proto::simulation::first_party::
+        UpdateSimulatorResponse* absl_nonnull response) {
+  if (request->simulator_updates().empty()) {
+    return absl::OkStatus();
+  }
+
+  std::string simulator_name;
+  {
+    absl::ReaderMutexLock l(&simulator_mutex_);
+    if (absl::IsNotFound(simulator_.status())) {
+      return absl::OkStatus();
+    } else if (!simulator_.ok()) {
+      return absl::FailedPreconditionError(simulator_.status().message());
+    }
+    simulator_name = (*simulator_)->GetName();
+  }
+
+  absl::MutexLock update_lock(&sync_update_mutex_);
+  {
+    absl::MutexLock stream_lock(&sync_stream_mutex_);
+    auto has_stream = [this]() {
+      sync_stream_mutex_.AssertReaderHeld();
+      return active_sync_stream_.has_value();
+    };
+    absl::Duration wait_budget = kSyncStreamConnectGracePeriod;
+    if (context->deadline() != std::chrono::system_clock::time_point::max()) {
+      wait_budget = std::min(
+          wait_budget,
+          std::max(absl::ZeroDuration(),
+                   absl::FromChrono(context->deadline()) - absl::Now()));
+    }
+    sync_stream_mutex_.AwaitWithTimeout(absl::Condition(&has_stream),
+                                        wait_budget);
+    if (!active_sync_stream_.has_value()) {
+      return absl::UnavailableError("No active SyncWorld stream.");
+    }
+    for (const intrinsic_proto::simulation::v1::WorldUpdate& update :
+         request->simulator_updates()) {
+      std::optional<intrinsic_proto::simulation::v1::WorldUpdateType> type =
+          WorldUpdateTypeForUpdate(update);
+      if (type.has_value() &&
+          !active_sync_stream_->supported_world_updates.contains(*type)) {
+        return absl::UnimplementedError(absl::StrCat(
+            "Connected simulator '", simulator_name, "' does not support ",
+            WorldUpdateTypeLabel(*type),
+            " world updates. Update the simulator asset to a version that "
+            "supports it."));
+      }
+    }
+  }
+
+  // Validate and derive sim_world updates before pausing WorldUpdater so
+  // invalid requests fail fast without disrupting live pose updates. This is
+  // safe because WorldUpdater only updates poses and joint states (never object
+  // existence, hierarchy, or static flags), while `sync_update_mutex_`
+  // serializes structural edits from `UpdateSimulator`. If a future
+  // `WorldUpdate` type needs to read live poses or joint states from
+  // `sim_world` that must not advance before `BatchUpdate`, perform those reads
+  // after `PauseUpdates`.
+  world::ObjectWorldClient sim_world(simulator_world_id(),
+                                     object_world_service_);
+  google::protobuf::RepeatedPtrField<
+      intrinsic_proto::simulation::v1::WorldUpdate>
+      normalized_updates;
+  INTR_ASSIGN_OR_RETURN(
+      intrinsic_proto::world::ObjectWorldUpdates world_updates,
+      BuildObjectWorldUpdatesForSimWorld(
+          sim_world, request->simulator_updates(), normalized_updates));
+
+  INTR_RETURN_IF_ERROR(simulator_world_manager_->PauseUpdates(context));
+
+  std::optional<world::ObjectWorldClient> backup_world;
+  auto finalize = [this, &backup_world](absl::Status status) -> absl::Status {
+    absl::Status restore_status = absl::OkStatus();
+    if (!status.ok() && backup_world.has_value()) {
+      grpc::ClientContext restore_ctx;
+      ConfigureClientContext(&restore_ctx);
+      intrinsic_proto::world::CloneWorldRequest restore_req;
+      restore_req.set_world_id(std::string(backup_world->GetWorldID()));
+      restore_req.set_cloned_world_id(std::string(simulator_world_id()));
+      restore_req.set_allow_overwrite(true);
+      intrinsic_proto::world::WorldMetadata restore_resp;
+      restore_status = ToAbslStatus(object_world_service_->CloneWorld(
+          &restore_ctx, restore_req, &restore_resp));
+      if (!restore_status.ok()) {
+        LOG(ERROR) << "Failed to roll back simulator world '"
+                   << simulator_world_id() << "': " << restore_status;
+        // Rollback failed, so `sim_world` no longer matches its previous
+        // generation; advance the generation ID to reflect the diverged state.
+        simulator_world_manager_->UpdateGenerationId();
+      }
+    }
+
+    absl::Status restart_status = simulator_world_manager_->RestartUpdates();
+    if (!restart_status.ok()) {
+      LOG(ERROR) << "Failed to restart simulator world updates: "
+                 << restart_status;
+    }
+    if (!status.ok() && (!restore_status.ok() || !restart_status.ok())) {
+      std::string msg =
+          absl::StrCat("Simulator world edit failed: ", status.message());
+      if (!restore_status.ok()) {
+        absl::StrAppend(&msg, "; and rolling back simulator world failed: ",
+                        restore_status.message());
+      }
+      if (!restart_status.ok()) {
+        absl::StrAppend(&msg,
+                        "; and restart simulator world state updates failed: ",
+                        restart_status.message());
+      }
+      return absl::AbortedError(msg);
+    }
+    status.Update(restart_status);
+    return status;
+  };
+
+  if (!world_updates.updates().empty()) {
+    absl::StatusOr<world::ObjectWorldClient> backup = sim_world.Clone();
+    if (!backup.ok()) {
+      return finalize(backup.status());
+    }
+    backup_world = *std::move(backup);
+    if (absl::Status status = sim_world.BatchUpdate(world_updates);
+        !status.ok()) {
+      return finalize(status);
+    }
+  }
+
+  // Mint a unique generation ID for this edit, but only commit it to
+  // `simulator_world_manager_` once the edit succeeds so a clean rollback keeps
+  // `sim_world` on its pre-edit generation ID while never reusing the failed
+  // generation ID.
+  std::string next_generation_id =
+      simulator_world_manager_->GenerateNextGenerationId();
+  if (absl::Status status = SendWorldUpdatesToSimulator(
+          *context, next_generation_id, normalized_updates);
+      !status.ok()) {
+    return finalize(status);
+  }
+  simulator_world_manager_->SetGenerationId(next_generation_id);
+
+  return finalize(absl::OkStatus());
+}
+
+absl::Status SimulationRuntime::SendWorldUpdatesToSimulator(
+    const ::grpc::ServerContext& context, std::string_view generation_id,
+    const google::protobuf::RepeatedPtrField<
+        ::intrinsic_proto::simulation::v1::WorldUpdate>& updates) {
+  absl::MutexLock stream_lock(&sync_stream_mutex_);
+  if (!active_sync_stream_.has_value()) {
+    return absl::UnavailableError("No active SyncWorld stream.");
+  }
+
+  ::intrinsic_proto::simulation::v1::WorldMessage world_msg;
+  auto* world_updates = world_msg.mutable_world_updates();
+  world_updates->set_simulator_world_generation_id(generation_id);
+  world_updates->mutable_updates()->CopyFrom(updates);
+
+  pending_world_update_ack_generation_id_.assign(generation_id);
+  received_world_update_ack_ = std::nullopt;
+  auto cleanup = absl::MakeCleanup([this]() {
+    sync_stream_mutex_.AssertHeld();
+    pending_world_update_ack_generation_id_.clear();
+    received_world_update_ack_ = std::nullopt;
+  });
+
+  if (!active_sync_stream_->stream->Write(world_msg)) {
+    return absl::UnavailableError(
+        "Failed to write WorldUpdates to SyncWorld stream.");
+  }
+
+  const bool has_client_deadline =
+      context.deadline() != std::chrono::system_clock::time_point::max();
+  absl::Time deadline = absl::Now() + world_update_ack_timeout_;
+  if (has_client_deadline) {
+    deadline = std::min(deadline, absl::FromChrono(context.deadline()));
+  }
+
+  auto ack_received_or_stream_closed = [this]() {
+    sync_stream_mutex_.AssertReaderHeld();
+    return received_world_update_ack_.has_value() ||
+           !active_sync_stream_.has_value();
+  };
+  while (!ack_received_or_stream_closed()) {
+    if (context.IsCancelled()) {
+      return absl::CancelledError(
+          "Simulator world edit was cancelled after sending WorldUpdates; "
+          "simulator state is unknown and may diverge from the simulator world "
+          "(ResetSimulation recommended).");
+    }
+    const absl::Duration remaining = deadline - absl::Now();
+    if (remaining <= absl::ZeroDuration()) {
+      return absl::AbortedError(
+          "Timed out waiting for WorldUpdateAck from simulator; simulator "
+          "state is unknown and may diverge from the simulator world "
+          "(ResetSimulation recommended).");
+    }
+    sync_stream_mutex_.AwaitWithTimeout(
+        absl::Condition(&ack_received_or_stream_closed),
+        std::min(remaining, absl::Milliseconds(50)));
+  }
+
+  if (!received_world_update_ack_.has_value()) {
+    return absl::UnavailableError(
+        "SyncWorld stream closed before WorldUpdateAck was received; simulator "
+        "state is unknown and may diverge from the simulator world "
+        "(ResetSimulation recommended).");
+  }
+
+  ::intrinsic_proto::simulation::v1::WorldUpdateAck ack =
+      *std::move(received_world_update_ack_);
+  if (ack.has_status()) {
+    return ToAbslStatus(ack.status());
+  }
   return absl::OkStatus();
 }
 

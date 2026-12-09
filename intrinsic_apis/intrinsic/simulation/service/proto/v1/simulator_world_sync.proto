@@ -19,6 +19,7 @@ package intrinsic_proto.simulation.v1;
 option go_package = "intrinsic/simulation/service/proto/v1/simulator_world_sync_go_proto";
 
 import "google/rpc/status.proto";
+import "intrinsic/math/proto/pose.proto";
 
 // To be called by the Simulator to get the initial world state, subscribe to
 // Simulator World edits and publish scene changes. State changes such as object
@@ -62,10 +63,24 @@ message WorldMessage {
   }
 }
 
+enum WorldUpdateType {
+  WORLD_UPDATE_TYPE_UNSPECIFIED = 0;
+  WORLD_UPDATE_TYPE_ATTACH_OBJECT = 1;
+}
+
+message SimulatorCapabilities {
+  // WorldUpdate types supported by this simulator over `SyncWorld`.
+  repeated WorldUpdateType supported_world_updates = 1;
+}
+
 message SessionInit {
   // Used only for logging and display. By convention, this should be the
   // asset instance id for a simulator asset.
   string simulator_name = 1;
+
+  // Capabilities advertised by the simulator for this SyncWorld session.
+  // Simulators that leave this unset do not support receiving `WorldUpdates`.
+  SimulatorCapabilities capabilities = 2;
 }
 
 message SessionAck {
@@ -113,8 +128,30 @@ message WorldUpdates {
   repeated WorldUpdate updates = 2;
 }
 
+message AttachObjectUpdate {
+  // Name of the child object in the simulator world to rigidly attach (or
+  // detach when `parent_object_name` is `"root"`).
+  string object_name = 1;
+  // Name of the parent object in the simulator world. Use `"root"` to detach
+  // `object_name` back to the world root.
+  string parent_object_name = 2;
+  // Optional name of the link entity within `parent_object_name` in the
+  // simulator world to attach to (not a frame, joint, or sensor entity). The
+  // simulator maps it to its corresponding link. If unset or empty, the child
+  // object is attached to the base/canonical link of `parent_object_name`. Must
+  // be unset or empty when `parent_object_name` is `"root"`.
+  optional string parent_entity_name = 3;
+  // Optional pose of the child object relative to `parent_entity_name` (or the
+  // parent's base/canonical link if `parent_entity_name` is unset, or the world
+  // frame when `parent_object_name` is `"root"`) to snap to in the simulator
+  // before attaching. If unset, the child object stays at its current pose.
+  optional intrinsic_proto.Pose parent_entity_t_object = 4;
+}
+
 message WorldUpdate {
-  // TBD: messages for supported edits from the sim world to the simulator.
+  oneof update {
+    AttachObjectUpdate attach_object = 1;
+  }
 }
 
 message WorldUpdateAck {
