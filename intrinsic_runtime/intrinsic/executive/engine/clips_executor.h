@@ -290,10 +290,6 @@ class ClipsExecutor {
   GetOperationMetadata(absl::string_view operation_name)
       ABSL_LOCKS_EXCLUDED(clips_->mutex());
 
-  virtual absl::StatusOr<intrinsic_proto::executive::RunMetadata::State>
-  GetOperationState(absl::string_view operation_name)
-      ABSL_LOCKS_EXCLUDED(clips_->mutex());
-
   virtual absl::StatusOr<google::protobuf::Any> GetOperationReturnValue(
       absl::string_view operation_name) const
       ABSL_LOCKS_EXCLUDED(clips_->mutex());
@@ -317,8 +313,8 @@ class ClipsExecutor {
 
   // Retrieves the current run metadata sequence number.
   // TODO(b/493547558): Remove superseded individual state getters
-  // (GetOperationState, GetRunMetadataSequenceNumber, ...) once remaining
-  // callers/tests are migrated to GetOperation / GetOperationMetadata.
+  // (GetRunMetadataSequenceNumber, ...) once remaining callers/tests are
+  // migrated to GetOperation / GetOperationMetadata.
   virtual absl::StatusOr<uint64_t> GetRunMetadataSequenceNumber(
       absl::string_view operation_name) ABSL_LOCKS_EXCLUDED(clips_->mutex());
 

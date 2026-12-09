@@ -1529,13 +1529,6 @@ ClipsExecutor::GetOperationStateNoLock(absl::string_view operation_name)
   return operation_state;
 }
 
-absl::StatusOr<intrinsic_proto::executive::RunMetadata::State>
-ClipsExecutor::GetOperationState(absl::string_view operation_name)
-    ABSL_LOCKS_EXCLUDED(clips_->mutex()) {
-  absl::MutexLock lock(*clips_->mutex());
-  return GetOperationStateNoLock(operation_name);
-}
-
 absl::StatusOr<google::protobuf::Any> ClipsExecutor::GetOperationReturnValue(
     absl::string_view operation_name) const {
   absl::MutexLock lock(*clips_->mutex());
