@@ -739,7 +739,7 @@ oci.pull(
 )
 oci.pull(
     name = "python3",
-    digest = "sha256:08a4c22c92b79ec821a7ad49768480039ee5b7accac3955228e75366e30abc8e",
+    digest = "sha256:23b92fc7cbf33b4c8af16075a4e55372f088f24221056b86c3064e079246a100",
     image = "us-central1-docker.pkg.dev/intrinsic-mirror/intrinsic-mirror-dockerhub/library/python",
     platforms = ["linux/amd64"],
     tag = "3-slim",  # tag needs to be specified for renovatebot to sync the digest
