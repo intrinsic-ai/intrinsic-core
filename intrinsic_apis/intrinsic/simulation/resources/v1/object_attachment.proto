@@ -1,0 +1,57 @@
+// Copyright 2026 Intrinsic Innovation LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto3";
+
+package intrinsic_proto.simulation.v1;
+
+import "intrinsic/math/proto/pose.proto";
+
+option go_package = "intrinsic/simulation/resources/v1/object_attachment_go_proto";
+
+message AttachObjectRequest {
+  // Name of the object to attach (or detach when `parent_object_name` is
+  // `"root"`).
+  string object_name = 1;
+
+  // Name of the parent object to attach `object_name` to. Use `"root"` to
+  // detach `object_name` back to the world root.
+  string parent_object_name = 2;
+
+  // Optional name of the link entity within `parent_object_name` to attach to
+  // (not a frame, joint, or sensor entity). The simulator maps it to its
+  // corresponding link. If unset or empty, `object_name` is attached to the
+  // base/canonical link of `parent_object_name`. Must be unset or empty when
+  // `parent_object_name` is `"root"`.
+  optional string parent_entity_name = 3;
+
+  // Optional pose of `object_name` relative to `parent_entity_name` (or the
+  // parent's base/canonical link if `parent_entity_name` is unset, or the world
+  // frame when `parent_object_name` is `"root"`). If set, `object_name` is
+  // moved to this pose before attaching. If unset, `object_name` stays at its
+  // current pose.
+  optional intrinsic_proto.Pose parent_entity_t_object = 4;
+}
+
+message AttachObjectResponse {}
+
+// Attaches and detaches objects in simulation by forwarding requests to the
+// simulation service. This service is a no-op returning OK when running on a
+// real workcell.
+service ObjectAttachment {
+  // Rigidly attaches an object to a link entity of a parent object in
+  // simulation, or detaches it back to the world root when `parent_object_name`
+  // is `"root"`. This is a no-op when running on a real workcell.
+  rpc AttachObject(AttachObjectRequest) returns (AttachObjectResponse) {}
+}

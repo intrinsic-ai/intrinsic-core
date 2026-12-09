@@ -78,11 +78,32 @@ go_test(
     ],
 )
 
+go_library(
+    name = "attachment",
+    srcs = ["attachment.go"],
+    importpath = "intrinsic/simulation/resources/attachment",
+    deps = [
+        "//intrinsic/simulation/service/proto/first_party:simulation_service_go_proto",
+        "//intrinsic_sdk/intrinsic/stats/go:telemetry",
+        "@com_github_golang_glog//:go_default_library",
+        "@intrinsic_apis//intrinsic/assets/services/proto/v1:service_state_go_proto",
+        "@intrinsic_apis//intrinsic/resources/proto:runtime_context_go_proto",
+        "@intrinsic_apis//intrinsic/simulation/resources/v1:object_attachment_go_proto",
+        "@intrinsic_apis//intrinsic/simulation/service/proto/v1:simulator_world_sync_go_proto",
+        "@org_golang_google_grpc//:go_default_library",
+        "@org_golang_google_grpc//backoff:go_default_library",
+        "@org_golang_google_grpc//codes:go_default_library",
+        "@org_golang_google_grpc//credentials/insecure:go_default_library",
+        "@org_golang_google_grpc//status:go_default_library",
+    ],
+)
+
 go_binary(
     name = "spawner_server",
     srcs = ["spawner_server.go"],
     importpath = "intrinsic/simulation/resources/spawner_server",
     deps = [
+        ":attachment",
         ":simspawnerserver",
         ":spawner_config_go_proto",
         "//intrinsic/kubernetes:intrinsic",
@@ -93,6 +114,7 @@ go_binary(
         "@intrinsic_apis//intrinsic/assets/services/proto/v1:service_state_go_proto",
         "@intrinsic_apis//intrinsic/resources/proto:runtime_context_go_proto",
         "@intrinsic_apis//intrinsic/simulation/resources:spawner_server_go_proto",
+        "@intrinsic_apis//intrinsic/simulation/resources/v1:object_attachment_go_proto",
         "@org_golang_google_grpc//:go_default_library",
         "@org_golang_google_grpc//backoff:go_default_library",
         "@org_golang_google_grpc//credentials/insecure:go_default_library",
@@ -164,6 +186,7 @@ intrinsic_service(
         ":spawner_config_proto",
         "@intrinsic_apis//intrinsic/assets/services/proto/v1:service_state_proto",
         "@intrinsic_apis//intrinsic/simulation/resources:spawner_server_proto",
+        "@intrinsic_apis//intrinsic/simulation/resources/v1:object_attachment_proto",
     ],
 )
 

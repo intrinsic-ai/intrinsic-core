@@ -31,6 +31,7 @@ metadata {
 }
 service_def {
   service_proto_prefixes: "/intrinsic_proto.simulation.Spawner/"
+  service_proto_prefixes: "/intrinsic_proto.simulation.v1.ObjectAttachment/"
   real_spec {
     image {
       archive_filename: "spawner_server_image.tar"

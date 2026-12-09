@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"intrinsic/kubernetes/intrinsic"
+	"intrinsic/simulation/resources/attachment"
 	simspawnerserver "intrinsic/simulation/resources/simspawnerserver"
 	"intrinsic/stats/go/telemetry"
 	"intrinsic/util/proto/protoio"
@@ -41,15 +42,17 @@ import (
 	simspawnerpb "intrinsic/simulation/gazebo/proto/spawner_service_go_proto"
 	spawnerconfigpb "intrinsic/simulation/resources/spawner_config_go_proto"
 	spawnergrpcpb "intrinsic/simulation/resources/spawner_server_go_proto"
+	attachpb "intrinsic/simulation/resources/v1/object_attachment_go_proto"
 
 	emptypb "google.golang.org/protobuf/types/known/emptypb"
 )
 
 var (
-	flagPort              = flag.Int("port", 8080, "")
-	flagRuntimeConfigFile = flag.String("runtime_config", "/etc/intrinsic/runtime_config.pb", "The path to the resource instance proto file")
-	flagSimRetryInterval  = flag.Duration("retry_interval", 3*time.Second, "The maximum duration we will wait before trying to reconnect to the simulator when dialing gRPC")
-	flagSimRetryDuration  = flag.Duration("retry_duration", 2*time.Minute, "The maximum duration we will spend retrying simulation RPCs")
+	flagPort                     = flag.Int("port", 8080, "")
+	flagRuntimeConfigFile        = flag.String("runtime_config", "/etc/intrinsic/runtime_config.pb", "The path to the resource instance proto file")
+	flagSimRetryInterval         = flag.Duration("retry_interval", 3*time.Second, "The maximum duration we will wait before trying to reconnect to the simulator when dialing gRPC")
+	flagSimRetryDuration         = flag.Duration("retry_duration", 2*time.Minute, "The maximum duration we will spend retrying simulation RPCs")
+	flagSimulationServiceAddress = flag.String("simulation_service_address", "istio-ingressgateway.app-ingress.svc.cluster.local:80", "Address of the cluster ingress routing the simulation service")
 )
 
 type noopSimSpawnerClient struct{}
@@ -118,6 +121,11 @@ func main() {
 	if ss, err := simspawnerserver.Create(simClient, spawnConfig, *flagSimRetryInterval, *flagSimRetryDuration); err == nil {
 		spawnergrpcpb.RegisterSpawnerServer(s, ss)
 		grpcsstatepb.RegisterServiceStateServer(s, ss)
+		attachServer, err := attachment.CreateForRuntimeContext(rc, *flagSimulationServiceAddress, *flagSimRetryInterval, ss)
+		if err != nil {
+			log.Exitf("Failed to create object attachment server: %v", err)
+		}
+		attachpb.RegisterObjectAttachmentServer(s, attachServer)
 	} else {
 		log.Exitf("Failed to create simulation spawner: %v", err)
 	}
