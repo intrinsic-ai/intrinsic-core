@@ -169,6 +169,8 @@ TEST(CartesianImpedanceParametersTest,
 
   EXPECT_FALSE(reconstructed_params.cartesian_target.task_t_tool_reference_pose
                    .has_value());
+  EXPECT_FALSE(reconstructed_params.cartesian_target
+                   .tool_reference_pose_offset_in_task.has_value());
   EXPECT_THAT(reconstructed_params.cartesian_target.tool_reference_twist,
               IsApprox(Twist::ZERO));
   EXPECT_THAT(reconstructed_params.cartesian_target.tool_reference_acceleration,
@@ -690,6 +692,67 @@ TEST(CartesianImpedanceParametersTest, RejectsNonFiniteQuaternionInPoseFields) {
 
   EXPECT_THAT(FromProto(proto_params),
               StatusIs(absl::StatusCode::kInvalidArgument));
+}
+
+TEST(CartesianImpedanceParametersTest,
+     ConversionWorksWithReferencePoseOffsetSet) {
+  auto params = CreateMinimalTestParameters();
+  params.cartesian_target.tool_reference_pose_offset_in_task =
+      Pose3d(eigenmath::QuaternionFromRPY(0.1, -0.2, 0.3),
+             eigenmath::Vector3d(0.02, -0.03, 0.04));
+
+  intrinsic_proto::icon::actions::proto::CartesianImpedanceParameters
+      proto_params = ToProto(params);
+  EXPECT_EQ(proto_params.cartesian_target().tool_reference_pose_case(),
+            intrinsic_proto::icon::actions::proto::CartesianTarget::
+                kToolReferencePoseOffsetInTask);
+  ASSERT_OK_AND_ASSIGN(auto reconstructed_params, FromProto(proto_params));
+
+  EXPECT_FALSE(reconstructed_params.cartesian_target.task_t_tool_reference_pose
+                   .has_value());
+  EXPECT_THAT(
+      reconstructed_params.cartesian_target.tool_reference_pose_offset_in_task,
+      Optional(IsApprox(
+          *params.cartesian_target.tool_reference_pose_offset_in_task)));
+}
+
+TEST(CartesianImpedanceParametersTest,
+     ReferencePoseAndOffsetAreMutuallyExclusiveInOneof) {
+  auto params = CreateMinimalTestParameters();
+  params.cartesian_target.task_t_tool_reference_pose = Pose3d::Identity();
+  intrinsic_proto::icon::actions::proto::CartesianImpedanceParameters
+      proto_params = ToProto(params);
+  auto* target = proto_params.mutable_cartesian_target();
+
+  EXPECT_TRUE(target->has_task_t_tool_reference_pose());
+  EXPECT_FALSE(target->has_tool_reference_pose_offset_in_task());
+
+  const Pose3d offset(eigenmath::Vector3d(0.01, 0.0, 0.0));
+  auto offset_params = CreateMinimalTestParameters();
+  offset_params.cartesian_target.tool_reference_pose_offset_in_task = offset;
+  *target->mutable_tool_reference_pose_offset_in_task() =
+      ToProto(offset_params)
+          .cartesian_target()
+          .tool_reference_pose_offset_in_task();
+  EXPECT_FALSE(target->has_task_t_tool_reference_pose());
+  EXPECT_TRUE(target->has_tool_reference_pose_offset_in_task());
+
+  ASSERT_OK_AND_ASSIGN(auto reconstructed_params, FromProto(proto_params));
+  EXPECT_FALSE(reconstructed_params.cartesian_target.task_t_tool_reference_pose
+                   .has_value());
+  EXPECT_THAT(
+      reconstructed_params.cartesian_target.tool_reference_pose_offset_in_task,
+      Optional(IsApprox(offset)));
+}
+
+TEST(CartesianImpedanceParametersTest,
+     ToProtoDiesWhenBothReferencePoseAndOffsetAreSet) {
+  auto params = CreateMinimalTestParameters();
+  params.cartesian_target.task_t_tool_reference_pose = Pose3d::Identity();
+  params.cartesian_target.tool_reference_pose_offset_in_task =
+      Pose3d(eigenmath::Vector3d(0.01, 0.0, 0.0));
+
+  EXPECT_DEATH(ToProto(params), "tool_reference_pose_offset_in_task");
 }
 
 }  // namespace

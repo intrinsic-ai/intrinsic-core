@@ -42,11 +42,22 @@ message CartesianTarget {
   // task frame is the robot base frame).
   optional intrinsic_proto.icon.Transform robot_base_t_task = 11;
 
-  // The desired reference pose of the robot tool frame expressed in the task
-  // frame. If no pose is specified, the controller uses the current Cartesian
-  // pose of the 'tool' frame computed via forward kinematics. This also takes
-  // into account above 'robot_tip_t_robot_tool'.
-  optional intrinsic_proto.icon.Transform task_t_tool_reference_pose = 1;
+  // Optional reference pose specification for the robot tool frame. If unset,
+  // the controller uses the current Cartesian pose of the 'tool' frame
+  // computed via forward kinematics (taking into account
+  // 'robot_tip_t_robot_tool').
+  oneof tool_reference_pose {
+    // The desired reference pose of the robot tool frame expressed in the task
+    // frame.
+    intrinsic_proto.icon.Transform task_t_tool_reference_pose = 1;
+
+    // Relative pose offset of the robot tool frame expressed in the task
+    // frame, applied to the live current Cartesian pose `(p_cur, q_cur)` of
+    // the 'tool' frame at real-time action entry (or streaming update).
+    // When streaming at high frequency, using task_t_tool_reference_pose will
+    // result in smoother motions.
+    intrinsic_proto.icon.Transform tool_reference_pose_offset_in_task = 12;
+  }
 
   // The desired goal twist of the tool frame, expressed in the task frame.
   // Defaults to zero.

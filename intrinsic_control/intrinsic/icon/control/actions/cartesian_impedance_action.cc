@@ -272,6 +272,7 @@ RealtimeStatus CartesianImpedanceAction::SetCompleteReference(
     cartesian_impedance::CartesianTarget cartesian_target_without_pose =
         parameters.cartesian_target;
     cartesian_target_without_pose.task_t_tool_reference_pose.reset();
+    cartesian_target_without_pose.tool_reference_pose_offset_in_task.reset();
     INTRINSIC_RT_ASSIGN_OR_RETURN(
         current_cartesian_target_,
         cartesian_impedance::ToRealTimeCartesianTarget(

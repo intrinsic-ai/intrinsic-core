@@ -17,6 +17,7 @@
 #include <optional>
 #include <variant>
 
+#include "absl/log/check.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
@@ -209,9 +210,17 @@ intrinsic_proto::icon::actions::proto::CartesianTarget ToProto(
   *proto_params.mutable_robot_base_t_task() =
       intrinsic::icon::ToProto(params.robot_base_t_task);
 
+  CHECK(!(params.task_t_tool_reference_pose.has_value() &&
+          params.tool_reference_pose_offset_in_task.has_value()))
+      << "CartesianTarget cannot set both task_t_tool_reference_pose and "
+         "tool_reference_pose_offset_in_task.";
   if (params.task_t_tool_reference_pose.has_value()) {
     *proto_params.mutable_task_t_tool_reference_pose() =
         intrinsic::icon::ToProto(params.task_t_tool_reference_pose.value());
+  } else if (params.tool_reference_pose_offset_in_task.has_value()) {
+    *proto_params.mutable_tool_reference_pose_offset_in_task() =
+        intrinsic::icon::ToProto(
+            params.tool_reference_pose_offset_in_task.value());
   }
 
   *proto_params.mutable_tool_reference_twist() =
@@ -402,9 +411,24 @@ absl::StatusOr<cartesian_impedance::CartesianTarget> FromProto(
                           FromProto(proto_params.robot_base_t_task()));
   }
 
-  if (proto_params.has_task_t_tool_reference_pose()) {
-    INTR_ASSIGN_OR_RETURN(params.task_t_tool_reference_pose,
-                          FromProto(proto_params.task_t_tool_reference_pose()));
+  switch (proto_params.tool_reference_pose_case()) {
+    case intrinsic_proto::icon::actions::proto::CartesianTarget::
+        kTaskTToolReferencePose: {
+      INTR_ASSIGN_OR_RETURN(
+          params.task_t_tool_reference_pose,
+          FromProto(proto_params.task_t_tool_reference_pose()));
+      break;
+    }
+    case intrinsic_proto::icon::actions::proto::CartesianTarget::
+        kToolReferencePoseOffsetInTask: {
+      INTR_ASSIGN_OR_RETURN(
+          params.tool_reference_pose_offset_in_task,
+          FromProto(proto_params.tool_reference_pose_offset_in_task()));
+      break;
+    }
+    case intrinsic_proto::icon::actions::proto::CartesianTarget::
+        TOOL_REFERENCE_POSE_NOT_SET:
+      break;
   }
 
   params.tool_reference_twist = FromProto(proto_params.tool_reference_twist());

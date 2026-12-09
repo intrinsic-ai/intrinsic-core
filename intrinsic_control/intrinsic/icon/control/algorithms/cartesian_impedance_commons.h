@@ -116,11 +116,14 @@ absl::Status Preprocess(AlgorithmConfiguration& params);
 absl::Status Preprocess(StateVariableConfiguration& params);
 
 // Transcribes the Cartesian target defined in non-real-time into its equivalent
-// real-time type. Augments missing (optional) fields at real-time. Needs to be
-// called at real-time for accuracy, do not move to non-realtime.
+// real-time type. Augments missing (optional) fields at real-time and resolves
+// `tool_reference_pose_offset_in_task` relative to the live tool pose in task
+// frame. Needs to be called at real-time for accuracy, do not move to
+// non-realtime.
 //
-// Returns kFailedPrecondition in case the cartesian damping matrix was not set,
-// since this operation cannot be performed at real-time.
+// Returns kFailedPrecondition in case the cartesian damping matrix was not set
+// or if both `task_t_tool_reference_pose` and
+// `tool_reference_pose_offset_in_task` are set.
 // Returns kInternalError in case the forward kinematics fail.
 RealtimeStatusOr<RealTimeCartesianTarget> ToRealTimeCartesianTarget(
     const Pose3d& base_t_tip, const CartesianTarget& nrt_target);
