@@ -17,16 +17,20 @@ package gzffile
 
 import (
 	"archive/zip"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 
 	"google.golang.org/protobuf/proto"
 
 	sopb "intrinsic/scene/proto/v1/scene_object_go_proto"
 )
+
+var errInvalidGeometryRef = errors.New("invalid geometry ref")
 
 // ExtractSceneObject unpacks a GZF file into the specified directory.
 //
@@ -72,6 +76,15 @@ func extractSceneObject(zipReader *zip.Reader, dir string) (*sopb.SceneObject, e
 
 	// Find the geometry refs.
 	v0Exact, v0Renderable, v1Exact, v1Renderable := findGeometryRefs(so)
+	if len(v0Exact) == 0 && len(v0Renderable) == 0 && len(v1Exact) == 0 && len(v1Renderable) == 0 {
+		return so, nil
+	}
+
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open destination directory %q: %w", dir, err)
+	}
+	defer root.Close()
 
 	// Extract V1 geometries.
 	for _, ref := range v1Exact {
@@ -79,8 +92,7 @@ func extractSceneObject(zipReader *zip.Reader, dir string) (*sopb.SceneObject, e
 		if err != nil {
 			return nil, fmt.Errorf("failed to convert hex %q to dec: %w", ref, err)
 		}
-		err = extractZipEntry(zipMap, "GEOM/"+decKey, filepath.Join(dir, ref))
-		if err != nil {
+		if err := extractZipEntry(zipMap, "GEOM/"+decKey, root, ref); err != nil {
 			return nil, fmt.Errorf("failed to extract GEOM chunk for %q: %w", ref, err)
 		}
 	}
@@ -89,22 +101,19 @@ func extractSceneObject(zipReader *zip.Reader, dir string) (*sopb.SceneObject, e
 		if err != nil {
 			return nil, fmt.Errorf("failed to convert hex %q to dec: %w", ref, err)
 		}
-		err = extractZipEntry(zipMap, "GLTF/"+decKey, filepath.Join(dir, ref))
-		if err != nil {
+		if err := extractZipEntry(zipMap, "GLTF/"+decKey, root, ref); err != nil {
 			return nil, fmt.Errorf("failed to extract GLTF chunk for %q: %w", ref, err)
 		}
 	}
 
 	// Extract V0 geometries.
 	for _, ref := range v0Exact {
-		err = extractZipEntry(zipMap, "EXPO/"+ref, filepath.Join(dir, ref))
-		if err != nil {
+		if err := extractZipEntry(zipMap, "EXPO/"+ref, root, ref); err != nil {
 			return nil, fmt.Errorf("failed to extract EXPO chunk for %q: %w", ref, err)
 		}
 	}
 	for _, ref := range v0Renderable {
-		err = extractZipEntry(zipMap, "EXPO/"+ref, filepath.Join(dir, ref))
-		if err != nil {
+		if err := extractZipEntry(zipMap, "EXPO/"+ref, root, ref); err != nil {
 			return nil, fmt.Errorf("failed to extract EXPO chunk for %q: %w", ref, err)
 		}
 	}
@@ -167,19 +176,29 @@ func unique(slice []string) []string {
 	return list
 }
 
+func validateGeometryRef(ref string) error {
+	if ref == "" || ref == "." || ref == ".." || strings.ContainsAny(ref, `/\`) || !filepath.IsLocal(ref) {
+		return fmt.Errorf("%w %q: must be a local filename without path separators", errInvalidGeometryRef, ref)
+	}
+	return nil
+}
+
 func hexToDec(hexStr string) (string, error) {
 	if hexStr == "" {
 		return "", fmt.Errorf("empty hex string")
 	}
-	var val uint64
-	_, err := fmt.Sscanf(hexStr, "%x", &val)
+	val, err := strconv.ParseUint(hexStr, 16, 64)
 	if err != nil {
 		return "", err
 	}
 	return strconv.FormatUint(val, 10), nil
 }
 
-func extractZipEntry(zipMap map[string]*zip.File, zipPath string, destPath string) error {
+func extractZipEntry(zipMap map[string]*zip.File, zipPath string, root *os.Root, ref string) error {
+	if err := validateGeometryRef(ref); err != nil {
+		return err
+	}
+
 	targetFile, ok := zipMap[zipPath]
 	if !ok {
 		return fmt.Errorf("zip entry %q not found", zipPath)
@@ -191,7 +210,7 @@ func extractZipEntry(zipMap map[string]*zip.File, zipPath string, destPath strin
 	}
 	defer rc.Close()
 
-	out, err := os.Create(destPath)
+	out, err := root.Create(ref)
 	if err != nil {
 		return err
 	}
