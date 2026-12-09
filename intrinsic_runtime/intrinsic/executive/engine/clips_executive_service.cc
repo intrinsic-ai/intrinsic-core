@@ -42,8 +42,6 @@
 #include "absl/time/time.h"
 #include "google/longrunning/operations.pb.h"
 #include "google/protobuf/repeated_ptr_field.h"
-#include "google/protobuf/timestamp.pb.h"
-#include "google/protobuf/util/field_mask_util.h"
 #include "grpcpp/channel.h"
 #include "grpcpp/server_context.h"
 #include "grpcpp/support/status.h"
@@ -68,7 +66,6 @@
 #include "intrinsic/executive/proto/executive_flags.pb.h"
 #include "intrinsic/executive/proto/executive_service.pb.h"
 #include "intrinsic/executive/proto/run_metadata.pb.h"
-#include "intrinsic/executive/proto/run_response.pb.h"
 #include "intrinsic/frontend/solution_service/proto/solution_service.grpc.pb.h"
 #include "intrinsic/logging/data_logger_client.h"
 #include "intrinsic/logging/errors/proto/error_report.pb.h"
@@ -83,7 +80,6 @@
 #include "intrinsic/util/pagination/page_token_manager.h"
 #include "intrinsic/util/proto_time.h"
 #include "intrinsic/util/status/status_conversion_grpc.h"
-#include "intrinsic/util/status/status_conversion_rpc.h"
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/util/status/status_macros_grpc.h"
 #include "intrinsic/util/unique_id.h"
@@ -340,10 +336,15 @@ void ClipsExecutiveService::Shutdown() {
   if (!operations_.empty()) {
     LOG(INFO) << "Canceling running operations";
 
-    for (const auto& [name, data] : operations_) {
+    for (const std::string& name : operations_) {
       LOG(INFO) << "  - CANCEL " << name;
 
-      if (data.operation.done()) {
+      absl::StatusOr<bool> is_done = executor_->IsOperationDone(name);
+      if (!is_done.ok()) {
+        LOG(WARNING) << "    Failed to check whether operation " << name
+                     << " is done during shutdown (attempting cancel anyway): "
+                     << is_done.status();
+      } else if (*is_done) {
         LOG(INFO) << "    ALREADY DONE " << name;
         continue;
       }
@@ -562,12 +563,12 @@ grpc::Status ClipsExecutiveService::CreateOperation(
         "No runnable to load specified in CreateOperationRequest"));
   }
 
-  intrinsic_proto::status::ExtendedStatus diagnostics;
   switch (request->runnable_type_case()) {
     case intrinsic_proto::executive::CreateOperationRequest::kBehaviorTree:
       LOG(INFO) << "Loading behavior tree";
-      INTR_RETURN_IF_ERROR_GRPC(executor_->CreateOperation(
-          operation_name, request->behavior_tree(), &diagnostics));
+      INTR_RETURN_IF_ERROR_GRPC(
+          executor_->CreateOperation(operation_name, request->behavior_tree(),
+                                     /*diagnostics_for_create=*/nullptr));
       break;
 
     case intrinsic_proto::executive::CreateOperationRequest::kProcessId: {
@@ -583,24 +584,18 @@ grpc::Status ClipsExecutiveService::CreateOperation(
           _ << "The requested process_id must be a valid asset id.");
       LOG(INFO) << "Loading behavior tree from: " << process_id_str;
       INTR_RETURN_IF_ERROR_GRPC(executor_->CreateOperationFromProcessId(
-          operation_name, request->process_id(), &diagnostics));
+          operation_name, request->process_id(),
+          /*diagnostics_for_create=*/nullptr));
     } break;
 
     default:
       return ToGrpcStatus(absl::InvalidArgumentError("Unknown runnable type."));
   }
 
-  OperationData operation_data;
-  operation_data.operation.set_name(operation_name);
-  operation_data.metadata.set_world_id(absl::GetFlag(FLAGS_world_id));
-  if (diagnostics.has_status_code()) {  // only set if there are diagnostics
-    *operation_data.metadata.mutable_diagnostics() = std::move(diagnostics);
-  }
-  UpdateOperationData(&operation_data);
-
-  *response = operation_data.operation;
+  operations_.insert(operation_name);
+  INTR_ASSIGN_OR_RETURN_GRPC(*response,
+                             executor_->GetOperation(operation_name));
   LOG(INFO) << "Created operation " << operation_name;
-  operations_.insert({std::move(operation_name), std::move(operation_data)});
   LOG(INFO) << "Behavior tree loaded successfully.";
   return grpc::Status::OK;
 }
@@ -614,9 +609,15 @@ grpc::Status ClipsExecutiveService::ListOperations(
 
   absl::MutexLock lock_operations(operations_mutex_);
   absl::MutexLock lock_executor(executor_mutex_);
-  for (auto& [name, operation_data] : operations_) {
-    UpdateOperationData(&operation_data);
-    *response->add_operations() = operation_data.operation;
+  for (const std::string& name : operations_) {
+    absl::StatusOr<google::longrunning::Operation> operation =
+        executor_->GetOperation(name);
+    if (!operation.ok()) {
+      LOG(WARNING) << "Failed to get operation " << name
+                   << " during ListOperations: " << operation.status();
+      continue;
+    }
+    *response->add_operations() = std::move(*operation);
   }
   return grpc::Status::OK;
 }
@@ -630,7 +631,7 @@ grpc::Status ClipsExecutiveService::DeleteOperation(
     return ToGrpcStatus(absl::UnavailableError("Server shutting down"));
 
   absl::MutexLock lock_operations(operations_mutex_);
-  INTR_RETURN_IF_ERROR_GRPC(FindOperationData(request->name()).status());
+  INTR_RETURN_IF_ERROR_GRPC(CheckOperationExists(request->name()));
   absl::MutexLock lock_executor(executor_mutex_);
   INTR_RETURN_IF_ERROR_GRPC(executor_->DeleteOperation(request->name()));
   operations_.erase(request->name());
@@ -646,12 +647,10 @@ grpc::Status ClipsExecutiveService::GetOperation(
     return ToGrpcStatus(absl::UnavailableError("Server shutting down"));
 
   absl::MutexLock lock_operations(operations_mutex_);
-  INTR_ASSIGN_OR_RETURN_GRPC(OperationData * operation,
-                             FindOperationData(request->name()),
-                             _.LogWarning());
+  INTR_RETURN_IF_ERROR_GRPC(CheckOperationExists(request->name())).LogWarning();
   absl::MutexLock lock_executor(executor_mutex_);
-  UpdateOperationData(operation);
-  *response = operation->operation;
+  INTR_ASSIGN_OR_RETURN_GRPC(*response,
+                             executor_->GetOperation(request->name()));
   return grpc::Status::OK;
 }
 
@@ -663,30 +662,17 @@ grpc::Status ClipsExecutiveService::GetOperationView(
     return ToGrpcStatus(absl::UnavailableError("Server shutting down"));
 
   absl::MutexLock lock_operations(operations_mutex_);
-  INTR_ASSIGN_OR_RETURN_GRPC(OperationData * operation,
-                             FindOperationData(request->name()));
+  INTR_RETURN_IF_ERROR_GRPC(CheckOperationExists(request->name()));
   absl::MutexLock lock_executor(executor_mutex_);
-  UpdateOperationData(operation);
-  *response = operation->operation;
+  ClipsExecutor::OperationView view =
+      intrinsic_proto::executive::GetOperationViewRequest::VIEW_DEFAULT;
   if (request->has_metadata_fieldmask()) {
-    if (request->metadata_fieldmask().paths().empty()) {
-      response->clear_metadata();
-    } else {
-      intrinsic_proto::executive::RunMetadata metadata = operation->metadata;
-      google::protobuf::util::FieldMaskUtil::TrimMessage(
-          request->metadata_fieldmask(), &metadata);
-      static_cast<void>(response->mutable_metadata()->PackFrom(
-          std::move(metadata)));  // TODO: Handle return value
-    }
+    view = request->metadata_fieldmask();
   } else if (request->has_view()) {
-    if (request->view() ==
-        intrinsic_proto::executive::GetOperationViewRequest::VIEW_STATE_ONLY) {
-      intrinsic_proto::executive::RunMetadata metadata = operation->metadata;
-      metadata.clear_behavior_tree();
-      static_cast<void>(response->mutable_metadata()->PackFrom(
-          std::move(metadata)));  // TODO: Handle return value
-    }
+    view = request->view();
   }
+  INTR_ASSIGN_OR_RETURN_GRPC(*response,
+                             executor_->GetOperation(request->name(), view));
   return grpc::Status::OK;
 }
 
@@ -698,12 +684,10 @@ grpc::Status ClipsExecutiveService::GetOperationMetadata(
     return ToGrpcStatus(absl::UnavailableError("Server shutting down"));
 
   absl::MutexLock lock_operations(operations_mutex_);
-  INTR_ASSIGN_OR_RETURN_GRPC(OperationData * operation,
-                             FindOperationData(request->name()),
-                             _.LogWarning());
+  INTR_RETURN_IF_ERROR_GRPC(CheckOperationExists(request->name())).LogWarning();
   absl::MutexLock lock_executor(executor_mutex_);
-  UpdateOperationData(operation);
-  *response = operation->metadata;
+  INTR_ASSIGN_OR_RETURN_GRPC(*response,
+                             executor_->GetOperationMetadata(request->name()));
   return grpc::Status::OK;
 }
 
@@ -716,6 +700,11 @@ grpc::Status ClipsExecutiveService::WaitOperation(
   if (quit_)
     return ToGrpcStatus(absl::UnavailableError("Server shutting down"));
 
+  {
+    absl::MutexLock lock_operations(operations_mutex_);
+    INTR_RETURN_IF_ERROR_GRPC(CheckOperationExists(request->name()));
+  }
+
   INTR_ASSIGN_OR_RETURN_GRPC(absl::Duration timeout,
                              ToAbslDuration(request->timeout()));
 
@@ -726,12 +715,9 @@ grpc::Status ClipsExecutiveService::WaitOperation(
   bool done = false;
   do {
     {
-      absl::MutexLock lock_operations(operations_mutex_);
-      INTR_ASSIGN_OR_RETURN_GRPC(OperationData * operation,
-                                 FindOperationData(request->name()));
       absl::MutexLock lock_executor(executor_mutex_);
-      UpdateOperationData(operation);
-      done = operation->operation.done();
+      INTR_ASSIGN_OR_RETURN_GRPC(done,
+                                 executor_->IsOperationDone(request->name()));
     }
     absl::SleepFor(absl::Seconds(kWaitIntervalSeconds));
   } while (!done && !quit_ && !context->IsCancelled() &&
@@ -744,12 +730,9 @@ grpc::Status ClipsExecutiveService::WaitOperation(
     return ToGrpcStatus(absl::CancelledError("Service is being shut down"));
   }
 
-  absl::MutexLock lock_operations(operations_mutex_);
-  INTR_ASSIGN_OR_RETURN_GRPC(OperationData * operation,
-                             FindOperationData(request->name()));
   absl::MutexLock lock_executor(executor_mutex_);
-  UpdateOperationData(operation);
-  *response = operation->operation;
+  INTR_ASSIGN_OR_RETURN_GRPC(*response,
+                             executor_->GetOperation(request->name()));
   return grpc::Status::OK;
 }
 
@@ -763,18 +746,13 @@ grpc::Status ClipsExecutiveService::ResetOperation(
     return ToGrpcStatus(absl::UnavailableError("Server shutting down"));
 
   absl::MutexLock lock_operations(operations_mutex_);
-  INTR_ASSIGN_OR_RETURN_GRPC(OperationData * operation_data,
-                             FindOperationData(request->name()));
+  INTR_RETURN_IF_ERROR_GRPC(CheckOperationExists(request->name()));
   LOG(INFO) << "Resetting operation " << request->name() << " "
             << (request->keep_blackboard() ? "keeping" : "flushing")
             << " blackboard";
   absl::MutexLock lock_executor(executor_mutex_);
   INTR_RETURN_IF_ERROR_GRPC(
       executor_->ResetOperation(request->name(), request->keep_blackboard()));
-
-  operation_data->operation.set_done(false);
-  operation_data->operation.clear_error();
-  operation_data->operation.clear_response();
 
   LOG(INFO) << "Reset done.";
   return grpc::Status::OK;
@@ -789,7 +767,7 @@ grpc::Status ClipsExecutiveService::ForceAbandonOperation(
     return ToGrpcStatus(absl::UnavailableError("Server shutting down"));
 
   absl::MutexLock lock_operations(operations_mutex_);
-  INTR_RETURN_IF_ERROR_GRPC(FindOperationData(request->name()).status());
+  INTR_RETURN_IF_ERROR_GRPC(CheckOperationExists(request->name()));
   LOG(INFO) << "Abandoning operation " << request->name();
   absl::MutexLock lock_executor(executor_mutex_);
   INTR_RETURN_IF_ERROR_GRPC(executor_->RequestToAbandon(request->name()));
@@ -799,7 +777,7 @@ grpc::Status ClipsExecutiveService::ForceAbandonOperation(
 }
 
 absl::Status ClipsExecutiveService::StartOperation(
-    OperationData* operation_data,
+    std::string_view operation_name,
     const std::optional<google::protobuf::Any>& parameters,
     const absl::flat_hash_map<std::string, std::string>& resources,
     const std::optional<std::string_view>& scene_id,
@@ -823,7 +801,7 @@ absl::Status ClipsExecutiveService::StartOperation(
       opentelemetry::trace::StatusCode::kError, "Failed to start execution"};
 
   INTR_RETURN_IF_ERROR(executor_->RequestToStart(
-      operation_data->operation.name(),
+      operation_name,
       {.execution_span_id = execution_span_id,
        .parameters = parameters,
        .resources = resources,
@@ -836,13 +814,6 @@ absl::Status ClipsExecutiveService::StartOperation(
   {
     absl::MutexLock lock(*executor_->GetClipsMutex());
     executor_->WaitForLoop();  // Wait until executor processes request.
-    absl::Status update_status = executor_->UpdateInitialMetadata(
-        operation_data->operation.name(), &operation_data->metadata);
-    if (!update_status.ok()) {
-      LOG(WARNING) << "Failed to update operation "
-                   << operation_data->operation.name()
-                   << " metadata: " << update_status.message();
-    }
   }
   return absl::OkStatus();
 }
@@ -909,8 +880,7 @@ grpc::Status ClipsExecutiveService::StartOperation(
     return ToGrpcStatus(absl::UnavailableError("Server shutting down"));
 
   absl::MutexLock lock_operations(operations_mutex_);
-  INTR_ASSIGN_OR_RETURN_GRPC(OperationData * operation_data,
-                             FindOperationData(request->name()));
+  INTR_RETURN_IF_ERROR_GRPC(CheckOperationExists(request->name()));
 
   if ((request->has_start_tree_id() && !request->has_start_node_id()) ||
       (!request->has_start_tree_id() && request->has_start_node_id())) {
@@ -927,9 +897,14 @@ grpc::Status ClipsExecutiveService::StartOperation(
         "is not supported."));
   }
 
+  absl::MutexLock lock_executor(executor_mutex_);
+
+  INTR_ASSIGN_OR_RETURN_GRPC(intrinsic_proto::executive::RunMetadata metadata,
+                             executor_->GetOperationMetadata(request->name()));
+
   // If the process tree is a PBT (more specifically if it specifies
   // parameters), then the request must pass in parameters.
-  if (!operation_data->metadata.behavior_tree()
+  if (!metadata.behavior_tree()
            .description()
            .parameter_description()
            .parameter_message_full_name()
@@ -939,17 +914,12 @@ grpc::Status ClipsExecutiveService::StartOperation(
         "The process tree is a parameterizable tree and requires the "
         "'parameters' field to be set when starting."));
   }
-  if (!operation_data->metadata.behavior_tree()
-           .description()
-           .resource_selectors()
-           .empty() &&
+  if (!metadata.behavior_tree().description().resource_selectors().empty() &&
       request->resources().empty()) {
     return ToGrpcStatus(absl::InvalidArgumentError(
         "The process tree is a parameterizable tree and requires the "
         "'resources' field to be set when starting."));
   }
-
-  absl::MutexLock lock_executor(executor_mutex_);
 
   INTR_RETURN_IF_ERROR_GRPC(SetStartOperationModes(request));
 
@@ -973,12 +943,12 @@ grpc::Status ClipsExecutiveService::StartOperation(
       recovery_nodes(request->recovery_nodes().begin(),
                      request->recovery_nodes().end());
 
-  INTR_RETURN_IF_ERROR_GRPC(StartOperation(operation_data, parameters,
+  INTR_RETURN_IF_ERROR_GRPC(StartOperation(request->name(), parameters,
                                            resources, scene_id,
                                            std::move(recovery_nodes)));
 
-  UpdateOperationData(operation_data);
-  *response = operation_data->operation;
+  INTR_ASSIGN_OR_RETURN_GRPC(*response,
+                             executor_->GetOperation(request->name()));
   LOG(INFO) << "Started operation";
   return grpc::Status::OK;
 }
@@ -992,7 +962,7 @@ grpc::Status ClipsExecutiveService::SuspendOperation(
     return ToGrpcStatus(absl::UnavailableError("Server shutting down"));
 
   absl::MutexLock lock_operations(operations_mutex_);
-  INTR_RETURN_IF_ERROR_GRPC(FindOperationData(request->name()).status());
+  INTR_RETURN_IF_ERROR_GRPC(CheckOperationExists(request->name()));
   absl::MutexLock lock_executor(executor_mutex_);
   LOG(INFO) << "Suspending process tree execution...";
   INTR_RETURN_IF_ERROR_GRPC(executor_->RequestToSuspend(request->name()));
@@ -1016,8 +986,7 @@ grpc::Status ClipsExecutiveService::ResumeOperation(
     return ToGrpcStatus(absl::UnavailableError("Server shutting down"));
 
   absl::MutexLock lock_operations(operations_mutex_);
-  INTR_ASSIGN_OR_RETURN_GRPC(OperationData * operation,
-                             FindOperationData(request->name()));
+  INTR_RETURN_IF_ERROR_GRPC(CheckOperationExists(request->name()));
   intrinsic_proto::executive::ResumeOperationRequest::ResumeMode resume_mode =
       request->mode();
   if (resume_mode == intrinsic_proto::executive::ResumeOperationRequest::
@@ -1042,8 +1011,8 @@ grpc::Status ClipsExecutiveService::ResumeOperation(
   }
 
   LOG(INFO) << "Resume triggered";
-  UpdateOperationData(operation);
-  *response = operation->operation;
+  INTR_ASSIGN_OR_RETURN_GRPC(*response,
+                             executor_->GetOperation(request->name()));
   return grpc::Status::OK;
 }
 
@@ -1055,7 +1024,7 @@ grpc::Status ClipsExecutiveService::CancelOperation(
   if (quit_)
     return ToGrpcStatus(absl::UnavailableError("Server shutting down"));
   absl::MutexLock lock_operations(operations_mutex_);
-  INTR_RETURN_IF_ERROR_GRPC(FindOperationData(request->name()).status());
+  INTR_RETURN_IF_ERROR_GRPC(CheckOperationExists(request->name()));
   absl::MutexLock lock_executor(executor_mutex_);
   LOG(INFO) << "Cancelling process tree execution...";
   INTR_RETURN_IF_ERROR_GRPC(executor_->RequestToCancel(request->name()));
@@ -1078,7 +1047,7 @@ grpc::Status ClipsExecutiveService::CreateBreakpoint(
     return ToGrpcStatus(absl::UnavailableError("Server shutting down"));
 
   absl::MutexLock lock_operations(operations_mutex_);
-  INTR_RETURN_IF_ERROR_GRPC(FindOperationData(request->name()).status());
+  INTR_RETURN_IF_ERROR_GRPC(CheckOperationExists(request->name()));
   absl::MutexLock lock_executor(executor_mutex_);
   if (!request->has_breakpoint()) {
     return ToGrpcStatus(absl::InvalidArgumentError(
@@ -1101,7 +1070,7 @@ grpc::Status ClipsExecutiveService::DeleteBreakpoint(
   if (quit_)
     return ToGrpcStatus(absl::UnavailableError("Server shutting down"));
   absl::MutexLock lock_operations(operations_mutex_);
-  INTR_RETURN_IF_ERROR_GRPC(FindOperationData(request->name()).status());
+  INTR_RETURN_IF_ERROR_GRPC(CheckOperationExists(request->name()));
   absl::MutexLock lock_executor(executor_mutex_);
   if (!request->has_breakpoint()) {
     return ToGrpcStatus(absl::InvalidArgumentError(
@@ -1121,7 +1090,7 @@ grpc::Status ClipsExecutiveService::DeleteAllBreakpoints(
     return ToGrpcStatus(absl::UnavailableError("Server shutting down"));
 
   absl::MutexLock lock_operations(operations_mutex_);
-  INTR_RETURN_IF_ERROR_GRPC(FindOperationData(request->name()).status());
+  INTR_RETURN_IF_ERROR_GRPC(CheckOperationExists(request->name()));
   absl::MutexLock lock_executor(executor_mutex_);
   return ToGrpcStatus(executor_->DeleteAllBreakpoints(request->name()));
 }
@@ -1134,7 +1103,7 @@ grpc::Status ClipsExecutiveService::ListBreakpoints(
     return ToGrpcStatus(absl::UnavailableError("Server shutting down"));
 
   absl::MutexLock lock_operations(operations_mutex_);
-  INTR_RETURN_IF_ERROR_GRPC(FindOperationData(request->name()).status());
+  INTR_RETURN_IF_ERROR_GRPC(CheckOperationExists(request->name()));
   absl::MutexLock lock_executor(executor_mutex_);
 
   INTR_ASSIGN_OR_RETURN_GRPC(
@@ -1157,7 +1126,7 @@ grpc::Status ClipsExecutiveService::SetNodeExecutionSettings(
             << ", node_id: " << request->node_id() << ", execution_settings: "
             << request->execution_settings().ShortDebugString();
   absl::MutexLock lock_operations(operations_mutex_);
-  INTR_RETURN_IF_ERROR_GRPC(FindOperationData(request->name()).status());
+  INTR_RETURN_IF_ERROR_GRPC(CheckOperationExists(request->name()));
   absl::MutexLock lock_executor(executor_mutex_);
   if (request->tree_id().empty()) {
     return ToGrpcStatus(absl::InvalidArgumentError(
@@ -1173,186 +1142,13 @@ grpc::Status ClipsExecutiveService::SetNodeExecutionSettings(
   return grpc::Status::OK;
 }
 
-absl::StatusOr<ClipsExecutiveService::OperationData*>
-ClipsExecutiveService::FindOperationData(std::string_view name)
-    ABSL_EXCLUSIVE_LOCKS_REQUIRED(operations_mutex_) {
-  auto find_it = operations_.find(name);
-  if (find_it == operations_.end()) {
+absl::Status ClipsExecutiveService::CheckOperationExists(std::string_view name)
+    const ABSL_EXCLUSIVE_LOCKS_REQUIRED(operations_mutex_) {
+  if (!operations_.contains(name)) {
     return absl::NotFoundError(
         absl::StrFormat("Operation '%s' is unknown.", name));
   }
-  return &find_it->second;
-}
-
-void ClipsExecutiveService::UpdateOperationData(
-    ClipsExecutiveService::OperationData* operation_data)
-    ABSL_EXCLUSIVE_LOCKS_REQUIRED(operations_mutex_)
-        ABSL_SHARED_LOCKS_REQUIRED(executor_mutex_) {
-  // TODO(b/493547558): Replace the logic below by reusing the operation's
-  // Operation and RunMetadata protos in the ProtobufManager, which CLIPS
-  // already keeps up to date (see state_proto_update.clp).
-  operation_data->metadata.set_behavior_tree_state(
-      intrinsic_proto::executive::BehaviorTree::UNSPECIFIED);
-  operation_data->metadata.set_operation_state(
-      intrinsic_proto::executive::RunMetadata::UNSPECIFIED);
-  absl::StatusOr<intrinsic_proto::executive::BehaviorTree> bt =
-      executor_->GetProcessTree(operation_data->operation.name());
-  if (bt.ok()) {
-    *operation_data->metadata.mutable_behavior_tree() = std::move(*bt);
-  } else {
-    operation_data->metadata.clear_behavior_tree();
-  }
-
-  absl::StatusOr<uint64_t> sequence_number =
-      executor_->GetRunMetadataSequenceNumber(operation_data->operation.name());
-  if (sequence_number.ok()) {
-    operation_data->metadata.set_sequence_number(*sequence_number);
-  } else {
-    operation_data->metadata.clear_sequence_number();
-  }
-
-  absl::StatusOr<intrinsic_proto::executive::RunMetadata::State>
-      operation_state =
-          executor_->GetOperationState(operation_data->operation.name());
-  if (operation_state.ok()) {
-    operation_data->metadata.set_operation_state(*operation_state);
-
-    intrinsic_proto::executive::BehaviorTree::State tree_state;
-    switch (*operation_state) {
-      case intrinsic_proto::executive::RunMetadata::UNSPECIFIED:
-        tree_state = intrinsic_proto::executive::BehaviorTree::UNSPECIFIED;
-        break;
-      case intrinsic_proto::executive::RunMetadata::ACCEPTED:
-        tree_state = intrinsic_proto::executive::BehaviorTree::ACCEPTED;
-        break;
-      case intrinsic_proto::executive::RunMetadata::PREPARING:
-        tree_state = intrinsic_proto::executive::BehaviorTree::RUNNING;
-        break;
-      case intrinsic_proto::executive::RunMetadata::RUNNING:
-        tree_state = intrinsic_proto::executive::BehaviorTree::RUNNING;
-        break;
-      case intrinsic_proto::executive::RunMetadata::SUSPENDING:
-        tree_state = intrinsic_proto::executive::BehaviorTree::SUSPENDING;
-        break;
-      case intrinsic_proto::executive::RunMetadata::SUSPENDED:
-        tree_state = intrinsic_proto::executive::BehaviorTree::SUSPENDED;
-        break;
-      case intrinsic_proto::executive::RunMetadata::CANCELING:
-        tree_state = intrinsic_proto::executive::BehaviorTree::CANCELING;
-        break;
-      case intrinsic_proto::executive::RunMetadata::SUCCEEDED:
-        tree_state = intrinsic_proto::executive::BehaviorTree::SUCCEEDED;
-        break;
-      case intrinsic_proto::executive::RunMetadata::FAILED:
-        tree_state = intrinsic_proto::executive::BehaviorTree::FAILED;
-        break;
-      case intrinsic_proto::executive::RunMetadata::CANCELED:
-        tree_state = intrinsic_proto::executive::BehaviorTree::CANCELED;
-        break;
-      default:
-        tree_state = intrinsic_proto::executive::BehaviorTree::UNSPECIFIED;
-        LOG(ERROR) << "Unknown operation state: " << *operation_state;
-        break;
-    }
-    operation_data->metadata.set_behavior_tree_state(tree_state);
-  }
-  absl::StatusOr<absl::Time> start_time =
-      executor_->GetStartTime(operation_data->operation.name());
-  if (start_time.ok()) {
-    if (!FromAbslTime(*start_time,
-                      operation_data->metadata.mutable_start_time())
-             .ok()) {
-      operation_data->metadata.clear_start_time();
-      LOG(ERROR) << "Could not encode start time " << start_time
-                 << " into timestamp proto";
-    }
-  } else {
-    operation_data->metadata.clear_start_time();
-  }
-  absl::StatusOr<absl::Duration> execution_duration =
-      executor_->GetExecutionDuration(operation_data->operation.name());
-  if (execution_duration.ok()) {
-    if (!FromAbslDuration(*execution_duration,
-                          operation_data->metadata.mutable_execution_time())
-             .ok()) {
-      operation_data->metadata.clear_execution_time();
-      LOG(ERROR) << "Could not encode execution time " << execution_duration
-                 << " into duration proto";
-    }
-  } else {
-    operation_data->metadata.clear_execution_time();
-  }
-
-  absl::StatusOr<std::string> scene_id =
-      executor_->GetSceneId(operation_data->operation.name());
-  if (scene_id.ok()) {
-    operation_data->metadata.set_scene_id(*scene_id);
-  } else {
-    operation_data->metadata.clear_scene_id();
-  }
-
-  *operation_data->metadata.mutable_log_context() =
-      executor_->GetStateLogContext(operation_data->operation.name());
-  static_cast<void>(operation_data->operation.mutable_metadata()->PackFrom(
-      operation_data->metadata));  // TODO: Handle return value
-
-  // No more metadata changes beyond this point (because it has already been
-  // packed).
-
-  if (!operation_data->operation.done()) {
-    if (operation_data->metadata.operation_state() ==
-        intrinsic_proto::executive::RunMetadata::SUCCEEDED) {
-      operation_data->operation.set_done(true);
-      operation_data->operation.mutable_response();
-      absl::StatusOr<google::protobuf::Any> operation_return_value =
-          executor_->GetOperationReturnValue(operation_data->operation.name());
-      if (operation_return_value.ok()) {
-        intrinsic_proto::executive::RunResponse response;
-        *response.mutable_result() = *operation_return_value;
-        static_cast<void>(
-            operation_data->operation.mutable_response()->PackFrom(
-                response));  // TODO: Handle return value
-      }
-    } else if (operation_data->metadata.operation_state() ==
-               intrinsic_proto::executive::RunMetadata::FAILED) {
-      operation_data->operation.set_done(true);
-
-      absl::StatusOr<intrinsic_proto::status::ExtendedStatus> extended_status =
-          executor_->GetOperationExtendedStatusWithLegacyErrors(
-              operation_data->operation.name());
-
-      // Check if the operation extended status contains a title or user report
-      // message and use that as the operation error message, otherwise fall
-      // back to a generic message.
-      if (extended_status.ok() && !extended_status->title().empty()) {
-        *operation_data->operation.mutable_error() =
-            SaveStatusAsRpcStatus(absl::AbortedError(extended_status->title()));
-      } else if (extended_status.ok() &&
-                 !extended_status->user_report().message().empty()) {
-        *operation_data->operation.mutable_error() = SaveStatusAsRpcStatus(
-            absl::AbortedError(extended_status->user_report().message()));
-      } else if (extended_status.ok()) {
-        *operation_data->operation.mutable_error() = SaveStatusAsRpcStatus(
-            absl::AbortedError("Operation failed, please check details."));
-      } else {
-        *operation_data->operation.mutable_error() = SaveStatusAsRpcStatus(
-            absl::InternalError("Operation failed with unknown error."));
-      }
-
-      if (extended_status.ok()) {
-        google::protobuf::Any es_detail;
-        static_cast<void>(
-            es_detail.PackFrom(*extended_status));  // TODO: Handle return value
-        *operation_data->operation.mutable_error()->add_details() =
-            std::move(es_detail);
-      }
-    } else if (operation_data->metadata.operation_state() ==
-               intrinsic_proto::executive::RunMetadata::CANCELED) {
-      operation_data->operation.set_done(true);
-      *operation_data->operation.mutable_error() = SaveStatusAsRpcStatus(
-          absl::CancelledError("User cancellation of behavior tree finished."));
-    }
-  }
+  return absl::OkStatus();
 }
 
 absl::StatusOr<std::unique_ptr<ExecutiveDebugService>>
@@ -1696,9 +1492,8 @@ grpc::Status ExecutiveBlackboardService::CreateBlackboardSnapshot(
   }
   absl::MutexLock lock_operations(clips_executive_service_->operations_mutex_);
   // Verify the referred operation does actually exist.
-  INTR_RETURN_IF_ERROR_GRPC(
-      clips_executive_service_->FindOperationData(request->operation_name())
-          .status());
+  INTR_RETURN_IF_ERROR_GRPC(clips_executive_service_->CheckOperationExists(
+      request->operation_name()));
   absl::MutexLock lock_executor(clips_executive_service_->executor_mutex_);
   INTR_ASSIGN_OR_RETURN_GRPC(
       *response->mutable_snapshot(),
@@ -1725,9 +1520,8 @@ grpc::Status ExecutiveBlackboardService::LoadBlackboardSnapshot(
   Blackboard::SnapshotHandle handle =
       Blackboard::SnapshotHandle(request->handle());
   absl::MutexLock lock_operations(clips_executive_service_->operations_mutex_);
-  INTR_RETURN_IF_ERROR_GRPC(
-      clips_executive_service_->FindOperationData(request->operation_name())
-          .status());
+  INTR_RETURN_IF_ERROR_GRPC(clips_executive_service_->CheckOperationExists(
+      request->operation_name()));
   absl::MutexLock lock_executor(clips_executive_service_->executor_mutex_);
   INTR_ASSIGN_OR_RETURN_GRPC(
       *response->mutable_diagnostics(),

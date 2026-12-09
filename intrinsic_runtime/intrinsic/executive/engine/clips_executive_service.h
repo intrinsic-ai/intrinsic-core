@@ -24,7 +24,7 @@
 
 #include "absl/base/thread_annotations.h"
 #include "absl/container/flat_hash_map.h"
-#include "absl/container/node_hash_map.h"
+#include "absl/container/flat_hash_set.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/synchronization/mutex.h"
@@ -163,16 +163,6 @@ class ClipsExecutiveService
       override;
 
  private:
-  // Struct holding information related to a specific operation.
-  struct OperationData {
-    // Operation, before emitting call UpdateOperationData.
-    google::longrunning::Operation operation;
-    // The metadata is also contained in the operation, but in a packed Any
-    // proto. We keep it around here for efficiency to avoid frequent unpacking.
-    // Update the field here, then pack it into operation.metadata.
-    intrinsic_proto::executive::RunMetadata metadata;
-  };
-
   ClipsExecutiveService() = default;
   explicit ClipsExecutiveService(
       std::unique_ptr<intrinsic::executive::ClipsExecutor> executor);
@@ -182,18 +172,14 @@ class ClipsExecutiveService
   // Only once at startup.
   absl::Status InitLogging(absl::Duration grpc_connect_timeout);
 
-  absl::StatusOr<OperationData*> FindOperationData(std::string_view name)
+  absl::Status CheckOperationExists(std::string_view name) const
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(operations_mutex_);
-
-  void UpdateOperationData(OperationData* operation_data)
-      ABSL_EXCLUSIVE_LOCKS_REQUIRED(operations_mutex_)
-          ABSL_SHARED_LOCKS_REQUIRED(executor_mutex_);
 
   absl::Status SetStartOperationModes(
       const intrinsic_proto::executive::StartOperationRequest* request)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(operations_mutex_, executor_mutex_);
   absl::Status StartOperation(
-      OperationData* operation_data,
+      std::string_view operation_name,
       const std::optional<google::protobuf::Any>& parameters,
       const absl::flat_hash_map<std::string, std::string>& resources,
       const std::optional<std::string_view>& scene_id,
@@ -215,7 +201,7 @@ class ClipsExecutiveService
   // executive to support multiple operations at a time this constraint will be
   // removed.
   absl::Mutex operations_mutex_ ABSL_ACQUIRED_BEFORE(executor_mutex_);
-  absl::node_hash_map<std::string, OperationData> operations_
+  absl::flat_hash_set<std::string> operations_
       ABSL_GUARDED_BY(operations_mutex_);
 };
 

@@ -222,6 +222,9 @@ class ClipsExecutor {
 
   // Create a new operation in CLIPS. The given tree is imported as the process
   // tree for the operation.
+  // TODO(b/493547558): Remove `diagnostics_for_create` from CreateOperation and
+  // CreateOperationFromProcessId (and `diagnostics_for_import` from
+  // ImportProcessTree); diagnostics are now written directly into RunMetadata.
   virtual absl::Status CreateOperation(
       absl::string_view operation_name,
       const intrinsic_proto::executive::BehaviorTree& process_tree,
@@ -256,6 +259,8 @@ class ClipsExecutor {
                                     uint32_t start_node_id)
       ABSL_LOCKS_EXCLUDED(clips_->mutex());
 
+  // TODO(b/493547558): Remove UpdateInitialMetadata once remaining test
+  // callers are migrated to GetOperationMetadata.
   virtual absl::Status UpdateInitialMetadata(
       std::string_view operation_name,
       intrinsic_proto::executive::RunMetadata* metadata)
@@ -329,13 +334,10 @@ class ClipsExecutor {
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(clips_->mutex());
 
   // Retrieves the current run metadata sequence number.
-  // TODO(b/493547558): Each getter (GetProcessTree, GetOperationState,
-  // GetRunMetadataSequenceNumber, ...) acquires the CLIPS mutex separately, so
-  // the CLIPS loop can run between two calls. Values combined from several
-  // getters (e.g., in ClipsExecutiveService::UpdateOperationData) may thus be
-  // an inconsistent snapshot, e.g., a sequence number that is newer than the
-  // behavior tree. Resolve this by reading the RunMetadata proto maintained by
-  // the ProtobufManager under a single lock.
+  // TODO(b/493547558): Remove superseded individual state getters
+  // (GetProcessTree, GetOperationState, GetRunMetadataSequenceNumber, ...) once
+  // remaining callers/tests are migrated to GetOperation /
+  // GetOperationMetadata.
   virtual absl::StatusOr<uint64_t> GetRunMetadataSequenceNumber(
       absl::string_view operation_name) ABSL_LOCKS_EXCLUDED(clips_->mutex());
 
