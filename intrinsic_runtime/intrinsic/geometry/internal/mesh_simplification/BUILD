@@ -42,7 +42,7 @@ cc_library(
         "//intrinsic_runtime/intrinsic/geometry/internal/util:timeout_predicate",
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/util/thread:stop_token",
-        "//third_party/meshoptimizer:simplifier",
+        "//intrinsic_sdk/third_party/meshoptimizer:simplifier",
         "@abseil-cpp//absl/functional:function_ref",
         "@abseil-cpp//absl/hash",
         "@abseil-cpp//absl/status",

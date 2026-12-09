@@ -14,9 +14,10 @@
 
 load("@com_google_protobuf//bazel:cc_proto_library.bzl", "cc_proto_library")
 load("@com_google_protobuf//bazel:py_proto_library.bzl", "py_proto_library")
+load("//bazel:cc_macros.bzl", "cc_library")
 load("//bazel:protos.bzl", "proto_library")
 load("//bazel:python.bzl", "py_library")
-load("//intrinsic_sdk/intrinsic/skills/build_defs:skill.bzl", "py_skill", "skill_manifest")
+load("//intrinsic_sdk/intrinsic/skills/build_defs:skill.bzl", "cc_skill", "py_skill", "skill_manifest")
 load("//intrinsic_sdk/bazel:go_macros.bzl", "go_proto_library")
 
 # ----------------------------------------------------------------------------
@@ -111,6 +112,91 @@ py_skill(
 
 # ----------------------------------------------------------------------------
 # Skill definition for 'get_nodes'.
+
+cc_library(
+    name = "gripper_skill_errors",
+    srcs = ["gripper_skill_errors.cc"],
+    hdrs = ["gripper_skill_errors.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "//intrinsic_sdk/intrinsic/util/status:status_builder",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/strings:string_view",
+    ],
+)
+
+proto_library(
+    name = "enable_gripper_proto",
+    srcs = ["enable_gripper.proto"],
+    visibility = ["//visibility:public"],
+    deps = [
+        "@intrinsic_apis//intrinsic/assets/proto:field_metadata_proto",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:resolved_dependency_proto",
+    ],
+)
+
+cc_proto_library(
+    name = "enable_gripper_cc_proto",
+    visibility = ["//visibility:public"],
+    deps = [":enable_gripper_proto"],
+)
+
+cc_library(
+    name = "enable_gripper_error_codes",
+    hdrs = ["enable_gripper_error_codes.h"],
+    visibility = ["//visibility:public"],
+    deps = [":gripper_skill_errors"],
+)
+
+cc_library(
+    name = "enable_gripper",
+    srcs = ["enable_gripper.cc"],
+    hdrs = ["enable_gripper.h"],
+    visibility = ["//visibility:public"],
+    deps = [
+        ":enable_gripper_cc_proto",
+        ":enable_gripper_error_codes",
+        ":gripper_skill_errors",
+        "//intrinsic/stats:scoped_span",
+        "//intrinsic_sdk/intrinsic/assets:interface_utils",
+        "//intrinsic_sdk/intrinsic/assets/dependencies:utils_cc",
+        "//intrinsic_sdk/intrinsic/connect/cc/grpc:channel",
+        "//intrinsic_sdk/intrinsic/skills/cc:skill_interface",
+        "//intrinsic_sdk/intrinsic/skills/cc:skill_interface_utils",
+        "//intrinsic_sdk/intrinsic/util/status:status_conversion_grpc",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/time",
+        "@com_github_grpc_grpc//:grpc++",
+        "@com_google_protobuf//:protobuf",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:resolved_dependency_cc_proto",
+        "@intrinsic_apis//intrinsic/assets/services/proto/v1:service_state_cc_grpc_proto",
+        "@intrinsic_apis//intrinsic/assets/services/proto/v1:service_state_cc_proto",
+        "@intrinsic_apis//intrinsic/skills/proto:footprint_cc_proto",
+        "@intrinsic_apis//intrinsic/skills/proto:skill_service_cc_proto",
+        "@intrinsic_apis//intrinsic/skills/proto:skills_cc_proto",
+    ],
+)
+
+skill_manifest(
+    name = "enable_gripper_manifest",
+    src = "enable_gripper_manifest.textproto",
+    visibility = ["//visibility:public"],
+    deps = [":enable_gripper_proto"],
+)
+
+cc_skill(
+    name = "enable_gripper_skill",
+    manifest = ":enable_gripper_manifest",
+    visibility = ["//visibility:public"],
+    deps = [
+        ":enable_gripper",
+        ":enable_gripper_cc_proto",
+    ],
+)
 
 # ----------------------------------------------------------------------------
 # Golden parity tests of the 'plan_grasp' skill.
