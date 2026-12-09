@@ -57,7 +57,6 @@ cc_library(
         "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
-        "@abseil-cpp//absl/strings:str_format",
         "@cgal",
         "@coacd",
     ],
@@ -74,6 +73,7 @@ cc_library(
     visibility = [
         "//intrinsic_runtime/intrinsic/geometry:__subpackages__",
         "//intrinsic_runtime/intrinsic/scene/service:__subpackages__",
+        "//intrinsic_sdk/intrinsic/geometry/internal/mesh_simplification:__pkg__",
     ],
     deps = [
         "//intrinsic_runtime/intrinsic/geometry/internal/indexed_triangle_set_3",

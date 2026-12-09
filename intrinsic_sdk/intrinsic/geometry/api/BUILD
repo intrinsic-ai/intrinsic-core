@@ -370,3 +370,28 @@ cc_library(
         "//intrinsic_sdk/intrinsic/math:pose3",
     ],
 )
+
+cc_library(
+    name = "simplify_mesh_strict_memoize",
+    srcs = ["simplify_mesh_strict_memoize.cc"],
+    hdrs = ["simplify_mesh_strict_memoize.h"],
+    visibility = [
+        "//intrinsic_runtime/intrinsic/geometry:__subpackages__",
+    ],
+    deps = [
+        ":exact_geometry",
+        ":geometry",
+        "//intrinsic_sdk/intrinsic/geometry/internal/mesh",
+        "//intrinsic_sdk/intrinsic/geometry/internal/mesh_simplification:meshopt_buffers",
+        "//intrinsic_sdk/intrinsic/geometry/internal/mesh_simplification:meshopt_locality_simplifier",
+        "//intrinsic_sdk/intrinsic/geometry/internal/util:timeout_predicate",
+        "//intrinsic_sdk/intrinsic/util/object_store:memoize",
+        "//intrinsic_sdk/intrinsic/util/object_store:object_ref",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "//intrinsic_sdk/intrinsic/util/thread:stop_token",
+        "@abseil-cpp//absl/log",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings:str_format",
+    ],
+)

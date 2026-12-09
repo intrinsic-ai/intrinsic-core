@@ -21,7 +21,7 @@
 
 #include "absl/types/span.h"
 #include "intrinsic/eigenmath/types.h"
-#include "intrinsic/geometry/internal/conversion_utils/mesh_conversion.h"
+#include "intrinsic/geometry/internal/mesh_simplification/meshopt_buffers.h"
 
 namespace intrinsic::geo::meshopt {
 

@@ -33,20 +33,3 @@ cc_library(
         "@cgal",
     ],
 )
-
-cc_library(
-    name = "timeout_predicate",
-    srcs = ["timeout_predicate.cc"],
-    hdrs = ["timeout_predicate.h"],
-    deps = [
-        "//intrinsic_sdk/intrinsic/marshal:riegeli_coder",
-        "//intrinsic_sdk/intrinsic/util/status:status_macros",
-        "@abseil-cpp//absl/log:check",
-        "@abseil-cpp//absl/status",
-        "@abseil-cpp//absl/status:statusor",
-        "@abseil-cpp//absl/strings",
-        "@abseil-cpp//absl/time",
-        "@com_google_riegeli//riegeli/records:record_reader",
-        "@com_google_riegeli//riegeli/records:record_writer",
-    ],
-)

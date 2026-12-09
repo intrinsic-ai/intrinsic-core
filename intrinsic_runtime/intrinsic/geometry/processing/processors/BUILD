@@ -78,11 +78,11 @@ cc_library(
     srcs = ["mesh_simplification_processor.cc"],
     hdrs = ["mesh_simplification_processor.h"],
     deps = [
-        "//intrinsic_runtime/intrinsic/geometry/api:simplify_mesh_strict_memoize",
-        "//intrinsic_runtime/intrinsic/geometry/internal/util:timeout_predicate",
         "//intrinsic_runtime/intrinsic/geometry/processing:processor",
         "//intrinsic_runtime/intrinsic/longrunning/cc:operation_context",
         "//intrinsic_sdk/intrinsic/geometry/api:geometry",
+        "//intrinsic_sdk/intrinsic/geometry/api:simplify_mesh_strict_memoize",
+        "//intrinsic_sdk/intrinsic/geometry/internal/util:timeout_predicate",
         "//intrinsic_sdk/intrinsic/util:proto_time",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "//intrinsic_sdk/intrinsic/util/thread:stop_token",

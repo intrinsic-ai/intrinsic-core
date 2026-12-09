@@ -27,7 +27,7 @@
 #include "absl/status/statusor.h"
 #include "absl/types/span.h"
 #include "intrinsic/eigenmath/types.h"
-#include "intrinsic/geometry/internal/conversion_utils/mesh_conversion.h"
+#include "intrinsic/geometry/internal/mesh_simplification/meshopt_buffers.h"
 #include "intrinsic/geometry/internal/mesh_simplification/meshopt_simplification_helpers.h"
 #include "intrinsic/geometry/internal/util/timeout_predicate.h"
 #include "intrinsic/util/thread/stop_token.h"

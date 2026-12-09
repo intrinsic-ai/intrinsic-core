@@ -214,41 +214,14 @@ cc_library(
 )
 
 cc_library(
-    name = "simplify_mesh_strict_memoize",
-    srcs = ["simplify_mesh_strict_memoize.cc"],
-    hdrs = ["simplify_mesh_strict_memoize.h"],
-    deps = [
-        "//intrinsic_runtime/intrinsic/geometry/internal/conversion_utils:mesh_conversion",
-        "//intrinsic_runtime/intrinsic/geometry/internal/mesh_simplification:meshopt_locality_simplifier",
-        "//intrinsic_runtime/intrinsic/geometry/internal/util:timeout_predicate",
-        "//intrinsic_sdk/intrinsic/geometry/api:exact_geometry",
-        "//intrinsic_sdk/intrinsic/geometry/api:geometry",
-        "//intrinsic_sdk/intrinsic/geometry/internal/mesh",
-        "//intrinsic_sdk/intrinsic/util/object_store:memoize",
-        "//intrinsic_sdk/intrinsic/util/object_store:object_ref",
-        "//intrinsic_sdk/intrinsic/util/status:status_macros",
-        "//intrinsic_sdk/intrinsic/util/thread:stop_token",
-        "@abseil-cpp//absl/log",
-        "@abseil-cpp//absl/status",
-        "@abseil-cpp//absl/status:statusor",
-        "@abseil-cpp//absl/strings:str_format",
-    ],
-)
-
-cc_library(
     name = "remesh_mesh",
     srcs = ["remesh_mesh.cc"],
     hdrs = ["remesh_mesh.h"],
-    copts = ["-fexceptions"] + select({
-        "@platforms//cpu:x86_32": ["-frounding-math"],
-        "@platforms//cpu:x86_64": ["-frounding-math"],
-        "//conditions:default": [],
-    }),
     deps = [
-        "//intrinsic_runtime/intrinsic/geometry/internal/conversion_utils:mesh_conversion",
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/geometry/api:axis_aligned_bounding_box_3d",
         "//intrinsic_sdk/intrinsic/geometry/internal/mesh",
+        "//intrinsic_sdk/intrinsic/geometry/internal/mesh_simplification:meshopt_buffers",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",

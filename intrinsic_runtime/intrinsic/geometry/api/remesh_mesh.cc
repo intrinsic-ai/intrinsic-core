@@ -25,8 +25,8 @@
 #include "absl/strings/str_format.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/geometry/api/axis_aligned_bounding_box_3d.h"
-#include "intrinsic/geometry/internal/conversion_utils/mesh_conversion.h"
 #include "intrinsic/geometry/internal/mesh/mesh.h"
+#include "intrinsic/geometry/internal/mesh_simplification/meshopt_buffers.h"
 #include "intrinsic/util/status/status_macros.h"
 #include "meshoptimizer.h"
 
