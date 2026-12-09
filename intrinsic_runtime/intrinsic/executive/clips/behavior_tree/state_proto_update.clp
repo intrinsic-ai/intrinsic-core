@@ -702,12 +702,18 @@
   (if (<> ?operation-proto 0) then
     (switch ?state
       (case SUCCEEDED then
-        (bind ?response-proto (pb-create "intrinsic_proto.executive.RunResponse"))
-        (if (<> ?return-value-proto 0) then
+        (if (<> ?return-value-proto 0)
+         then
+          (bind ?response-proto
+            (pb-create "intrinsic_proto.executive.RunResponse"))
           (pb-pack-to-any-field ?response-proto "result" ?return-value-proto)
+          (pb-pack-to-any-field ?operation-proto "response" ?response-proto)
+          (pb-remove ?response-proto)
+         else
+          (bind ?empty-any (pb-create "google.protobuf.Any"))
+          (pb-set-field ?operation-proto "response" ?empty-any)
+          (pb-remove ?empty-any)
         )
-        (pb-pack-to-any-field ?operation-proto "response" ?response-proto)
-        (pb-remove ?response-proto)
         (pb-set-field ?operation-proto "done" TRUE)
       )
       (case FAILED then
