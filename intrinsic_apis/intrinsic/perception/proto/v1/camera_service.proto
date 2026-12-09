@@ -189,8 +189,23 @@ message CaptureRequest {
   // processing options will override the global post processing options.
   map<int64, SensorImagePostProcessing> post_processing_by_sensor_id = 4;
 
-  // If set the capture result will be stored in the specified key value store
+  // If set, the capture result will be stored in the specified key value store
   // location, which will also be returned instead of the capture result itself.
+  //
+  // The `capture_result_location.key` prefix (`<key>` and `<key>/**`) is
+  // reserved for all KVStore captures (even when
+  // `store_image_buffers_separately` is false, inline captures issue
+  // `Delete("<key>/**")` to sweep any prior separate-buffer sub-keys without
+  // reading back inline entries), so existing keys under `<key>` may be
+  // deleted on capture.
+  //
+  // Validation: `key` must be non-empty, and both `key` and any non-empty
+  // `store` must not contain leading/trailing `/`, empty `//` segments, `.` or
+  // `..` segments, ASCII control characters (`< 0x20` or `0x7f`), or Zenoh
+  // wildcard/selector characters (`*?$#[]`). A non-empty `store` must also not
+  // target reserved Zenoh namespaces (`in`, `@*`, `interipc_ps`, `interipc_kv`,
+  // or `kv_store_repl`). Invalid locations return `INVALID_ARGUMENT` without
+  // mutating storage.
   optional kvstore.StorageLocation capture_result_location = 5;
 
   // If set, images will be logged using the passed context. It contains e.g.
@@ -198,12 +213,13 @@ message CaptureRequest {
   optional intrinsic_proto.data_logger.Context context = 6;
 
   // If true, stores each sensor's `ImageBuffer` payload as a separate opaque
-  // `KeyValueStore` entry referenced via `ImageBuffer.buffer_storage_location`
-  // instead of inline `ImageBuffer.data`. Requires `capture_result_location`
-  // to be set (otherwise `Capture` returns `INVALID_ARGUMENT`). The
-  // `capture_result_location.key` prefix is reserved for these entries and
-  // existing keys under it may be deleted on capture. If false, image buffers
-  // are stored inline in `ImageBuffer.data`.
+  // `KeyValueStore` entry under the `capture_result_location.key` prefix. The
+  // payload is referenced via `ImageBuffer.buffer_storage_location` instead of
+  // inline `ImageBuffer.data`. Requires `capture_result_location` to be set
+  // (otherwise `Capture` returns `INVALID_ARGUMENT`). If false, image buffers
+  // are stored inline in `ImageBuffer.data`. In both modes, the
+  // `capture_result_location.key` prefix is reserved and existing keys under
+  // it may be deleted on capture.
   bool store_image_buffers_separately = 7;
 }
 

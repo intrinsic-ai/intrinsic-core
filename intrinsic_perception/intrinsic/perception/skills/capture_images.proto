@@ -44,6 +44,16 @@ message CaptureImagesParams {
   // the same camera, by default each skill call will overwrite the others'
   // results. By manually providing a key for each skill instance this can be
   // avoided.
+  //
+  // The `capture_result_location.key` prefix (`<key>` and `<key>/**`) is
+  // reserved for all captures regardless of `store_image_buffers_separately`
+  // (inline captures still sweep `<key>/**` to clean up any prior
+  // separate-buffer sub-keys), so existing keys under `<key>` may be deleted on
+  // capture. Any manually provided `key` or `store` must not contain
+  // leading/trailing `/`, empty `//` segments, `.` or `..` segments, ASCII
+  // control characters (`< 0x20` or `0x7f`), or Zenoh wildcard/selector
+  // characters (`*?$#[]`), and `store` must not target reserved Zenoh
+  // namespaces (`in`, `@*`, `interipc_ps`, `interipc_kv`, or `kv_store_repl`).
   optional kvstore.StorageLocation capture_result_location = 1;
   // Specifies the sensor ids to capture images from. If empty, the skill
   // captures images from all sensors.
@@ -67,7 +77,7 @@ message CaptureImagesParams {
   repeated perception.v1.CameraSetting camera_settings_to_wait_for = 6;
   // Camera settings to be returned in the result.
   repeated string camera_settings_to_return = 7;
-  // Whether to log the captured images.
+  // Whether to log the captured images. Defaults to false.
   bool log_debug_data = 8;
   // Optional reference frame to compute and return the transform from the
   // camera frame to the reference frame (reference_t_camera) in
@@ -76,11 +86,12 @@ message CaptureImagesParams {
   // expressed in the world root frame.
   optional world.TransformNodeReference reference_frame = 9;
   // Whether to store each sensor's `ImageBuffer` payload as a separate opaque
-  // `KeyValueStore` entry referenced via `ImageBuffer.buffer_storage_location`
-  // instead of inline `ImageBuffer.data`. When true, the
-  // `capture_result_location.key` prefix is reserved for these entries and
-  // existing keys under it may be deleted on capture. Defaults to false for
-  // backward compatibility with skills that read `ImageBuffer.data` directly.
+  // `KeyValueStore` entry under the `capture_result_location.key` prefix. The
+  // payload is referenced via `ImageBuffer.buffer_storage_location` instead of
+  // inline `ImageBuffer.data`. Defaults to false for backward compatibility
+  // with skills that read `ImageBuffer.data` directly. Note that the
+  // `capture_result_location.key` prefix is reserved and existing keys under it
+  // may be deleted on capture regardless of this setting.
   bool store_image_buffers_separately = 11;
 }
 
