@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"intrinsic/kubernetes/intrinsic"
+	"intrinsic/stats/go/telemetry"
 	"intrinsic/storage/onprem_cas/internal"
 	"intrinsic/storage/onprem_cas/internal/gc"
 	"intrinsic/storage/onprem_cas/internal/handlers"
@@ -34,7 +35,6 @@ import (
 
 	"log/slog"
 
-	"go.opencensus.io/plugin/ocgrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/reflection"
 
@@ -121,7 +121,7 @@ func mainImpl() error {
 	// Delete expired resumable upload sessions now and periodically.
 	wg.Go(func() { gc.RunSessionCleanup(ctx, sessionStore, *flagSessionTTL, *flagSessionGCInterval) })
 
-	grpcServer := grpc.NewServer(grpc.StatsHandler(new(ocgrpc.ServerHandler)))
+	grpcServer := grpc.NewServer(telemetry.NewOtelGRPCServerOptions()...)
 	caspb.RegisterContentAddressableStorageServiceServer(grpcServer, casHandler)
 	reflection.Register(grpcServer)
 
