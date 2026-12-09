@@ -30,6 +30,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "absl/algorithm/container.h"
@@ -51,9 +52,12 @@
 #include "absl/synchronization/mutex.h"
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
+#include "google/longrunning/operations.pb.h"
 #include "google/protobuf/any.pb.h"
+#include "google/protobuf/field_mask.pb.h"
 #include "google/protobuf/message.h"
 #include "google/protobuf/repeated_ptr_field.h"
+#include "google/protobuf/util/field_mask_util.h"
 #include "grpcpp/client_context.h"
 #include "intrinsic/assets/proto/id.pb.h"
 #include "intrinsic/config/proto/process.pb.h"
@@ -1300,6 +1304,110 @@ absl::StatusOr<std::vector<std::string>> ClipsExecutor::GetOperationNames()
     operation_names.push_back(operation_name);
   }
   return operation_names;
+}
+
+absl::StatusOr<google::longrunning::Operation> ClipsExecutor::GetOperation(
+    absl::string_view operation_name, const OperationView& view)
+    ABSL_LOCKS_EXCLUDED(clips_->mutex()) {
+  absl::MutexLock lock(*clips_->mutex());
+  INTR_ASSIGN_OR_RETURN(
+      clips::Fact operation_fact,
+      clips_->GetUniqueFact("operation-envelope", {{"name", operation_name}}));
+
+  INTR_ASSIGN_OR_RETURN(clips::Value operation_proto_id_val,
+                        operation_fact.GetSlotValue("operation-proto"));
+  INTR_ASSIGN_OR_RETURN(int64_t operation_proto_id,
+                        operation_proto_id_val.GetInteger());
+
+  INTR_ASSIGN_OR_RETURN(
+      std::unique_ptr<google::longrunning::Operation> operation,
+      proto_mgr_->GetProtoAs<google::longrunning::Operation>(
+          clips::ProtoMessageId(operation_proto_id)));
+
+  const google::protobuf::FieldMask* mask =
+      std::get_if<google::protobuf::FieldMask>(&view);
+  const intrinsic_proto::executive::GetOperationViewRequest::View* view_enum =
+      std::get_if<intrinsic_proto::executive::GetOperationViewRequest::View>(
+          &view);
+
+  // Empty FieldMask: skip reading or packing run-metadata-proto entirely.
+  if (mask != nullptr && mask->paths().empty()) {
+    operation->clear_metadata();
+    return std::move(*operation);
+  }
+
+  INTR_ASSIGN_OR_RETURN(clips::Value run_metadata_id_val,
+                        operation_fact.GetSlotValue("run-metadata-proto"));
+  INTR_ASSIGN_OR_RETURN(int64_t run_metadata_id,
+                        run_metadata_id_val.GetInteger());
+  const clips::ProtoMessageId metadata_proto_id(run_metadata_id);
+
+  // Full view (anything other than VIEW_STATE_ONLY)
+  if (view_enum != nullptr &&
+      *view_enum != intrinsic_proto::executive::GetOperationViewRequest::
+                        VIEW_STATE_ONLY) {
+    INTR_RETURN_IF_ERROR(proto_mgr_->PackToAny(*operation->mutable_metadata(),
+                                               metadata_proto_id));
+    return std::move(*operation);
+  }
+
+  // Filtered view (VIEW_STATE_ONLY or non-empty FieldMask)
+  INTR_ASSIGN_OR_RETURN(
+      std::unique_ptr<intrinsic_proto::executive::RunMetadata> run_metadata,
+      proto_mgr_->GetProtoAs<intrinsic_proto::executive::RunMetadata>(
+          metadata_proto_id));
+
+  if (view_enum != nullptr) {
+    run_metadata->clear_behavior_tree();
+  } else {
+    google::protobuf::util::FieldMaskUtil::TrimMessage(*mask,
+                                                       run_metadata.get());
+  }
+
+  if (!operation->mutable_metadata()->PackFrom(*run_metadata)) {
+    return absl::InternalError(absl::StrFormat(
+        "Failed to pack RunMetadata for operation '%s'.", operation_name));
+  }
+  return std::move(*operation);
+}
+
+absl::StatusOr<bool> ClipsExecutor::IsOperationDone(
+    absl::string_view operation_name) ABSL_LOCKS_EXCLUDED(clips_->mutex()) {
+  absl::MutexLock lock(*clips_->mutex());
+  INTR_ASSIGN_OR_RETURN(
+      clips::Fact operation_fact,
+      clips_->GetUniqueFact("operation-envelope", {{"name", operation_name}}));
+
+  INTR_ASSIGN_OR_RETURN(clips::Value operation_proto_id_val,
+                        operation_fact.GetSlotValue("operation-proto"));
+  INTR_ASSIGN_OR_RETURN(int64_t operation_proto_id,
+                        operation_proto_id_val.GetInteger());
+
+  INTR_ASSIGN_OR_RETURN(clips::Value done_val,
+                        proto_mgr_->GetFieldValue(
+                            clips::ProtoMessageId(operation_proto_id), "done"));
+  INTR_ASSIGN_OR_RETURN(clips::Symbol done_sym, done_val.GetSymbol());
+  return done_sym == clips::Symbol::True();
+}
+
+absl::StatusOr<intrinsic_proto::executive::RunMetadata>
+ClipsExecutor::GetOperationMetadata(absl::string_view operation_name)
+    ABSL_LOCKS_EXCLUDED(clips_->mutex()) {
+  absl::MutexLock lock(*clips_->mutex());
+  INTR_ASSIGN_OR_RETURN(
+      clips::Fact operation_fact,
+      clips_->GetUniqueFact("operation-envelope", {{"name", operation_name}}));
+
+  INTR_ASSIGN_OR_RETURN(clips::Value run_metadata_id_val,
+                        operation_fact.GetSlotValue("run-metadata-proto"));
+  INTR_ASSIGN_OR_RETURN(int64_t run_metadata_id,
+                        run_metadata_id_val.GetInteger());
+
+  INTR_ASSIGN_OR_RETURN(
+      std::unique_ptr<intrinsic_proto::executive::RunMetadata> run_metadata,
+      proto_mgr_->GetProtoAs<intrinsic_proto::executive::RunMetadata>(
+          clips::ProtoMessageId(run_metadata_id)));
+  return std::move(*run_metadata);
 }
 
 absl::StatusOr<clips::Symbol> ClipsExecutor::GetProcessTreeId(

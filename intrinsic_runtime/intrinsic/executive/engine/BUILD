@@ -137,6 +137,7 @@ cc_library(
         "@abseil-cpp//absl/synchronization",
         "@abseil-cpp//absl/time",
         "@com_github_grpc_grpc//:grpc++",
+        "@com_google_googleapis//google/longrunning:longrunning_cc_proto",
         "@com_google_protobuf//:protobuf",
         "@com_googlesource_code_re2//:re2",
         "@intrinsic_apis//intrinsic/assets/proto:id_cc_proto",

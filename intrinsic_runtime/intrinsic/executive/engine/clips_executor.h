@@ -23,6 +23,8 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
+#include <variant>
 #include <vector>
 
 #include "absl/base/nullability.h"
@@ -33,7 +35,9 @@
 #include "absl/strings/string_view.h"
 #include "absl/synchronization/mutex.h"
 #include "absl/time/time.h"
+#include "google/longrunning/operations.pb.h"
 #include "google/protobuf/any.pb.h"
+#include "google/protobuf/field_mask.pb.h"
 #include "intrinsic/assets/proto/id.pb.h"
 #include "intrinsic/assets/proto/installed_assets.grpc.pb.h"
 #include "intrinsic/assets/proto/v1alpha1/asset_info_internal.grpc.pb.h"
@@ -264,6 +268,37 @@ class ClipsExecutor {
 
   virtual absl::StatusOr<std::vector<std::string>> GetOperationNames()
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(clips_->mutex());
+
+  // Defines which part of the RunMetadata is included in `Operation.metadata`:
+  // either a predefined view or a FieldMask (an empty mask omits `metadata`).
+  using OperationView =
+      std::variant<intrinsic_proto::executive::GetOperationViewRequest::View,
+                   google::protobuf::FieldMask>;
+
+  // Retrieves a snapshot of the Operation proto for the given operation, with
+  // `metadata` populated according to `view`.
+  virtual absl::StatusOr<google::longrunning::Operation> GetOperation(
+      absl::string_view operation_name, const OperationView& view)
+      ABSL_LOCKS_EXCLUDED(clips_->mutex());
+
+  // Returns the Operation with full RunMetadata.
+  absl::StatusOr<google::longrunning::Operation> GetOperation(
+      absl::string_view operation_name) ABSL_LOCKS_EXCLUDED(clips_->mutex()) {
+    return GetOperation(
+        operation_name,
+        intrinsic_proto::executive::GetOperationViewRequest::VIEW_DEFAULT);
+  }
+
+  // Returns whether the given operation has finished execution. This is the
+  // case when the operation reached a terminal state and therefore the
+  // operation proto's done value is set to true (see state_proto_update.clp).
+  virtual absl::StatusOr<bool> IsOperationDone(absl::string_view operation_name)
+      ABSL_LOCKS_EXCLUDED(clips_->mutex());
+
+  // Retrieves the RunMetadata proto for the given operation.
+  virtual absl::StatusOr<intrinsic_proto::executive::RunMetadata>
+  GetOperationMetadata(absl::string_view operation_name)
+      ABSL_LOCKS_EXCLUDED(clips_->mutex());
 
   virtual absl::StatusOr<intrinsic_proto::executive::RunMetadata::State>
   GetOperationState(absl::string_view operation_name)
