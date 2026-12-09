@@ -463,6 +463,26 @@ absl::Status RwsClient::SetSignal(absl::string_view signal,
   return absl::OkStatus();
 }
 
+absl::StatusOr<RwsSignalInfo> RwsClient::GetSignalInfo(
+    absl::string_view signal) {
+  std::string url = absl::StrCat("/rw/iosystem/signals/", signal);
+  INTR_ASSIGN_OR_RETURN(auto response, Get(url),
+                        _.LogError().SetPrepend()
+                            << "Failed to get signal " << signal << ": ");
+  try {
+    const json& resource = response["_embedded"]["resources"][0];
+    return RwsSignalInfo{
+        .type = resource["type"].get<std::string>(),
+        .device = resource["devicenm"].get<std::string>(),
+        .access_level = resource["access-level"].get<std::string>(),
+        .lvalue = resource["lvalue"].get<std::string>(),
+    };
+  } catch (json::exception& e) {
+    return absl::InternalError(absl::StrCat("Failed to parse signal ", signal,
+                                            ": ", e.what()));
+  }
+}
+
 absl::Status RwsClient::SetEgmSignals(absl::string_view egm_stop,
                                       absl::string_view egm_stop_stream,
                                       absl::string_view egm_start_stream,

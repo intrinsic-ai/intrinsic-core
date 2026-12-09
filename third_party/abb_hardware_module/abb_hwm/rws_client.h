@@ -91,6 +91,18 @@ enum class StateMachineState : uint8_t {
   kRunEgmRoutine = 3,
 };
 
+// Properties of an IO signal on the controller, as reported by RWS.
+struct RwsSignalInfo {
+  // Signal type, e.g. "DI", "DO", "AI", "AO", "GI", "GO".
+  std::string type;
+  // Name of the IO device the signal is mapped to, empty if deviceless.
+  std::string device;
+  // Access level, e.g. "Default", "All", "ReadOnly".
+  std::string access_level;
+  // Current logical value, e.g. "0" or "1" for digital signals.
+  std::string lvalue;
+};
+
 // RWSClient is used to communicate with the ABB robot controller via the Robot
 // Web Services (RWS) API. Only the 2.0 version of RWS (hosted on Omnicore
 // controllers) is supported. Older ABB Controllers (IRC5) host an earlier
@@ -128,6 +140,9 @@ class RwsClient {
   // Set a signal on the controller.
   absl::Status SetSignal(absl::string_view signal,
                          absl::string_view value) INTRINSIC_NON_REALTIME_ONLY;
+  // Get the properties of a signal on the controller.
+  absl::StatusOr<RwsSignalInfo> GetSignalInfo(absl::string_view signal)
+      INTRINSIC_NON_REALTIME_ONLY;
   // Reset rapid program pointer to main.
   // Mastership is required.
   absl::Status SetProgramPointerToMain() INTRINSIC_NON_REALTIME_ONLY;

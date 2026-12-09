@@ -28,6 +28,7 @@
 #include "intrinsic/icon/hal/hardware_interface_traits.h"
 #include "intrinsic/icon/hal/hardware_module_init_context.h"
 #include "intrinsic/icon/hal/hardware_module_registry.h"
+#include "intrinsic/icon/hal/interfaces/io_controller.fbs.h"
 #include "intrinsic/icon/hal/interfaces/joint_command.fbs.h"
 #include "intrinsic/icon/hal/interfaces/joint_command_utils.h"
 #include "intrinsic/icon/hal/interfaces/joint_state.fbs.h"
@@ -42,6 +43,10 @@
 #include "third_party/abb_hardware_module/abb_hwm/abb_config.pb.h"
 #include "third_party/abb_hardware_module/abb_hwm/abb_default_configs.h"
 #include "third_party/abb_hardware_module/abb_hwm/abb_elog.h"
+#include "third_party/abb_hardware_module/abb_hwm/digital_io/digital_io_backend_factory.h"
+#include "third_party/abb_hardware_module/abb_hwm/digital_io/digital_io_config.h"
+#include "third_party/abb_hardware_module/abb_hwm/digital_io/digital_io_signal_check.h"
+#include "third_party/abb_hardware_module/abb_hwm/digital_io/digital_io_types.h"
 #include "third_party/abb_hardware_module/abb_hwm/egm_data.h"
 #include "third_party/abb_hardware_module/abb_hwm/egm_server.h"
 #include "third_party/abb_hardware_module/abb_hwm/rws_client.h"
@@ -318,6 +323,15 @@ absl::Status ValidateEgmConfig(
   return absl::OkStatus();
 }
 
+// Copies `values` into the signal values of `status`, one bit per signal.
+void SetDioStatusValues(const abb_hardware_module::DigitalSignalBits& values,
+                        intrinsic_fbs::DIOStatus& status) {
+  auto* signals = status.mutable_signals();
+  for (uint32_t i = 0; i < signals->size(); ++i) {
+    signals->GetMutableObject(i)->mutate_value(values[i]);
+  }
+}
+
 }  // namespace
 
 namespace abb_hardware_module {
@@ -326,6 +340,8 @@ using ::intrinsic::icon::HardwareInterfaceRegistry;
 using ::intrinsic::icon::OkStatus;
 using ::intrinsic::icon::RealtimeStatus;
 using ::intrinsic_fbs::ButtonStatus;
+using ::intrinsic_fbs::DIOCommand;
+using ::intrinsic_fbs::DIOStatus;
 using ::intrinsic_fbs::JointPositionCommand;
 using ::intrinsic_fbs::JointPositionState;
 using ::intrinsic_fbs::JointVelocityState;
@@ -358,6 +374,20 @@ absl::Status AbbHardwareModule::InitInterfaces(
           /*estop_button_status=*/ButtonStatus::UNKNOWN,
           /*enable_button_status=*/ButtonStatus::UNKNOWN,
           /*requested_behavior=*/RequestedBehavior::UNKNOWN));
+
+  if (dio_ != nullptr) {
+    INTR_ASSIGN_OR_RETURN(digital_outputs_,
+                          interface_registry.AdvertiseInterface<DIOCommand>(
+                              "digital_outputs", dio_signals_.outputs));
+    INTR_ASSIGN_OR_RETURN(
+        digital_inputs_,
+        interface_registry.AdvertiseMutableInterface<DIOStatus>(
+            "digital_inputs", dio_signals_.inputs));
+    INTR_ASSIGN_OR_RETURN(
+        digital_output_state_,
+        interface_registry.AdvertiseMutableInterface<DIOStatus>(
+            "digital_output_state", dio_signals_.outputs));
+  }
 
   return absl::OkStatus();
 }
@@ -435,6 +465,14 @@ absl::Status AbbHardwareModule::ParseConfig(
         GetRobotTypeToControllerStringMap().at(abb_config_proto.robot_type());
   }
 
+  std::optional<::intrinsic_proto::icon::DigitalIoConfig> digital_io =
+      std::nullopt;
+  if (abb_config_proto.has_digital_io() &&
+      HasDigitalIoSignals(abb_config_proto.digital_io())) {
+    INTR_RETURN_IF_ERROR(ValidateDigitalIoConfig(abb_config_proto.digital_io()));
+    digital_io = abb_config_proto.digital_io();
+  }
+
   ::intrinsic_proto::icon::EgmConfig egm_config;
   if (abb_config_proto.has_egm_config()) {
     egm_config = abb_config_proto.egm_config();
@@ -484,6 +522,7 @@ absl::Status AbbHardwareModule::ParseConfig(
       .robot_type = robot_type,
       .egm_config = egm_config,
       .advanced_control_config = pid_config,
+      .digital_io = digital_io,
   };
 
   abb_config_ = std::move(abb_config);
@@ -507,6 +546,58 @@ absl::Status AbbHardwareModule::InitAdvancedControl() {
   }
   return absl::OkStatus();
 };
+
+absl::Status AbbHardwareModule::InitDigitalIo() {
+  if (!abb_config_.digital_io.has_value()) {
+    return absl::OkStatus();
+  }
+  dio_signals_ = GetDigitalIoSignals(*abb_config_.digital_io);
+  // rws_client_ is created later, in PrepareForMotion. The backend only uses it
+  // from PrepareController on.
+  INTR_ASSIGN_OR_RETURN(
+      dio_,
+      MakeDigitalIoBackend(*abb_config_.digital_io,
+                           abb_config_.robot_controller_ip,
+                           abb_config_.rws_port, egm_channel_, rws_client_));
+  return absl::OkStatus();
+}
+
+absl::Status AbbHardwareModule::PrepareDigitalIo() {
+  if (dio_ == nullptr) {
+    return absl::OkStatus();
+  }
+  // Stop any previous IO exchange, e.g. when called again from ClearFaults.
+  INTR_RETURN_IF_ERROR(dio_->Stop());
+  // Remote writes are only needed when outputs are written over RWS.
+  const bool require_remote_write_outputs =
+      abb_config_.digital_io->transport() ==
+      ::intrinsic_proto::icon::DigitalIoConfig::RWS;
+  INTR_RETURN_IF_ERROR(ValidateDigitalIoSignals(*rws_client_, dio_signals_,
+                                                require_remote_write_outputs));
+  return dio_->PrepareController(dio_signals_);
+}
+
+void AbbHardwareModule::ReadDigitalOutputCommand() {
+  DigitalSignalBits value;
+  const auto* signals = digital_outputs_->signals();
+  for (uint32_t i = 0; i < signals->size(); ++i) {
+    value[i] = signals->Get(i)->value();
+  }
+  if (value != dio_cmd_.value) {
+    dio_cmd_.value = value;
+    ++dio_cmd_.generation;
+  }
+}
+
+void AbbHardwareModule::WriteDigitalIoStatus() {
+  // Keep the previous values until the backend has valid ones.
+  if (dio_state_.inputs_valid) {
+    SetDioStatusValues(dio_state_.inputs, **digital_inputs_);
+  }
+  if (dio_state_.outputs_valid) {
+    SetDioStatusValues(dio_state_.output_actual, **digital_output_state_);
+  }
+}
 
 absl::Status AbbHardwareModule::PrepareForMotion() {
   LOG(INFO) << "Prepare for motion called.";
@@ -581,6 +672,9 @@ absl::Status AbbHardwareModule::PrepareForMotion() {
     }
   };
 
+  INTR_RETURN_IF_ERROR(PrepareDigitalIo()).LogError().SetPrepend()
+      << "PrepareForMotion: Failed to prepare digital IO: ";
+
   INTR_RETURN_IF_ERROR(rws_client_->StartStateMachine()).LogError().SetPrepend()
       << "PrepareForMotion: Failed StartStateMachine: ";
 
@@ -603,6 +697,10 @@ absl::Status AbbHardwareModule::PrepareForMotion() {
       << "Failed to verify that EGM data was received from robot: ";
   INTR_RETURN_IF_ERROR(WaitForEgmStream()).LogError().SetPrepend()
       << "Failed to verify that EGM stream was started: ";
+  if (dio_ != nullptr) {
+    INTR_RETURN_IF_ERROR(dio_->Start()).LogError().SetPrepend()
+        << "PrepareForMotion: Failed to start digital IO: ";
+  }
   ready_for_motion_ = true;
   LOG(INFO) << "Prepare for motion finished.";
 
@@ -617,6 +715,7 @@ absl::Status AbbHardwareModule::Init(
   const intrinsic::icon::ModuleConfig& config = init_context.GetModuleConfig();
 
   INTR_RETURN_IF_ERROR(ParseConfig(config));
+  INTR_RETURN_IF_ERROR(InitDigitalIo());
   INTR_RETURN_IF_ERROR(InitInterfaces(interface_registry));
   INTR_RETURN_IF_ERROR(InitRealtimeClock(config));
   INTR_RETURN_IF_ERROR(InitInternalState());
@@ -817,6 +916,12 @@ absl::Status AbbHardwareModule::ClearFaults() {
 }
 
 absl::Status AbbHardwareModule::Shutdown() {
+  if (dio_ != nullptr) {
+    // Keep shutting down on failure, mastership must still be released.
+    if (absl::Status status = dio_->Stop(); !status.ok()) {
+      LOG(ERROR) << "Shutdown: Failed to stop digital IO: " << status;
+    }
+  }
   INTR_RETURN_IF_ERROR(rws_client_->StopExecution());
   INTR_RETURN_IF_ERROR(rws_client_->ReleaseMastership());
   egm_server_->Stop();
@@ -881,6 +986,14 @@ RealtimeStatus AbbHardwareModule::ApplyCommand() {
         kRadToDeg * joint_position_command_->position()->Get(i);
     egm_sensor_.speedRef->joints->joints[i] = kRadToDeg * v_command[i];
   }
+
+  if (dio_ != nullptr) {
+    ReadDigitalOutputCommand();
+    INTRINSIC_RT_RETURN_IF_ERROR(dio_->WriteOutputs(dio_cmd_));
+  }
+
+  // No-op unless the EGM IO backend wrote this cycle.
+  egm_channel_.FillReply(egm_sensor_);
   egm_server_->SetDataToRobot(egm_sensor_);
 
   return OkStatus();
@@ -898,6 +1011,12 @@ RealtimeStatus AbbHardwareModule::ReadStatus() {
   }
 
   INTRINSIC_RT_ASSIGN_OR_RETURN(egm_robot_, egm_server_->GetDataFromRobot());
+  // No-op in effect unless the EGM IO backend is active.
+  egm_channel_.OnReceived(egm_robot_);
+  if (dio_ != nullptr) {
+    INTRINSIC_RT_RETURN_IF_ERROR(dio_->ReadInputs(dio_state_));
+    WriteDigitalIoStatus();
+  }
   INTRINSIC_RT_RETURN_IF_ERROR(
       EgmRobotHasCorrectlySizedJointData(egm_robot_, abb_config_.num_dofs));
 

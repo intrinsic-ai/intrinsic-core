@@ -232,4 +232,35 @@ TEST(EgmSerializationTest, EgmSensorRoundTrip) {
   ASSERT_EQ(egm_sensor_string, egm_sensor_roundtrip_string);
 }
 
+TEST(EgmSerializationTest, RapidDataWithMaxDnumRoundTrip) {
+  abb::egm::EgmRAPIDdata rapid_data;
+  rapid_data.set_digval(true);
+  for (int i = 0; i < egm_data::kEgmMaxRapidDnum; ++i) {
+    rapid_data.add_dnum(0.5 * i);
+  }
+  egm_data::EgmRAPIDdata rapid_data_data;
+  FromProto(rapid_data, &rapid_data_data);
+  ASSERT_EQ(rapid_data_data.dnum.size(), egm_data::kEgmMaxRapidDnum);
+
+  abb::egm::EgmRAPIDdata rapid_data_round_trip;
+  ToProto(rapid_data_data, &rapid_data_round_trip);
+  std::string rapid_data_string, rapid_data_roundtrip_string;
+  rapid_data.SerializeToString(&rapid_data_string);
+  rapid_data_round_trip.SerializeToString(&rapid_data_roundtrip_string);
+  ASSERT_EQ(rapid_data_string, rapid_data_roundtrip_string);
+}
+
+TEST(EgmSerializationTest, RapidDataWithTooManyDnumIsTruncated) {
+  abb::egm::EgmRAPIDdata rapid_data;
+  for (int i = 0; i < egm_data::kEgmMaxRapidDnum + 5; ++i) {
+    rapid_data.add_dnum(i);
+  }
+  egm_data::EgmRAPIDdata rapid_data_data;
+  FromProto(rapid_data, &rapid_data_data);
+  ASSERT_EQ(rapid_data_data.dnum.size(), egm_data::kEgmMaxRapidDnum);
+  for (int i = 0; i < egm_data::kEgmMaxRapidDnum; ++i) {
+    EXPECT_EQ(rapid_data_data.dnum(i), i);
+  }
+}
+
 }  // namespace
