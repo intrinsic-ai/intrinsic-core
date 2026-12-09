@@ -312,17 +312,13 @@ class ClipsExecutor {
   // used to report state information about the tree's nodes, but not for state
   // of an operation. Use GetOperationStateNoLock for that.
   virtual absl::StatusOr<intrinsic_proto::executive::BehaviorTree>
-  GetProcessTree(absl::string_view operation_name)
-      ABSL_LOCKS_EXCLUDED(clips_->mutex());
-  virtual absl::StatusOr<intrinsic_proto::executive::BehaviorTree>
   GetProcessTreeNoLock(absl::string_view operation_name)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(clips_->mutex());
 
   // Retrieves the current run metadata sequence number.
   // TODO(b/493547558): Remove superseded individual state getters
-  // (GetProcessTree, GetOperationState, GetRunMetadataSequenceNumber, ...) once
-  // remaining callers/tests are migrated to GetOperation /
-  // GetOperationMetadata.
+  // (GetOperationState, GetRunMetadataSequenceNumber, ...) once remaining
+  // callers/tests are migrated to GetOperation / GetOperationMetadata.
   virtual absl::StatusOr<uint64_t> GetRunMetadataSequenceNumber(
       absl::string_view operation_name) ABSL_LOCKS_EXCLUDED(clips_->mutex());
 

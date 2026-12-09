@@ -1428,12 +1428,6 @@ absl::StatusOr<clips::Symbol> ClipsExecutor::GetProcessTreeId(
   return process_tree_id;
 }
 
-absl::StatusOr<BehaviorTree> ClipsExecutor::GetProcessTree(
-    absl::string_view operation_name) ABSL_LOCKS_EXCLUDED(clips_->mutex()) {
-  absl::MutexLock lock(*clips_->mutex());
-  return GetProcessTreeNoLock(operation_name);
-}
-
 absl::StatusOr<BehaviorTree> ClipsExecutor::GetProcessTreeNoLock(
     absl::string_view operation_name)
     ABSL_EXCLUSIVE_LOCKS_REQUIRED(clips_->mutex()) {
