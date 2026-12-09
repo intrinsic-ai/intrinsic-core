@@ -829,7 +829,9 @@ oci.pull(
     digest = "sha256:e151ea418a2ae576a5c5ea810d9e87fe925cc2d86d90d24a46a96f2eb74aaf2e",
     image = "gcr.io/giza-workcells/tritonserver-ivm",
     platforms = ["linux/amd64"],
+    # LINT.IfChange(tritonserver_ivm_tag)
     tag = "25.06-py3-v3",
+    # LINT.ThenChange(//incode/ml/services/BUILD:tritonserver_ivm_tag)
 )
 
 # This image is updated manually via //incode/agent/agents/hmi/sandbox_runner/base_image:build_and_push.
