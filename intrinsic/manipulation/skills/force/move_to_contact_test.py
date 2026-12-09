@@ -14,6 +14,8 @@
 
 from collections.abc import Callable
 from collections.abc import Mapping
+from collections.abc import Sequence
+import copy
 import threading
 import time
 from unittest import mock
@@ -25,20 +27,25 @@ import grpc
 import numpy as np
 from python.runfiles import runfiles
 
+from intrinsic.assets.proto.v1 import grpc_connection_pb2
+from intrinsic.assets.proto.v1 import resolved_dependency_pb2
 from intrinsic.icon.actions import cartesian_admittance_action_pb2
 from intrinsic.icon.actions import cartesian_admittance_utils
 from intrinsic.icon.actions import force_primitive_pb2
 from intrinsic.icon.actions import stop_utils
 from intrinsic.icon.actions import tare_force_torque_sensor_pb2
+from intrinsic.icon.control.parts.hal.force_torque_sensor_part import hal_force_torque_sensor_part_config_pb2
 from intrinsic.icon.control.primitives.force_control.proto import controller_params_pb2
 from intrinsic.icon.equipment import force_control_settings_pb2
-from intrinsic.icon.equipment import icon_equipment_pb2
+from intrinsic.icon.equipment import resolved_dependency_utils
 from intrinsic.icon.proto import cart_space_pb2
 from intrinsic.icon.proto import part_status_pb2
 from intrinsic.icon.proto import streaming_output_pb2
 from intrinsic.icon.proto.v1 import service_pb2
+from intrinsic.icon.proto.v1 import types_pb2
 from intrinsic.icon.python import icon_api
 from intrinsic.icon.python import icon_logging
+from intrinsic.icon.python.testing import channel_fake
 from intrinsic.icon.python.testing import icon_fake
 from intrinsic.kinematics.types import joint_limits_pb2
 from intrinsic.logging.proto import log_item_pb2
@@ -50,7 +57,6 @@ from intrinsic.math.python import data_types
 from intrinsic.math.python import proto_conversion
 from intrinsic.motion_planning import motion_planner_client
 from intrinsic.platform.pubsub.python import pubsub
-from intrinsic.resources.proto import resource_handle_pb2
 from intrinsic.skills.proto import footprint_pb2
 from intrinsic.skills.python import skill_canceller
 from intrinsic.skills.python import skill_interface
@@ -59,15 +65,19 @@ from intrinsic.solutions.testing import compare
 from intrinsic.util.grpc import connection
 from intrinsic.util.status import status_exception
 from intrinsic.util.status import status_matcher
+from intrinsic.world.proto import object_world_refs_pb2
 from intrinsic.world.proto import object_world_service_pb2_grpc
 from intrinsic.world.python import object_world_client
 from intrinsic.world.python import object_world_ids
 from intrinsic.world.python.testing import fake_world_service
 
 _WORLD_ID = "my_world"
-_POSITION_PART_NAME = "robot_arm"
-_FT_SENSOR_PART_NAME = "ftsensor"
+_POSITION_PART_NAME = channel_fake.ARM_PART_NAME
+_SECOND_POSITION_PART_NAME = "robot_arm_2"
+_FT_SENSOR_PART_NAME = channel_fake.FORCE_TORQUE_SENSOR_PART_NAME
+_SECOND_FT_SENSOR_PART_NAME = "ftsensor_2"
 _ROBOT_NAME = "my_robot"
+_OTHER_ROBOT_NAME = "other_robot"
 _TRANSLATIONAL_DOF = 3
 _NUM_JOINTS = 6
 
@@ -107,29 +117,87 @@ _FORCE_CONTROL_SETTINGS = force_control_settings_pb2.ForceControlSettings(
 )
 
 
-def _build_resource_handle(
-    grpc_port: int = 1234,
-) -> resource_handle_pb2.ResourceHandle:
-  """Returns a resource handle with a robot with position and FT parts."""
-  handle = resource_handle_pb2.ResourceHandle(
-      name=_ROBOT_NAME,
-      connection_info=resource_handle_pb2.ResourceConnectionInfo(
-          grpc=resource_handle_pb2.ResourceGrpcConnectionInfo(
-              address=f"localhost:{grpc_port}"
+def _make_icon_resolved_dependency(
+    grpc_port: int,
+) -> resolved_dependency_pb2.ResolvedDependency:
+  """Returns a resolved dependency pointing at the ICON server on `grpc_port`."""
+  return resolved_dependency_pb2.ResolvedDependency(
+      interfaces={
+          "grpc://intrinsic_proto.icon.v1.IconApi": resolved_dependency_pb2.ResolvedDependency.Interface(
+              grpc=resolved_dependency_pb2.ResolvedDependency.Interface.Grpc(
+                  connection=grpc_connection_pb2.GrpcConnection(
+                      address=f"localhost:{grpc_port}"
+                  )
+              )
           )
-      ),
+      }
   )
-  handle.resource_data.get_or_create("intrinsic_proto.icon.v1.IconApi")
-  handle.resource_data["Icon2PositionPart"].contents.Pack(
-      icon_equipment_pb2.Icon2PositionPart(part_name=_POSITION_PART_NAME)
-  )
-  handle.resource_data["Icon2ForceTorqueSensorPart"].contents.Pack(
-      icon_equipment_pb2.Icon2ForceTorqueSensorPart(
-          part_name=_FT_SENSOR_PART_NAME,
-          force_control_settings=_FORCE_CONTROL_SETTINGS,
+
+
+def _build_part_configs(
+    *,
+    arm_hardware_resource_name: str = _ROBOT_NAME,
+    multi_arm: bool = False,
+    ft_part_type_name: str = (
+        resolved_dependency_utils.HAL_FORCE_TORQUE_SENSOR_PART_TYPE_NAME
+    ),
+    multi_ft_sensor: bool = False,
+    include_force_control_settings: bool = True,
+) -> list[types_pb2.PartConfig]:
+  """Returns ICON part configs with arm and force-torque sensor parts.
+
+  Args:
+    arm_hardware_resource_name: The hardware resource name of the arm part.
+    multi_arm: Whether to add a second arm part for `_OTHER_ROBOT_NAME`.
+    ft_part_type_name: The part type name of the force-torque sensor part.
+    multi_ft_sensor: Whether to add a second force-torque sensor part.
+    include_force_control_settings: Whether the force-torque sensor part config
+      sets `force_control_settings`.
+  """
+  part_configs = list(channel_fake.default_part_configs())
+  arm_config = None
+  ft_config = None
+  for config in part_configs:
+    if config.name == _POSITION_PART_NAME:
+      config.part_type_name = resolved_dependency_utils.HAL_ARM_PART_TYPE_NAME
+      config.hardware_resource_name = arm_hardware_resource_name
+      arm_config = config
+    elif config.name == _FT_SENSOR_PART_NAME:
+      config.part_type_name = ft_part_type_name
+      config.config.Pack(
+          hal_force_torque_sensor_part_config_pb2.HalForceTorqueSensorPartConfig(
+              force_control_settings=(
+                  _FORCE_CONTROL_SETTINGS
+                  if include_force_control_settings
+                  else None
+              )
+          )
+      )
+      ft_config = config
+  assert arm_config is not None and ft_config is not None
+  if multi_arm:
+    second_arm = copy.deepcopy(arm_config)
+    second_arm.name = _SECOND_POSITION_PART_NAME
+    second_arm.hardware_resource_name = _OTHER_ROBOT_NAME
+    part_configs.append(second_arm)
+  if multi_ft_sensor:
+    second_ft = copy.deepcopy(ft_config)
+    second_ft.name = _SECOND_FT_SENSOR_PART_NAME
+    second_ft.part_type_name = (
+        resolved_dependency_utils.HAL_FORCE_TORQUE_SENSOR_PART_TYPE_NAME
+    )
+    part_configs.append(second_ft)
+  return part_configs
+
+
+def _robot_object_reference(
+    object_name: str = _ROBOT_NAME,
+) -> object_world_refs_pb2.ObjectReference:
+  return object_world_refs_pb2.ObjectReference(
+      by_name=object_world_refs_pb2.ObjectReferenceByName(
+          object_name=object_name
       )
   )
-  return handle
 
 
 def _build_streaming_output(
@@ -316,7 +384,11 @@ class BehaviorBuilder:
 
     return self
 
-  def with_stop_action(self, stop_contact_force: float) -> "BehaviorBuilder":
+  def with_stop_action(
+      self,
+      stop_contact_force: float,
+      ft_part_name: str = _FT_SENSOR_PART_NAME,
+  ) -> "BehaviorBuilder":
     def check_stop_arguments(any_params: any_pb2.Any):
       self._test_case.assertEqual(any_params, any_pb2.Any())
 
@@ -330,7 +402,7 @@ class BehaviorBuilder:
             parameter_checker=check_stop_arguments,
             set_robot_status=service_pb2.GetStatusResponse(
                 part_status={
-                    _FT_SENSOR_PART_NAME: part_status_pb2.PartStatus(
+                    ft_part_name: part_status_pb2.PartStatus(
                         wrench_at_tip=cart_space_pb2.Wrench(
                             y=stop_contact_force
                         )
@@ -403,16 +475,10 @@ class MoveToContactExecuteTest(parameterized.TestCase):
 
   def _build_execute_context(
       self,
-      grpc_port: int = 1234,
       canceller: skill_canceller.SkillCanceller = None,
   ) -> skill_interface.ExecuteContext:
     return skill_test_utils.make_test_execute_context(
         canceller=canceller,
-        resource_handles={
-            move_to_contact._EQUIPMENT_SLOT: _build_resource_handle(
-                grpc_port=grpc_port
-            ),
-        },
         object_world=self._world,
         logging_context=(
             skill_test_utils.make_test_skill_logging_context_from_manifest(
@@ -453,27 +519,41 @@ class MoveToContactExecuteTest(parameterized.TestCase):
       self,
       params: move_to_contact_pb2.MoveToContactParams,
       session_behavior: icon_fake.SessionBehavior,
+      part_configs: Sequence[types_pb2.PartConfig] | None = None,
+      include_robot: bool = True,
   ) -> icon_api.Client:
     """Executes the move_to_contact skill.
 
     Args:
-      params: The skill parameter.
+      params: The skill parameter. `robot` is set to point at the fake ICON
+        server if `include_robot` is True.
       session_behavior: The expected ICOn session behavior.
+      part_configs: The part configs of the fake ICON server. Defaults to
+        `_build_part_configs()`.
+      include_robot: Whether to set the `robot` dependency in `params`.
 
     Returns:
       An ICON client.
     """
     self._icon.expect_session(session_behavior)
-    icon_port = self._icon.start()
+    icon_port = self._icon.start(
+        part_configs=(
+            _build_part_configs() if part_configs is None else part_configs
+        )
+    )
 
     client = icon_api.Client.connect_with_params(
         connection.ConnectionParams.local_port(icon_port)
     )
     client.enable()
 
+    request_params = copy.deepcopy(params)
+    if include_robot:
+      request_params.robot.CopyFrom(_make_icon_resolved_dependency(icon_port))
+
     move_to_contact.MoveToContact().execute(
-        skill_test_utils.make_test_execute_request(params=params),
-        self._build_execute_context(grpc_port=icon_port),
+        skill_test_utils.make_test_execute_request(params=request_params),
+        self._build_execute_context(),
     )
 
     return client
@@ -481,17 +561,8 @@ class MoveToContactExecuteTest(parameterized.TestCase):
   def test_skill_name_matches_expected_value(self):
     self.assertEqual(self._manifest.id.name, "move_to_contact")
 
-  def test_required_equipment_includes_expected_parts(self):
-    equipment = self._manifest.dependencies.required_equipment
-    self.assertIn(move_to_contact._EQUIPMENT_SLOT, equipment)
-    self.assertSequenceEqual(
-        equipment[move_to_contact._EQUIPMENT_SLOT].capability_names,
-        [
-            "intrinsic_proto.icon.v1.IconApi",
-            "Icon2PositionPart",
-            "Icon2ForceTorqueSensorPart",
-        ],
-    )
+  def test_manifest_has_no_required_equipment(self):
+    self.assertEmpty(self._manifest.dependencies.required_equipment)
 
   def test_valid_params_calls_icon_with_expected_arguments(self):
     params = self._build_params(self._world)
@@ -973,19 +1044,18 @@ class MoveToContactExecuteTest(parameterized.TestCase):
 
     icon = icon_fake.IconFake()
     icon.expect_session(session_behavior)
-    icon_port = icon.start()
+    icon_port = icon.start(part_configs=_build_part_configs())
 
     client = icon_api.Client.connect_with_params(
         connection.ConnectionParams.local_port(icon_port)
     )
     client.enable()
 
+    params.robot.CopyFrom(_make_icon_resolved_dependency(icon_port))
     canceller = skill_canceller.SkillCancellationManager(
         ready_timeout=params.timeout_sec
     )
-    context = self._build_execute_context(
-        grpc_port=icon_port, canceller=canceller
-    )
+    context = self._build_execute_context(canceller=canceller)
 
     def cancel() -> None:
       canceller.wait_for_ready()
@@ -1032,9 +1102,6 @@ class MoveToContactExecuteTest(parameterized.TestCase):
             motion_planner=motion_planner_client.MotionPlannerClient(
                 world_id=_WORLD_ID, stub=self._motion_planner_stub
             ),
-            resource_handles={
-                move_to_contact._EQUIPMENT_SLOT: _build_resource_handle()
-            },
         ),
     )
 
@@ -1086,19 +1153,33 @@ class MoveToContactExecuteTest(parameterized.TestCase):
 
     self._run_skill(params, session_behavior)
 
-  def test_footprint_locks_robot(self):
+  def _get_footprint(
+      self,
+      params: move_to_contact_pb2.MoveToContactParams,
+      part_configs: Sequence[types_pb2.PartConfig] | None = None,
+      include_robot: bool = True,
+  ) -> footprint_pb2.Footprint:
+    request_params = copy.deepcopy(params)
+    if include_robot:
+      icon = icon_fake.IconFake()
+      icon_port = icon.start(
+          part_configs=(
+              _build_part_configs() if part_configs is None else part_configs
+          )
+      )
+      request_params.robot.CopyFrom(_make_icon_resolved_dependency(icon_port))
     request = skill_test_utils.make_test_get_footprint_request(
-        params=self._build_params(self._world),
+        params=request_params,
     )
     footprint_context = skill_test_utils.make_test_get_footprint_context(
         object_world=self._world,
-        resource_handles={
-            move_to_contact._EQUIPMENT_SLOT: _build_resource_handle(),
-        },
     )
-    footprint = move_to_contact.MoveToContact().get_footprint(
+    return move_to_contact.MoveToContact().get_footprint(
         request, footprint_context
     )
+
+  def test_footprint_locks_robot(self):
+    footprint = self._get_footprint(self._build_params(self._world))
 
     self.assertFalse(footprint.lock_the_universe)
     self.assertEqual(
@@ -1109,6 +1190,264 @@ class MoveToContactExecuteTest(parameterized.TestCase):
         footprint.object_reservation[0].object.object_name,
         object_world_ids.WorldObjectName(_ROBOT_NAME),
     )
+
+  def test_footprint_with_explicit_arm_part_does_not_connect_to_icon(self):
+    params = self._build_params(self._world)
+    params.arm_part.CopyFrom(_robot_object_reference())
+
+    with mock.patch.object(
+        resolved_dependency_utils,
+        "connect_to_icon_resolved_dependency",
+        autospec=True,
+    ) as mock_connect:
+      footprint = self._get_footprint(params, include_robot=False)
+
+    mock_connect.assert_not_called()
+    self.assertLen(footprint.object_reservation, 1)
+    self.assertEqual(
+        footprint.object_reservation[0].type,
+        footprint_pb2.ObjectWorldReservation.WRITE,
+    )
+    self.assertEqual(
+        footprint.object_reservation[0].object.object_name,
+        object_world_ids.WorldObjectName(_ROBOT_NAME),
+    )
+
+  def test_footprint_with_empty_arm_part_falls_back_to_icon(self):
+    params = self._build_params(self._world)
+    params.arm_part.CopyFrom(object_world_refs_pb2.ObjectReference())
+
+    footprint = self._get_footprint(params)
+
+    self.assertLen(footprint.object_reservation, 1)
+    self.assertEqual(
+        footprint.object_reservation[0].object.object_name,
+        object_world_ids.WorldObjectName(_ROBOT_NAME),
+    )
+
+  def test_footprint_with_explicit_arm_part_does_not_validate_against_icon(
+      self,
+  ):
+    # `get_footprint` does not connect to ICON if `arm_part` is set, so it
+    # reserves `arm_part` even if it is not an arm part of `robot`. `execute`
+    # then fails before any motion
+    # (see test_execute_fails_when_arm_part_does_not_match_any_position_part).
+    params = self._build_params(self._world)
+    params.arm_part.CopyFrom(_robot_object_reference())
+
+    footprint = self._get_footprint(
+        params,
+        part_configs=_build_part_configs(
+            arm_hardware_resource_name=_OTHER_ROBOT_NAME
+        ),
+    )
+
+    self.assertLen(footprint.object_reservation, 1)
+    self.assertEqual(
+        footprint.object_reservation[0].object.object_name,
+        object_world_ids.WorldObjectName(_ROBOT_NAME),
+    )
+
+  def test_footprint_fails_when_explicit_arm_part_not_in_world(self):
+    params = self._build_params(self._world)
+    params.arm_part.CopyFrom(_robot_object_reference("nonexistent_robot"))
+
+    with self.assertRaises(grpc.RpcError) as context:
+      self._get_footprint(params, include_robot=False)
+    self.assertEqual(context.exception.code(), grpc.StatusCode.NOT_FOUND)
+
+  def test_footprint_fails_when_explicit_arm_part_is_not_kinematic(self):
+    params = self._build_params(self._world)
+    params.arm_part.CopyFrom(_robot_object_reference("root"))
+
+    with self.assertRaises(ValueError):
+      self._get_footprint(params, include_robot=False)
+
+  def test_footprint_fails_when_robot_dependency_missing(self):
+    with self.assertRaises(KeyError):
+      self._get_footprint(self._build_params(self._world), include_robot=False)
+
+  def test_footprint_fails_when_multiple_arm_parts_and_arm_part_omitted(self):
+    with self.assertRaisesRegex(
+        ValueError,
+        "No arm part object reference was given, and the given ICON instance"
+        " has multiple",
+    ):
+      self._get_footprint(
+          self._build_params(self._world),
+          part_configs=_build_part_configs(multi_arm=True),
+      )
+
+  def _single_execution_behavior(
+      self,
+      params: move_to_contact_pb2.MoveToContactParams,
+      ft_part_name: str = _FT_SENSOR_PART_NAME,
+  ) -> icon_fake.SessionBehavior:
+    return (
+        BehaviorBuilder(self)
+        .with_tare_action()
+        .with_approach_action(params)
+        .with_stabilize_action(params)
+        .with_stop_action(params.contact_force, ft_part_name=ft_part_name)
+        .build()
+    )
+
+  def test_execute_fails_when_robot_dependency_missing(self):
+    params = self._build_params(self._world)
+
+    with self.assertRaises(KeyError):
+      self._run_skill(
+          params, self._single_execution_behavior(params), include_robot=False
+      )
+
+  def test_execute_succeeds_with_single_parts_and_parts_omitted(self):
+    params = self._build_params(self._world)
+    self.assertFalse(params.HasField("arm_part"))
+    self.assertFalse(params.force_torque_sensor_part)
+
+    client = self._run_skill(params, self._single_execution_behavior(params))
+
+    self.assertAlmostEqual(
+        client.get_status().part_status[_FT_SENSOR_PART_NAME].wrench_at_tip.y,
+        params.contact_force,
+    )
+
+  def test_execute_fails_when_multiple_arm_parts_and_arm_part_omitted(self):
+    params = self._build_params(self._world)
+
+    with self.assertRaisesRegex(
+        ValueError,
+        "No arm part object reference was given, and the given ICON instance"
+        " has multiple",
+    ):
+      self._run_skill(
+          params,
+          self._single_execution_behavior(params),
+          part_configs=_build_part_configs(multi_arm=True),
+      )
+
+  def test_execute_succeeds_with_multiple_arm_parts_and_explicit_arm_part(
+      self,
+  ):
+    params = self._build_params(self._world)
+    params.arm_part.CopyFrom(_robot_object_reference())
+
+    client = self._run_skill(
+        params,
+        self._single_execution_behavior(params),
+        part_configs=_build_part_configs(multi_arm=True),
+    )
+
+    self.assertAlmostEqual(
+        client.get_status().part_status[_FT_SENSOR_PART_NAME].wrench_at_tip.y,
+        params.contact_force,
+    )
+
+  def test_execute_fails_when_arm_part_does_not_match_any_position_part(self):
+    params = self._build_params(self._world)
+    params.arm_part.CopyFrom(_robot_object_reference())
+
+    with self.assertRaisesRegex(
+        ValueError,
+        "Could not find a position part corresponding to object with name"
+        f" '{_ROBOT_NAME}'",
+    ):
+      self._run_skill(
+          params,
+          self._single_execution_behavior(params),
+          part_configs=_build_part_configs(
+              arm_hardware_resource_name=_OTHER_ROBOT_NAME
+          ),
+      )
+
+  def test_execute_fails_when_multiple_ft_parts_and_ft_part_omitted(self):
+    params = self._build_params(self._world)
+
+    with self.assertRaisesRegex(
+        ValueError,
+        "The given ICON instance has multiple force-torque sensor parts",
+    ):
+      self._run_skill(
+          params,
+          self._single_execution_behavior(params),
+          part_configs=_build_part_configs(multi_ft_sensor=True),
+      )
+
+  def test_execute_succeeds_with_multiple_ft_parts_and_explicit_ft_part(self):
+    params = self._build_params(self._world)
+    params.force_torque_sensor_part = _SECOND_FT_SENSOR_PART_NAME
+
+    client = self._run_skill(
+        params,
+        self._single_execution_behavior(
+            params, ft_part_name=_SECOND_FT_SENSOR_PART_NAME
+        ),
+        part_configs=_build_part_configs(multi_ft_sensor=True),
+    )
+
+    self.assertAlmostEqual(
+        client.get_status()
+        .part_status[_SECOND_FT_SENSOR_PART_NAME]
+        .wrench_at_tip.y,
+        params.contact_force,
+    )
+
+  def test_execute_uses_explicit_ft_part_regardless_of_part_type(self):
+    params = self._build_params(self._world)
+    params.force_torque_sensor_part = _FT_SENSOR_PART_NAME
+
+    client = self._run_skill(
+        params,
+        self._single_execution_behavior(params),
+        part_configs=_build_part_configs(
+            ft_part_type_name="SomeOtherForceTorqueSensorPart"
+        ),
+    )
+
+    self.assertAlmostEqual(
+        client.get_status().part_status[_FT_SENSOR_PART_NAME].wrench_at_tip.y,
+        params.contact_force,
+    )
+
+  def test_execute_fails_when_icon_has_no_ft_parts_and_ft_part_omitted(self):
+    params = self._build_params(self._world)
+
+    with self.assertRaisesRegex(
+        ValueError,
+        "The given ICON instance does not have any force-torque sensor parts",
+    ):
+      self._run_skill(
+          params,
+          self._single_execution_behavior(params),
+          part_configs=_build_part_configs(
+              ft_part_type_name="SomeOtherForceTorqueSensorPart"
+          ),
+      )
+
+  def test_execute_fails_when_explicit_ft_part_does_not_exist(self):
+    params = self._build_params(self._world)
+    params.force_torque_sensor_part = "nonexistent_ftsensor"
+
+    with self.assertRaisesRegex(
+        ValueError, "Could not find a part with name 'nonexistent_ftsensor'"
+    ):
+      self._run_skill(params, self._single_execution_behavior(params))
+
+  def test_execute_fails_when_ft_part_has_no_force_control_settings(self):
+    params = self._build_params(self._world)
+
+    with self.assertRaisesRegex(
+        ValueError,
+        "The HalForceTorqueSensorPartConfig of part"
+        f" '{_FT_SENSOR_PART_NAME}' does not set force_control_settings",
+    ):
+      self._run_skill(
+          params,
+          self._single_execution_behavior(params),
+          part_configs=_build_part_configs(
+              include_force_control_settings=False
+          ),
+      )
 
 
 if __name__ == "__main__":

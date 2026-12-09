@@ -688,6 +688,23 @@ class IconResolvedDependencyMethodsTest(absltest.TestCase):
     ):
       icon_resolved_dependency.get_force_control_settings("robot_arm")
 
+  def test_get_force_control_settings_raises_when_settings_not_set(self):
+    ft_config = types_pb2.PartConfig(name="ft_sensor_1")
+    ft_config.config.Pack(
+        hal_force_torque_sensor_part_config_pb2.HalForceTorqueSensorPartConfig()
+    )
+    icon_resolved_dependency = resolved_dependency_utils.IconResolvedDependency(
+        client=mock.create_autospec(icon_api.Client, instance=True),
+        part_configs={"ft_sensor_1": ft_config},
+    )
+
+    with self.assertRaisesRegex(
+        ValueError,
+        r"The HalForceTorqueSensorPartConfig of part 'ft_sensor_1' does not set"
+        r" force_control_settings\.",
+    ):
+      icon_resolved_dependency.get_force_control_settings("ft_sensor_1")
+
 
 if __name__ == "__main__":
   absltest.main()

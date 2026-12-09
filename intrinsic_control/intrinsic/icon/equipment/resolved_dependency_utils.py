@@ -317,8 +317,9 @@ class IconResolvedDependency:
       the part named `force_torque_sensor_part` in `part_configs`.
 
     Raises:
-      ValueError: If `force_torque_sensor_part` does not exist, or if its config
-        is not a `HalForceTorqueSensorPartConfig`.
+      ValueError: If `force_torque_sensor_part` does not exist, if its config
+        is not a `HalForceTorqueSensorPartConfig`, or if that config does not
+        set `force_control_settings`.
     """
     part_config = self.part_configs.get(force_torque_sensor_part)
     if part_config is None:
@@ -346,6 +347,13 @@ class IconResolvedDependency:
           " HalForceTorqueSensorPartConfig (config type URL:"
           f" '{part_config.config.type_url}'). Please check that you selected a"
           " force-torque sensor part."
+      )
+    if not ft_config.HasField("force_control_settings"):
+      raise ValueError(
+          "The HalForceTorqueSensorPartConfig of part"
+          f" '{force_torque_sensor_part}' does not set force_control_settings."
+          " Please configure force_control_settings for this force-torque"
+          " sensor part in the ICON configuration."
       )
     return ft_config.force_control_settings
 

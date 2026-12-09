@@ -32,7 +32,6 @@ _LISTS = {
     # to the new model where dependencies are declared in the skill's parameter.
     "skill_manifest_deps": [
         # keep-sorted start
-        "//intrinsic/manipulation/skills/force:move_to_contact_manifest",
         "//intrinsic_motion_planning/intrinsic/motion_planning/skills:move_robot_manifest",
         "//intrinsic_motion_planning/intrinsic/motion_planning/skills:preplan_motion_manifest",
         "//intrinsic_sdk/intrinsic/skills/examples:adder_skill_manifest",

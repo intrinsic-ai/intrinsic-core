@@ -286,6 +286,14 @@ IconResolvedDependency::GetForceControlSettings(
         it->second.config().type_url(),
         "'). Please check that you selected a force-torque sensor part."));
   }
+  if (!ft_config.has_force_control_settings()) {
+    return absl::InvalidArgumentError(absl::StrCat(
+        "The HalForceTorqueSensorPartConfig of part '",
+        force_torque_sensor_part,
+        "' does not set force_control_settings. Please configure "
+        "force_control_settings for this force-torque sensor part in the ICON "
+        "configuration."));
+  }
   return ft_config.force_control_settings();
 }
 

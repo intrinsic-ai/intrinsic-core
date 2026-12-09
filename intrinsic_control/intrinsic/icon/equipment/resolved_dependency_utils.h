@@ -120,7 +120,8 @@ struct IconResolvedDependency {
   // `force_torque_sensor_part` in `part_configs`.
   //
   // Returns an `InvalidArgumentError` if `force_torque_sensor_part` does not
-  // exist, or if its config is not a `HalForceTorqueSensorPartConfig`.
+  // exist, if its config is not a `HalForceTorqueSensorPartConfig`, or if that
+  // config does not set `force_control_settings`.
   absl::StatusOr<intrinsic_proto::icon::ForceControlSettings>
   GetForceControlSettings(absl::string_view force_torque_sensor_part) const;
 };

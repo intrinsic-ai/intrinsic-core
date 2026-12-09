@@ -564,6 +564,22 @@ TEST(GetForceControlSettingsTest, ReturnsForceControlSettings) {
   EXPECT_EQ(force_control_settings.excessive_force_threshold(), 20.0);
 }
 
+TEST(GetForceControlSettingsTest, ErrorsWhenForceControlSettingsNotSet) {
+  intrinsic_proto::icon::v1::PartConfig ft_config;
+  ft_config.set_name("ft_sensor_1");
+  ft_config.mutable_config()->PackFrom(
+      intrinsic_proto::icon::HalForceTorqueSensorPartConfig());
+  IconResolvedDependency icon_resolved_dependency;
+  icon_resolved_dependency.part_configs = {{"ft_sensor_1", ft_config}};
+
+  EXPECT_THAT(
+      icon_resolved_dependency.GetForceControlSettings("ft_sensor_1"),
+      StatusIs(
+          absl::StatusCode::kInvalidArgument,
+          HasSubstr("The HalForceTorqueSensorPartConfig of part "
+                    "'ft_sensor_1' does not set force_control_settings.")));
+}
+
 TEST(GetForceControlSettingsTest, ErrorsWhenPartNotFound) {
   IconResolvedDependency icon_resolved_dependency;
 
