@@ -22,19 +22,25 @@
 #include <filesystem>
 #include <fstream>
 #include <ios>
+#include <optional>
+#include <sstream>
 #include <string>
 #include <system_error>
+#include <vector>
 
+#include "absl/base/nullability.h"
+#include "absl/container/flat_hash_set.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
-#include "google/protobuf/text_format.h"
+#include "absl/types/span.h"
+#include "google/protobuf/descriptor.pb.h"
 #include "intrinsic/scene/proto/v1/scene_object.pb.h"
+#include "intrinsic/scene/scene_object/scene_object_pbtxt.h"
 #include "intrinsic/scene/validate/scene_object_validation.h"
-#include "intrinsic/util/proto/get_text_proto.h"
 #include "intrinsic/util/status/status_macros.h"
 
 namespace intrinsic::scene_object {
@@ -45,7 +51,26 @@ namespace {
 
 namespace fs = std::filesystem;
 
-using ::intrinsic::GetTextProto;
+// Reads the raw byte contents of regular file `file_path`.
+absl::StatusOr<std::string> ReadFileBytes(const fs::path& file_path) {
+  std::error_code ec;
+  if (!fs::is_regular_file(file_path, ec)) {
+    return absl::NotFoundError(
+        absl::StrCat("Missing file '", file_path.string(), "'"));
+  }
+  std::ifstream input_file(file_path, std::ios::in | std::ios::binary);
+  if (!input_file.is_open()) {
+    return absl::InvalidArgumentError(
+        absl::StrCat("Failed to open '", file_path.string(), "'"));
+  }
+  std::ostringstream buffer;
+  buffer << input_file.rdbuf();
+  if (input_file.bad()) {
+    return absl::InvalidArgumentError(
+        absl::StrCat("Failed to read '", file_path.string(), "'"));
+  }
+  return buffer.str();
+}
 
 // Copies `src` to `dst` using `options`, returning `InvalidArgumentError` on
 // filesystem failure.
@@ -60,9 +85,8 @@ absl::Status CopyBundlePath(const fs::path& src, const fs::path& dst,
   return absl::OkStatus();
 }
 
-// Copies `geometries/` and optional `file_descriptor_set.binpb` from
-// `in_fs_path` into `out_fs_path` when `in_fs_path` is a distinct bundle
-// directory.
+// Copies `geometries/` from `in_fs_path` into `out_fs_path` when `in_fs_path`
+// is a distinct bundle directory.
 absl::Status CopySourceBundleArtifacts(const fs::path& in_fs_path,
                                        const fs::path& out_fs_path) {
   std::error_code ec;
@@ -77,33 +101,64 @@ absl::Status CopySourceBundleArtifacts(const fs::path& in_fs_path,
         out_fs_path / kBundleGeometriesSubdir,
         fs::copy_options::overwrite_existing | fs::copy_options::recursive));
   }
-  if (fs::is_regular_file(in_fs_path / kBundleFdsFilename, ec)) {
-    INTR_RETURN_IF_ERROR(CopyBundlePath(in_fs_path / kBundleFdsFilename,
-                                        out_fs_path / kBundleFdsFilename,
-                                        fs::copy_options::overwrite_existing));
-  }
   return absl::OkStatus();
 }
 
 }  // namespace
 
-absl::StatusOr<SceneObject> LoadSceneObject(absl::string_view input_path) {
+void AddFileDescriptorSetOption(CLI::App& cmd,
+                                std::vector<std::string>& fds_paths) {
+  cmd.add_option("--file_descriptor_set", fds_paths,
+                 "Path to a binary FileDescriptorSet proto used to resolve "
+                 "user_data types. Can be repeated.");
+}
+
+absl::StatusOr<std::optional<google::protobuf::FileDescriptorSet>>
+LoadFileDescriptorSets(absl::Span<const std::string> fds_paths) {
+  if (fds_paths.empty()) {
+    return std::nullopt;
+  }
+  google::protobuf::FileDescriptorSet merged;
+  absl::flat_hash_set<std::string> seen_files;
+  for (const std::string& path : fds_paths) {
+    INTR_ASSIGN_OR_RETURN(const std::string bytes,
+                          ReadFileBytes(fs::path(path)));
+    google::protobuf::FileDescriptorSet file_set;
+    if (!file_set.ParseFromString(bytes)) {
+      return absl::InvalidArgumentError(absl::StrCat(
+          "Failed to parse binary FileDescriptorSet from '", path, "'"));
+    }
+    for (const google::protobuf::FileDescriptorProto& file : file_set.file()) {
+      if (seen_files.insert(file.name()).second) {
+        *merged.add_file() = file;
+      }
+    }
+  }
+  return merged;
+}
+
+absl::StatusOr<SceneObject> LoadSceneObject(
+    absl::string_view input_path,
+    const google::protobuf::FileDescriptorSet* absl_nullable fds) {
   std::error_code ec;
   const fs::path in_fs_path(input_path);
-  SceneObject scene_object;
-  INTR_RETURN_IF_ERROR(
-      GetTextProto(fs::is_directory(in_fs_path, ec)
-                       ? (in_fs_path / kBundleSceneObjectFilename).string()
-                       : std::string(input_path),
-                   scene_object));
+  const fs::path source_path = fs::is_directory(in_fs_path, ec)
+                                   ? (in_fs_path / kBundleSceneObjectFilename)
+                                   : in_fs_path;
+  INTR_ASSIGN_OR_RETURN(const std::string pbtxt, ReadFileBytes(source_path));
+  INTR_ASSIGN_OR_RETURN(SceneObject scene_object,
+                        ParseSceneObjectPbtxt(pbtxt, fds));
   INTR_RETURN_IF_ERROR(ValidateSceneObject(scene_object));
   return scene_object;
 }
 
-absl::Status SaveSceneObject(const SceneObject& scene_object,
-                             absl::string_view input_path,
-                             absl::string_view output_path) {
+absl::Status SaveSceneObject(
+    const SceneObject& scene_object, absl::string_view input_path,
+    absl::string_view output_path,
+    const google::protobuf::FileDescriptorSet* absl_nullable fds) {
   INTR_RETURN_IF_ERROR(ValidateSceneObject(scene_object));
+  INTR_ASSIGN_OR_RETURN(const std::string text_proto,
+                        FormatSceneObjectPbtxt(scene_object, fds));
   std::error_code ec;
   const fs::path out_fs_path(output_path);
   std::string target_pbtxt_path(output_path);
@@ -119,11 +174,6 @@ absl::Status SaveSceneObject(const SceneObject& scene_object,
     INTR_RETURN_IF_ERROR(
         CopySourceBundleArtifacts(fs::path(input_path), out_fs_path));
     target_pbtxt_path = (out_fs_path / kBundleSceneObjectFilename).string();
-  }
-  std::string text_proto;
-  if (!google::protobuf::TextFormat::PrintToString(scene_object, &text_proto)) {
-    return absl::InternalError(absl::StrCat(
-        "Failed to format SceneObject for '", target_pbtxt_path, "'"));
   }
   std::ofstream output_file{target_pbtxt_path, std::ios::out | std::ios::trunc};
   if (!(output_file << text_proto).flush()) {

@@ -18,14 +18,17 @@
 
 #include <CLI/CLI.hpp>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/status/status.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
+#include "google/protobuf/descriptor.pb.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/math/pose3.h"
 #include "intrinsic/scene/proto/v1/entity.pb.h"
@@ -49,18 +52,24 @@ using RootPoseMap = absl::flat_hash_map<absl::string_view, Pose3d>;
 
 struct PrintOptions {
   std::string input_path;
+  std::vector<std::string> fds_paths;
 };
 
 struct PosesOptions {
   std::string input_path;
   std::string entity_name;
+  std::vector<std::string> fds_paths;
 };
 
 // Loads `opts.input_path` and writes its pretty-printed entity tree to
 // `stdout`.
 absl::Status RunPrint(const PrintOptions& opts) {
-  INTR_ASSIGN_OR_RETURN(const SceneObject scene_object,
-                        LoadSceneObject(opts.input_path));
+  INTR_ASSIGN_OR_RETURN(
+      const std::optional<google::protobuf::FileDescriptorSet> fds,
+      LoadFileDescriptorSets(opts.fds_paths));
+  INTR_ASSIGN_OR_RETURN(
+      const SceneObject scene_object,
+      LoadSceneObject(opts.input_path, fds.has_value() ? &*fds : nullptr));
   absl::PrintF("%s", PrettyPrintSceneObject(scene_object));
   return absl::OkStatus();
 }
@@ -69,8 +78,12 @@ absl::Status RunPrint(const PrintOptions& opts) {
 // deterministic tree order to `stdout`, optionally filtered to
 // `opts.entity_name`.
 absl::Status RunPoses(const PosesOptions& opts) {
-  INTR_ASSIGN_OR_RETURN(SceneObject movable_object,
-                        LoadSceneObject(opts.input_path));
+  INTR_ASSIGN_OR_RETURN(
+      const std::optional<google::protobuf::FileDescriptorSet> fds,
+      LoadFileDescriptorSets(opts.fds_paths));
+  INTR_ASSIGN_OR_RETURN(
+      SceneObject movable_object,
+      LoadSceneObject(opts.input_path, fds.has_value() ? &*fds : nullptr));
   INTR_ASSIGN_OR_RETURN(const SceneObjectView view,
                         SceneObjectView::Create(std::move(movable_object)));
   if (!opts.entity_name.empty() &&
@@ -112,6 +125,7 @@ void SetupInspectCommands(CLI::App& app) {
       ->add_option("-i,--input", print_opts->input_path,
                    "Input SceneObject bundle directory or .pbtxt file")
       ->required();
+  AddFileDescriptorSetOption(*print_cmd, print_opts->fds_paths);
   print_cmd->callback([print_opts]() { ThrowIfError(RunPrint(*print_opts)); });
 
   const auto poses_opts = std::make_shared<PosesOptions>(PosesOptions());
@@ -123,6 +137,7 @@ void SetupInspectCommands(CLI::App& app) {
       ->required();
   poses_cmd->add_option("-e,--entity", poses_opts->entity_name,
                         "Optional entity name filter");
+  AddFileDescriptorSetOption(*poses_cmd, poses_opts->fds_paths);
   poses_cmd->callback([poses_opts]() { ThrowIfError(RunPoses(*poses_opts)); });
 }
 

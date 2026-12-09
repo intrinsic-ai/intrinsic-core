@@ -20,12 +20,16 @@
 #include <array>
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
+#include <vector>
 
 #include "absl/functional/function_ref.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
+#include "absl/types/span.h"
+#include "google/protobuf/descriptor.pb.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/scene/processing/joint_editing.h"
 #include "intrinsic/scene/proto/v1/scene_object.pb.h"
@@ -46,35 +50,46 @@ using SceneObjectTransformFn =
 struct AddJointOptions {
   std::string input_path;
   std::string output_path;
+  std::vector<std::string> fds_paths;
   AddJointParams params;
 };
 
 struct UpdateJointOptions {
   std::string input_path;
   std::string output_path;
+  std::vector<std::string> fds_paths;
   UpdateJointParams params;
 };
 
 struct DeleteJointOptions {
   std::string input_path;
   std::string output_path;
+  std::vector<std::string> fds_paths;
   std::string joint_name;
 };
 
 // Loads `input_path`, transforms the SceneObject via `transform_fn`, and writes
-// the updated SceneObject to `output_path`.
+// the updated SceneObject to `output_path`, resolving `user_data` types with
+// `fds_paths`.
 absl::Status ApplySceneObjectEdit(absl::string_view input_path,
                                   absl::string_view output_path,
+                                  absl::Span<const std::string> fds_paths,
                                   SceneObjectTransformFn transform_fn) {
-  INTR_ASSIGN_OR_RETURN(const SceneObject loaded, LoadSceneObject(input_path));
+  INTR_ASSIGN_OR_RETURN(
+      const std::optional<google::protobuf::FileDescriptorSet> fds,
+      LoadFileDescriptorSets(fds_paths));
+  const google::protobuf::FileDescriptorSet* const fds_ptr =
+      fds.has_value() ? &*fds : nullptr;
+  INTR_ASSIGN_OR_RETURN(const SceneObject loaded,
+                        LoadSceneObject(input_path, fds_ptr));
   INTR_ASSIGN_OR_RETURN(const SceneObject updated, transform_fn(loaded));
-  return SaveSceneObject(updated, input_path, output_path);
+  return SaveSceneObject(updated, input_path, output_path, fds_ptr);
 }
 
 // Adds a joint configured by `opts` between `opts.input_path` and
 // `opts.output_path`.
 absl::Status RunAddJoint(const AddJointOptions& opts) {
-  return ApplySceneObjectEdit(opts.input_path, opts.output_path,
+  return ApplySceneObjectEdit(opts.input_path, opts.output_path, opts.fds_paths,
                               [&opts](const SceneObject& scene_object) {
                                 return AddJoint(scene_object, opts.params);
                               });
@@ -83,7 +98,7 @@ absl::Status RunAddJoint(const AddJointOptions& opts) {
 // Applies partial joint updates from `opts` between `opts.input_path` and
 // `opts.output_path`.
 absl::Status RunUpdateJoint(const UpdateJointOptions& opts) {
-  return ApplySceneObjectEdit(opts.input_path, opts.output_path,
+  return ApplySceneObjectEdit(opts.input_path, opts.output_path, opts.fds_paths,
                               [&opts](const SceneObject& scene_object) {
                                 return UpdateJoint(scene_object, opts.params);
                               });
@@ -91,7 +106,7 @@ absl::Status RunUpdateJoint(const UpdateJointOptions& opts) {
 
 // Deletes `opts.joint_name` between `opts.input_path` and `opts.output_path`.
 absl::Status RunDeleteJoint(const DeleteJointOptions& opts) {
-  return ApplySceneObjectEdit(opts.input_path, opts.output_path,
+  return ApplySceneObjectEdit(opts.input_path, opts.output_path, opts.fds_paths,
                               [&opts](const SceneObject& scene_object) {
                                 return DeleteJoint(scene_object,
                                                    opts.joint_name);
@@ -167,6 +182,7 @@ void SetupAddJointSubcommand(CLI::App& edit_cmd) {
       ->required()
       ->transform(MakeMotionTypeTransformer());
   BindJointFrameAndLimitsFlags(*add_cmd, add_opts->params);
+  AddFileDescriptorSetOption(*add_cmd, add_opts->fds_paths);
   add_cmd->callback([add_opts]() { ThrowIfError(RunAddJoint(*add_opts)); });
 }
 
@@ -189,6 +205,7 @@ void SetupUpdateJointSubcommand(CLI::App& edit_cmd) {
                    "Joint motion type (revolute, prismatic, fixed)")
       ->transform(MakeMotionTypeTransformer());
   BindJointFrameAndLimitsFlags(*update_cmd, update_opts->params);
+  AddFileDescriptorSetOption(*update_cmd, update_opts->fds_paths);
   update_cmd->callback(
       [update_opts]() { ThrowIfError(RunUpdateJoint(*update_opts)); });
 }
@@ -201,6 +218,7 @@ void SetupDeleteJointSubcommand(CLI::App& edit_cmd) {
       "delete_joint", "Delete a joint and reparent its child entities");
   BindJointTargetFlags(*delete_cmd, delete_opts->input_path,
                        delete_opts->output_path, delete_opts->joint_name);
+  AddFileDescriptorSetOption(*delete_cmd, delete_opts->fds_paths);
   delete_cmd->callback(
       [delete_opts]() { ThrowIfError(RunDeleteJoint(*delete_opts)); });
 }
