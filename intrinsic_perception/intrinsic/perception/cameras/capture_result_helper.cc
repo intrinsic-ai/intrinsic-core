@@ -51,6 +51,7 @@
 #include "intrinsic/perception/core/undistortion.h"
 #include "intrinsic/perception/proto_conversion/eigen_conversions.h"
 #include "intrinsic/util/status/ret_check.h"
+#include "intrinsic/util/status/status_builder.h"
 #include "intrinsic/util/status/status_macros.h"
 #include "opencv2/imgproc.hpp"
 #include "opencv2/imgproc/imgproc.hpp"
@@ -161,6 +162,20 @@ bool ShouldUndistort(
          !it->second.skip_undistortion;
 }
 
+bool HasUndistortableImageType(const SensorImage& sensor_image) {
+  return std::visit(
+      []<typename Traits>(const Image<Traits>&) {
+        return Undistortion::kSupportsTrait<Traits>;
+      },
+      sensor_image.image());
+}
+
+void LogUndistortionUnimplementedWarning() {
+  // TODO b/380194970 - Add support for point cloud undistortion.
+  LOG_FIRST_N(WARNING, 1)
+      << "Undistortion is unimplemented for this sensor image type";
+}
+
 template <typename SensorImageT>
 absl::StatusOr<SensorImage> UndistortImpl(SensorImageT&& sensor_image,
                                           const Undistortion& undistortion) {
@@ -175,13 +190,17 @@ absl::StatusOr<SensorImage> UndistortImpl(SensorImageT&& sensor_image,
         "Camera params of sensor image and undistortion don't match");
   }
 
-  // TODO b/380194970 - Add support for point cloud undistortion.
-  if (sensor_image.template Holds<Point32f>()) {
-    LOG(WARNING) << "Point sensor image undistortion unimplemented";
+  if (!HasUndistortableImageType(sensor_image)) {
+    LogUndistortionUnimplementedWarning();
     return std::forward<SensorImageT>(sensor_image);
-  } else if (sensor_image.template Holds<Normal32f>()) {
-    LOG(WARNING) << "Normal sensor image undistortion unimplemented";
-    return std::forward<SensorImageT>(sensor_image);
+  }
+
+  if (undistortion.camera_params().has_value() &&
+      sensor_image.Dimensions() != undistortion.camera_params()->Dimensions()) {
+    return ::intrinsic::InvalidArgumentErrorBuilder()
+           << "Image dimensions " << sensor_image.Dimensions()
+           << " do not match undistortion camera params dimensions "
+           << undistortion.camera_params()->Dimensions();
   }
 
   const int64_t sensor_id = sensor_image.sensor_id();
@@ -196,14 +215,15 @@ absl::StatusOr<SensorImage> UndistortImpl(SensorImageT&& sensor_image,
   return std::visit(
       [&]<typename ImageT>(ImageT&& img) -> absl::StatusOr<SensorImage> {
         using Decayed = std::decay_t<ImageT>;
-        if constexpr (std::is_same_v<Decayed, Image<Point32f>> ||
-                      std::is_same_v<Decayed, Image<Normal32f>>) {
-          return absl::UnimplementedError(
-              "Point/Normal undistortion unimplemented");
-        } else {
+        if constexpr (Undistortion::kSupportsTrait<
+                          typename Decayed::ImageTrait>) {
+          INTR_ASSIGN_OR_RETURN(Decayed undistorted_image,
+                                undistortion(std::forward<ImageT>(img)));
           return SensorImage(sensor_id, acquisition_time, camera_params,
-                             camera_t_sensor,
-                             undistortion(std::forward<ImageT>(img)));
+                             camera_t_sensor, std::move(undistorted_image));
+        } else {
+          return absl::InternalError(
+              "Non-undistortable image type should have been handled earlier");
         }
       },
       std::forward<SensorImageT>(sensor_image).image());
@@ -217,15 +237,27 @@ absl::StatusOr<SensorImage> UndistortWithMapImpl(
       !sensor_image.camera_params()->distortion_params.has_value()) {
     return std::forward<SensorImageT>(sensor_image);
   }
+  if (!HasUndistortableImageType(sensor_image)) {
+    LogUndistortionUnimplementedWarning();
+    return std::forward<SensorImageT>(sensor_image);
+  }
   const CameraParams& camera_params = *sensor_image.camera_params();
+  if (sensor_image.Dimensions() != camera_params.Dimensions()) {
+    return ::intrinsic::InvalidArgumentErrorBuilder()
+           << "Image dimensions " << sensor_image.Dimensions()
+           << " do not match undistortion camera params dimensions "
+           << camera_params.Dimensions();
+  }
   auto it = undistortion_by_sensor_id.find(sensor_image.sensor_id());
   if (it == undistortion_by_sensor_id.end() ||
       !it->second.camera_params().has_value() ||
       !CameraParamsNear(*it->second.camera_params(), camera_params, 0.0).ok()) {
-    it = undistortion_by_sensor_id
-             .insert_or_assign(sensor_image.sensor_id(),
-                               Undistortion(camera_params))
-             .first;
+    INTR_ASSIGN_OR_RETURN(Undistortion undistortion,
+                          Undistortion::Create(camera_params));
+    it =
+        undistortion_by_sensor_id
+            .insert_or_assign(sensor_image.sensor_id(), std::move(undistortion))
+            .first;
   }
   return UndistortImpl(std::forward<SensorImageT>(sensor_image), it->second);
 }
@@ -306,10 +338,7 @@ bool CanBeUndistorted(const CaptureResult& capture_result) {
   return std::any_of(
       capture_result.sensor_images.begin(), capture_result.sensor_images.end(),
       [](const SensorImage& sensor_image) {
-        // TODO b/380194970 - Remove point cloud check, once point cloud
-        // undistortion is implemented.
-        return !sensor_image.Holds<Point32f>() &&
-               !sensor_image.Holds<Normal32f>() &&
+        return HasUndistortableImageType(sensor_image) &&
                sensor_image.camera_params().has_value() &&
                sensor_image.camera_params()->distortion_params.has_value() &&
                !DistortionParamsNear(

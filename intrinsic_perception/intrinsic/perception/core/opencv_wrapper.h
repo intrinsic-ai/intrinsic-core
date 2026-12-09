@@ -303,8 +303,7 @@ absl::StatusOr<Pose3d> FromCVPose(const cv::Mat& rotation,
                                   const cv::Mat& translation);
 
 // Surrounds the given function with a try-catch block that converts all
-// exceptions to absl::Status. Also internally sets the OpenCV break-on-error
-// flag to false, which is required to suppress hardware exceptions.
+// exceptions to absl::Status.
 absl::Status TryCatchCvFunction(
     absl::FunctionRef<void()> f,
     absl::StatusCode code = absl::StatusCode::kInternal);
