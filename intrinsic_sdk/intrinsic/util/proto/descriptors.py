@@ -246,20 +246,24 @@ def _extract_locations_from_enum_type(
     )
 
 
+def join_full_name(package: str, name: str) -> str:
+  return f'{package}.{name}' if package else name
+
+
 def _extract_locations_from_file(
     file: descriptor_pb2.FileDescriptorProto,
     locations: dict[str, descriptor_pb2.SourceCodeInfo.Location],
 ):
   for i, message_type in enumerate(file.message_type):
     path = [descriptor_pb2.FileDescriptorProto.MESSAGE_TYPE_FIELD_NUMBER, i]
-    message_full_name = f'{file.package}.{message_type.name}'
+    message_full_name = join_full_name(file.package, message_type.name)
     _extract_locations_from_message_type(
         message_type, message_full_name, path, file.source_code_info, locations
     )
 
   for i, enum_type in enumerate(file.enum_type):
     path = [descriptor_pb2.FileDescriptorProto.ENUM_TYPE_FIELD_NUMBER, i]
-    enum_full_name = f'{file.package}.{enum_type.name}'
+    enum_full_name = join_full_name(file.package, enum_type.name)
     _extract_locations_from_enum_type(
         enum_type, enum_full_name, path, file.source_code_info, locations
     )
