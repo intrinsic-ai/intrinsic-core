@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "intrinsic/scene/mesh/scene_object_to_glb.h"
+#include "intrinsic/scene/conversion/scene_object_to_glb.h"
 
 #include <algorithm>
 #include <memory>

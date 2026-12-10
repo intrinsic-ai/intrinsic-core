@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef INTRINSIC_SCENE_MESH_SCENE_OBJECT_TO_GLB_H_
-#define INTRINSIC_SCENE_MESH_SCENE_OBJECT_TO_GLB_H_
+#ifndef INTRINSIC_SCENE_CONVERSION_SCENE_OBJECT_TO_GLB_H_
+#define INTRINSIC_SCENE_CONVERSION_SCENE_OBJECT_TO_GLB_H_
 
 #include <string>
 
@@ -39,4 +39,4 @@ absl::StatusOr<std::string> SceneObjectToGlb(
 
 }  // namespace intrinsic::scene_object
 
-#endif  // INTRINSIC_SCENE_MESH_SCENE_OBJECT_TO_GLB_H_
+#endif  // INTRINSIC_SCENE_CONVERSION_SCENE_OBJECT_TO_GLB_H_

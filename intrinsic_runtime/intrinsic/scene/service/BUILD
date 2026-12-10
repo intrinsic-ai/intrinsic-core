@@ -93,11 +93,11 @@ cc_library(
     deps = [
         "//intrinsic/util:file_helpers",
         "//intrinsic/util/archive:zip",
-        "//intrinsic_runtime/intrinsic/scene/mesh:scene_object_to_glb",
         "//intrinsic_runtime/intrinsic/scene/sdf:scene_object_to_sdf",
         "//intrinsic_runtime/intrinsic/scene/sdf:scene_object_to_zipped_sdf",
         "//intrinsic_sdk/intrinsic/geometry/storage:geometry_deserializer",
         "//intrinsic_sdk/intrinsic/geometry/storage:geometry_library",
+        "//intrinsic_sdk/intrinsic/scene/conversion:scene_object_to_glb",
         "//intrinsic_sdk/intrinsic/scene/conversion:user_data",
         "//intrinsic_sdk/intrinsic/scene/scene_object:scene_object_pbtxt",
         "//intrinsic_sdk/intrinsic/scene/util:scene_object_directory",
