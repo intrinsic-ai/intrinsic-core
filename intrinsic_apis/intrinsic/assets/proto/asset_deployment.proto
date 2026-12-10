@@ -16,6 +16,7 @@ syntax = "proto3";
 
 package intrinsic_proto.assets;
 
+import "google/api/annotations.proto";
 import "google/longrunning/operations.proto";
 import "google/protobuf/any.proto";
 import "intrinsic/assets/proto/id.proto";
@@ -43,7 +44,12 @@ service AssetDeploymentService {
   // `CreateResourceFromCatalogResponse`.
   // On failure, any changes applied to the workcell are reverted.
   rpc CreateResourceFromCatalog(CreateResourceFromCatalogRequest)
-      returns (google.longrunning.Operation) {}
+      returns (google.longrunning.Operation) {
+    option (google.api.http) = {
+      post: "/assetDeployment/v0/resources"
+      body: "*"
+    };
+  }
 
   // Deletes a previously added resource.
   // The world object corresponding to the resource instance is also deleted
@@ -53,6 +59,9 @@ service AssetDeploymentService {
     option (google.longrunning.operation_info) = {
       response_type: "google.protobuf.Empty"
       metadata_type: "DeleteResourceMetadata"
+    };
+    option (google.api.http) = {
+      delete: "/assetDeployment/v0/resources/{name}"
     };
   }
 
@@ -64,6 +73,10 @@ service AssetDeploymentService {
       returns (google.longrunning.Operation) {
     option (google.longrunning.operation_info) = {
       response_type: "Resource"
+    };
+    option (google.api.http) = {
+      patch: "/assetDeployment/v0/resources/{resource.name}"
+      body: "resource"
     };
   }
 }

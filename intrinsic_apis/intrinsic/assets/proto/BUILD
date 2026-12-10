@@ -47,6 +47,7 @@ proto_library(
     srcs = ["asset_deployment.proto"],
     deps = [
         ":id_proto",
+        "@com_google_googleapis//google/api:annotations_proto",
         "@com_google_googleapis//google/longrunning:operations_proto",
         "@com_google_protobuf//:any_proto",
         "@intrinsic_apis//intrinsic/assets/proto/v1:solution_validation_policy_proto",
@@ -75,6 +76,7 @@ cc_grpc_library(
 go_proto_library(
     name = "asset_deployment_go_proto",
     compilers = [
+        "@com_github_grpc_ecosystem_grpc_gateway_v2//protoc-gen-grpc-gateway:go_gen_grpc_gateway",
         "@io_bazel_rules_go//proto:go_grpc_v2",
         "@io_bazel_rules_go//proto:go_proto",
     ],
@@ -90,6 +92,7 @@ go_proto_library(
         "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_config_go_proto",
         "@intrinsic_apis//intrinsic/util/status:extended_status_go_proto",
         "@intrinsic_apis//intrinsic/world/proto:object_world_refs_go_proto",
+        "@org_golang_google_genproto_googleapis_api//annotations",
         "@org_golang_google_protobuf//types/known/anypb",
     ],
 )
