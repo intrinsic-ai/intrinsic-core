@@ -59,7 +59,10 @@ cc_library(
     hdrs = ["kinematic_checks.h"],
     deps = [
         "//intrinsic/world",
-        "//intrinsic_motion_planning/intrinsic/motion_planning/path_planning:kinematics_system_proxy_util",
+        "//intrinsic/world:kinematic_world_views",
+        "//intrinsic/world/collision:collision_checker",
+        "//intrinsic/world/collision/util:collision_world_util",
+        "//intrinsic_sdk/intrinsic/util/status:ret_check",
         "//intrinsic_sdk/intrinsic/util/status:status_builder",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "//intrinsic_sdk/intrinsic/world:entity_id",

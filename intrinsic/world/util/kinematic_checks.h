@@ -20,10 +20,10 @@
 
 namespace intrinsic {
 
-// Checks that every robot in `world` has a DoF kinematic view and that a
-// kinematics proxy can be created for every robot that has a Cartesian
-// kinematic view. Robots without a Cartesian kinematic view are skipped with a
-// warning.
+// Checks that every robot in `world` has a DoF kinematic view, and that every
+// robot with a Cartesian kinematic view has valid kinematic views and a
+// constructible collision checker. Robots without a Cartesian kinematic view
+// are skipped with a warning.
 absl::Status CheckKinematics(const World& world);
 
 }  // namespace intrinsic

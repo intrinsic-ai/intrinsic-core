@@ -14,17 +14,59 @@
 
 #include "intrinsic/world/util/kinematic_checks.h"
 
+#include <memory>
+
 #include "absl/log/log.h"
 #include "absl/status/status.h"
-#include "intrinsic/motion_planning/path_planning/kinematics_system_proxy_util.h"
+#include "intrinsic/util/status/ret_check.h"
 #include "intrinsic/util/status/status_builder.h"
 #include "intrinsic/util/status/status_macros.h"
+#include "intrinsic/world/cartesian_kinematic_view.h"
+#include "intrinsic/world/collision/collision_checker.h"
+#include "intrinsic/world/collision/util/collision_world_util.h"
+#include "intrinsic/world/dof_kinematic_view.h"
 #include "intrinsic/world/entity_id.h"
 #include "intrinsic/world/world.h"
 
 namespace intrinsic {
+namespace {
+
+absl::Status CheckRobotKinematics(const World& world,
+                                  const RobotCollectionsEntityId robot_id) {
+  INTR_ASSIGN_OR_RETURN(const bool is_kinematic_chain,
+                        world.IsChainKinematicChain(robot_id));
+  World world_copy = world.Clone();
+  std::unique_ptr<DofKinematicView> dof_view;
+  if (is_kinematic_chain) {
+    INTR_ASSIGN_OR_RETURN(const LinkEntityId base_link_id,
+                          world_copy.GetBaseLink(robot_id));
+    INTR_ASSIGN_OR_RETURN(
+        const AttachmentEntityId tip_id,
+        world_copy.GetFinalEntityOfRobotKinematicChain(robot_id));
+    // Validates movable joints exist along the base-to-tip chain for collision
+    // checking.
+    INTR_ASSIGN_OR_RETURN(dof_view,
+                          world_copy.GetDofKinematicView(base_link_id, tip_id));
+    // Validates full chain topology and FK/IK initialization between base and
+    // tip.
+    INTR_ASSIGN_OR_RETURN(
+        const std::unique_ptr<CartesianKinematicView> cart_view,
+        world_copy.GetCartesianKinematicView(base_link_id, tip_id));
+    INTR_RET_CHECK(cart_view != nullptr);
+  } else {
+    INTR_ASSIGN_OR_RETURN(dof_view, world_copy.GetDofKinematicView(robot_id));
+  }
+  INTR_ASSIGN_OR_RETURN(
+      const std::shared_ptr<CollisionChecker> collision_checker,
+      GetCollisionCheckerForDofView(&world_copy, *dof_view));
+  INTR_RET_CHECK(collision_checker != nullptr);
+  return absl::OkStatus();
+}
+
+}  // namespace
 
 absl::Status CheckKinematics(const World& world) {
+  // Verifies every robot's joint collection resolves to a valid DoF view.
   for (const RobotCollectionsEntityId robot_id :
        world.GetTypedEntityIds<RobotCollectionsEntityId>()) {
     if (const auto dof_view = world.GetDofKinematicView(robot_id);
@@ -35,6 +77,7 @@ absl::Status CheckKinematics(const World& world) {
     }
   }
 
+  // Skips robots without a solvable frame before chain and collision checks.
   for (const RobotCollectionsEntityId robot_id :
        world.GetTypedEntityIds<RobotCollectionsEntityId>()) {
     if (const auto cartesian_view = world.GetCartesianKinematicView(robot_id);
@@ -43,8 +86,8 @@ absl::Status CheckKinematics(const World& world) {
                    << " has no CartesianKinematicView. Skipping..";
       continue;
     }
-    INTR_RETURN_IF_ERROR(CreateKinematicsProxy(world, robot_id).status())
-        << "CreateKinematicsProxy fails with robot "
+    INTR_RETURN_IF_ERROR(CheckRobotKinematics(world, robot_id))
+        << "Kinematic check failed for robot "
         << world.GetLocalNameForEntityById(robot_id);
   }
   return absl::OkStatus();
