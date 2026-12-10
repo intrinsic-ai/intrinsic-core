@@ -608,6 +608,31 @@ void InitDynamicGotHookHelpers() {
 #endif
 }
 
+void* FindMainExecutableGotTarget(const char* symbol_name,
+                                  void* excluded_target) {
+  ScopedPlthookOperation op_guard;
+  plthook_t* plthook = nullptr;
+  if (plthook_open(&plthook, nullptr) != 0) {
+    return nullptr;
+  }
+  void* target = nullptr;
+  unsigned int pos = 0;
+  const char* name = nullptr;
+  void** got_slot = nullptr;
+  while (plthook_enum(plthook, &pos, &name, &got_slot) == 0) {
+    if (!SymbolNameMatches(name, symbol_name) || got_slot == nullptr) {
+      continue;
+    }
+    void* candidate = *got_slot;
+    if (candidate != nullptr && candidate != excluded_target) {
+      target = candidate;
+      break;
+    }
+  }
+  plthook_close(plthook);
+  return target;
+}
+
 bool InstallDynamicGotHooks(std::span<const HookTarget> targets) {
   ScopedPlthookOperation op_guard;
   // Loop over all shared libraries and the main executable.

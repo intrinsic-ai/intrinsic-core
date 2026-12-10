@@ -30,6 +30,14 @@ struct HookTarget {
 // or a `dl_iterate_phdr()` callback.
 void InitDynamicGotHookHelpers();
 
+// Returns a non-null function pointer from the main executable's GOT for
+// `symbol_name`, or nullptr if no eligible slot exists. Set `excluded_target`
+// to skip slots containing that pointer. During initialization this skips the
+// canonical PLT stub in `R_*_GLOB_DAT` to find the implementation in
+// `R_*_JUMP_SLOT`.
+void* FindMainExecutableGotTarget(const char* symbol_name,
+                                  void* excluded_target = nullptr);
+
 // Installs dynamic GOT/PLT hooks for all currently loaded shared libraries and
 // the main executable. Returns true on success.
 bool InstallDynamicGotHooks(std::span<const HookTarget> targets);

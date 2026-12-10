@@ -15,6 +15,7 @@
 #include "intrinsic/icon/utils/malloc_guard.h"
 
 #include <dlfcn.h>
+#include <elf.h>
 #include <execinfo.h>
 #include <link.h>
 #include <pthread.h>
@@ -108,51 +109,47 @@ constexpr std::size_t SaturatingMul(std::size_t a, std::size_t b) {
   return a * b;
 }
 
-constinit std::atomic<MallocFn*> real_malloc{nullptr};
-constinit std::atomic<CallocFn*> real_calloc{nullptr};
-constinit std::atomic<ReallocFn*> real_realloc{nullptr};
-constinit std::atomic<PosixMemalignFn*> real_posix_memalign{nullptr};
-constinit std::atomic<FreeFn*> real_free{nullptr};
-constinit std::atomic<DlopenFn*> real_dlopen{nullptr};
-constinit std::atomic<DlmopenFn*> real_dlmopen{nullptr};
-static_assert(std::atomic<DlopenFn*>::is_always_lock_free);
-static_assert(std::atomic<DlmopenFn*>::is_always_lock_free);
+template <typename Fn>
+struct ResolvedSymbol {
+  std::atomic<Fn*> real_fn{nullptr};
+  // Address of the main executable's canonical Procedure Linkage Table (PLT)
+  // stub for this symbol, or nullptr if none exists. A "canonical PLT stub"
+  // exists when an entry in the symbol table has its section header set to
+  // `SHN_UNDEF`, but still has a value. That value points to the PLT entry for
+  // the function, rather than the function body itself. The linker creates such
+  // entries in some situations to ensure pointer equality comparisons on a
+  // function address work as expected, even in the presence of dynamic linking.
+  //
+  // See the System V ABI Processor Supplement for AMD64 [1] for  more
+  // information about this mechanism, and the Global Offset Table (GOT) and PLT
+  // in general, particularly the section "Function Addresses".
+  //
+  // tl;dr:
+  // Sometimes a pointer to a function does not point to the function itself,
+  // but to its PLT entry. We need to take this into account when hooking
+  // functions, and take care not to call that PLT entry like a function, so we
+  // save the pointer.
+  //
+  // [1]:
+  // https://gitlab.com/x86-psABIs/x86-64-ABI/-/jobs/artifacts/master/raw/x86-64-ABI/abi.pdf?job=build
+  std::atomic<void*> canonical_plt_stub{nullptr};
+};
+
+constinit ResolvedSymbol<MallocFn> real_malloc;
+constinit ResolvedSymbol<CallocFn> real_calloc;
+constinit ResolvedSymbol<ReallocFn> real_realloc;
+constinit ResolvedSymbol<PosixMemalignFn> real_posix_memalign;
+constinit ResolvedSymbol<FreeFn> real_free;
+constinit ResolvedSymbol<DlopenFn> real_dlopen;
+constinit ResolvedSymbol<DlmopenFn> real_dlmopen;
+static_assert(std::atomic<void*>::is_always_lock_free);
 static_assert(std::atomic<MallocFn*>::is_always_lock_free);
 static_assert(std::atomic<CallocFn*>::is_always_lock_free);
 static_assert(std::atomic<ReallocFn*>::is_always_lock_free);
-static_assert(std::atomic<FreeFn*>::is_always_lock_free);
 static_assert(std::atomic<PosixMemalignFn*>::is_always_lock_free);
-
-const HookTarget kTargets[] = {
-    {
-        .name = "malloc",
-        .hook_func = reinterpret_cast<void*>(&MallocGuardInterceptMalloc),
-    },
-    {
-        .name = "calloc",
-        .hook_func = reinterpret_cast<void*>(&MallocGuardInterceptCalloc),
-    },
-    {
-        .name = "realloc",
-        .hook_func = reinterpret_cast<void*>(&MallocGuardInterceptRealloc),
-    },
-    {
-        .name = "free",
-        .hook_func = reinterpret_cast<void*>(&MallocGuardInterceptFree),
-    },
-    {
-        .name = "posix_memalign",
-        .hook_func =
-            reinterpret_cast<void*>(&MallocGuardInterceptPosixMemalign),
-    },
-    {
-        .name = "dlopen",
-        .hook_func = reinterpret_cast<void*>(&MallocGuardInterceptDlopen),
-    },
-    {
-        .name = "dlmopen",
-        .hook_func = reinterpret_cast<void*>(&MallocGuardInterceptDlmopen),
-    }};
+static_assert(std::atomic<FreeFn*>::is_always_lock_free);
+static_assert(std::atomic<DlopenFn*>::is_always_lock_free);
+static_assert(std::atomic<DlmopenFn*>::is_always_lock_free);
 
 constexpr const char* kAllocatorSymbols[] = {"malloc", "calloc", "realloc",
                                              "free", "posix_memalign"};
@@ -280,11 +277,157 @@ void* AllocateFromFallbackBuffer(std::size_t size, const char* caller_name) {
   return calloc_fallback_buffer + current_pos;
 }
 
+// Resolves `symbol_name` to its active global implementation.
+// - Falls back to `RTLD_NEXT` if `RTLD_DEFAULT` resolves to `interceptor`.
+// - If `RTLD_DEFAULT` returns a canonical PLT stub, records the stub in
+//   `*canonical_plt_out` and resolves the real implementation from the main
+//   executable's GOT slot (falling back to `RTLD_NEXT`). Without this, we'd run
+//   into two problems:
+//   - Our interceptor function would call the stub, which would resolve to our
+//     interceptor, which would call the stub, ...
+//   - We would not be able to find and hook shared-library `R_*_JUMP_SLOT`
+//     entries (which point to the real implementation rather than the canonical
+//     stub), but falsely count the library as using "custom allocators".
+// For more information on "canonical PLT stubs", see "Function Addresses" in
+// the System V ABI Processor Supplement for AMD64:
+// https://gitlab.com/x86-psABIs/x86-64-ABI/-/jobs/artifacts/master/raw/x86-64-ABI/abi.pdf?job=build
+template <typename Fn>
+  requires std::is_function_v<Fn>
+Fn* ResolveRealSymbol(const char* symbol_name, Fn* interceptor,
+                      void** canonical_plt_out = nullptr) {
+  // Clear `canonical_plt_out`
+  if (canonical_plt_out != nullptr) {
+    *canonical_plt_out = nullptr;
+  }
+  // 1. Look up `symbol_name`.
+  void* raw = ::dlsym(RTLD_DEFAULT, symbol_name);
+
+  if (raw == reinterpret_cast<void*>(interceptor)) {
+    // 2. If the result of  `dlsym(RTLD_DEFAULT, symbol_name)` is the same as
+    //    `interceptor`, it can't be the "real" implementation. Keep going and
+    //    try `RTLD_NEXT`.
+    raw = ::dlsym(RTLD_NEXT, symbol_name);
+  }
+  if (raw != nullptr) {
+    // 3. Inspect the ELF symbol table entry for `raw`. If
+    //    `st_shndx == SHN_UNDEF`, then `raw` doesn't point to the actual
+    //    function body but to its PLT entry (see documentation in
+    //    `ResolvedSymbol`). Record the stub so later custom-allocator selection
+    //    can recognize `R_*_GLOB_DAT` entries in shared libraries that point to
+    //    it as the default allocator, then follow the main executable's GOT
+    //    slot (or `RTLD_NEXT`) to obtain the true implementation.
+    Dl_info dl_info{};
+    const ElfW(Sym)* sym = nullptr;
+    if (::dladdr1(raw, &dl_info,
+                  reinterpret_cast<void**>(const_cast<ElfW(Sym)**>(&sym)),
+                  RTLD_DL_SYMENT) != 0 &&
+        sym != nullptr && sym->st_shndx == SHN_UNDEF) {
+      if (canonical_plt_out != nullptr) {
+        *canonical_plt_out = raw;
+      }
+      void* main_target =
+          FindMainExecutableGotTarget(symbol_name, /*excluded_target=*/raw);
+      if (main_target != nullptr && main_target != raw &&
+          main_target != reinterpret_cast<void*>(interceptor)) {
+        raw = main_target;
+      } else {
+        raw = ::dlsym(RTLD_NEXT, symbol_name);
+      }
+    }
+  }
+  if (raw == nullptr) {
+    RtSafeLog("Could not find symbol for ", symbol_name, ".");
+    std::abort();
+  }
+  return reinterpret_cast<Fn*>(raw);
+}
+
+// Returns the cached real function pointer for `symbol`, lazily resolving and
+// publishing both `real_fn` and `canonical_plt_stub` on first use. Must be
+// called only where `dlsym()` and `dladdr1()` are safe to invoke (outside
+// `dl_iterate_phdr()` and without holding
+// `malloc_guard_install_counter_mutex`).
+template <typename Fn>
+Fn* EnsureRealSymbolResolved(ResolvedSymbol<Fn>& symbol,
+                             const char* symbol_name, Fn* interceptor) {
+  Fn* func = symbol.real_fn.load(std::memory_order_acquire);
+  if (func == nullptr) [[unlikely]] {
+    void* canonical_stub = nullptr;
+    func = ResolveRealSymbol(symbol_name, interceptor, &canonical_stub);
+    symbol.canonical_plt_stub.store(canonical_stub, std::memory_order_release);
+    symbol.real_fn.store(func, std::memory_order_release);
+  }
+  return func;
+}
+
+using RealSymbolResolver = void(const char* symbol_name);
+
+// Combines a `HookTarget` with its one-time symbol resolver so the hooked
+// target table and `PreResolveRealFunctions()` share a single source of truth.
+struct ManagedHookTarget {
+  HookTarget hook_target;
+  RealSymbolResolver* resolve_real_symbol;
+};
+
+template <typename Fn, ResolvedSymbol<Fn>& kRealSymbol, Fn* kInterceptor>
+  requires std::is_function_v<Fn>
+ManagedHookTarget MakeStaticHookTarget(const char* name) {
+  return ManagedHookTarget{
+      .hook_target =
+          HookTarget{
+              .name = name,
+              .hook_func = reinterpret_cast<void*>(kInterceptor),
+          },
+      .resolve_real_symbol =
+          [](const char* symbol_name) {
+            auto result [[maybe_unused]] = EnsureRealSymbolResolved(
+                kRealSymbol, symbol_name, kInterceptor);
+          },
+  };
+}
+
+const std::array kManagedTargets = {
+    MakeStaticHookTarget<MallocFn, real_malloc, &MallocGuardInterceptMalloc>(
+        "malloc"),
+    MakeStaticHookTarget<CallocFn, real_calloc, &MallocGuardInterceptCalloc>(
+        "calloc"),
+    MakeStaticHookTarget<ReallocFn, real_realloc, &MallocGuardInterceptRealloc>(
+        "realloc"),
+    MakeStaticHookTarget<FreeFn, real_free, &MallocGuardInterceptFree>("free"),
+    MakeStaticHookTarget<PosixMemalignFn, real_posix_memalign,
+                         &MallocGuardInterceptPosixMemalign>("posix_memalign"),
+    MakeStaticHookTarget<DlopenFn, real_dlopen, &MallocGuardInterceptDlopen>(
+        "dlopen"),
+    MakeStaticHookTarget<DlmopenFn, real_dlmopen, &MallocGuardInterceptDlmopen>(
+        "dlmopen"),
+};
+
+const std::array<HookTarget, kManagedTargets.size()> kTargets = []() {
+  std::array<HookTarget, kManagedTargets.size()> targets{};
+  for (std::size_t i = 0; i < kManagedTargets.size(); ++i) {
+    targets[i] = kManagedTargets[i].hook_target;
+  }
+  return targets;
+}();
+
+// Eagerly resolves every cached global target once, before acquiring
+// `malloc_guard_install_counter_mutex` or installing GOT hooks. This ensures:
+// - Neither `dl_iterate_phdr()` callbacks nor code holding
+//   `malloc_guard_install_counter_mutex` ever calls `dlsym()`/`dladdr1()`
+//   (avoiding lock-order inversions against glibc's `dl_load_lock`).
+// - The first post-install call to an allocator function on a real-time thread
+//   never pays a lazy `dlsym()` lookup.
+void PreResolveRealFunctions() {
+  for (const auto& managed_target : kManagedTargets) {
+    managed_target.resolve_real_symbol(managed_target.hook_target.name);
+  }
+}
+
 // malloc handler
 void* MallocGuardInterceptMalloc(std::size_t size) {
   static thread_local bool malloc_in_init = false;
 
-  MallocFn* func = real_malloc.load(std::memory_order_acquire);
+  MallocFn* func = real_malloc.real_fn.load(std::memory_order_acquire);
   if (!func) [[unlikely]] {
     // Fallback if `dlsym()` ever triggers an intercepted allocation before
     // `real_malloc` is populated.
@@ -292,16 +435,13 @@ void* MallocGuardInterceptMalloc(std::size_t size) {
       return AllocateFromFallbackBuffer(size, "malloc");
     }
     malloc_in_init = true;
-    func = reinterpret_cast<MallocFn*>(::dlsym(RTLD_DEFAULT, "malloc"));
-    if (func == &MallocGuardInterceptMalloc) {
-      func = reinterpret_cast<MallocFn*>(::dlsym(RTLD_NEXT, "malloc"));
-    }
+    void* canonical_stub = nullptr;
+    func = ResolveRealSymbol("malloc", &MallocGuardInterceptMalloc,
+                             &canonical_stub);
     malloc_in_init = false;
-    if (!func) {
-      RtSafeLog("Could not find symbol for malloc.");
-      std::abort();
-    }
-    real_malloc.store(func, std::memory_order_release);
+    real_malloc.canonical_plt_stub.store(canonical_stub,
+                                         std::memory_order_release);
+    real_malloc.real_fn.store(func, std::memory_order_release);
   }
 
   if (AreMallocGuardHooksInstalled() && MallocGuard::IsMallocGuarded())
@@ -314,19 +454,8 @@ void* MallocGuardInterceptMalloc(std::size_t size) {
 
 // realloc handler
 void* MallocGuardInterceptRealloc(void* ptr, std::size_t size) {
-  ReallocFn* func = real_realloc.load(std::memory_order_acquire);
-  if (!func) [[unlikely]] {
-    func = reinterpret_cast<ReallocFn*>(::dlsym(RTLD_DEFAULT, "realloc"));
-    if (func == &MallocGuardInterceptRealloc) {
-      func = reinterpret_cast<ReallocFn*>(::dlsym(RTLD_NEXT, "realloc"));
-    }
-    if (!func) {
-      RtSafeLog("Could not find symbol for realloc.");
-      std::abort();
-    }
-    real_realloc.store(func, std::memory_order_release);
-  }
-
+  ReallocFn* func = EnsureRealSymbolResolved(real_realloc, "realloc",
+                                             &MallocGuardInterceptRealloc);
   if (AreMallocGuardHooksInstalled() && MallocGuard::IsMallocGuarded())
       [[unlikely]] {
     ReportAllocation(size);
@@ -338,21 +467,9 @@ void* MallocGuardInterceptRealloc(void* ptr, std::size_t size) {
 // posix_memalign handler
 int MallocGuardInterceptPosixMemalign(void** memptr, size_t alignment,
                                       size_t size) {
-  PosixMemalignFn* func = real_posix_memalign.load(std::memory_order_acquire);
-  if (!func) [[unlikely]] {
-    func = reinterpret_cast<PosixMemalignFn*>(
-        ::dlsym(RTLD_DEFAULT, "posix_memalign"));
-    if (func == &MallocGuardInterceptPosixMemalign) {
-      func = reinterpret_cast<PosixMemalignFn*>(
-          ::dlsym(RTLD_NEXT, "posix_memalign"));
-    }
-    if (!func) {
-      RtSafeLog("Could not find symbol for posix_memalign.");
-      std::abort();
-    }
-    real_posix_memalign.store(func, std::memory_order_release);
-  }
-
+  PosixMemalignFn* func =
+      EnsureRealSymbolResolved(real_posix_memalign, "posix_memalign",
+                               &MallocGuardInterceptPosixMemalign);
   if (AreMallocGuardHooksInstalled() && MallocGuard::IsMallocGuarded())
       [[unlikely]] {
     ReportAllocation(size);
@@ -365,7 +482,7 @@ int MallocGuardInterceptPosixMemalign(void** memptr, size_t alignment,
 void* MallocGuardInterceptCalloc(std::size_t nmemb, std::size_t size) {
   static thread_local bool calloc_in_init = false;
 
-  CallocFn* func = real_calloc.load(std::memory_order_acquire);
+  CallocFn* func = real_calloc.real_fn.load(std::memory_order_acquire);
   if (!func) [[unlikely]] {
     if (calloc_in_init) {
       if (size != 0 && nmemb > std::numeric_limits<std::size_t>::max() / size) {
@@ -377,16 +494,13 @@ void* MallocGuardInterceptCalloc(std::size_t nmemb, std::size_t size) {
       return AllocateFromFallbackBuffer(nmemb * size, "calloc");
     }
     calloc_in_init = true;
-    func = reinterpret_cast<CallocFn*>(::dlsym(RTLD_DEFAULT, "calloc"));
-    if (func == &MallocGuardInterceptCalloc) {
-      func = reinterpret_cast<CallocFn*>(::dlsym(RTLD_NEXT, "calloc"));
-    }
+    void* canonical_stub = nullptr;
+    func = ResolveRealSymbol("calloc", &MallocGuardInterceptCalloc,
+                             &canonical_stub);
     calloc_in_init = false;
-    if (!func) {
-      RtSafeLog("Could not find symbol for calloc.");
-      std::abort();
-    }
-    real_calloc.store(func, std::memory_order_release);
+    real_calloc.canonical_plt_stub.store(canonical_stub,
+                                         std::memory_order_release);
+    real_calloc.real_fn.store(func, std::memory_order_release);
   }
 
   if (AreMallocGuardHooksInstalled() && MallocGuard::IsMallocGuarded())
@@ -408,22 +522,19 @@ void MallocGuardInterceptFree(void* ptr) {
   }
   static thread_local bool free_in_init = false;
 
-  FreeFn* func = real_free.load(std::memory_order_acquire);
+  FreeFn* func = real_free.real_fn.load(std::memory_order_acquire);
   if (!func) [[unlikely]] {
     if (free_in_init) {
       return;
     }
     free_in_init = true;
-    func = reinterpret_cast<FreeFn*>(::dlsym(RTLD_DEFAULT, "free"));
-    if (func == &MallocGuardInterceptFree) {
-      func = reinterpret_cast<FreeFn*>(::dlsym(RTLD_NEXT, "free"));
-    }
+    void* canonical_stub = nullptr;
+    func =
+        ResolveRealSymbol("free", &MallocGuardInterceptFree, &canonical_stub);
     free_in_init = false;
-    if (!func) {
-      RtSafeLog("Could not find symbol for free.");
-      std::abort();
-    }
-    real_free.store(func, std::memory_order_release);
+    real_free.canonical_plt_stub.store(canonical_stub,
+                                       std::memory_order_release);
+    real_free.real_fn.store(func, std::memory_order_release);
   }
   func(ptr);
 }
@@ -481,18 +592,8 @@ void CheckNoCustomAllocatorOrDeepbind(void* handle, const char* filename,
 
 // dlopen handler
 void* MallocGuardInterceptDlopen(const char* filename, int flags) {
-  DlopenFn* func = real_dlopen.load(std::memory_order_acquire);
-  if (!func) [[unlikely]] {
-    func = reinterpret_cast<DlopenFn*>(::dlsym(RTLD_DEFAULT, "dlopen"));
-    if (func == &MallocGuardInterceptDlopen) {
-      func = reinterpret_cast<DlopenFn*>(::dlsym(RTLD_NEXT, "dlopen"));
-    }
-    if (!func) {
-      RtSafeLog("Could not find symbol for dlopen.");
-      std::abort();
-    }
-    real_dlopen.store(func, std::memory_order_release);
-  }
+  DlopenFn* func = EnsureRealSymbolResolved(real_dlopen, "dlopen",
+                                            &MallocGuardInterceptDlopen);
 
   // Bypass the interceptor if the current thread is already installing or
   // uninstalling GOT hooks via `plthook`, so internal `dlopen()` calls made by
@@ -529,18 +630,8 @@ void* MallocGuardInterceptDlopen(const char* filename, int flags) {
 // dlmopen handler
 void* MallocGuardInterceptDlmopen(Lmid_t lmid, const char* filename,
                                   int flags) {
-  DlmopenFn* func = real_dlmopen.load(std::memory_order_acquire);
-  if (!func) [[unlikely]] {
-    func = reinterpret_cast<DlmopenFn*>(::dlsym(RTLD_DEFAULT, "dlmopen"));
-    if (func == &MallocGuardInterceptDlmopen) {
-      func = reinterpret_cast<DlmopenFn*>(::dlsym(RTLD_NEXT, "dlmopen"));
-    }
-    if (!func) {
-      RtSafeLog("Could not find symbol for dlmopen.");
-      std::abort();
-    }
-    real_dlmopen.store(func, std::memory_order_release);
-  }
+  DlmopenFn* func = EnsureRealSymbolResolved(real_dlmopen, "dlmopen",
+                                             &MallocGuardInterceptDlmopen);
 
   // Bypass the interceptor if the current thread is already installing or
   // uninstalling GOT hooks via `plthook`, so internal `dlmopen()` calls made by
@@ -877,6 +968,7 @@ bool InstallMallocGuardHooks() {
   static std::once_flag init_once;
   std::call_once(init_once, []() {
     intrinsic::icon::InitRtStackTrace();
+    PreResolveRealFunctions();
     intrinsic::icon::InitDynamicGotHookHelpers();
   });
 
