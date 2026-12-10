@@ -326,18 +326,7 @@ cc_library(
     ],
 )
 
-cc_library(
+alias(
     name = "geometric_transform",
-    srcs = ["geometric_transform.cc"],
-    hdrs = ["geometric_transform.h"],
-    deps = [
-        "//intrinsic_sdk/intrinsic/eigenmath",
-        "//intrinsic_sdk/intrinsic/eigenmath:rotation_utils",
-        "//intrinsic_sdk/intrinsic/math:pose3",
-        "//intrinsic_sdk/intrinsic/math:proto_conversion",
-        "//intrinsic_sdk/intrinsic/util:eigen",
-        "//intrinsic_sdk/intrinsic/util/status:status_macros",
-        "@abseil-cpp//absl/status:statusor",
-        "@intrinsic_apis//intrinsic/geometry/proto/v1:geometric_transform_cc_proto",
-    ],
+    actual = "//intrinsic_sdk/intrinsic/geometry/api:geometric_transform",
 )
