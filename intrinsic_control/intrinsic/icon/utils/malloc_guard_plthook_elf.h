@@ -24,6 +24,12 @@ struct HookTarget {
   void* hook_func;
 };
 
+// Performs one-time dynamic-linker helper lookup (e.g., `_dl_find_object` on
+// glibc >= 2.35) via `dlsym()`. Must be called outside `dl_iterate_phdr()` and
+// without holding any lock that could be acquired inside a dynamic-linker call
+// or a `dl_iterate_phdr()` callback.
+void InitDynamicGotHookHelpers();
+
 // Installs dynamic GOT/PLT hooks for all currently loaded shared libraries and
 // the main executable. Returns true on success.
 bool InstallDynamicGotHooks(std::span<const HookTarget> targets);

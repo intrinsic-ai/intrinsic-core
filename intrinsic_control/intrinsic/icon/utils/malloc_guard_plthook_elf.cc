@@ -15,7 +15,9 @@
 #include "malloc_guard_plthook_elf.h"
 
 #include <dlfcn.h>
+#include <elf.h>
 #include <link.h>
+#include <sys/auxv.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -28,8 +30,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <new>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -39,6 +43,10 @@
 
 namespace intrinsic::icon {
 namespace {
+
+// Address of the first non-empty PT_LOAD segment. Unique among currently
+// mapped objects, but a later load can occupy the same address.
+using LoadedLibraryId = std::uintptr_t;
 
 struct HookedGotSlot {
   void** got_slot = nullptr;
@@ -50,12 +58,60 @@ struct HookedLibraryState {
   std::string libname;
   // Every GOT slot rewritten for this library (covering both `R_*_JUMP_SLOT`
   // and `R_*_GLOB_DAT` entries, which may even hold distinct pre-hook values in
-  // a non-PIE process).
+  // a non-PIE process). Always non-empty for entries stored in
+  // `OriginalFunctionsMap()`.
   std::vector<HookedGotSlot> hooked_slots;
 };
 
-std::unordered_map<std::string, HookedLibraryState> original_functions_map;
-std::mutex original_functions_mutex;
+// Returns the map of hooked library mappings and their pre-hook GOT pointers.
+//
+// Constructed lazily via placement `new` into aligned static storage rather
+// than as a plain `static std::unordered_map` so its destructor is never
+// registered with `__cxa_atexit` and never runs during process shutdown (for
+// example, when `_dl_fini` invokes `dlclose()` after static destructors run).
+// Placement `new` into static storage keeps C++11 thread-safe once-init and
+// avoids a separate heap allocation for the map object itself.
+std::unordered_map<LoadedLibraryId, HookedLibraryState>&
+OriginalFunctionsMap() {
+  using Map = std::unordered_map<LoadedLibraryId, HookedLibraryState>;
+  alignas(Map) static std::byte storage[sizeof(Map)];
+  static Map* map = ::new (static_cast<void*>(storage)) Map();
+  return *map;
+}
+
+// Require `std::mutex` to be trivially destructible so no `__cxa_atexit`
+// destructor is registered and `original_functions_mutex` remains valid during
+// process shutdown (for example, when `_dl_fini` invokes `dlclose()` after
+// static destructors run). If a future standard library makes `std::mutex`
+// non-trivially destructible, replace this with a non-destructed wrapper.
+static_assert(std::is_trivially_destructible_v<std::mutex>);
+// Protects `OriginalFunctionsMap()`.
+// Pure leaf lock: acquired inside `dl_iterate_phdr()` callbacks while glibc's
+// `dl_load_write_lock` is held, so nothing may acquire another mutex or call
+// any dynamic-linker function (`dl_iterate_phdr`, `dlopen`, `dlmopen`,
+// `dlclose`, `dlsym`, `dladdr`, `dladdr1`) while holding this mutex.
+constinit std::mutex original_functions_mutex;
+
+#if defined(__GLIBC__) && defined(__LP64__)
+// Matches the fixed 96-byte public ABI of glibc >= 2.35 `struct dl_find_object`
+// (`<dlfcn.h>` on LP64 targets, where `DLFO_STRUCT_HAS_EH_DBASE` and
+// `DLFO_STRUCT_HAS_EH_COUNT` are 0). Declared locally so builds targeting an
+// older glibc sysroot can still query `_dl_find_object()` opportunistically at
+// runtime via `dlsym()`.
+struct GlibcDlFindObject {
+  unsigned long long dlfo_flags;
+  void* dlfo_map_start;
+  void* dlfo_map_end;
+  struct link_map* dlfo_link_map;
+  void* dlfo_eh_frame;
+  void* dlfo_sframe;
+  unsigned long long dlfo_reserved[6];
+};
+static_assert(sizeof(GlibcDlFindObject) == 96);
+using DlFindObjectFn = int(void* address, GlibcDlFindObject* result);
+constinit std::atomic<DlFindObjectFn*> dl_find_object_fn{nullptr};
+static_assert(std::atomic<DlFindObjectFn*>::is_always_lock_free);
+#endif
 
 thread_local int plthook_operation_depth = 0;
 
@@ -65,6 +121,163 @@ struct ScopedPlthookOperation {
   ScopedPlthookOperation(const ScopedPlthookOperation&) = delete;
   ScopedPlthookOperation& operator=(const ScopedPlthookOperation&) = delete;
 };
+
+// Returns the runtime start address (`dlpi_addr + p_vaddr`) of `info`'s first
+// non-empty `PT_LOAD` segment (`dl_iterate_phdr(3)`). Unlike raw `dlpi_addr`
+// (which can be 0 for multiple objects at once: non-PIE `ET_EXEC`, prelinked
+// DSOs, and `--image-base` DSOs mapped at their preferred address), mapped
+// `PT_LOAD` segments of simultaneously loaded objects are strictly disjoint.
+LoadedLibraryId GetLoadedLibraryId(const struct dl_phdr_info* info) {
+  for (ElfW(Half) i = 0; i < info->dlpi_phnum; ++i) {
+    const ElfW(Phdr) & phdr = info->dlpi_phdr[i];
+    if (phdr.p_type == PT_LOAD && phdr.p_memsz > 0) {
+      return static_cast<LoadedLibraryId>(info->dlpi_addr + phdr.p_vaddr);
+    }
+  }
+  return static_cast<LoadedLibraryId>(info->dlpi_addr);
+}
+
+// linux-vdso is a kernel-injected virtual dynamic shared object used to
+// accelerate certain syscalls. It does not use standard PLT/GOT mechanisms, so
+// we cannot and do not need to hook it. See
+// https://man7.org/linux/man-pages/man7/vdso.7.html
+bool IsVdso(const struct dl_phdr_info* info, std::string_view libname) {
+  // Compare `AT_SYSINFO_EHDR` (the runtime address of the vDSO ELF header) to
+  // `GetLoadedLibraryId(info)` (`dlpi_addr + p_vaddr`) rather than the raw
+  // `dlpi_addr` slide: this handles vDSOs with a non-zero base `p_vaddr` and
+  // cannot collide with a `--image-base` DSO whose slide happens to match.
+  static const LoadedLibraryId kVdsoId =
+      static_cast<LoadedLibraryId>(getauxval(AT_SYSINFO_EHDR));
+  if (kVdsoId != 0 && GetLoadedLibraryId(info) == kVdsoId) {
+    return true;
+  }
+  return libname == "linux-vdso.so.1" || libname == "linux-gate.so.1";
+}
+
+// Returns true if `dynamic_section` contains a relocation table (`DT_JMPREL` or
+// `DT_RELA`/`DT_REL`) that `plthook` inspects. Data-only or `DT_RELR`-only DSOs
+// lack both and have no GOT/PLT function entries to hook.
+bool HasPlthookRelocationTable(const ElfW(Dyn) * dynamic_section) {
+#if defined(__i386__) || (defined(__arm__) && !defined(__aarch64__))
+  constexpr ElfW(Sxword) kPlthookDtRel = DT_REL;
+#else
+  constexpr ElfW(Sxword) kPlthookDtRel = DT_RELA;
+#endif
+  for (const ElfW(Dyn)* dyn = dynamic_section; dyn->d_tag != DT_NULL; ++dyn) {
+    if (dyn->d_tag == DT_JMPREL || dyn->d_tag == kPlthookDtRel) {
+      return true;
+    }
+  }
+  return false;
+}
+
+enum class OpenPlthookResult {
+  kOk,
+  // The object has no GOT/PLT entries ready to hook (e.g., a pure-data DSO
+  // without `DT_JMPREL`/`DT_REL(A)`, or an object still mid-relocation in an
+  // unintercepted concurrent loader call).
+  kSkip,
+  kError,
+};
+
+// Opens `plthook_out` for `info` from inside a `dl_iterate_phdr()` callback
+// without acquiring glibc's `dl_load_lock`.
+//
+// In glibc, `dlopen()` and `dlclose()` acquire `dl_load_lock` first and
+// `dl_load_write_lock` second, whereas `dl_iterate_phdr()` holds
+// `dl_load_write_lock` while invoking its callback. Calling `dladdr1()`,
+// `dlopen()`, or `dlsym()` inside the callback would acquire `dl_load_lock` and
+// AB-BA deadlock against a concurrent `dlopen()` or `dlclose()`.
+// - Lock definitions and ordering:
+//   https://sourceware.org/git/?p=glibc.git;a=blob;f=sysdeps/generic/ldsodefs.h
+//   https://sourceware.org/git/?p=glibc.git;a=blob;f=elf/dl-open.c
+//   https://sourceware.org/git/?p=glibc.git;a=blob;f=elf/dl-close.c
+//   https://sourceware.org/git/?p=glibc.git;a=blob;f=elf/dl-iteratephdr.c
+//   https://sourceware.org/git/?p=glibc.git;a=blob;f=elf/dl-addr.c
+//
+// Instead, we walk `_r_debug.r_map` directly to locate `struct link_map*` for
+// `info`. Holding `dl_load_write_lock` keeps the default-namespace link-map
+// list stable throughout the callback. See the glibc manual on `_r_debug` and
+// `struct link_map`:
+//   https://sourceware.org/glibc/manual/latest/html_node/Dynamic-Linker-Introspection.html
+//
+// We then pass that `link_map*` to `plthook_open_by_handle()`, which calls
+// `dlinfo(..., RTLD_DI_LINKMAP, ...)`. In glibc's `dlinfo_doit()`,
+// `RTLD_DI_LINKMAP` returns the `link_map*` directly without acquiring
+// `dl_load_lock`:
+//   https://man7.org/linux/man-pages/man3/dlinfo.3.html
+//   https://sourceware.org/git/?p=glibc.git;a=blob;f=dlfcn/dlinfo.c
+OpenPlthookResult OpenPlthookForLibrary(const struct dl_phdr_info* info,
+                                        bool skip_if_unrelocated,
+                                        plthook_t** plthook_out,
+                                        const char** error_out) {
+  const ElfW(Dyn)* dynamic_section = nullptr;
+  for (ElfW(Half) i = 0; i < info->dlpi_phnum; ++i) {
+    const ElfW(Phdr) & phdr = info->dlpi_phdr[i];
+    if (phdr.p_type == PT_DYNAMIC) {
+      dynamic_section =
+          reinterpret_cast<const ElfW(Dyn)*>(info->dlpi_addr + phdr.p_vaddr);
+      break;
+    }
+  }
+  if (dynamic_section == nullptr) {
+    return OpenPlthookResult::kSkip;
+  }
+
+  struct link_map* lmap = nullptr;
+  for (struct link_map* lm = _r_debug.r_map; lm != nullptr; lm = lm->l_next) {
+    if (lm->l_ld == dynamic_section && lm->l_addr == info->dlpi_addr) {
+      lmap = lm;
+      break;
+    }
+  }
+  if (lmap == nullptr) {
+    if (error_out != nullptr) {
+      *error_out = "could not locate link_map for loaded object";
+    }
+    return OpenPlthookResult::kError;
+  }
+#if defined(__GLIBC__) && defined(__LP64__)
+  // On glibc >= 2.35, `_dl_find_object()` is thread-safe and async-signal-safe
+  // (lock-free), so it can be called inside `dl_iterate_phdr()` without
+  // acquiring `dl_load_lock`:
+  //   https://sourceware.org/glibc/manual/latest/html_node/Dynamic-Linker-Introspection.html
+  //   https://sourceware.org/git/?p=glibc.git;a=blob;f=elf/dl-find_object.c
+  //
+  // Glibc registers a newly loaded object with `_dl_find_object()` only after
+  // `_dl_relocate_object()` and `_dl_protect_relro()` finish (see
+  // `elf/dl-open.c`). Checking `dlfo_link_map == lmap` skips any object still
+  // mid-relocation in an unintercepted concurrent loader call (such as a
+  // pre-install `dlopen()` or glibc-internal `__libc_dlopen_mode()`), avoiding
+  // reading uninitialized GOT entries or racing with `PT_GNU_RELRO` page
+  // protection.
+  if (skip_if_unrelocated) {
+    if (DlFindObjectFn* find_obj =
+            dl_find_object_fn.load(std::memory_order_acquire);
+        find_obj != nullptr) {
+      GlibcDlFindObject dlfo{};
+      void* seg_addr = reinterpret_cast<void*>(GetLoadedLibraryId(info));
+      if (find_obj(seg_addr, &dlfo) != 0 || dlfo.dlfo_link_map != lmap) {
+        return OpenPlthookResult::kSkip;
+      }
+    }
+  }
+#endif
+  if (!HasPlthookRelocationTable(lmap->l_ld)) {
+    return OpenPlthookResult::kSkip;
+  }
+
+  int status = (lmap == _r_debug.r_map)
+                   ? plthook_open(plthook_out, nullptr)
+                   : plthook_open_by_handle(plthook_out, lmap);
+  if (status != 0) {
+    if (error_out != nullptr) {
+      *error_out = plthook_error();
+    }
+    return OpenPlthookResult::kError;
+  }
+  return OpenPlthookResult::kOk;
+}
 
 // Returns true if `sym_name` matches `target_name` (exact match or ELF
 // versioned symbol `target_name@VERSION`).
@@ -190,11 +403,7 @@ int HookLibraryCallback(struct dl_phdr_info* info, size_t /*size*/,
 
   const char* const libname = info->dlpi_name;
   const std::string libname_str = libname ? libname : "";
-  // linux-vdso is a kernel-injected virtual dynamic shared object used to
-  // accelerate certain syscalls. It does not use standard PLT/GOT mechanisms,
-  // so we cannot and do not need to hook it. See
-  // https://man7.org/linux/man-pages/man7/vdso.7.html
-  if (libname_str == "linux-vdso.so.1") {
+  if (IsVdso(info, libname_str)) {
     return 0;
   }
 
@@ -203,22 +412,28 @@ int HookLibraryCallback(struct dl_phdr_info* info, size_t /*size*/,
     return 0;
   }
 
+  const LoadedLibraryId library_id = GetLoadedLibraryId(info);
   {
     std::lock_guard<std::mutex> lock(original_functions_mutex);
-    if (original_functions_map.contains(libname_str)) {
+    if (OriginalFunctionsMap().contains(library_id)) {
       return 0;
     }
   }
 
   plthook_t* plthook = nullptr;
-  const char* const target_filename =
-      libname_str.empty() ? nullptr : libname_str.c_str();
-  const int open_status = plthook_open(&plthook, target_filename);
-  if (open_status != 0) {
-    RtSafeLog("plthook_open failed for ",
-              libname_str.empty() ? "main executable" : libname_str.c_str(),
-              ": ", plthook_error());
-    return 1;
+
+  const char* open_error = "";
+  switch (OpenPlthookForLibrary(info, /*skip_if_unrelocated=*/true, &plthook,
+                                &open_error)) {
+    case OpenPlthookResult::kOk:
+      break;
+    case OpenPlthookResult::kSkip:
+      return 0;
+    case OpenPlthookResult::kError:
+      RtSafeLog("plthook_open failed for ",
+                libname_str.empty() ? "main executable" : libname_str.c_str(),
+                ": ", open_error);
+      return 1;
   }
 
   assert(plthook != nullptr);
@@ -266,7 +481,7 @@ int HookLibraryCallback(struct dl_phdr_info* info, size_t /*size*/,
     }
 
     std::lock_guard<std::mutex> map_lock(original_functions_mutex);
-    HookedLibraryState& state = original_functions_map[libname_str];
+    HookedLibraryState& state = OriginalFunctionsMap()[library_id];
     if (state.hooked_slots.empty()) {
       state.libname = libname_str;
     }
@@ -294,30 +509,39 @@ int UnhookLibraryCallback(struct dl_phdr_info* info, size_t /*size*/,
   assert(info != nullptr);
   const char* const libname = info->dlpi_name;
   const std::string libname_str = libname ? libname : "";
-  if (libname_str == "linux-vdso.so.1") {
+  if (IsVdso(info, libname_str)) {
     return 0;
   }
 
+  const LoadedLibraryId library_id = GetLoadedLibraryId(info);
   std::vector<HookedGotSlot> saved_slots;
   {
     std::lock_guard<std::mutex> map_lock(original_functions_mutex);
-    auto lib_it = original_functions_map.find(libname_str);
-    if (lib_it == original_functions_map.end() ||
-        lib_it->second.hooked_slots.empty()) {
+    auto& map = OriginalFunctionsMap();
+    auto lib_it = map.find(library_id);
+    if (lib_it == map.end() || lib_it->second.hooked_slots.empty()) {
       return 0;
     }
     saved_slots = lib_it->second.hooked_slots;
   }
 
   plthook_t* plthook = nullptr;
-  const char* const target_filename =
-      libname_str.empty() ? nullptr : libname_str.c_str();
-  const int open_status = plthook_open(&plthook, target_filename);
-  if (open_status != 0) {
-    RtSafeLog("plthook_open failed for ",
-              libname_str.empty() ? "main executable" : libname_str.c_str(),
-              ": ", plthook_error());
-    std::abort();
+  const char* open_error = "";
+  switch (OpenPlthookForLibrary(info, /*skip_if_unrelocated=*/false, &plthook,
+                                &open_error)) {
+    case OpenPlthookResult::kOk:
+      break;
+    case OpenPlthookResult::kSkip:
+      RtSafeLog("Previously hooked library ",
+                libname_str.empty() ? "main executable" : libname_str.c_str(),
+                " unexpectedly has no hookable relocation table during "
+                "unhook.");
+      std::abort();
+    case OpenPlthookResult::kError:
+      RtSafeLog("plthook_open failed for ",
+                libname_str.empty() ? "main executable" : libname_str.c_str(),
+                ": ", open_error);
+      std::abort();
   }
 
   assert(plthook != nullptr);
@@ -352,7 +576,7 @@ int UnhookLibraryCallback(struct dl_phdr_info* info, size_t /*size*/,
     if (!WriteGotSlot(entry.got_slot, prot_it->second, entry.original_func,
                       /*symbol_name=*/nullptr, libname_str)) {
       // Leaving a library only partially unhooked while clearing
-      // `original_functions_map` would leave stale GOT hooks behind.
+      // `OriginalFunctionsMap()` would leave stale GOT hooks behind.
       std::abort();
     }
   }
@@ -364,6 +588,25 @@ int UnhookLibraryCallback(struct dl_phdr_info* info, size_t /*size*/,
 }  // namespace
 
 bool IsInPlthookOperation() { return plthook_operation_depth > 0; }
+
+void InitDynamicGotHookHelpers() {
+#if defined(__GLIBC__) && defined(__LP64__)
+  // Dynamically look up glibc >= 2.35's `_dl_find_object()` so binaries built
+  // against an older glibc sysroot can still use it when running on a newer
+  // glibc. Once published into `dl_find_object_fn`, `OpenPlthookForLibrary()`
+  // can call it lock-free inside `dl_iterate_phdr()` to skip objects still
+  // mid-relocation in unintercepted concurrent loader calls.
+  auto* fn = reinterpret_cast<DlFindObjectFn*>(
+      ::dlsym(RTLD_DEFAULT, "_dl_find_object"));
+  if (fn != nullptr) {
+    dl_find_object_fn.store(fn, std::memory_order_release);
+  } else {
+    // Clear the missing-symbol error on glibc < 2.35 so caller `dlerror()`
+    // state is not polluted.
+    (void)::dlerror();
+  }
+#endif
+}
 
 bool InstallDynamicGotHooks(std::span<const HookTarget> targets) {
   ScopedPlthookOperation op_guard;
@@ -382,7 +625,7 @@ void UninstallDynamicGotHooks() {
       dl_iterate_phdr(UnhookLibraryCallback, nullptr);
   {
     std::lock_guard<std::mutex> lock(original_functions_mutex);
-    original_functions_map.clear();
+    OriginalFunctionsMap().clear();
   }
   RtSafeLog("Custom GOT hooks successfully removed.");
 }

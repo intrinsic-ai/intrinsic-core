@@ -713,8 +713,15 @@ bool InstallMallocGuardHooks() {
     std::abort();
   }
 
+  // Run one-time stack-trace and `dlsym()` initialization BEFORE acquiring
+  // `malloc_guard_install_counter_mutex` so
+  // `malloc_guard_install_counter_mutex` is never held across glibc's
+  // `dl_load_lock`.
   static std::once_flag init_once;
-  std::call_once(init_once, []() { intrinsic::icon::InitRtStackTrace(); });
+  std::call_once(init_once, []() {
+    intrinsic::icon::InitRtStackTrace();
+    intrinsic::icon::InitDynamicGotHookHelpers();
+  });
 
   std::lock_guard<std::mutex> install_counter_lock(
       malloc_guard_install_counter_mutex);
