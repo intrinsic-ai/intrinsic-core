@@ -54,6 +54,21 @@ cc_library(
 )
 
 cc_library(
+    name = "kinematic_checks",
+    srcs = ["kinematic_checks.cc"],
+    hdrs = ["kinematic_checks.h"],
+    deps = [
+        "//intrinsic/world",
+        "//intrinsic_motion_planning/intrinsic/motion_planning/path_planning:kinematics_system_proxy_util",
+        "//intrinsic_sdk/intrinsic/util/status:status_builder",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "//intrinsic_sdk/intrinsic/world:entity_id",
+        "@abseil-cpp//absl/log",
+        "@abseil-cpp//absl/status",
+    ],
+)
+
+cc_library(
     name = "kinematic_world_util",
     srcs = ["kinematic_world_util.cc"],
     hdrs = ["kinematic_world_util.h"],

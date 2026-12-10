@@ -25,15 +25,13 @@
 #include "absl/strings/string_view.h"
 #include "intrinsic/geometry/storage/dummy_storage.h"
 #include "intrinsic/icon/release/portable/init_intrinsic.h"
-#include "intrinsic/motion_planning/path_planning/kinematics_system_proxy_util.h"
 #include "intrinsic/scene/gzfile/gzfile.h"
-#include "intrinsic/util/status/status_builder.h"
 #include "intrinsic/util/status/status_macros.h"
-#include "intrinsic/world/entity_id.h"
 #include "intrinsic/world/objects/object_world.h"
 #include "intrinsic/world/print_world.h"
 #include "intrinsic/world/proto/object_world_updates.pb.h"
 #include "intrinsic/world/service/objects/object_world_updates_utils.h"
+#include "intrinsic/world/util/kinematic_checks.h"
 #include "intrinsic/world/world.h"
 #include "ortools/base/helpers.h"
 
@@ -50,38 +48,6 @@ ABSL_FLAG(bool, skip_kinematic_checks, false,
 
 namespace intrinsic {
 namespace {
-
-absl::Status CheckKinematics(const World& world) {
-  LOG(INFO) << "Checking the world for kinematic views";
-  for (auto robot_id : world.GetTypedEntityIds<RobotCollectionsEntityId>()) {
-    auto dof_view = world.GetDofKinematicView(robot_id);
-    if (!dof_view.ok() || !dof_view.value()) {
-      return intrinsic::InternalErrorBuilder()
-             << "Robot " << world.GetLocalNameForEntityById(robot_id)
-             << " has null DofKinematicView";
-    }
-  }
-
-  LOG(INFO) << "Checking the world for cartesian views";
-  for (auto robot_id : world.GetTypedEntityIds<RobotCollectionsEntityId>()) {
-    LOG(INFO) << "Checking the world for "
-              << world.GetLocalNameForEntityById(robot_id);
-    auto cartesian_view = world.GetCartesianKinematicView(robot_id);
-    if (!cartesian_view.ok() || cartesian_view.value() == nullptr) {
-      LOG(WARNING) << "Robot " << world.GetLocalNameForEntityById(robot_id)
-                   << " has no CartesianKinematicView. Skipping..";
-      continue;
-    }
-    auto status_or_proxy = CreateKinematicsProxy(world, robot_id);
-    if (!status_or_proxy.ok()) {
-      return intrinsic::InternalErrorBuilder()
-             << "CreateKinematicsProxy fails with robot "
-             << world.GetLocalNameForEntityById(robot_id) << ": "
-             << status_or_proxy.status();
-    }
-  }
-  return absl::OkStatus();
-}
 
 absl::Status ApplyUpdatesProtoFile(
     absl::string_view input_updates_proto_filename, World& world) {
