@@ -69,6 +69,7 @@ spec:
       - authorization
       - cookie
       - x-forwarded-access-token
+      - x-intrinsic-org
       - x-server-name
     grpc:
       backendRefs:
