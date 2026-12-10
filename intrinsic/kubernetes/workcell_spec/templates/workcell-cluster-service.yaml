@@ -156,6 +156,9 @@ spec:
             - --opencensus_metrics_port=9101
             - --opencensus_tracing={{ .Values.opencensus_tracing }}
             - --enable_cas_peer_metadata={{ .Values.feature_options.enable_cas_peer_metadata }}
+            {{- if .Values.feature_options.enable_asset_artifacts_resumable_upload }}
+            - --enable_asset_artifacts_resumable_upload=true
+            {{- end }}
             - --num_skill_pods=10
             {{ if .Values.feature_options.enable_security_context }}
             - --enable_security_context=true
