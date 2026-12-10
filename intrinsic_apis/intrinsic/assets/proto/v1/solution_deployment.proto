@@ -45,7 +45,7 @@ service SolutionDeploymentService {
       response_type: "SolutionDeployment"
     };
     option (google.api.http) = {
-      post: "/v1/solutionDeployment:createFromVersionedSolution"
+      post: "/solutionDeployment/v1/solutionDeployment:createFromVersionedSolution"
       body: "*"
     };
   }
@@ -59,7 +59,7 @@ service SolutionDeploymentService {
       response_type: "google.protobuf.Empty"
     };
     option (google.api.http) = {
-      delete: "/v1/solutionDeployment"
+      delete: "/solutionDeployment/v1/solutionDeployment"
     };
   }
 
@@ -68,7 +68,7 @@ service SolutionDeploymentService {
   rpc GetSolutionDeployment(GetSolutionDeploymentRequest)
       returns (SolutionDeployment) {
     option (google.api.http) = {
-      get: "/v1/solutionDeployment"
+      get: "/solutionDeployment/v1/solutionDeployment"
     };
   }
 
@@ -81,7 +81,8 @@ service SolutionDeploymentService {
       response_type: "SolutionDeployment"
     };
     option (google.api.http) = {
-      patch: "/v1/solutionDeployment"
+      patch: "/solutionDeployment/v1/solutionDeployment"
+      body: "solution_deployment"
     };
   }
 }
