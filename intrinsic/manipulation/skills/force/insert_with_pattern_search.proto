@@ -1,0 +1,248 @@
+// Copyright 2026 Intrinsic Innovation LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto3";
+
+package intrinsic_proto.manipulation.skills;
+
+import "intrinsic/assets/proto/field_metadata.proto";
+import "intrinsic/assets/proto/v1/resolved_dependency.proto";
+import "intrinsic/icon/proto/v1/field_metadata.proto";
+import "intrinsic/manipulation/skills/force/contact_stiffness.proto";
+import "intrinsic/world/proto/object_world_refs.proto";
+
+option go_package = "intrinsic/manipulation/skills/force/insert_with_pattern_search_go_proto";
+
+message InsertWithPatternSearchParams {
+  // The robot ICON service to use.
+  intrinsic_proto.assets.v1.ResolvedDependency robot = 9
+      [(intrinsic_proto.assets.field_metadata).dependency = {
+        requires: "grpc://intrinsic_proto.icon.v1.IconApi",
+        skill_annotations: {
+          // Lets `get_footprint` query the ICON config to resolve the arm's
+          // kinematic object if `arm_part` is not set. This is safe because
+          // `get_footprint` only reads the ICON config and `preview` is a
+          // no-op.
+          always_provide_connection_info: true,
+          fallback_manifest_dependency_key: "robot",
+        }
+      }];
+
+  // Name of the ICON arm part to control. Required if the ICON instance has
+  // more than one arm part. If omitted, the single arm part is used.
+  optional intrinsic_proto.world.ObjectReference arm_part = 10 [
+    (intrinsic_proto.assets.field_metadata) = { is_icon2_position_part: true },
+    (intrinsic_proto.icon.v1.field_metadata) = { resolved_at_runtime: "robot" }
+  ];
+
+  // Name of the ICON force-torque sensor part to use. Required if the ICON
+  // instance has more than one force-torque sensor part. If omitted, the single
+  // force-torque sensor part is used.
+  optional string force_torque_sensor_part = 11;
+
+  // Frame for which motions and forces are being commanded. Intended to
+  // be moved along the hole frame's z axis. Must be a descendent of the robot's
+  // end-effector and a wrist-mounted F/T sensor.
+  intrinsic_proto.world.TransformNodeReference peg = 1;
+
+  // A static frame reachable by the robot. If not specified, defaults to the
+  // peg frame at the start of the skill.
+  optional intrinsic_proto.world.TransformNodeReference hole = 2;
+
+  // Configuration for the first phase of motion where peg is to make contact
+  // with the hole plane.
+  optional ContactHolePlaneParams contact_hole_plane = 3;
+
+  // Configuration for the second phase of motion where a planar search is
+  // executed on the hole plane to have the peg find the hole.
+  // The `contact_force` specified here must be in
+  // the range [0.001, `excessive_force_threshold`], with default at 10.0.
+  optional SearchForHoleParams search_for_hole = 4;
+
+  // Configuration for the third phase of motion where the peg is pushed fully
+  // into the hole.
+  optional PushPegParams push_peg = 5;
+
+  // Use `contact_stiffness`.
+  optional double mechanical_stiffness_at_contact = 6 [deprecated = true];
+
+  // Mechanical stiffness estimate of robot and environment when system is in
+  // contact.
+  ContactStiffnessParams contact_stiffness = 8;
+
+  reserved 7;
+}
+
+message ContactHolePlaneParams {
+  // Summary: Moving a peg to make contact with the surface of the hole.
+  // Policy: A linear motion along the hole's z axis.
+  // Termination:
+  //  Success if the contact force is reached for the specified settling time.
+  //  Fail if not succeeded within the timeout.
+
+  // The feedforward force (in Newtons) to exert along the hole's z-axis. Must
+  // be in the range [0.001, 50]. Defaults to 3.0.
+  optional double contact_force = 1;
+
+  // Time (in seconds) from the start of this phase within which the arm must
+  // finish settling before the skill exits with failure. Defaults to 5.0.
+  optional double timeout_sec = 3;
+
+  // Stiffness value of the peg frame for directions orthogonal to the
+  // prescribed motion direction.
+  //
+  // Translational stiffness (in Newtons per meter) along directions orthogonal
+  // to the hole's z-axis. Defaults to 100.
+  optional double peg_translational_stiffness_in_nullspace = 4;
+  // Rotational stiffness (in Netwon meters per radian) about the hole's x and
+  // y axis. Defaults to 1.0.
+  optional double peg_rotational_stiffness_in_nullspace = 5;
+
+  reserved 2, 6;
+}
+
+message SearchForHoleParams {
+  // Summary: Searching for alignment such that the peg "latches" into the
+  //  hole.
+  // Policy: A constant force along the hole'z z-axis while executing a
+  //  planar search pattern on the hole's XY plane. Additionally, an oscillatory
+  //  motion about the peg's z-axis.
+  // Termination:
+  //  Success if peg displaces in the hole's z direction, or if the distance
+  //    traveled by the peg frame in a configured time window is within a
+  //    distance threshold.
+  //  Fail if not succeeded within the timeout.
+
+  // The feedforward force (in Newtons) to exert along the hole's z-axis.
+  optional double contact_force = 1;
+
+  // Configuration of a pattern to translate the peg along the contacted
+  // surface. Useful for increasing robustness to translational errors between
+  // the peg and hole.
+  oneof pattern_params {
+    LissajousPatternParams lissajous_params = 2;
+  }
+
+  // Rotational stiffness (in Netwon meters per radian) about the hole's x and
+  // y axis. Defaults to 1.0.
+  optional double peg_rotational_stiffness_in_nullspace = 3;
+
+  // Configuration of a rotational motion about the peg's z axis. Useful for
+  // increasing robustness to rotational errors between the peg and hole.
+  //
+  // Frequency of yaw oscillation (in hertz). Defaults to 1.
+  optional double peg_yaw_oscillation_frequency = 4;
+
+  // Amplitude of yaw oscillation (in radians). Defaults to 0.03.
+  optional double peg_yaw_oscillation_amplitude = 5;
+
+  // The distance threshold (in meters) of the peg's displacement along the
+  // z-axis of the peg frame to consider a successful search. Must be >= 0.
+  // Defaults to 0.0025.
+  optional double peg_z_displacement = 6;
+
+  // Configuration of latch detection to successfully terminate the search
+  // state. Used to identify whether the peg has been bounded to a small
+  // translational window implying the peg has entered the hole.  If not
+  // specified, latch detection is not used as a termination condition.
+  optional LatchDetection latch_detection = 7;
+
+  // Time (in seconds) from the start of this phase within which the peg
+  // displacement must be reached or latch must be detected before the skill
+  // exits with failure. Must be greater than any duration specified for latch
+  // detection. Defaults to 6.0.
+  optional double timeout_sec = 8;
+
+  // Virtual translational stiffness of end-effector in the 2d search plane,
+  // in x-y direction of the task frame. Defaults to zero.
+  optional double translational_virtual_stiffness_x_y = 9;
+}
+
+message LissajousPatternParams {
+  // Bounds for a rectangular area within which to generate a lissajous
+  // pattern. The directions of X/Y are based on the XY plane off the
+  // prescribed hole frame. The pattern is centered at the location of the
+  // tool as the `SearchForHole` phase begins.
+
+  // The size (in meters) of the rectangular area in the x direction.
+  // Must be within [0.001, 0.02]. Defaults to 0.01.
+  optional double x_size = 1;
+  // The size (in meters) of the rectangular area in the y direction.
+  // Must be within [0.001, 0.02]. Defaults to 0.01.
+  optional double y_size = 2;
+
+  // The maximum velocity (in meters per second) of the tool along each axis x
+  // and y. Must be within (0, 0.2]. Defaults to 0.05.
+  // Lower velocities increase the likelihood of finding the hole at the cost of
+  // longer execution time. Recommended range: [0.05, 0.15].
+  optional double max_velocity = 4;
+
+  reserved 3;
+}
+
+message PushPegParams {
+  // Summary: Pushing peg until it is fully mated with the hole.
+  // Policy: A constant force along the hole's z-axis.
+  // Termination:
+  //  Success if the peg displaces in the hole's z direction to the given
+  //    threshold OR if arm reaches a steady state (zero velocities) for
+  //    settling time.
+  //  Fail if not succeeded within the timeout.
+
+  // The feedforward force (in Netwons) to exert along the peg's z-axis. Must be
+  // in the range [0.001, 50]. Defaults to 20.0.
+  optional double push_force = 1;
+
+  // The distance threshold (in meters) of the peg's displacement along the
+  // z-axis of the peg frame to consider a successful push. Must be >= 0.
+  // Defaults to 0.005.
+  optional double peg_z_displacement = 2;
+
+  // Time (in seconds) from the start of this phase within which the peg
+  // displacement or settling must be reached before the skill exits with
+  // failure. Defaults to 1.0.
+  optional double timeout_sec = 4;
+
+  // The push can be more robust when executing a small lissajous motion while
+  // pushing. A small pattern size is recommended. Default to no x-y motion.
+  optional LissajousPatternParams lissajous_params = 6;
+
+  // Configuration of a rotational motion about the peg's z axis. Useful for
+  // increasing robustness if the peg needs to be pushed for a longer distance.
+  //
+  // Frequency of yaw oscillation (in Hertz).
+  optional double peg_yaw_oscillation_frequency = 7;
+
+  // Amplitude of yaw oscillation (in radians). Should be small.
+  optional double peg_yaw_oscillation_amplitude = 8;
+
+  optional LatchDetection latch_detection = 9;
+
+  reserved 3, 5;
+}
+
+message LatchDetection {
+  // A distance threshold (in meters) used to detect if the peg has latched
+  // onto the hole. If the maximum displacement of the peg frame over the
+  // configured time window is below this value, the search is considered to be
+  // successful. Distance is measured in 3D cartesian space. Consider setting
+  // this distance based on how much the peg will be able to move in the hole
+  // when successfully mated; typically in the range of [0.0005, 0.005]. Must be
+  // positive.
+  optional double bounded_displacement = 1;
+
+  // The duration of a sliding window (in seconds) over which to compute the
+  // maximum distance traveled by the peg.
+  optional double duration_sec = 2;
+}

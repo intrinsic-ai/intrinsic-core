@@ -18,6 +18,7 @@ filegroup(
     name = "export_targets",
     srcs = [
         ":robot_descriptions",
+        "//intrinsic/manipulation/skills/force:insert_with_pattern_search_skill",
         "//intrinsic/manipulation/skills/force:move_to_contact_skill",
         "//intrinsic/math/spline:uniform_between_knots_bspline_sampler",
         "//intrinsic/math/spline:uniform_bspline_sampler",
@@ -82,6 +83,9 @@ filegroup(
 test_suite(
     name = "export_test_targets",
     tests = [
+        "//intrinsic/manipulation/skills/force:contact_stiffness_params_test",
+        "//intrinsic/manipulation/skills/force:insert_with_pattern_search_test",
+        "//intrinsic/manipulation/skills/force:utils_test",
         "//intrinsic/math:lissajous_pattern_utils_test",
         "//intrinsic/math/spline:uniform_between_knots_bspline_sampler_test",
         "//intrinsic/math/spline:uniform_bspline_sampler_test",
