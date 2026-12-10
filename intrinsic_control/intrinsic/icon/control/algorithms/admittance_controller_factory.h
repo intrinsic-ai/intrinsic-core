@@ -25,10 +25,10 @@
 namespace intrinsic::icon {
 
 // Factory function to create an AdmittanceControllerInterface instance based on
-// system parameters and build target (Core vs Enterprise).
+// constraints and build target (Core vs Enterprise).
 absl::StatusOr<std::unique_ptr<AdmittanceControllerInterface>>
-CreateAdmittanceController(size_t njoints, double control_frequency_hz,
-                           const CartesianImpedanceParameters& params);
+CreateAdmittanceController(size_t num_joints, double control_frequency_hz,
+                           const cartesian_impedance::Constraints& constraints);
 
 }  // namespace intrinsic::icon
 

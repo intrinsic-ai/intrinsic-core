@@ -121,6 +121,7 @@ test_suite(
         "//intrinsic_control/intrinsic/icon/common:part_properties_test",
         "//intrinsic_control/intrinsic/icon/common:slot_part_map_test",
         "//intrinsic_control/intrinsic/icon/common:topic_names_test",
+        "//intrinsic_control/intrinsic/icon/control/algorithms:admittance_controller_factory_test",
         "//intrinsic_control/intrinsic/icon/control/algorithms:axis_angle_kinematics_test",
         "//intrinsic_control/intrinsic/icon/control/algorithms:cartesian_bspline_test",
         "//intrinsic_control/intrinsic/icon/control/algorithms:cartesian_position_reflexxes_test",

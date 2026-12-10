@@ -183,7 +183,7 @@ CartesianAdmittanceAction::Create(
       std::unique_ptr<AdmittanceControllerInterface> controller,
       CreateAdmittanceController(
           njoints, icon_frequency_hz * num_controller_substeps_per_icon_cycle,
-          params));
+          params.constraints));
 
   return std::make_unique<CartesianAdmittanceAction>(
       arm_info.slot_id, ft_info.slot_id, streaming_input_id, tip_id, njoints,

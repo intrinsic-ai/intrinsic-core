@@ -1543,3 +1543,18 @@ cc_library(
         "@abseil-cpp//absl/status:statusor",
     ] + [],
 )
+
+cc_test(
+    name = "admittance_controller_factory_test",
+    srcs = ["admittance_controller_factory_core_test.cc"],
+    deps = [
+        ":admittance_controller_factory",
+        ":admittance_controller_interface",
+        ":cartesian_admittance_controller",
+        "//intrinsic_control/intrinsic/icon/actions:cartesian_impedance_parameters",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:status_matchers",
+        "@com_google_cel_cpp//internal:testing_no_main",
+        "@com_google_googletest//:gtest_main",
+    ] + [],
+)
