@@ -25,6 +25,7 @@ type CLIArguments struct {
 	TraceProbability                      float64
 	PrometheusPort                        int64
 	OpencensusTracing                     bool
+	AssetArtifactsAddress                 string
 	AssetConfigurationServiceAddress      string
 	AssetDeploymentServiceAddress         string
 	AssetInstancesAddress                 string
@@ -77,6 +78,7 @@ func Get() *CLIArguments {
 		flag.Float64Var(&instance.TraceProbability, "trace_probability", 0.0, "The fraction of requests to upload to Stackdriver Trace.")
 		flag.Int64Var(&instance.PrometheusPort, "opencensus_metrics_port", 9101, "Which port to serve the prometheus endpoint on.")
 		flag.BoolVar(&instance.OpencensusTracing, "opencensus_tracing", false, "Whether to send traces to opencensus.")
+		flag.StringVar(&instance.AssetArtifactsAddress, "asset-artifacts-endpoint", ingressAddress, "Asset artifacts service endpoint")
 		flag.StringVar(&instance.AssetConfigurationServiceAddress, "asset-configuration-service-endpoint", ingressAddress, "Asset configuration service endpoint")
 		flag.StringVar(&instance.AssetDeploymentServiceAddress, "asset-deployment-service-endpoint", ingressAddress, "Asset deployment service endpoint")
 		flag.StringVar(&instance.AssetInstancesAddress, "asset-instances-endpoint", ingressAddress, "Asset instances service endpoint")
