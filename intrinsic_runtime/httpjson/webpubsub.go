@@ -28,6 +28,7 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	pb "intrinsic/httpjson/proto/v1alpha/webpubsub_go_proto"
+	"intrinsic/stats/go/telemetry"
 
 	"intrinsic_runtime/httpjson/webrtc"
 )
@@ -110,7 +111,7 @@ func NewConfigurationProvider(enableTURNAuthServers bool, portalDomain string) (
 		return nil, fmt.Errorf("create token source: %w", err)
 	}
 	return turnAuthConfigurationProvider{
-		httpClient:     &http.Client{},
+		httpClient:     &http.Client{Transport: telemetry.NewOtelHTTPTransport(nil)},
 		credentialsURL: fmt.Sprintf("https://%s/api/turn-credentials", portalDomain),
 		tokenSource:    tokenSource,
 		portalDomain:   portalDomain,
@@ -196,7 +197,7 @@ func (s *WebPubSubServer) ListConnectedClients(ctx context.Context, req *pb.List
 func StartWebPubSubGRPCServer(grpcPort int64, configProvider webrtc.ConfigurationProvider) (*grpc.Server, error) {
 	server := NewWebPubSubServer(configProvider)
 
-	grpcServer := grpc.NewServer()
+	grpcServer := grpc.NewServer(telemetry.NewOtelGRPCServerOptions()...)
 	pb.RegisterWebPubSubServer(grpcServer, server)
 
 	lis, err := net.Listen("tcp", fmt.Sprintf(":%d", grpcPort))

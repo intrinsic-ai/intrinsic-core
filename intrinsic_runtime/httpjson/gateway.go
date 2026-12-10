@@ -35,7 +35,6 @@ import (
 	"intrinsic_runtime/httpjson/webrtc"
 
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
-	"go.opencensus.io/plugin/ocgrpc"
 	"google.golang.org/protobuf/encoding/protojson"
 )
 
@@ -125,7 +124,7 @@ func run(ctx context.Context, cliArgs *arguments.CLIArguments) error {
 		// Block cross-origin requests.
 		// CrossOriginProtection allows all "safe" methods like GET, HEAD, and OPTIONS
 		// So reviews of APIs added to the http-gateway must make sure these methods don't change state
-		cachecontrol.NoCacheHeaders(http.NewCrossOriginProtection().Handler(mux)),
+		telemetry.NewOtelHTTPHandler(cachecontrol.NoCacheHeaders(http.NewCrossOriginProtection().Handler(mux))),
 	)
 }
 
@@ -138,7 +137,6 @@ func main() {
 		telemetry.WithTracing(cliArgs.OpencensusTracing), // on-prem!
 		telemetry.WithProbability(cliArgs.TraceProbability),
 		telemetry.EnableMetrics(cliArgs.PrometheusPort),
-		telemetry.WithViews(append(ocgrpc.DefaultClientViews, ocgrpc.DefaultServerViews...)),
 	)
 
 	ctx := context.Background()

@@ -84,6 +84,7 @@ go_library(
         "//intrinsic_sdk/intrinsic/geometry/proto:geometry_service_go_proto",
         "//intrinsic_sdk/intrinsic/logging/proto:logger_service_go_proto",
         "//intrinsic_sdk/intrinsic/scene/proto/v1:scene_object_import_go_proto",
+        "//intrinsic_sdk/intrinsic/stats/go:telemetry",
         "//intrinsic_sdk/intrinsic/world/proto:object_world_service_go_proto",
         "@com_github_grpc_ecosystem_grpc_gateway_v2//runtime",
         "@intrinsic_apis//intrinsic/assets/data/proto/v1:data_assets_go_proto",
@@ -119,6 +120,7 @@ go_library(
     visibility = ["//visibility:public"],
     deps = [
         "//intrinsic_runtime/httpjson/webrtc",
+        "//intrinsic_sdk/intrinsic/stats/go:telemetry",
         "@com_github_grpc_ecosystem_grpc_gateway_v2//runtime",
         "@intrinsic_apis//intrinsic/httpjson/proto/v1alpha:controlplane_go_proto",
         "@intrinsic_apis//intrinsic/httpjson/proto/v1alpha:dataplane_go_proto",
@@ -149,7 +151,6 @@ go_binary(
         "//intrinsic_sdk/intrinsic/platform/pubsub/golang:pubsub",
         "//intrinsic_sdk/intrinsic/stats/go:telemetry",
         "@com_github_grpc_ecosystem_grpc_gateway_v2//runtime",
-        "@io_opencensus_go//plugin/ocgrpc:go_default_library",
         "@org_golang_google_protobuf//encoding/protojson:go_default_library",
     ],
 )
