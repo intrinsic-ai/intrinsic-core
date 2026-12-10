@@ -125,16 +125,34 @@ void RtSafeLog(Args&&... args) {
 // them and error out with a helpful message, but there are some things it
 // cannot detect. These are the unsupported setups:
 //
-// * The hook mechanism relies on statically caching pointers to the original
-//   allocator functions (e.g., malloc, free). It assumes that the underlying
-//   allocator does not change after the first allocation is intercepted. If a
-//   custom allocator is loaded via dlopen() after MallocGuard is initialized,
+// * Since MallocGuard uses `plthook` internally, it inherits most of
+//   `plthook`'s limitations. In particular, MallocGuard *does not cover*
+//   allocator or dynamic-linker calls that bypass a hooked PLT/GOT entry, such
+//   as glibc-internal `__libc_dlopen_mode` loads for NSS or `iconv`. If you
+//   provide `MallocGuardCustomSetup()` and `MallocGuardCustomTeardown()`, those
+//   static allocator hooks still catch direct allocations that bypass PLT/GOT
+//   entries.
+// * Lazy PLT binding is not supported. All loaded ELF objects (the main
+//   executable and all shared libraries, including transitive dependencies)
+//   must use eager symbol binding. This means libraries must have been linked
+//   with `-Wl,-z,now`, or the binary must run with `LD_BIND_NOW=1`. While hooks
+//   are installed, intercepted `dlopen()` and `dlmopen()` calls with
+//   `RTLD_LAZY` (without `RTLD_NOLOAD`) are promoted to `RTLD_NOW`, but
+//   unresolved `.plt` stubs in libraries loaded lazily beforehand or from
+//   unintercepted `DT_INIT` calls will cause problems.
+// * The main binary's global allocator pointers (e.g., malloc, free) are
+//   statically cached when `InstallMallocGuardHooks()` first runs and must not
+//   be globally replaced afterwards. If a custom allocator is loaded via
+//   `dlopen()` or `RTLD_DEEPBIND` after `InstallMallocGuardHooks()`,
 //   MallocGuard raises a fatal error.
-// * Loading a library into a new namespace using dlmopen() with LM_ID_NEWLM is
-//   not supported and will result in a fatal error because the newly loaded
-//   library will resolve to a different allocator symbol.
-// * Loading libraries with RTLD_DEEPBIND is not allowed. Doing so after
-//   `InstallMallocGuardHooks()` causes a fatal error.
+// * Loading a library into a secondary namespace (i.e. *not* LM_ID_BASE) using
+//   dlmopen() is not supported. MallocGuard logs a warning and aborts if it
+//   intercepts such a call while hooks are installed. Because
+//   `dl_iterate_phdr()` only inspects `LM_ID_BASE`, MallocGuard cannot detect
+//   libraries that were loaded into secondary namespaces before
+//   `InstallMallocGuardHooks()` or from a newly loaded library's own `DT_INIT`.
+//   You can "allowlist" a `dlmopen()` call by using `ScopedMallocGuardIgnore`,
+//   but that will disable detection for anything in that library.
 // * Sanitizers: When compiled with allocator-replacing sanitizers
 //   (AddressSanitizer, MemorySanitizer, ThreadSanitizer), MallocGuard is
 //   automatically disabled and acts as a no-op, allowing code using

@@ -56,11 +56,6 @@ void __rtsan_realtime_exit();
 }
 #endif
 
-extern "C" {
-void* malloc_guard_intercept_dlopen(const char*, int);
-void* malloc_guard_intercept_dlmopen(Lmid_t, const char*, int);
-}
-
 namespace intrinsic::icon {
 namespace {
 // Convenience wrappers to keep the rest of the file as clear of preprocessor
@@ -93,6 +88,8 @@ void* MallocGuardInterceptRealloc(void* ptr, std::size_t new_size);
 void MallocGuardInterceptFree(void* ptr);
 int MallocGuardInterceptPosixMemalign(void** memptr, std::size_t alignment,
                                       std::size_t size);
+void* MallocGuardInterceptDlopen(const char*, int);
+void* MallocGuardInterceptDlmopen(Lmid_t, const char*, int);
 
 using MallocFn = void*(std::size_t size);
 using CallocFn = void*(std::size_t num, std::size_t size);
@@ -100,6 +97,9 @@ using ReallocFn = void*(void* ptr, std::size_t new_size);
 using FreeFn = void(void* ptr);
 using PosixMemalignFn = int(void** memptr, std::size_t alignment,
                             std::size_t size);
+
+using DlopenFn = void*(const char*, int);
+using DlmopenFn = void*(Lmid_t, const char*, int);
 
 constexpr std::size_t SaturatingMul(std::size_t a, std::size_t b) {
   if (b != 0 && a > std::numeric_limits<std::size_t>::max() / b) {
@@ -113,6 +113,10 @@ constinit std::atomic<CallocFn*> real_calloc{nullptr};
 constinit std::atomic<ReallocFn*> real_realloc{nullptr};
 constinit std::atomic<PosixMemalignFn*> real_posix_memalign{nullptr};
 constinit std::atomic<FreeFn*> real_free{nullptr};
+constinit std::atomic<DlopenFn*> real_dlopen{nullptr};
+constinit std::atomic<DlmopenFn*> real_dlmopen{nullptr};
+static_assert(std::atomic<DlopenFn*>::is_always_lock_free);
+static_assert(std::atomic<DlmopenFn*>::is_always_lock_free);
 static_assert(std::atomic<MallocFn*>::is_always_lock_free);
 static_assert(std::atomic<CallocFn*>::is_always_lock_free);
 static_assert(std::atomic<ReallocFn*>::is_always_lock_free);
@@ -143,11 +147,11 @@ const HookTarget kTargets[] = {
     },
     {
         .name = "dlopen",
-        .hook_func = reinterpret_cast<void*>(&malloc_guard_intercept_dlopen),
+        .hook_func = reinterpret_cast<void*>(&MallocGuardInterceptDlopen),
     },
     {
         .name = "dlmopen",
-        .hook_func = reinterpret_cast<void*>(&malloc_guard_intercept_dlmopen),
+        .hook_func = reinterpret_cast<void*>(&MallocGuardInterceptDlmopen),
     }};
 
 constexpr const char* kAllocatorSymbols[] = {"malloc", "calloc", "realloc",
@@ -422,6 +426,159 @@ void MallocGuardInterceptFree(void* ptr) {
     real_free.store(func, std::memory_order_release);
   }
   func(ptr);
+}
+
+static thread_local int dl_intercept_depth = 0;
+
+struct ScopedDlopenIntercept {
+  ScopedDlopenIntercept() { ++dl_intercept_depth; }
+  ~ScopedDlopenIntercept() { --dl_intercept_depth; }
+  ScopedDlopenIntercept(const ScopedDlopenIntercept&) = delete;
+  ScopedDlopenIntercept& operator=(const ScopedDlopenIntercept&) = delete;
+};
+
+[[noreturn]] void LogUnsupportedSecondaryNamespaceAndAbort(
+    const char* filename) {
+  if (filename != nullptr) {
+    RtSafeLog("Tried to load dynamic library '", filename,
+              "' into a secondary namespace. MallocGuard does not support "
+              "this. Use ScopedMallocGuardIgnore with the dlmopen() call to "
+              "suppress this message. Note that MallocGuard will not apply to "
+              "anything in the loaded library.");
+  } else {
+    RtSafeLog(
+        "Tried to load a dynamic library into a secondary namespace. "
+        "MallocGuard does not support this. Use ScopedMallocGuardIgnore with "
+        "the dlmopen() call to suppress this message. Note that MallocGuard "
+        "will not apply to anything in the loaded library.");
+  }
+  std::abort();
+}
+
+void CheckNoCustomAllocatorOrDeepbind(void* handle, const char* filename,
+                                      int flags) {
+  if (flags & RTLD_DEEPBIND) {
+    RtSafeLog(
+        "FATAL ERROR: MallocGuard does not support loading libraries with "
+        "RTLD_DEEPBIND.");
+    std::abort();
+  }
+  for (const char* sym : kAllocatorSymbols) {
+    void* local_sym = ::dlsym(handle, sym);
+    if (local_sym == nullptr) {
+      continue;
+    }
+    void* global_sym = ::dlsym(RTLD_DEFAULT, sym);
+    void* next_sym = ::dlsym(RTLD_NEXT, sym);
+    if (local_sym != global_sym && local_sym != next_sym) {
+      RtSafeLog("FATAL ERROR: Library '", filename,
+                "' uses a different allocator than the main binary. "
+                "MallocGuard does not support this.");
+      std::abort();
+    }
+  }
+}
+
+// dlopen handler
+void* MallocGuardInterceptDlopen(const char* filename, int flags) {
+  DlopenFn* func = real_dlopen.load(std::memory_order_acquire);
+  if (!func) [[unlikely]] {
+    func = reinterpret_cast<DlopenFn*>(::dlsym(RTLD_DEFAULT, "dlopen"));
+    if (func == &MallocGuardInterceptDlopen) {
+      func = reinterpret_cast<DlopenFn*>(::dlsym(RTLD_NEXT, "dlopen"));
+    }
+    if (!func) {
+      RtSafeLog("Could not find symbol for dlopen.");
+      std::abort();
+    }
+    real_dlopen.store(func, std::memory_order_release);
+  }
+
+  // Bypass the interceptor if the current thread is already installing or
+  // uninstalling GOT hooks via `plthook`, so internal `dlopen()` calls made by
+  // `plthook` do not trigger recursive hook synchronization.
+  if (intrinsic::icon::IsInPlthookOperation()) {
+    return func(filename, flags);
+  }
+
+  ScopedDlopenIntercept dlopen_intercept;
+  int effective_flags = flags;
+  if ((flags & RTLD_LAZY) && !(flags & RTLD_NOLOAD)) {
+    effective_flags = (flags & ~RTLD_LAZY) | RTLD_NOW;
+  }
+  void* handle = func(filename, effective_flags);
+
+  const bool loaded =
+      (!(flags & RTLD_NOLOAD) && handle != nullptr && filename != nullptr);
+  if (loaded && AreMallocGuardHooksInstalled()) [[unlikely]] {
+    ScopedMallocGuardIgnore ignore;
+    CheckNoCustomAllocatorOrDeepbind(handle, filename, flags);
+    if (dl_intercept_depth == 1) {
+      if (!intrinsic::icon::InstallDynamicGotHooks(kTargets)) {
+        RtSafeLog(
+            "FATAL: Failed to install MallocGuard GOT hooks after loading a "
+            "dynamic library.");
+        std::abort();
+      }
+    }
+  }
+
+  return handle;
+}
+
+// dlmopen handler
+void* MallocGuardInterceptDlmopen(Lmid_t lmid, const char* filename,
+                                  int flags) {
+  DlmopenFn* func = real_dlmopen.load(std::memory_order_acquire);
+  if (!func) [[unlikely]] {
+    func = reinterpret_cast<DlmopenFn*>(::dlsym(RTLD_DEFAULT, "dlmopen"));
+    if (func == &MallocGuardInterceptDlmopen) {
+      func = reinterpret_cast<DlmopenFn*>(::dlsym(RTLD_NEXT, "dlmopen"));
+    }
+    if (!func) {
+      RtSafeLog("Could not find symbol for dlmopen.");
+      std::abort();
+    }
+    real_dlmopen.store(func, std::memory_order_release);
+  }
+
+  // Bypass the interceptor if the current thread is already installing or
+  // uninstalling GOT hooks via `plthook`, so internal `dlmopen()` calls made by
+  // `plthook` do not trigger recursive hook synchronization.
+  if (intrinsic::icon::IsInPlthookOperation()) {
+    return func(lmid, filename, flags);
+  }
+
+  ScopedDlopenIntercept dlopen_intercept;
+  int effective_flags = flags;
+  if ((flags & RTLD_LAZY) && !(flags & RTLD_NOLOAD)) {
+    effective_flags = (flags & ~RTLD_LAZY) | RTLD_NOW;
+  }
+  void* handle = func(lmid, filename, effective_flags);
+
+  const bool loaded =
+      (!(flags & RTLD_NOLOAD) && handle != nullptr && filename != nullptr);
+  if (loaded && lmid != LM_ID_BASE && local_ignore_counter == 0 &&
+      AreMallocGuardHooksInstalled()) [[unlikely]] {
+    LogUnsupportedSecondaryNamespaceAndAbort(filename);
+  }
+  // `dl_iterate_phdr()` only visits `LM_ID_BASE`, so only loads into
+  // `LM_ID_BASE` require a GOT hook scan.
+  if (loaded && lmid == LM_ID_BASE && AreMallocGuardHooksInstalled())
+      [[unlikely]] {
+    ScopedMallocGuardIgnore ignore;
+    CheckNoCustomAllocatorOrDeepbind(handle, filename, flags);
+    if (dl_intercept_depth == 1) {
+      if (!intrinsic::icon::InstallDynamicGotHooks(kTargets)) {
+        RtSafeLog(
+            "FATAL: Failed to install MallocGuard GOT hooks after loading a "
+            "dynamic library.");
+        std::abort();
+      }
+    }
+  }
+
+  return handle;
 }
 
 }  // end anonymous namespace
@@ -931,174 +1088,3 @@ ScopedThreadLocalReaction::~ScopedThreadLocalReaction() {
 }
 
 }  // namespace intrinsic::icon
-
-extern "C" {
-
-static thread_local int dl_intercept_depth = 0;
-
-struct ScopedDlopenIntercept {
-  ScopedDlopenIntercept() { ++dl_intercept_depth; }
-  ~ScopedDlopenIntercept() { --dl_intercept_depth; }
-  ScopedDlopenIntercept(const ScopedDlopenIntercept&) = delete;
-  ScopedDlopenIntercept& operator=(const ScopedDlopenIntercept&) = delete;
-};
-
-// dlopen handler
-void* malloc_guard_intercept_dlopen(const char* filename, int flags) {
-  typedef void*(DlopenFunction)(const char*, int);
-  static std::atomic<DlopenFunction*> real_dlopen{nullptr};
-
-  DlopenFunction* func = real_dlopen.load(std::memory_order_acquire);
-  if (!func) {
-    // We first use RTLD_DEFAULT to find the globally active definition of
-    // dlopen. If RTLD_DEFAULT returns a pointer to this very interceptor
-    // function (which can happen if our symbol was interposed first), we fall
-    // back to RTLD_NEXT to find the next definition in the dynamic linker's
-    // search order and avoid infinite recursion.
-    func = (DlopenFunction*)::dlsym(RTLD_DEFAULT, "dlopen");
-    if (func == &malloc_guard_intercept_dlopen) {
-      func = (DlopenFunction*)::dlsym(RTLD_NEXT, "dlopen");
-    }
-    if (!func) {
-      intrinsic::icon::RtSafeLog("Could not find symbol for dlopen.");
-      std::abort();
-    }
-    real_dlopen.store(func, std::memory_order_release);
-  }
-
-  // Bypass the interceptor if we are currently inside a plthook operation.
-  // `plthook_open()` internally calls `dlopen(..., RTLD_NOLOAD)` while
-  // iterating over loaded libraries, which must not trigger custom-allocator
-  // checks or recursive GOT re-hooking.
-  if (intrinsic::icon::IsInPlthookOperation()) {
-    return func(filename, flags);
-  }
-
-  ScopedDlopenIntercept dlopen_intercept;
-  void* handle = func(filename, flags);
-
-  if (handle && filename != nullptr &&
-      intrinsic::icon::AreMallocGuardHooksInstalled()) [[unlikely]] {
-    if (flags & RTLD_DEEPBIND) {
-      intrinsic::icon::RtSafeLog(
-          "FATAL ERROR: MallocGuard does not support loading libraries with "
-          "RTLD_DEEPBIND.");
-      std::abort();
-    }
-    intrinsic::icon::ScopedMallocGuardIgnore ignore;
-
-    // Check if the newly loaded library defines its own custom allocator
-    // functions. We compare the library's symbol address (`local_sym`) against
-    // * `RTLD_DEFAULT`, the globally active allocator that our interceptor
-    //   functions use. However, certain library configurations can cause this
-    //   to be different, even though the function calls in that library still
-    //   resolve to the global definitions. To cover those cases, we also
-    //   check...
-    // * `RTLD_NEXT`, which should *also* resolve to that same allocator.
-    // If `local_sym` is different from both, the library uses a different
-    // allocator and we raise an error.
-    for (const char* sym : intrinsic::icon::kAllocatorSymbols) {
-      void* local_sym = ::dlsym(handle, sym);
-      if (local_sym == nullptr) {
-        continue;
-      }
-      void* global_sym = ::dlsym(RTLD_DEFAULT, sym);
-      void* next_sym = ::dlsym(RTLD_NEXT, sym);
-      if (local_sym != global_sym && local_sym != next_sym) {
-        intrinsic::icon::RtSafeLog(
-            "FATAL ERROR: Library '", filename,
-            "' uses a different allocator than the main binary. MallocGuard "
-            "does not support this.");
-        std::abort();
-      }
-    }
-
-    // Only re-apply GOT hooks when the outermost load finishes.
-    if (dl_intercept_depth == 1) {
-      intrinsic::icon::InstallDynamicGotHooks(intrinsic::icon::kTargets);
-    }
-  }
-
-  return handle;
-}
-
-// dlmopen handler
-void* malloc_guard_intercept_dlmopen(Lmid_t lmid, const char* filename,
-                                     int flags) {
-  typedef void*(DlmopenFunction)(Lmid_t, const char*, int);
-  static std::atomic<DlmopenFunction*> real_dlmopen{nullptr};
-
-  DlmopenFunction* func = real_dlmopen.load(std::memory_order_acquire);
-  if (!func) {
-    // We first use RTLD_DEFAULT to find the globally active definition of
-    // dlmopen. If RTLD_DEFAULT returns a pointer to this very interceptor
-    // function (which can happen if our symbol was interposed first), we fall
-    // back to RTLD_NEXT to find the next definition in the dynamic linker's
-    // search order and avoid infinite recursion.
-    func = (DlmopenFunction*)::dlsym(RTLD_DEFAULT, "dlmopen");
-    if (func == &malloc_guard_intercept_dlmopen) {
-      func = (DlmopenFunction*)::dlsym(RTLD_NEXT, "dlmopen");
-    }
-    if (!func) {
-      intrinsic::icon::RtSafeLog("Could not find symbol for dlmopen.");
-      std::abort();
-    }
-    real_dlmopen.store(func, std::memory_order_release);
-  }
-
-  // Bypass the interceptor if we are currently inside a plthook operation.
-  // `plthook_open()` internally calls `dlopen(..., RTLD_NOLOAD)` while
-  // iterating over loaded libraries, which must not trigger custom-allocator
-  // checks or recursive GOT re-hooking.
-  if (intrinsic::icon::IsInPlthookOperation()) {
-    return func(lmid, filename, flags);
-  }
-
-  ScopedDlopenIntercept dlopen_intercept;
-  void* handle = func(lmid, filename, flags);
-
-  if (handle && filename != nullptr &&
-      intrinsic::icon::AreMallocGuardHooksInstalled()) [[unlikely]] {
-    if (flags & RTLD_DEEPBIND) {
-      intrinsic::icon::RtSafeLog(
-          "FATAL ERROR: MallocGuard does not support loading libraries with "
-          "RTLD_DEEPBIND.");
-      std::abort();
-    }
-    intrinsic::icon::ScopedMallocGuardIgnore ignore;
-
-    // Check if the newly loaded library defines its own custom allocator
-    // functions. We compare the library's symbol address (`local_sym`) against
-    // * `RTLD_DEFAULT`, the globally active allocator that our interceptor
-    //   functions use. However, certain library configurations can cause this
-    //   to be different, even though the function calls in that library still
-    //   resolve to the global definitions. To cover those cases, we also
-    //   check...
-    // * `RTLD_NEXT`, which should *also* resolve to that same allocator.
-    // If `local_sym` is different from both, the library uses a different
-    // allocator and we raise an error.
-    for (const char* sym : intrinsic::icon::kAllocatorSymbols) {
-      void* local_sym = ::dlsym(handle, sym);
-      if (local_sym != nullptr) {
-        void* global_sym = ::dlsym(RTLD_DEFAULT, sym);
-        void* next_sym = ::dlsym(RTLD_NEXT, sym);
-        if (local_sym != global_sym && local_sym != next_sym) {
-          intrinsic::icon::RtSafeLog(
-              "FATAL ERROR: Library '", filename,
-              "' uses a different allocator than the main binary. MallocGuard "
-              "does not support this.");
-          std::abort();
-        }
-      }
-    }
-
-    // Only re-apply GOT hooks when the outermost load finishes.
-    if (dl_intercept_depth == 1) {
-      intrinsic::icon::InstallDynamicGotHooks(intrinsic::icon::kTargets);
-    }
-  }
-
-  return handle;
-}
-
-}  // extern "C"
