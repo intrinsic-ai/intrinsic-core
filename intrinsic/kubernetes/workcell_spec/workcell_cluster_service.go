@@ -107,6 +107,12 @@ const (
 	operationsWorkers  = 1
 	artifactsQueueSize = 100
 	artifactsWorkers   = 10
+	// artifactsUploadMaxFinalizeDuration bounds Finalize calls to the on-prem CAS.
+	// These calls require more time because on-prem CAS in connected mode
+	// synchronously uploads a file to cloud CAS. It can take a long time
+	// and is bounded by --transfer_upload_max_timeout from connected CAS
+	// and by gateway's request timeout. Both of them are set to 1h.
+	artifactsUploadMaxFinalizeDuration = 58 * time.Minute
 )
 
 var (
@@ -549,7 +555,11 @@ func main() {
 		log.ExitContextf(ctx, "failed to create artifact processor: %v", err)
 	}
 	log.InfoContextf(ctx, "Starting AssetArtifacts service at %d", *assetArtifactsPort)
-	artifactsSvc, err := assetartifactsservice.New(ap, uploader.New(casClient))
+	au := uploader.New(
+		casClient,
+		uploader.WithMaxFinalizeDuration(artifactsUploadMaxFinalizeDuration),
+	)
+	artifactsSvc, err := assetartifactsservice.New(ap, au)
 	if err != nil {
 		log.ExitContextf(ctx, "failed to create artifacts service: %v", err)
 	}
