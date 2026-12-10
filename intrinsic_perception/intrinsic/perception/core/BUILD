@@ -169,6 +169,7 @@ cc_library(
     hdrs = ["dimensions.h"],
     deps = [
         "//intrinsic_sdk/intrinsic/util/status:status_builder",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/log:absl_check",
         "@abseil-cpp//absl/status:statusor",
     ],
