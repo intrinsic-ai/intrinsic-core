@@ -394,8 +394,9 @@ service ResourceManagerService {
   }
 
 
-  // Creates a service account in an organization. The service account has no
-  // keys and no access until a key is added and a role binding is granted.
+  // Creates a service account in an organization. An organization can have at
+  // most 100 service accounts. The service account has no keys and no access
+  // until a key is added and a role binding is granted.
   //
   // The client chooses the ID, so that it can write a credential file before
   // calling this. If the call fails, retrying with the same ID resumes the
