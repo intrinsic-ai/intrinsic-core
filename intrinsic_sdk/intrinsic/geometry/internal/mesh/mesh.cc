@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/algorithm/container.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/geometry/proto/mesh.pb.h"
 #include "intrinsic/geometry/proto/triangle_mesh.pb.h"
@@ -37,6 +38,15 @@ Mesh& Mesh::operator=(Mesh&& other) noexcept {
 }
 
 Mesh Mesh::Clone() const { return Mesh(vertices_, faces_); }
+
+bool Mesh::HasValidFaceIndices() const {
+  const size_t num_vertices = vertices_.size();
+  return absl::c_all_of(faces_, [num_vertices](const Face& face) {
+    return face[0] >= 0 && static_cast<size_t>(face[0]) < num_vertices &&
+           face[1] >= 0 && static_cast<size_t>(face[1]) < num_vertices &&
+           face[2] >= 0 && static_cast<size_t>(face[2]) < num_vertices;
+  });
+}
 
 Mesh& Mesh::Append(const Mesh& other_mesh) {
   size_t offset = vertices_.size();

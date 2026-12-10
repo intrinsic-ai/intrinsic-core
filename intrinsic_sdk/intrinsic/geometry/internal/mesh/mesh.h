@@ -85,6 +85,15 @@ class Mesh {
     return faces_[index];
   }
 
+  // Returns true if every face references vertex indices in
+  // [0, vertex_count()).
+  [[nodiscard]] bool HasValidFaceIndices() const;
+
+  // Returns true if `face` has three distinct vertex indices.
+  [[nodiscard]] static bool IsNonDegenerateFace(const Face& face) {
+    return face[0] != face[1] && face[1] != face[2] && face[2] != face[0];
+  }
+
   // Returns all faces as triangles.
   inline std::vector<Triangle> ExtractTriangles() const {
     std::vector<Triangle> result;

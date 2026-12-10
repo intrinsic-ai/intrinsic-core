@@ -92,6 +92,7 @@ cc_library(
         "//intrinsic_sdk/intrinsic/geometry/internal/util:eigen_serialization",
         "//intrinsic_sdk/intrinsic/marshal:riegeli_proto_coder",
         "//intrinsic_sdk/intrinsic/math:pose3",
+        "@abseil-cpp//absl/algorithm:container",
         "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
