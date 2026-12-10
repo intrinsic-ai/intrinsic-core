@@ -387,6 +387,8 @@ cuda.redist_json(
     ],
     platforms = [
         "linux-x86_64",
+        "linux-sbsa",
+        "linux-aarch64",
     ],
     version = "12.8.1",
 )
@@ -611,6 +613,7 @@ bazel_dep(name = "libxml2", version = "2.15.4")
 bazel_dep(name = "libyuv", version = "1787")  
 bazel_dep(name = "libzip", version = "1.12.1")
 bazel_dep(name = "libzmq", version = "4.3.5.bcr.7")  
+
 # Bump m4 past 1.4.21.bcr.4 (from rules_foreign_cc) for rules_cc_autoconf 0.35.0 compatibility.
 bazel_dep(name = "m4", version = "1.4.21.bcr.8")
 bazel_dep(name = "magic_enum", version = "0.9.8")  
@@ -740,7 +743,10 @@ oci.pull(
     name = "python3",
     digest = "sha256:41ffdbb4535cfbbf0217721cee1e491b961b3e72f2bd53b5504317a11f3ad381",
     image = "us-central1-docker.pkg.dev/intrinsic-mirror/intrinsic-mirror-dockerhub/library/python",
-    platforms = ["linux/amd64"],
+    platforms = [
+        "linux/amd64",
+        "linux/arm64/v8",
+    ],
     tag = "3-slim",  # tag needs to be specified for renovatebot to sync the digest
 )
 oci.pull(
@@ -800,7 +806,11 @@ oci.pull(
 oci.pull(
     name = "tritonserver-onprem",
     image = "nvcr.io/nvidia/tritonserver",
-    platforms = ["linux/amd64"],
+    # LINT.ThenChange(//incode/ml/kubernetes/intrinsic_base/templates/triton-image-prepuller.yaml:tritonserver_onprem_digest)
+    platforms = [
+        "linux/amd64",
+        "linux/arm64",
+    ],
     tag = "26.07-py3",
 )
 
@@ -850,7 +860,10 @@ oci.pull(
     name = "distroless_base",
     digest = "sha256:923cd61432dc06a56a66d41059814c462411d341c2e5aec92f3f281667a6dd69",
     image = "gcr.io/distroless/base",
-    platforms = ["linux/amd64"],
+    platforms = [
+        "linux/amd64",
+        "linux/arm64/v8",
+    ],
 )
 
 # Version pinned due to b/478927987.
@@ -858,7 +871,10 @@ oci.pull(
     name = "distroless_base_bookworm",
     digest = "sha256:9e9b50d2048db3741f86a48d939b4e4cc775f5889b3496439343301ff54cdba8",
     image = "gcr.io/distroless/base",
-    platforms = ["linux/amd64"],
+    platforms = [
+        "linux/amd64",
+        "linux/arm64/v8",
+    ],
     tag = "bookworm",
 )
 
@@ -868,7 +884,10 @@ oci.pull(
     name = "distroless_cc",
     digest = "sha256:d3060f1f46d2e4b2e11b5dfc1244df4402ec9f3e3cc2ecca5eae6bd1ee76890a",
     image = "gcr.io/distroless/cc",
-    platforms = ["linux/amd64"],
+    platforms = [
+        "linux/amd64",
+        "linux/arm64/v8",
+    ],
 )
 oci.pull(
     name = "distroless_python3",
@@ -895,9 +914,12 @@ use_repo(
     "distroless_base",
     "distroless_base_bookworm",
     "distroless_base_bookworm_linux_amd64",
+    "distroless_base_bookworm_linux_arm64_v8",
     "distroless_base_linux_amd64",
+    "distroless_base_linux_arm64_v8",
     "distroless_cc",
     "distroless_cc_linux_amd64",
+    "distroless_cc_linux_arm64_v8",
     "distroless_python3",
     "distroless_python3_linux_amd64",
     "distroless_python3_linux_arm64_v8",
@@ -907,6 +929,7 @@ use_repo(
     "nginx_base_linux_amd64",  
     "python3",  
     "python3_linux_amd64",  
+    "python3_linux_arm64_v8",  
     "tensorflow-gpu",  
     "tensorflow-gpu_linux_amd64",  
     "tensorflow_serving",  
@@ -930,6 +953,7 @@ use_repo(
     "tritonserver-ivm_linux_amd64",  
     "tritonserver-onprem",  
     "tritonserver-onprem_linux_amd64",  
+    "tritonserver-onprem_linux_arm64",  
     "zenohd",  
     "zenohd_linux_amd64",  
 )
