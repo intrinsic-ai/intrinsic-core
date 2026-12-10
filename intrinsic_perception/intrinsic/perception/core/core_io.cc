@@ -15,6 +15,7 @@
 #include "intrinsic/perception/core/core_io.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>  // NOLINT
 #include <limits>
@@ -314,10 +315,23 @@ absl::StatusOr<std::vector<std::string>> FindFilesInGcs(
 template <typename ImageTrait>
 absl::StatusOr<Image<ImageTrait>> ReadImageFromStringCv(
     absl::string_view serialized_image, int flags, int type) {
+  if (serialized_image.empty()) {
+    return absl::InvalidArgumentError("The image buffer is empty.");
+  }
+  if (serialized_image.size() >
+      static_cast<size_t>(std::numeric_limits<int>::max())) {
+    return absl::InvalidArgumentError(
+        "The image buffer exceeds maximum supported size.");
+  }
   // TODO: b/417927632 - Use sandboxed imdecode.
-  cv::Mat mat = cv::imdecode(
-      {serialized_image.data(), static_cast<int>(serialized_image.size())},
-      flags);
+  cv::Mat mat;
+  INTR_RETURN_IF_ERROR(TryCatchCvFunction(
+      [&]() {
+        mat = cv::imdecode({serialized_image.data(),
+                            static_cast<int>(serialized_image.size())},
+                           flags);
+      },
+      absl::StatusCode::kInvalidArgument));
   if (mat.empty()) {
     return absl::Status(absl::StatusCode::kUnknown, "cv::decode failed");
   }
