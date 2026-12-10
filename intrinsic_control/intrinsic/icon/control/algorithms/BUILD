@@ -88,6 +88,66 @@ cc_test(
 )
 
 cc_library(
+    name = "lissajous_search_pattern_generator",
+    srcs = ["lissajous_search_pattern_generator.cc"],
+    hdrs = ["lissajous_search_pattern_generator.h"],
+    visibility = ["//intrinsic_control/intrinsic/icon:rtcl_users"],
+    deps = [
+        ":cartesian_impedance_commons",
+        ":cartesian_impedance_trajectory",
+        ":compute_critical_damping",
+        ":overdamping",
+        "//intrinsic/math:lissajous_pattern_utils",
+        "//intrinsic_control/intrinsic/icon/actions:impedance_trajectory_generators_cc_proto",
+        "//intrinsic_control/intrinsic/icon/proto:cart_space_conversion",
+        "//intrinsic_control/intrinsic/icon/utils:realtime_guard",
+        "//intrinsic_control/intrinsic/icon/utils:realtime_status",
+        "//intrinsic_control/intrinsic/icon/utils:realtime_status_macro",
+        "//intrinsic_control/intrinsic/icon/utils:realtime_status_or",
+        "//intrinsic_kinematics/intrinsic/kinematics/types:cart_state",
+        "//intrinsic_kinematics/intrinsic/kinematics/types:state_rn",
+        "//intrinsic_sdk/intrinsic/eigenmath",
+        "//intrinsic_sdk/intrinsic/eigenmath:rotation_utils",
+        "//intrinsic_sdk/intrinsic/math:pose3",
+        "//intrinsic_sdk/intrinsic/math:twist",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "@abseil-cpp//absl/log",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings",
+    ],
+)
+
+cc_test_and_malloc_test(
+    name = "lissajous_search_pattern_generator_test",
+    srcs = ["lissajous_search_pattern_generator_test.cc"],
+    deps = [
+        ":cartesian_impedance_commons",
+        ":cartesian_impedance_trajectory",
+        ":compute_critical_damping",
+        ":lissajous_search_pattern_generator",
+        "//intrinsic_control/intrinsic/icon/actions:impedance_trajectory_generators_cc_proto",
+        "//intrinsic_control/intrinsic/icon/proto:cart_space_conversion",
+        "//intrinsic_control/intrinsic/icon/testing:malloc_test",
+        "//intrinsic_control/intrinsic/icon/utils:realtime_status_matchers",
+        "//intrinsic_kinematics/intrinsic/kinematics/types:cart_state",
+        "//intrinsic_kinematics/intrinsic/kinematics/types:state_rn",
+        "//intrinsic_sdk/intrinsic/eigenmath",
+        "//intrinsic_sdk/intrinsic/eigenmath:matchers",
+        "//intrinsic_sdk/intrinsic/eigenmath:pose3_utils",
+        "//intrinsic_sdk/intrinsic/eigenmath:rotation_utils",
+        "//intrinsic_sdk/intrinsic/eigenmath:test_utils",
+        "//intrinsic_sdk/intrinsic/math:pose3",
+        "//intrinsic_sdk/intrinsic/math:twist",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:status_matchers",
+        "@com_github_inazarenko_protobuf_matchers//protobuf-matchers",
+        "@com_google_cel_cpp//internal:testing_no_main",
+        "@com_google_googletest//:gtest",
+    ],
+)
+
+cc_library(
     name = "settling_time_counter",
     srcs = ["settling_time_counter.cc"],
     hdrs = ["settling_time_counter.h"],
@@ -186,6 +246,51 @@ cc_test(
         "@com_google_cel_cpp//internal:testing_no_main",
         "@com_google_googletest//:gtest_main",
         "@intrinsic_apis//intrinsic/icon/proto:linear_joint_acceleration_filter_config_cc_proto",
+    ],
+)
+
+cc_library(
+    name = "cartesian_impedance_trajectory",
+    srcs = ["cartesian_impedance_trajectory.cc"],
+    hdrs = ["cartesian_impedance_trajectory.h"],
+    visibility = [
+        ":icon",
+    ],
+    deps = [
+        ":cartesian_impedance_commons",
+        "//intrinsic_control/intrinsic/icon/actions:cartesian_impedance_cc_proto",
+        "//intrinsic_control/intrinsic/icon/actions:cartesian_impedance_parameters",
+        "//intrinsic_control/intrinsic/icon/utils:realtime_status",
+        "//intrinsic_control/intrinsic/icon/utils:realtime_status_macro",
+        "//intrinsic_control/intrinsic/icon/utils:realtime_status_or",
+        "//intrinsic_kinematics/intrinsic/kinematics/types:cart_state",
+        "//intrinsic_kinematics/intrinsic/kinematics/types:joint_state",
+        "//intrinsic_sdk/intrinsic/eigenmath:pose3_utils",
+        "//intrinsic_sdk/intrinsic/math:pose3",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "@abseil-cpp//absl/status:statusor",
+    ],
+)
+
+cc_test_and_malloc_test(
+    name = "cartesian_impedance_trajectory_test",
+    srcs = ["cartesian_impedance_trajectory_test.cc"],
+    deps = [
+        ":cartesian_impedance_trajectory",
+        "//intrinsic_control/intrinsic/icon/actions:cartesian_impedance_parameters",
+        "//intrinsic_control/intrinsic/icon/control/algorithms/testing:cartesian_impedance_controller_test_utils",
+        "//intrinsic_control/intrinsic/icon/testing:malloc_test",
+        "//intrinsic_control/intrinsic/icon/utils:realtime_status_matchers",
+        "//intrinsic_kinematics/intrinsic/kinematics/types:cart_state",
+        "//intrinsic_kinematics/intrinsic/kinematics/types:joint_state",
+        "//intrinsic_sdk/intrinsic/eigenmath",
+        "//intrinsic_sdk/intrinsic/eigenmath:matchers",
+        "//intrinsic_sdk/intrinsic/eigenmath:rotation_utils",
+        "//intrinsic_sdk/intrinsic/math:pose3",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:status_matchers",
+        "@com_google_cel_cpp//internal:testing_no_main",
+        "@com_google_googletest//:gtest",
     ],
 )
 

@@ -178,6 +178,44 @@ py_proto_library(
     deps = [":cartesian_admittance_action_proto"],
 )
 
+proto_library(
+    name = "trajectory_admittance_action_proto",
+    srcs = ["trajectory_admittance_action.proto"],
+    deps = [
+        ":cartesian_impedance_proto",
+        ":impedance_trajectory_generators_proto",
+    ],
+)
+
+cc_proto_library(
+    name = "trajectory_admittance_action_cc_proto",
+    deps = [":trajectory_admittance_action_proto"],
+)
+
+py_proto_library(
+    name = "trajectory_admittance_action_py_pb2",
+    deps = [":trajectory_admittance_action_proto"],
+)
+
+proto_library(
+    name = "impedance_trajectory_generators_proto",
+    srcs = ["impedance_trajectory_generators.proto"],
+    deps = [
+        ":cartesian_impedance_proto",
+        "@intrinsic_apis//intrinsic/icon/proto:cart_space_proto",
+    ],
+)
+
+py_proto_library(
+    name = "impedance_trajectory_generators_py_pb2",
+    deps = [":impedance_trajectory_generators_proto"],
+)
+
+cc_proto_library(
+    name = "impedance_trajectory_generators_cc_proto",
+    deps = [":impedance_trajectory_generators_proto"],
+)
+
 cc_library(
     name = "cartesian_impedance_parameters",
     srcs = ["cartesian_impedance_parameters.cc"],
@@ -233,6 +271,16 @@ cc_library(
     deps = [
         ":cartesian_admittance_action_cc_proto",
         ":compliance_info",
+    ],
+)
+
+cc_library(
+    name = "trajectory_admittance_info",
+    hdrs = ["trajectory_admittance_info.h"],
+    deps = [
+        ":cartesian_admittance_action_cc_proto",
+        ":compliance_info",
+        ":trajectory_admittance_action_cc_proto",
     ],
 )
 
@@ -667,6 +715,36 @@ py_test(
         ":adio_utils",
         "@com_google_absl_py//absl/testing:absltest",
         "@intrinsic_apis//intrinsic/icon/actions:adio_py_pb2",
+    ],
+)
+
+py_library(
+    name = "trajectory_admittance_utils",
+    srcs = ["trajectory_admittance_utils.py"],
+    deps = [
+        ":cartesian_impedance_py_pb2",
+        ":impedance_trajectory_generators_py_pb2",
+        ":trajectory_admittance_action_py_pb2",
+        "//intrinsic_control/intrinsic/icon/python:icon",
+        "//intrinsic_sdk/intrinsic/math/python:data_types",
+        "@intrinsic_apis//intrinsic/icon/proto:cart_space_py_pb2",
+        "@intrinsic_apis//intrinsic/kinematics/types:joint_limits_py_pb2",
+    ],
+)
+
+py_test(
+    name = "trajectory_admittance_utils_test",
+    srcs = ["trajectory_admittance_utils_test.py"],
+    deps = [
+        ":cartesian_impedance_py_pb2",
+        ":trajectory_admittance_action_py_pb2",
+        ":trajectory_admittance_utils",
+        "//intrinsic_sdk/intrinsic/math/python:data_types",
+        "//intrinsic_sdk/intrinsic/solutions/testing:compare",
+        "@com_google_absl_py//absl/testing:absltest",
+        "@com_google_absl_py//absl/testing:parameterized",
+        "@intrinsic_apis//intrinsic/icon/proto:cart_space_py_pb2",
+        "@intrinsic_apis//intrinsic/kinematics/types:joint_limits_py_pb2",
     ],
 )
 

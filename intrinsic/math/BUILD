@@ -13,6 +13,7 @@
 # limitations under the License.
 
 load("//bazel:cc_macros.bzl", "cc_library")
+load("//intrinsic_control/intrinsic/icon/testing:cc_test_and_malloc_test.bzl", "cc_test_and_malloc_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -104,5 +105,37 @@ cc_library(
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/time",
         "@abseil-cpp//absl/types:span",
+    ],
+)
+
+cc_library(
+    name = "lissajous_pattern_utils",
+    srcs = ["lissajous_pattern_utils.cc"],
+    hdrs = ["lissajous_pattern_utils.h"],
+    visibility = ["//intrinsic_control/intrinsic/icon/control/algorithms:__subpackages__"],
+    deps = [
+        "//intrinsic_sdk/intrinsic/eigenmath",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "@abseil-cpp//absl/log",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings",
+    ],
+)
+
+cc_test_and_malloc_test(
+    name = "lissajous_pattern_utils_test",
+    srcs = ["lissajous_pattern_utils_test.cc"],
+    deps = [
+        ":lissajous_pattern_utils",
+        "//intrinsic/math/signals:numerical_differentiation",
+        "//intrinsic_control/intrinsic/icon/testing:malloc_test",
+        "//intrinsic_control/intrinsic/icon/utils:realtime_status_matchers",
+        "//intrinsic_sdk/intrinsic/eigenmath",
+        "//intrinsic_sdk/intrinsic/eigenmath:matchers",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:status_matchers",
+        "@com_google_cel_cpp//internal:testing_no_main",
+        "@com_google_googletest//:gtest",
     ],
 )

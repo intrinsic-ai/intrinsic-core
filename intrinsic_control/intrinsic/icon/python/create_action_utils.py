@@ -24,6 +24,7 @@ from intrinsic.icon.actions import adio_utils
 
 from intrinsic.icon.actions import cartesian_admittance_utils
 from intrinsic.icon.actions import force_primitive_utils
+from intrinsic.icon.actions import trajectory_admittance_utils
 
 # isort: on
 
@@ -32,11 +33,6 @@ from intrinsic.icon.actions import stop_utils
 from intrinsic.icon.actions import tare_force_torque_sensor_utils
 from intrinsic.icon.actions import trajectory_tracking_action_utils
 from intrinsic.icon.actions import wait_for_settling_utils
-
-# isort: off
-
-
-# isort: on
 
 create_wait_for_settling_action = (
     wait_for_settling_utils.create_wait_for_settling_action
@@ -71,6 +67,10 @@ create_approach_contact_action = (
 
 create_stabilize_contact_action = (
     cartesian_admittance_utils.create_stabilize_contact_action
+)
+
+create_pattern_search_action = (
+    trajectory_admittance_utils.create_pattern_search_action
 )
 
 build_task_params = force_primitive_utils.build_task_params
