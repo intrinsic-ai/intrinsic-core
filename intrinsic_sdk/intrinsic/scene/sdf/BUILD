@@ -198,7 +198,6 @@ cc_binary(
         ":sdf_path_resolver",
         ":sim_spec_from_sdf",
         "//intrinsic_control/intrinsic/icon/release/portable:init_intrinsic",
-        "//intrinsic_runtime/intrinsic/geometry/internal/kernel_3:exact_predicates_inexact_constructions_kernel",
         "//intrinsic_sdk/intrinsic/geometry/api:axis_aligned_bounding_box_3d",
         "//intrinsic_sdk/intrinsic/geometry/api:compute_axis_aligned_bounding_box_3d",
         "//intrinsic_sdk/intrinsic/geometry/api:geometry",
