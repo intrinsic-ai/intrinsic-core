@@ -1154,7 +1154,35 @@ absl::Status ApplyBrakes(bool use_sim_velocity_control,
   }
 }
 
+// Creates an AssetInstancesClient connected to
+// --asset_instances_service_address.
+absl::StatusOr<absl_nonnull std::shared_ptr<AssetInstancesClient>>
+CreateAssetInstancesClientFromFlag() {
+  const std::string address =
+      absl::GetFlag(FLAGS_asset_instances_service_address);
+  if (address.empty()) {
+    return absl::FailedPreconditionError(
+        "--asset_instances_service_address is not set.");
+  }
+  INTR_ASSIGN_OR_RETURN(std::unique_ptr<AssetInstancesClient> client,
+                        AssetInstancesClient::Create(address));
+  if (client == nullptr) {
+    return absl::InternalError(
+        "AssetInstancesClient::Create() returned a nullptr! This is an "
+        "internal error, please report it.");
+  }
+  return std::shared_ptr<AssetInstancesClient>(std::move(client));
+}
+
 }  // namespace
+
+HardwareModuleLauncher::HardwareModuleLauncher()
+    : use_asset_instances_address_flag_(true) {}
+
+HardwareModuleLauncher::HardwareModuleLauncher(
+    absl_nonnull std::shared_ptr<AssetInstancesClient> asset_instances_client)
+    : use_asset_instances_address_flag_(false),
+      asset_instances_client_(std::move(asset_instances_client)) {}
 
 HardwareModuleLauncher::~HardwareModuleLauncher() {
   if (gazebo_hwm_.ok()) {
@@ -1189,23 +1217,15 @@ void HardwareModuleLauncher::Configure(
     return;
   }
 
-  // Use an intermediate variable to avoid assigning a potentially-nullptr value
-  // to `asset_instances_client_`, which is marked as absl_nonnull.
-  auto asset_instances_client = AssetInstancesClient::Create(
-      absl::GetFlag(FLAGS_asset_instances_service_address));
-  if (!asset_instances_client.ok()) {
-    LOG(ERROR) << "Failed to create AssetInstancesClient: "
-               << asset_instances_client.status();
-    asset_instances_client_ = asset_instances_client.status();
-    return;
-  }
-  if (*asset_instances_client == nullptr) {
-    asset_instances_client_ = absl::InternalError(
-        "AssetInstancesClient::Create() returned a nullptr! This is an "
-        "internal error, please report it.");
-    LOG(ERROR) << asset_instances_client_.status();
-  } else {
-    asset_instances_client_ = std::move(asset_instances_client);
+  // An injected client was already set by the constructor. Only launchers
+  // created with the default constructor (e.g., loaded from SDF) create their
+  // client here, from --asset_instances_service_address.
+  if (use_asset_instances_address_flag_) {
+    asset_instances_client_ = CreateAssetInstancesClientFromFlag();
+    if (!asset_instances_client_.ok()) {
+      LOG(ERROR) << "Failed to create AssetInstancesClient: "
+                 << asset_instances_client_.status();
+    }
   }
 }
 

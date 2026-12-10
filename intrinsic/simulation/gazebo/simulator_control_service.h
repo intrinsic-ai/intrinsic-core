@@ -24,6 +24,7 @@
 #include "absl/synchronization/mutex.h"
 #include "grpcpp/server_context.h"
 #include "grpcpp/support/status.h"
+#include "intrinsic/simulation/gazebo/asset_instances_client.h"
 #include "intrinsic/simulation/gazebo/gazebo_runner.h"
 #include "intrinsic/simulation/gazebo/profiler.h"
 #include "intrinsic/simulation/simulator/proto/v1/simulator_control_service.grpc.pb.h"
@@ -45,10 +46,6 @@ class SimulatorControlService final
     // initialized. May be ignored if the server is not connected to the world
     // service.
     std::string simulator_world_id;
-
-    // Address of the Asset Instances service. If empty, the simulation server
-    // will skip querying the service for plugin specs.
-    std::string asset_instances_service_address_flag;
   };
 
   // Function to instantiate a new GazeboRunner.
@@ -79,6 +76,10 @@ class SimulatorControlService final
     // Subsequent `ResetSimulator` calls may pass a different simulator world
     // id.
     std::string simulator_world_id;
+
+    // Client for the Asset Instances service, used to add hardware module
+    // launchers. If null, hardware module launchers are not added.
+    std::shared_ptr<AssetInstancesClient> asset_instances_client;
   };
 
   static absl::StatusOr<std::unique_ptr<SimulatorControlService>> Create(
@@ -122,12 +123,15 @@ class SimulatorControlService final
   SimulatorControlService(
       std::unique_ptr<GazeboRunner> gazebo_runner,
       const GazeboRunnerFactoryFunction& gazebo_runner_factory_fn,
+      std::shared_ptr<AssetInstancesClient> asset_instances_client,
       Profiler* sim_step_profiler, absl::Status run_gazebo_status,
       std::string simulator_world_id);
 
   absl::Mutex gazebo_mutex_;
   std::unique_ptr<GazeboRunner> gazebo_runner_ ABSL_GUARDED_BY(gazebo_mutex_);
   GazeboRunnerFactoryFunction gazebo_runner_factory_fn_;
+  // Null if hardware module launchers should not be added.
+  const std::shared_ptr<AssetInstancesClient> asset_instances_client_;
   Profiler* sim_step_profiler_ = nullptr;
   absl::Status last_run_gazebo_status_ = absl::OkStatus();
   std::string simulator_world_id_ ABSL_GUARDED_BY(gazebo_mutex_);

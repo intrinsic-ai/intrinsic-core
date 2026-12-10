@@ -19,6 +19,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/base/thread_annotations.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/functional/function_ref.h"
@@ -29,6 +30,7 @@
 #include "gz/sim/EntityComponentManager.hh"
 #include "gz/sim/EventManager.hh"
 #include "gz/sim/System.hh"
+#include "intrinsic/simulation/gazebo/asset_instances_client.h"
 #include "sdf/Element.hh"
 
 namespace intrinsic::simulation {
@@ -73,6 +75,12 @@ class AddHardwareModuleLaunchersSystem final
     : public ::gz::sim::System,
       public ::gz::sim::ISystemConfigure {
  public:
+  // `asset_instances_client` is used to look up hardware modules in the Asset
+  // Instances service, and is passed to each `HardwareModuleLauncher`.
+  explicit AddHardwareModuleLaunchersSystem(
+      absl_nonnull std::shared_ptr<AssetInstancesClient>
+          asset_instances_client);
+
   void Configure(const ::gz::sim::Entity& entity,
                  const std::shared_ptr<const ::sdf::Element>& sdf,
                  ::gz::sim::EntityComponentManager& ecm,
@@ -90,6 +98,8 @@ class AddHardwareModuleLaunchersSystem final
           add_system_fn) const;
 
  private:
+  const absl_nonnull std::shared_ptr<AssetInstancesClient>
+      asset_instances_client_;
   mutable absl::Mutex m_;
   absl::StatusOr<absl::flat_hash_set<std::string>>
       hardware_module_resource_names_ ABSL_GUARDED_BY(m_) =

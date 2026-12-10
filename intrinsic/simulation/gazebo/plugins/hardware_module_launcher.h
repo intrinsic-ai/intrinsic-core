@@ -91,6 +91,21 @@ class HardwareModuleLauncher final : public ::gz::sim::System,
                                      public ::gz::sim::ISystemPreUpdate,
                                      public ::gz::sim::ISystemUpdate {
  public:
+  // Creates a launcher that uses --asset_instances_service_address to connect
+  // to the Asset Instances service.
+  //
+  // This constructor exists only for loading this system as a static Gazebo
+  // plugin from SDF (see hardware_module_launcher_register.cc), which requires
+  // a default constructor, and for tests. Prefer the constructor that takes an
+  // `AssetInstancesClient`.
+  HardwareModuleLauncher();
+
+  // Creates a launcher that uses `asset_instances_client` to query the Asset
+  // Instances service.
+  explicit HardwareModuleLauncher(
+      absl_nonnull std::shared_ptr<AssetInstancesClient>
+          asset_instances_client);
+
   ~HardwareModuleLauncher() override;
 
   void Configure(const ::gz::sim::Entity& entity,
@@ -214,7 +229,8 @@ class HardwareModuleLauncher final : public ::gz::sim::System,
   // to ensure that it is destroyed first.
   gz::transport::Node node_;
 
-  absl::StatusOr<absl_nonnull std::unique_ptr<AssetInstancesClient>>
+  const bool use_asset_instances_address_flag_;
+  absl::StatusOr<absl_nonnull std::shared_ptr<AssetInstancesClient>>
       asset_instances_client_;
 };
 }  // namespace intrinsic::simulation

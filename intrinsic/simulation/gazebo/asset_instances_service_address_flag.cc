@@ -18,6 +18,8 @@
 
 #include "absl/flags/flag.h"
 
-ABSL_FLAG(std::string, asset_instances_service_address,
-          "asset-instances-v1.app-intrinsic-base.svc.cluster.local:8080",
-          "Optional gRPC target for the Asset Instances service.");
+ABSL_FLAG(std::string, asset_instances_service_address, "",
+          "Optional gRPC target for the Asset Instances service. If empty and "
+          "running as an Asset, the AssetInstancesReader provided by the "
+          "Intrinsic runtime is used. Otherwise, the Asset Instances lookup is "
+          "skipped.");

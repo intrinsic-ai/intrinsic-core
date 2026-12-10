@@ -20,9 +20,13 @@
 #include <utility>
 #include <vector>
 
+#include "absl/memory/memory.h"
+#include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
+#include "grpcpp/channel.h"
 #include "grpcpp/client_context.h"
 #include "grpcpp/support/status.h"
 #include "intrinsic/connect/cc/grpc/channel.h"
@@ -40,16 +44,25 @@ AssetInstancesClient::Create(std::string_view grpc_address,
                         connect::CreateClientChannel(
                             grpc_address,
                             /*deadline=*/absl::Now() + connection_timeout));
-  auto stub = intrinsic_proto::assets::v1::AssetInstances::NewStub(channel);
-  return absl::WrapUnique(new AssetInstancesClient(
-      std::move(stub), connection_timeout, rpc_timeout));
+  return absl::WrapUnique(
+      new AssetInstancesClient(std::move(channel), rpc_timeout));
+}
+
+std::unique_ptr<AssetInstancesClient> AssetInstancesClient::Create(
+    std::shared_ptr<::grpc::Channel> channel, absl::Duration rpc_timeout) {
+  return absl::WrapUnique(
+      new AssetInstancesClient(std::move(channel), rpc_timeout));
+}
+
+absl::Status AssetInstancesClient::WaitForReady(absl::Duration timeout) const {
+  return connect::WaitForChannelReady(channel_, timeout);
 }
 
 AssetInstancesClient::AssetInstancesClient(
-    std::unique_ptr<intrinsic_proto::assets::v1::AssetInstances::Stub> stub,
-    absl::Duration connection_timeout, absl::Duration rpc_timeout)
-    : stub_(std::move(stub)),
-      connection_timeout_(connection_timeout),
+    std::shared_ptr<::grpc::Channel> channel, absl::Duration rpc_timeout)
+    : channel_(std::move(channel)),
+      stub_(
+          intrinsic_proto::assets::v1::AssetInstancesReader::NewStub(channel_)),
       rpc_timeout_(rpc_timeout) {}
 
 absl::StatusOr<std::vector<intrinsic_proto::assets::v1::AssetInstance>>

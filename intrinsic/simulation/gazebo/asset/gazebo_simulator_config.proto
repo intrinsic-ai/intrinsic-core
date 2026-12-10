@@ -23,6 +23,7 @@ message GazeboConfig {
   // The resolved dependency for the Intrinsic runtime.
   intrinsic_proto.assets.v1.ResolvedDependency intrinsic_runtime = 2
       [(intrinsic_proto.assets.field_metadata).dependency = {
+        requires: "grpc://intrinsic_proto.assets.v1.AssetInstancesReader",
         requires: "grpc://intrinsic_proto.data_logger.DataLogger",
         requires: "grpc://intrinsic_proto.geometry.GeometryService",
         requires: "grpc://intrinsic_proto.world.ObjectWorldService",
