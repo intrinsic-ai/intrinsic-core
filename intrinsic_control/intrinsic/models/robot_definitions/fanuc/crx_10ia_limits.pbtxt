@@ -16,22 +16,13 @@
 # limitations under the License.
 
 
-# Position limits are based on the robot data sheet. For the velocity limits we
-# use preliminary values as we do not have physical access to the robot. Once
-# the precise velocity limits are known we will replace the limits accordingly
-# by running:
+# Position limits are based on the robot data sheet. The velocity, acceleration
+# and jerk limits are computed using:
 #   bazel run --config=intrinsic --
 #   //intrinsic_control/intrinsic/icon/hardware_modules/fanuc:read_fanuc_limits
 #   --hwm_instance_name=robot --scene_object_update_output_file=<some_path>
 #   --max_tcp_speed_mps=2.0 --payload_mass_kg=10
 #   --service_address=localhost:17081
-# The jerk limits are computed using the shared library provided to us by FANUC
-# in b/439766131, sampling the worst case at full payload and taking 97% for the
-# system limits and 92% for the application limits. Similarly the acceleration
-# limits are computed by sampling from the shared library restricting joint 2 to
-# +-60 degrees, assuming a payload of 8 kg, a maximum velocity of 50% of the
-# system limit around each individual joint and accounting for the coupling
-# between joints 2 and 3.
 # When in collaborative mode the maximum TCP speed is limited to 1.0 m/s and can
 # be configured on the controller to be even lower than that. For more details
 # see 'Collaborative Robot Function Operator's Manual' (B-83744EN), section 7.2
@@ -44,8 +35,8 @@ updates: {
         min_position: -3.3161255787892263  # -190 deg
         max_position: 3.3161255787892263  # +190 deg
         max_velocity: 2.0525072003453313
-        max_acceleration: 1.60543609
-        max_jerk: 5.6325599
+        max_acceleration: 4.78811967310133
+        max_jerk: 22.339594100741028
         max_effort: 200
       }
     }
@@ -55,8 +46,8 @@ updates: {
         min_position: -3.141592654  # -180 deg
         max_position: 3.141592654  # +180 deg
         max_velocity: 1.0262536001726656
-        max_acceleration: 0.86275074
-        max_jerk: 9.23127104
+        max_acceleration: 2.3940598365506651
+        max_jerk: 11.169797050370514
         max_effort: 200
       }
     }
@@ -77,8 +68,8 @@ updates: {
         min_position: -3.316125579  # -190 deg
         max_position: 3.316125579  # +190 deg
         max_velocity: 3.0787608005179972
-        max_acceleration: 2.99222179
-        max_jerk: 29.49914486
+        max_acceleration: 7.1821795096519949
+        max_jerk: 33.509393239029833
         max_effort: 200
       }
     }
@@ -88,8 +79,8 @@ updates: {
         min_position: -3.141592654  # -180 deg
         max_position: 3.141592654  # +180 deg
         max_velocity: 3.0787608005179972
-        max_acceleration: 3.25045041
-        max_jerk: 29.49914486
+        max_acceleration: 7.1821795096519949
+        max_jerk: 33.509393239029833
         max_effort: 200
       }
     }
@@ -99,8 +90,8 @@ updates: {
         min_position: -3.926990817  # -225 deg
         max_position: 3.926990817  # +225 deg
         max_velocity: 3.0787608005179972
-        max_acceleration: 7.1821795096519958
-        max_jerk: 29.49914486
+        max_acceleration: 7.1821795096519949
+        max_jerk: 33.509393239029833
         max_effort: 200
       }
     }
@@ -112,8 +103,8 @@ updates: {
         min_position: -3.2161255787892263
         max_position: 3.2161255787892263
         max_velocity: 1.9496765896080301
-        max_acceleration: 1.52268165
-        max_jerk: 5.34222176
+        max_acceleration: 4.5482348774789534
+        max_jerk: 21.2203804362939
         max_effort: 180
       }
     }
@@ -123,8 +114,8 @@ updates: {
         min_position: -3.041592654
         max_position: 3.041592654
         max_velocity: 0.97483829480401507
-        max_acceleration: 0.81827905
-        max_jerk: 8.75543232
+        max_acceleration: 2.2741174387394767
+        max_jerk: 10.610190218146951
         max_effort: 180
       }
     }
@@ -145,8 +136,8 @@ updates: {
         min_position: -3.216125579
         max_position: 3.216125579
         max_velocity: 2.9245148844120452
-        max_acceleration: 2.83798355
-        max_jerk: 27.97857039
+        max_acceleration: 6.82235231621843
+        max_jerk: 31.830572637754436
         max_effort: 180
       }
     }
@@ -156,8 +147,8 @@ updates: {
         min_position: -3.041592654
         max_position: 3.041592654
         max_velocity: 2.9245148844120452
-        max_acceleration: 3.08290142
-        max_jerk: 27.97857039
+        max_acceleration: 6.82235231621843
+        max_jerk: 31.830572637754436
         max_effort: 180
       }
     }
@@ -167,8 +158,8 @@ updates: {
         min_position: -3.826990817
         max_position: 3.826990817
         max_velocity: 2.9245148844120452
-        max_acceleration: 6.8223523162184305
-        max_jerk: 27.97857039
+        max_acceleration: 6.82235231621843
+        max_jerk: 31.830572637754436
         max_effort: 180
       }
     }
