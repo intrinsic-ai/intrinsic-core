@@ -443,8 +443,19 @@ CartesianImpedanceController::GetSensedWrenchJointTorques() const {
   if (!jacobian_.has_value()) {
     return FailedPreconditionError("Jacobian is not available.");
   }
+  if (!cartesian_reference_.has_value()) {
+    return FailedPreconditionError(
+        "No cartesian reference, did you call SetCartesianTarget()?");
+  }
+  // `jacobian_` is the geometric Jacobian at the tool origin (expressed in
+  // base axes), so by virtual work its transpose must multiply the sensed
+  // wrench reduced at the tool origin (also expressed in base axes),
+  // equivalent to -J_tip^T * w_tip_in_base.
+  const Wrench sensed_wrench_at_tool_in_base_frame = RotateCartesianVector(
+      cartesian_reference_->robot_base_t_task.quaternion(),
+      sensed_wrench_at_tool_in_task_frame_);
   return eigenmath::VectorNd(
-      -(jacobian_.value().transpose() * sensed_wrench_in_base_frame_));
-};
+      -(jacobian_.value().transpose() * sensed_wrench_at_tool_in_base_frame));
+}
 
 }  // namespace intrinsic::icon
