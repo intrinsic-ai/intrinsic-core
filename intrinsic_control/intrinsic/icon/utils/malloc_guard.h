@@ -235,8 +235,10 @@ bool InstallMallocGuardHooks() INTRINSIC_NON_REALTIME_ONLY;
 // Decreases the internal enable-counter and disables the hook if the counter
 // reaches 0 (thread-safe).
 //
-// Returns false when disabling the hook fails or when this function
-// was called more often than the corresponding `InstallMallocGuardHooks()`.
+// Returns false if `MallocGuardCustomTeardown()` fails or if this function was
+// called more often than the corresponding `InstallMallocGuardHooks()`. Aborts
+// if restoring dynamic GOT/PLT entries fails, since leaving hooks partially
+// installed would leave the process in an inconsistent state.
 bool UninstallMallocGuardHooks() INTRINSIC_NON_REALTIME_ONLY;
 
 // Checks if the malloc hook was enabled using `InstallMallocGuardHooks()`.

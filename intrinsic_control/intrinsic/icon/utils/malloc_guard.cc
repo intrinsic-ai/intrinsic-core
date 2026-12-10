@@ -729,7 +729,7 @@ bool InstallMallocGuardHooks() {
   }
   if (!intrinsic::icon::InstallDynamicGotHooks(kTargets)) {
     // Uninstall any hooks that we managed to install.
-    intrinsic::icon::UninstallDynamicGotHooks(kTargets);
+    intrinsic::icon::UninstallDynamicGotHooks();
     if (MallocGuardCustomTeardown != nullptr && !MallocGuardCustomTeardown()) {
       RtSafeLog(
           "Failed to tear down static allocator hook after an error in "
@@ -743,7 +743,7 @@ bool InstallMallocGuardHooks() {
   if (auto s = CheckMallocHandlerInstalled(false); !s) {
     RtSafeLog("Dynamic GOT hooks failed to intercept malloc.");
     malloc_guard_install_counter.fetch_sub(1, std::memory_order_acq_rel);
-    intrinsic::icon::UninstallDynamicGotHooks(kTargets);
+    intrinsic::icon::UninstallDynamicGotHooks();
     if (MallocGuardCustomTeardown != nullptr && !MallocGuardCustomTeardown()) {
       RtSafeLog(
           "Failed to tear down static allocator hook after an error after "
@@ -765,17 +765,11 @@ bool UninstallMallocGuardHooks() {
       malloc_guard_install_counter.fetch_sub(1, std::memory_order_acq_rel) - 1;
   if (new_value == 0) {
     RtSafeLog("Removing malloc_guard hook.");
-    bool got_ok = intrinsic::icon::UninstallDynamicGotHooks(kTargets);
-    bool custom_teardown_ok =
-        (MallocGuardCustomTeardown == nullptr || MallocGuardCustomTeardown());
-    if (!custom_teardown_ok) {
+    intrinsic::icon::UninstallDynamicGotHooks();
+    if (MallocGuardCustomTeardown != nullptr && !MallocGuardCustomTeardown()) {
       RtSafeLog(
           "Failed to tear down static allocator hook in "
           "UninstallMallocGuardHooks().");
-      custom_teardown_ok = false;
-    }
-
-    if (!got_ok || !custom_teardown_ok) {
       return false;
     }
   }

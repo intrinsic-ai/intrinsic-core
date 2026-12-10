@@ -24,27 +24,15 @@ struct HookTarget {
   void* hook_func;
 };
 
-// Installs dynamic GOT/PLT hooks for the malloc_guard interceptor functions.
-// This iterates over all loaded shared libraries and the main executable, then
-// rewrites the GOT/PLT entries for libc memory allocation functions (such as
-// malloc, free, dlopen) to point to the malloc_guard interceptors.
-//
-// targets: specifies a list of function names (e.g., "malloc") and their
-// corresponding custom interceptor functions to be hooked.
-//
-// Returns true on success.
+// Installs dynamic GOT/PLT hooks for all currently loaded shared libraries and
+// the main executable. Returns true on success.
 bool InstallDynamicGotHooks(std::span<const HookTarget> targets);
 
-// Uninstalls dynamic GOT/PLT hooks that were previously installed.
-// This iterates over all loaded shared libraries and the main executable, and
-// restores the GOT/PLT entries for libc memory allocation functions back to
-// their original real libc functions.
-//
-// targets: specifies the list of function names (e.g., "malloc") and their
-// corresponding interceptor functions that were previously hooked.
-//
-// Returns true on success.
-bool UninstallDynamicGotHooks(std::span<const HookTarget> targets);
+// Uninstalls dynamic GOT/PLT hooks that were previously installed, restoring
+// each loaded library's hooked GOT/PLT slots back to their original pre-hook
+// functions. Aborts if opening or restoring a hooked library's GOT/PLT fails,
+// to avoid leaving stale hooks behind.
+void UninstallDynamicGotHooks();
 
 // Returns true if the current thread is in the process of installing or
 // uninstalling hooks. The dlopen/dlmopen interceptors check this to avoid
