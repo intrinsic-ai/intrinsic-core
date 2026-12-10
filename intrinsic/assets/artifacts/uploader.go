@@ -38,11 +38,15 @@ import (
 )
 
 const (
-	// casUploadChunkSize is the maximum byte size of each chunk sent on the CAS Create stream.
+	// casUploadChunkSize is the maximum byte size of each chunk sent on the legacy CAS Create
+	// stream.
 	//
 	// While the AssetArtifacts server configures a large gRPC max receive message size for
 	// UploadChunk requests, the backend CAS gRPC server uses the default 4 MiB limit.
-	casUploadChunkSize                = clienthelpers.DefaultUploadChunkSize
+	casUploadChunkSize = clienthelpers.DefaultUploadChunkSize
+	// defaultCASBufferSize is the default buffer size of the resumable CAS writer; see
+	// WithResumableUpload.
+	defaultCASBufferSize              = 64 * 1024 * 1024
 	defaultIdleTimeout                = 30 * time.Second
 	defaultMaxConcurrentActiveUploads = 100
 	defaultFinalizedRetentionTimeout  = 5 * time.Minute
@@ -60,7 +64,8 @@ type UploaderOption func(*Uploader)
 // WithMaxFinalizeDuration instead. Defaults to 30 seconds.
 //
 // A non-positive duration disables the idle timeout. This is not recommended: the uploads of
-// clients that go away then hold their concurrency slot until they are aborted.
+// clients that go away then hold their concurrency slot (and, with WithResumableUpload, their CAS
+// buffer) until they are aborted.
 func WithIdleTimeout(d time.Duration) UploaderOption {
 	return func(u *Uploader) {
 		u.idleTimeout = d
@@ -93,6 +98,31 @@ func WithMaxConcurrentUploads(limit int) UploaderOption {
 	}
 }
 
+// WithResumableUpload configures the Uploader to use the CAS resumable upload API
+// ([clienthelpers.GetResumableWriter]) instead of the legacy Create streaming RPC.
+//
+// Each upload keeps up to defaultCASBufferSize (64 MiB) of unacknowledged data in memory so it can
+// recover from transient CAS failures without restarting; with WithMaxConcurrentUploads(n), uploads
+// can hold up to n*64 MiB in total.
+func WithResumableUpload() UploaderOption {
+	return withResumableUpload(defaultCASBufferSize)
+}
+
+func withResumableUpload(bufferSize int) UploaderOption {
+	return func(u *Uploader) {
+		u.newCASWriter = func(uploadCtx context.Context) (casWriter, error) {
+			rw, err := clienthelpers.GetResumableWriter(uploadCtx,
+				clienthelpers.WithCASClient(u.casClient),
+				clienthelpers.WithBufferSize(bufferSize),
+			)
+			if err != nil {
+				return nil, err
+			}
+			return &resumableCASWriter{writer: rw}, nil
+		}
+	}
+}
+
 // New creates a new Uploader.
 func New(client caspb.ContentAddressableStorageServiceClient, opts ...UploaderOption) *Uploader {
 	u := &Uploader{
@@ -101,6 +131,7 @@ func New(client caspb.ContentAddressableStorageServiceClient, opts ...UploaderOp
 		maxConcurrentUploads: defaultMaxConcurrentActiveUploads,
 		maxFinalizeDuration:  defaultMaxFinalizeDuration,
 		maxSendDuration:      defaultMaxSendDuration,
+		newCASWriter:         newCreateStreamCASWriter(client),
 		retentionTimeout:     defaultFinalizedRetentionTimeout,
 		uploads:              make(map[string]Upload),
 	}
@@ -120,6 +151,7 @@ type Uploader struct {
 	maxFinalizeDuration  time.Duration
 	maxSendDuration      time.Duration
 	mu                   sync.Mutex // Protects access to the uploads map and activeCount.
+	newCASWriter         func(ctx context.Context) (casWriter, error)
 	retentionTimeout     time.Duration
 	uploads              map[string]Upload
 }
@@ -226,8 +258,8 @@ func (u *Uploader) newCASUpload(ctx context.Context, id string) (Upload, error) 
 	// aborted.
 	uploadCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 
-	// Starting the writer calls CAS. Only until it returns, cancel uploadCtx if the caller goes
-	// away; stop() removes this link.
+	// Starting the writer calls CAS. Only until it returns, cancel
+	// uploadCtx if the caller goes away; stop() removes this link.
 	stop := context.AfterFunc(ctx, cancel)
 	w, err := u.newCASWriter(uploadCtx)
 	if !stop() && err == nil {
@@ -261,15 +293,19 @@ func (u *Uploader) newCASUpload(ctx context.Context, id string) (Upload, error) 
 	return upload, nil
 }
 
-func (u *Uploader) newCASWriter(uploadCtx context.Context) (casWriter, error) {
-	casStream, err := u.casClient.Create(uploadCtx)
-	if err != nil {
-		return nil, err
+// TODO(b/592159894): remove the legacy Create fallback once all servers implement the resumable
+// upload protocol.
+func newCreateStreamCASWriter(casClient caspb.ContentAddressableStorageServiceClient) func(context.Context) (casWriter, error) {
+	return func(uploadCtx context.Context) (casWriter, error) {
+		casStream, err := casClient.Create(uploadCtx)
+		if err != nil {
+			return nil, err
+		}
+		return &createStreamCASWriter{
+			stream:      casStream,
+			checksummer: clienthelpers.NewChecksummer(),
+		}, nil
 	}
-	return &createStreamCASWriter{
-		stream:      casStream,
-		checksummer: clienthelpers.NewChecksummer(),
-	}, nil
 }
 
 // newUploadState returns the state of a new upload. The caller must call startIdleTimer once the
@@ -358,7 +394,31 @@ type casWriter interface {
 	errorCode(err error) codes.Code
 }
 
-// createStreamCASWriter uploads an object using the CAS Create client-streaming RPC.
+// resumableCASWriter uploads an object using [clienthelpers.ResumableWriter], which recovers from
+// transient CAS failures internally.
+type resumableCASWriter struct {
+	writer *clienthelpers.ResumableWriter
+}
+
+func (w *resumableCASWriter) write(data []byte) error {
+	_, err := w.writer.Write(data)
+	return err
+}
+
+func (w *resumableCASWriter) finalize() (string, error) {
+	err := w.writer.Close()
+	return w.writer.ObjectID(), err
+}
+
+func (w *resumableCASWriter) discard() {
+	_ = w.writer.Close()
+}
+
+func (w *resumableCASWriter) errorCode(err error) codes.Code {
+	return writerErrorCode(err)
+}
+
+// createStreamCASWriter uploads an object using the legacy CAS Create client-streaming RPC.
 type createStreamCASWriter struct {
 	stream      caspb.ContentAddressableStorageService_CreateClient
 	checksummer hash.Hash32
@@ -426,8 +486,8 @@ func (u *casUpload) Send(ctx context.Context, offset int64, data []byte) error {
 	u.sendMu.Lock()
 	defer u.sendMu.Unlock()
 
-	// The idle timer is paused while Send runs, because write may block while CAS is slow to accept
-	// data. Send is bounded by maxSendDuration instead.
+	// The idle timer is paused while Send runs, because write may block while CAS persists data
+	// or while the writer recovers from a failure. Send is bounded by maxSendDuration instead.
 	if finalized, _, err := u.state.beginOp("Send", u.state.maxSendDuration); finalized {
 		err = finalizedErr(err)
 		log.WarningContextf(ctx, "Upload Send rejected: session already finalized/inactive: %v", err)
@@ -553,6 +613,13 @@ func (u *casUpload) newChunkMetadata(offset int64, data []byte) *chunkMetadata {
 		offset: offset,
 		size:   int64(len(data)),
 	}
+}
+
+func writerErrorCode(err error) codes.Code {
+	if status.Code(err) == codes.DataLoss || isTransientCASError(err) {
+		return codes.Aborted
+	}
+	return codes.Internal
 }
 
 func startUploadErrorCode(err error) codes.Code {

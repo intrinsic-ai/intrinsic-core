@@ -144,6 +144,8 @@ var (
 	enableSecurityContext       = flag.Bool("enable_security_context", false, "Enable services with non-default security context")
 	enableRelaxedHostPathChecks = flag.Bool("enable_relaxed_host_path_checks", false, "Enable services with non-default host path mounts")
 	numSkillPods                = flag.Int("num_skill_pods", 0, "The number of pods to distribute skills across. Must be > 0.")
+
+	enableAssetArtifactsResumableUpload = flag.Bool("enable_asset_artifacts_resumable_upload", false, "Whether the AssetArtifacts service uses the CAS resumable upload API.")
 )
 
 var onSolutionUpdateFactory = func(ctx context.Context, rtrClient resourcetyperuntime.Client, crcClient versioned.Interface) (func(context.Context, *apb.Application, []*rtrpb.ResourceTypeRuntime) error, func()) {
@@ -555,10 +557,13 @@ func main() {
 		log.ExitContextf(ctx, "failed to create artifact processor: %v", err)
 	}
 	log.InfoContextf(ctx, "Starting AssetArtifacts service at %d", *assetArtifactsPort)
-	au := uploader.New(
-		casClient,
+	uploaderOpts := []uploader.UploaderOption{
 		uploader.WithMaxFinalizeDuration(artifactsUploadMaxFinalizeDuration),
-	)
+	}
+	if *enableAssetArtifactsResumableUpload {
+		uploaderOpts = append(uploaderOpts, uploader.WithResumableUpload())
+	}
+	au := uploader.New(casClient, uploaderOpts...)
 	artifactsSvc, err := assetartifactsservice.New(ap, au)
 	if err != nil {
 		log.ExitContextf(ctx, "failed to create artifacts service: %v", err)
