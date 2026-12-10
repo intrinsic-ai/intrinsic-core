@@ -91,6 +91,7 @@ int MallocGuardInterceptPosixMemalign(void** memptr, std::size_t alignment,
                                       std::size_t size);
 void* MallocGuardInterceptDlopen(const char*, int);
 void* MallocGuardInterceptDlmopen(Lmid_t, const char*, int);
+int MallocGuardInterceptDlclose(void*);
 
 using MallocFn = void*(std::size_t size);
 using CallocFn = void*(std::size_t num, std::size_t size);
@@ -101,6 +102,7 @@ using PosixMemalignFn = int(void** memptr, std::size_t alignment,
 
 using DlopenFn = void*(const char*, int);
 using DlmopenFn = void*(Lmid_t, const char*, int);
+using DlcloseFn = int(void*);
 
 constexpr std::size_t SaturatingMul(std::size_t a, std::size_t b) {
   if (b != 0 && a > std::numeric_limits<std::size_t>::max() / b) {
@@ -142,6 +144,7 @@ constinit ResolvedSymbol<PosixMemalignFn> real_posix_memalign;
 constinit ResolvedSymbol<FreeFn> real_free;
 constinit ResolvedSymbol<DlopenFn> real_dlopen;
 constinit ResolvedSymbol<DlmopenFn> real_dlmopen;
+constinit ResolvedSymbol<DlcloseFn> real_dlclose;
 static_assert(std::atomic<void*>::is_always_lock_free);
 static_assert(std::atomic<MallocFn*>::is_always_lock_free);
 static_assert(std::atomic<CallocFn*>::is_always_lock_free);
@@ -150,6 +153,7 @@ static_assert(std::atomic<PosixMemalignFn*>::is_always_lock_free);
 static_assert(std::atomic<FreeFn*>::is_always_lock_free);
 static_assert(std::atomic<DlopenFn*>::is_always_lock_free);
 static_assert(std::atomic<DlmopenFn*>::is_always_lock_free);
+static_assert(std::atomic<DlcloseFn*>::is_always_lock_free);
 
 constexpr const char* kAllocatorSymbols[] = {"malloc", "calloc", "realloc",
                                              "free", "posix_memalign"};
@@ -189,7 +193,9 @@ static_assert(std::is_trivially_destructible_v<std::mutex>);
 // disabled again.
 volatile std::atomic_int malloc_guard_install_counter = 0;
 static_assert(std::atomic_int::is_always_lock_free);
-// Mutex to protect concurrent enabling/disabling of the malloc guard.
+// Mutex to protect concurrent enabling/disabling and GOT synchronization of
+// MallocGuard. Never call `dlopen`/`dlmopen`/`dlclose`/`dlsym`/`dladdr` while
+// holding this mutex (see lock-order comment on `dl_operation_mutex`).
 constinit std::mutex malloc_guard_install_counter_mutex;
 
 // The global malloc guard reaction that is used when no thread local reaction
@@ -400,6 +406,8 @@ const std::array kManagedTargets = {
         "dlopen"),
     MakeStaticHookTarget<DlmopenFn, real_dlmopen, &MallocGuardInterceptDlmopen>(
         "dlmopen"),
+    MakeStaticHookTarget<DlcloseFn, real_dlclose, &MallocGuardInterceptDlclose>(
+        "dlclose"),
 };
 
 const std::array<HookTarget, kManagedTargets.size()> kTargets = []() {
@@ -539,13 +547,58 @@ void MallocGuardInterceptFree(void* ptr) {
   func(ptr);
 }
 
-static thread_local int dl_intercept_depth = 0;
+// Serializes outermost intercepted `dlopen()`, `dlmopen()`, and `dlclose()`
+// calls together with their post-call GOT hook synchronization.
+//
+// Global lock ordering (strictly acyclic):
+//   dl_operation_mutex
+//     -> glibc dl_load_lock (acquired by dlopen, dlmopen, dlclose, dlsym)
+//     -> malloc_guard_install_counter_mutex
+//     -> glibc dl_load_write_lock (acquired by dl_iterate_phdr)
+//     -> original_functions_mutex
+//
+// Holding `dl_operation_mutex` across the outermost intercepted
+// `dlopen()`/`dlmopen()`/`dlclose()` call and its
+// `SyncDynamicGotHooksAfterOutermostDlOp()` pass ensures:
+// - `InstallDynamicGotHooks()` never runs concurrently with another intercepted
+//   `dlopen()` or `dlmopen()`. During a load, glibc links the new `link_map`
+//   into `_r_debug.r_map` before it finishes relocating the library's GOT and
+//   applying `PT_GNU_RELRO`. Serializing these calls ensures
+//   `InstallDynamicGotHooks()` never inspects a half-relocated library.
+// - A concurrent `dlopen(..., RTLD_NOLOAD)` cannot obtain a handle to a newly
+//   loaded library before its GOT hooks have been installed.
+// Nested `dlopen()`/`dlmopen()`/`dlclose()` calls invoked from `DT_INIT` or
+// `DT_FINI` see `dl_intercept_depth > 0` and do not re-lock
+// `dl_operation_mutex`.
+constinit std::mutex dl_operation_mutex;
 
-struct ScopedDlopenIntercept {
-  ScopedDlopenIntercept() { ++dl_intercept_depth; }
-  ~ScopedDlopenIntercept() { --dl_intercept_depth; }
-  ScopedDlopenIntercept(const ScopedDlopenIntercept&) = delete;
-  ScopedDlopenIntercept& operator=(const ScopedDlopenIntercept&) = delete;
+static thread_local int dl_intercept_depth = 0;
+static thread_local bool nested_dlopen_succeeded = false;
+static thread_local bool nested_dlclose_succeeded = false;
+static thread_local bool unignored_secondary_namespace_load = false;
+
+class ScopedDlIntercept {
+ public:
+  ScopedDlIntercept() {
+    if (dl_intercept_depth == 0) {
+      outer_lock_ = std::unique_lock<std::mutex>(dl_operation_mutex);
+    }
+    ++dl_intercept_depth;
+  }
+  ~ScopedDlIntercept() {
+    --dl_intercept_depth;
+    if (dl_intercept_depth == 0) {
+      nested_dlopen_succeeded = false;
+      nested_dlclose_succeeded = false;
+      unignored_secondary_namespace_load = false;
+      outer_lock_.unlock();
+    }
+  }
+  ScopedDlIntercept(const ScopedDlIntercept&) = delete;
+  ScopedDlIntercept& operator=(const ScopedDlIntercept&) = delete;
+
+ private:
+  std::unique_lock<std::mutex> outer_lock_;
 };
 
 [[noreturn]] void LogUnsupportedSecondaryNamespaceAndAbort(
@@ -590,19 +643,69 @@ void CheckNoCustomAllocatorOrDeepbind(void* handle, const char* filename,
   }
 }
 
+// Synchronizes GOT hooks once the outermost intercepted
+// `dlopen()`/`dlmopen()`/`dlclose()` call returns.
+//
+// This covers nested calls inside a library's DT_INIT/DT_FINI hook.
+//
+// This function
+// 1. Prunes data about unloaded libraries (the map from library ID to original
+//    functions)
+// 2. Installs new hooks for newly loaded libraries
+void SyncDynamicGotHooksAfterOutermostDlOp(bool prune_unloaded,
+                                           bool install_new) {
+  if (dl_intercept_depth != 1) {
+    // If we're nested, then
+    // * we shouldn't do anything yet, so return
+    // * something else may already hold `malloc_guard_install_counter_mutex`,
+    //   so don't try and lock it
+    return;
+  }
+  // Lock the install counter mutex to prevent installing / uninstalling
+  // MallocGuard while we synchronize hooks.
+  std::lock_guard install_counter_lock(malloc_guard_install_counter_mutex);
+  if (!intrinsic::icon::AreMallocGuardHooksInstalled()) {
+    return;
+  }
+  if (unignored_secondary_namespace_load) {
+    LogUnsupportedSecondaryNamespaceAndAbort(nullptr);
+  }
+  const bool should_install = install_new || nested_dlopen_succeeded;
+  // Also prune before installing: a newly loaded library's own DT_INIT runs
+  // before its GOT is hooked, so a `dlclose()` inside that DT_INIT bypasses our
+  // interceptor and does not set `nested_dlclose_succeeded`.
+  const bool should_prune =
+      prune_unloaded || nested_dlclose_succeeded || should_install;
+  if (!should_prune && !should_install) {
+    return;
+  }
+  ScopedMallocGuardIgnore ignore;
+  if (should_prune) {
+    intrinsic::icon::PruneUnloadedDynamicGotHooks();
+  }
+  if (should_install) {
+    if (!intrinsic::icon::InstallDynamicGotHooks(intrinsic::icon::kTargets)) {
+      RtSafeLog(
+          "FATAL: Failed to install MallocGuard GOT hooks after loading a "
+          "dynamic library.");
+      std::abort();
+    }
+  }
+}
+
 // dlopen handler
 void* MallocGuardInterceptDlopen(const char* filename, int flags) {
   DlopenFn* func = EnsureRealSymbolResolved(real_dlopen, "dlopen",
                                             &MallocGuardInterceptDlopen);
 
-  // Bypass the interceptor if the current thread is already installing or
-  // uninstalling GOT hooks via `plthook`, so internal `dlopen()` calls made by
-  // `plthook` do not trigger recursive hook synchronization.
+  // Bypass the interceptor if the current thread is already installing,
+  // pruning, or uninstalling GOT hooks via `plthook`, so internal `dlopen()`
+  // calls made by `plthook` do not trigger recursive hook synchronization.
   if (intrinsic::icon::IsInPlthookOperation()) {
     return func(filename, flags);
   }
 
-  ScopedDlopenIntercept dlopen_intercept;
+  ScopedDlIntercept dl_intercept;
   int effective_flags = flags;
   if ((flags & RTLD_LAZY) && !(flags & RTLD_NOLOAD)) {
     effective_flags = (flags & ~RTLD_LAZY) | RTLD_NOW;
@@ -614,15 +717,12 @@ void* MallocGuardInterceptDlopen(const char* filename, int flags) {
   if (loaded && AreMallocGuardHooksInstalled()) [[unlikely]] {
     ScopedMallocGuardIgnore ignore;
     CheckNoCustomAllocatorOrDeepbind(handle, filename, flags);
-    if (dl_intercept_depth == 1) {
-      if (!intrinsic::icon::InstallDynamicGotHooks(kTargets)) {
-        RtSafeLog(
-            "FATAL: Failed to install MallocGuard GOT hooks after loading a "
-            "dynamic library.");
-        std::abort();
-      }
-    }
   }
+  if (loaded && dl_intercept_depth > 1) {
+    nested_dlopen_succeeded = true;
+  }
+  SyncDynamicGotHooksAfterOutermostDlOp(/*prune_unloaded=*/false,
+                                        /*install_new=*/loaded);
 
   return handle;
 }
@@ -633,14 +733,14 @@ void* MallocGuardInterceptDlmopen(Lmid_t lmid, const char* filename,
   DlmopenFn* func = EnsureRealSymbolResolved(real_dlmopen, "dlmopen",
                                              &MallocGuardInterceptDlmopen);
 
-  // Bypass the interceptor if the current thread is already installing or
-  // uninstalling GOT hooks via `plthook`, so internal `dlmopen()` calls made by
-  // `plthook` do not trigger recursive hook synchronization.
+  // Bypass the interceptor if the current thread is already installing,
+  // pruning, or uninstalling GOT hooks via `plthook`, so internal `dlmopen()`
+  // calls made by `plthook` do not trigger recursive hook synchronization.
   if (intrinsic::icon::IsInPlthookOperation()) {
     return func(lmid, filename, flags);
   }
 
-  ScopedDlopenIntercept dlopen_intercept;
+  ScopedDlIntercept dl_intercept;
   int effective_flags = flags;
   if ((flags & RTLD_LAZY) && !(flags & RTLD_NOLOAD)) {
     effective_flags = (flags & ~RTLD_LAZY) | RTLD_NOW;
@@ -649,27 +749,61 @@ void* MallocGuardInterceptDlmopen(Lmid_t lmid, const char* filename,
 
   const bool loaded =
       (!(flags & RTLD_NOLOAD) && handle != nullptr && filename != nullptr);
-  if (loaded && lmid != LM_ID_BASE && local_ignore_counter == 0 &&
-      AreMallocGuardHooksInstalled()) [[unlikely]] {
-    LogUnsupportedSecondaryNamespaceAndAbort(filename);
+  if (loaded && lmid != LM_ID_BASE && local_ignore_counter == 0) [[unlikely]] {
+    // Only allow `dlmopen()`-ing libraries into secondary namespaces while
+    // there is an active `ScopedMallocGuardIgnore`. If hooks are already live,
+    // abort immediately with `filename`. Otherwise, flag the load so
+    // `SyncDynamicGotHooksAfterOutermostDlOp()` re-checks under
+    // `malloc_guard_install_counter_mutex` (covering a concurrent
+    // `InstallMallocGuardHooks()` call whose GOT hooks are already installed
+    // before `malloc_guard_install_counter` is incremented).
+    if (AreMallocGuardHooksInstalled()) {
+      LogUnsupportedSecondaryNamespaceAndAbort(filename);
+    }
+    unignored_secondary_namespace_load = true;
   }
   // `dl_iterate_phdr()` only visits `LM_ID_BASE`, so only loads into
   // `LM_ID_BASE` require a GOT hook scan.
-  if (loaded && lmid == LM_ID_BASE && AreMallocGuardHooksInstalled())
-      [[unlikely]] {
+  const bool loaded_in_base = loaded && (lmid == LM_ID_BASE);
+  if (loaded_in_base && AreMallocGuardHooksInstalled()) [[unlikely]] {
     ScopedMallocGuardIgnore ignore;
     CheckNoCustomAllocatorOrDeepbind(handle, filename, flags);
-    if (dl_intercept_depth == 1) {
-      if (!intrinsic::icon::InstallDynamicGotHooks(kTargets)) {
-        RtSafeLog(
-            "FATAL: Failed to install MallocGuard GOT hooks after loading a "
-            "dynamic library.");
-        std::abort();
-      }
-    }
   }
+  if (loaded_in_base && dl_intercept_depth > 1) {
+    nested_dlopen_succeeded = true;
+  }
+  SyncDynamicGotHooksAfterOutermostDlOp(/*prune_unloaded=*/false,
+                                        /*install_new=*/loaded_in_base);
 
   return handle;
+}
+
+// dlclose handler
+int MallocGuardInterceptDlclose(void* handle) {
+  DlcloseFn* func = EnsureRealSymbolResolved(real_dlclose, "dlclose",
+                                             &MallocGuardInterceptDlclose);
+
+  // Bypass the interceptor if the current thread is already installing,
+  // pruning, or uninstalling GOT hooks via `plthook`, so internal `dlclose()`
+  // calls made by `plthook` do not trigger recursive hook pruning.
+  if (intrinsic::icon::IsInPlthookOperation()) {
+    return func(handle);
+  }
+
+  ScopedDlIntercept dl_intercept;
+  // Library destructors (DT_FINI) execute inside `func(handle)` and may still
+  // call allocator/free functions through our hooks, so we prune unloaded
+  // libraries only after `func(handle)` returns.
+  int result = func(handle);
+
+  const bool closed = (result == 0);
+  if (closed && dl_intercept_depth > 1) {
+    nested_dlclose_succeeded = true;
+  }
+  SyncDynamicGotHooksAfterOutermostDlOp(/*prune_unloaded=*/closed,
+                                        /*install_new=*/false);
+
+  return result;
 }
 
 }  // end anonymous namespace
@@ -972,11 +1106,33 @@ bool InstallMallocGuardHooks() {
     intrinsic::icon::InitDynamicGotHookHelpers();
   });
 
-  std::lock_guard<std::mutex> install_counter_lock(
+  // Fast path when hooks are already installed: increment the reference count
+  // while holding only `malloc_guard_install_counter_mutex` (without acquiring
+  // `dl_operation_mutex`). Avoiding `dl_operation_mutex` here makes nested
+  // `InstallMallocGuardHooks()` calls safe even from a library's `DT_INIT` or
+  // `DT_FINI` while glibc holds `dl_load_lock`.
+  std::unique_lock<std::mutex> dl_operation_lock;
+  std::unique_lock<std::mutex> install_counter_lock(
       malloc_guard_install_counter_mutex);
   if (malloc_guard_install_counter.load(std::memory_order_acquire) > 0) {
     malloc_guard_install_counter.fetch_add(1, std::memory_order_acq_rel);
     return true;
+  }
+
+  // `0 -> 1` installation: when not already inside an intercepted
+  // `dlopen()`/`dlmopen()`/`dlclose()` call on this thread, acquire
+  // `dl_operation_mutex` before `malloc_guard_install_counter_mutex` (following
+  // the global lock order). This prevents `InstallDynamicGotHooks()` from
+  // overlapping an in-flight intercepted `dlopen()` across a concurrent
+  // uninstall and reinstall.
+  if (dl_intercept_depth == 0) {
+    install_counter_lock.unlock();
+    dl_operation_lock = std::unique_lock<std::mutex>(dl_operation_mutex);
+    install_counter_lock.lock();
+    if (malloc_guard_install_counter.load(std::memory_order_acquire) > 0) {
+      malloc_guard_install_counter++;
+      return true;
+    }
   }
 
   if (MallocGuardCustomSetup != nullptr && !MallocGuardCustomSetup()) {

@@ -42,15 +42,22 @@ void* FindMainExecutableGotTarget(const char* symbol_name,
 // the main executable. Returns true on success.
 bool InstallDynamicGotHooks(std::span<const HookTarget> targets);
 
+// Removes tracking metadata for any hooked libraries that are no longer mapped
+// in the process (e.g., after `dlclose()` drops their reference count to zero,
+// including transitively unloaded dependencies) so later reloads are re-hooked.
+// Libraries that remain resident (e.g., `refcount > 0` or `RTLD_NODELETE`) stay
+// hooked.
+void PruneUnloadedDynamicGotHooks();
+
 // Uninstalls dynamic GOT/PLT hooks that were previously installed, restoring
 // each loaded library's hooked GOT/PLT slots back to their original pre-hook
 // functions. Aborts if opening or restoring a hooked library's GOT/PLT fails,
 // to avoid leaving stale hooks behind.
 void UninstallDynamicGotHooks();
 
-// Returns true if the current thread is in the process of installing or
-// uninstalling hooks. The dlopen/dlmopen interceptors check this to avoid
-// intercepting internal dlopen(..., RTLD_NOLOAD) calls made by plthook_open().
+// Returns true if the current thread is in the process of installing, pruning,
+// or uninstalling hooks. The dlopen/dlmopen/dlclose interceptors check this to
+// avoid intercepting any internal calls made by plthook.
 bool IsInPlthookOperation();
 
 }  // namespace intrinsic::icon

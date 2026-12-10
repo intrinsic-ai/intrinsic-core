@@ -132,6 +132,13 @@ void RtSafeLog(Args&&... args) {
 //   provide `MallocGuardCustomSetup()` and `MallocGuardCustomTeardown()`, those
 //   static allocator hooks still catch direct allocations that bypass PLT/GOT
 //   entries.
+// * A newly loaded library's `DT_INIT` constructors execute inside `dlopen()`
+//   or `dlmopen()` before MallocGuard hooks that library's GOT. As a result,
+//   MallocGuard does not intercept calls made directly by those `DT_INIT`
+//   constructors, including allocations, `RTLD_LAZY` loads, and
+//   secondary-namespace `dlmopen()` calls. Once the outermost `dlopen()` or
+//   `dlmopen()` call returns, MallocGuard does hook any libraries that those
+//   constructors loaded into `LM_ID_BASE`.
 // * Lazy PLT binding is not supported. All loaded ELF objects (the main
 //   executable and all shared libraries, including transitive dependencies)
 //   must use eager symbol binding. This means libraries must have been linked
@@ -241,13 +248,19 @@ struct MallocGuardViolations {
   }
 };
 
-// Enables the malloc hook for all threads (thread-safe). Do not call in
-// real-time sections. Subsequent calls will just increase a counter and not
-// install the hook multiple times. This does not enable the guard itself: Use
+// Enables the malloc hook for all threads. This function is thread-safe, but
+// callers must ensure the initial hook installation does not run concurrently
+// with unhooked `dlopen()` or `dlmopen()` calls on other threads. Do not call
+// this function in real-time sections, or from an unhooked library's `DT_INIT`
+// or `DT_FINI`. Subsequent calls will just increase a counter and not install
+// the hook multiple times. This does not enable the guard itself: Use
 // icon::MallocGuard in threads where this hook should be actively evaluated.
 // Prefer to use ScopedMallocGuardHook, which calls this function, if possible.
 //
-// Returns false when enabling the hook fails.
+// Returns false if enabling the hook fails. Aborts on unrecoverable errors
+// (such as defining only one of `MallocGuardCustomSetup()` /
+// `MallocGuardCustomTeardown()`, or failing to roll back partially installed
+// GOT hooks).
 bool InstallMallocGuardHooks() INTRINSIC_NON_REALTIME_ONLY;
 
 // Decreases the internal enable-counter and disables the hook if the counter

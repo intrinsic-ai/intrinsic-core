@@ -56,10 +56,13 @@ struct HookedGotSlot {
 
 struct HookedLibraryState {
   std::string libname;
+  std::uint64_t generation = 0;
   // Every GOT slot rewritten for this library (covering both `R_*_JUMP_SLOT`
   // and `R_*_GLOB_DAT` entries, which may even hold distinct pre-hook values in
   // a non-PIE process). Always non-empty for entries stored in
-  // `OriginalFunctionsMap()`.
+  // `OriginalFunctionsMap()`. The first entry also acts as a witness to detect
+  // if a library was unmapped and another library was mapped at the exact same
+  // `LoadedLibraryId` before `PruneUnloadedDynamicGotHooks()` ran.
   std::vector<HookedGotSlot> hooked_slots;
 };
 
@@ -79,13 +82,14 @@ OriginalFunctionsMap() {
   return *map;
 }
 
+constinit std::uint64_t current_hook_generation = 0;
 // Require `std::mutex` to be trivially destructible so no `__cxa_atexit`
 // destructor is registered and `original_functions_mutex` remains valid during
 // process shutdown (for example, when `_dl_fini` invokes `dlclose()` after
 // static destructors run). If a future standard library makes `std::mutex`
 // non-trivially destructible, replace this with a non-destructed wrapper.
 static_assert(std::is_trivially_destructible_v<std::mutex>);
-// Protects `OriginalFunctionsMap()`.
+// Protects `OriginalFunctionsMap()` and `current_hook_generation`.
 // Pure leaf lock: acquired inside `dl_iterate_phdr()` callbacks while glibc's
 // `dl_load_write_lock` is held, so nothing may acquire another mutex or call
 // any dynamic-linker function (`dl_iterate_phdr`, `dlopen`, `dlmopen`,
@@ -152,6 +156,30 @@ bool IsVdso(const struct dl_phdr_info* info, std::string_view libname) {
     return true;
   }
   return libname == "linux-vdso.so.1" || libname == "linux-gate.so.1";
+}
+
+// Checks if the GOT slot at `slot` falls within a readable `PT_LOAD` segment
+// (`[dlpi_addr + p_vaddr, dlpi_addr + p_vaddr + p_memsz)`) of `info`.
+bool IsSlotInLoadedSegments(const struct dl_phdr_info* info, void** slot) {
+  const auto slot_addr = reinterpret_cast<std::uintptr_t>(slot);
+  if (sizeof(void*) > UINTPTR_MAX - slot_addr) {
+    return false;
+  }
+  const std::uintptr_t slot_end = slot_addr + sizeof(void*);
+  for (ElfW(Half) i = 0; i < info->dlpi_phnum; ++i) {
+    const ElfW(Phdr) & phdr = info->dlpi_phdr[i];
+    if (phdr.p_type != PT_LOAD || (phdr.p_flags & PF_R) == 0) {
+      continue;
+    }
+    const std::uintptr_t start = info->dlpi_addr + phdr.p_vaddr;
+    if (phdr.p_memsz > UINTPTR_MAX - start) {
+      continue;
+    }
+    if (slot_addr >= start && slot_end <= start + phdr.p_memsz) {
+      return true;
+    }
+  }
+  return false;
 }
 
 // Returns true if `dynamic_section` contains a relocation table (`DT_JMPREL` or
@@ -391,6 +419,31 @@ bool WriteGotSlot(void** got_slot, int prot, void* new_func,
   return true;
 }
 
+// Returns true if `info` is still the same hooked library mapping recorded in
+// `state`, rather than a newly loaded library mapped at the same
+// `LoadedLibraryId` after `dlclose()` unmapped the previous one.
+bool IsSameHookedLibrary(const struct dl_phdr_info* info,
+                         std::string_view libname,
+                         const HookedLibraryState& state) {
+  if (state.libname != libname || state.hooked_slots.empty()) {
+    return false;
+  }
+  const HookedGotSlot& witness = state.hooked_slots.front();
+  if (witness.got_slot == nullptr ||
+      !IsSlotInLoadedSegments(info, witness.got_slot)) {
+    return false;
+  }
+  // Copy the bytes at `witness.got_slot` via `memcpy` rather than
+  // dereferencing the `void**` directly. `IsSlotInLoadedSegments()` verified
+  // that the address lies within a readable `PT_LOAD` segment of `info`, but if
+  // a replacement library was mapped at the same address and path, the memory
+  // at that offset may hold unrelated data or code rather than a `void*` GOT
+  // entry.
+  void* current_value = nullptr;
+  std::memcpy(&current_value, witness.got_slot, sizeof(current_value));
+  return current_value == witness.hook_func;
+}
+
 // Callback executed by dl_iterate_phdr for each loaded shared library.
 // Opens each library's GOT/PLT using plthook and rewrites every matching
 // relocation slot (`R_*_JUMP_SLOT` and `R_*_GLOB_DAT`) for the target functions
@@ -415,8 +468,17 @@ int HookLibraryCallback(struct dl_phdr_info* info, size_t /*size*/,
   const LoadedLibraryId library_id = GetLoadedLibraryId(info);
   {
     std::lock_guard<std::mutex> lock(original_functions_mutex);
-    if (OriginalFunctionsMap().contains(library_id)) {
-      return 0;
+    auto& map = OriginalFunctionsMap();
+    auto it = map.find(library_id);
+    if (it != map.end()) {
+      if (IsSameHookedLibrary(info, libname_str, it->second)) {
+        // The same library was loaded already and didn't change since then.
+        // Nothing to do.
+        return 0;
+      }
+      // The previous library at `library_id` was unmapped and replaced at the
+      // same address. Drop its stale metadata before inspecting the new one.
+      map.erase(it);
     }
   }
 
@@ -484,6 +546,7 @@ int HookLibraryCallback(struct dl_phdr_info* info, size_t /*size*/,
     HookedLibraryState& state = OriginalFunctionsMap()[library_id];
     if (state.hooked_slots.empty()) {
       state.libname = libname_str;
+      state.generation = ++current_hook_generation;
     }
     state.hooked_slots.push_back({.got_slot = got_slot,
                                   .original_func = library_function,
@@ -498,6 +561,20 @@ int HookLibraryCallback(struct dl_phdr_info* info, size_t /*size*/,
   }
 
   plthook_close(plthook);
+  return 0;
+}
+
+// Records each mapped library's ID so pruning can discard unloaded mappings.
+int CollectLoadedLibrariesCallback(struct dl_phdr_info* info, size_t size,
+                                   void* data) {
+  const char* libname = info->dlpi_name;
+  std::string_view libname_view = libname ? libname : "";
+  if (IsVdso(info, libname_view)) {
+    return 0;
+  }
+  auto* loaded_libraries =
+      static_cast<std::unordered_set<LoadedLibraryId>*>(data);
+  loaded_libraries->insert(GetLoadedLibraryId(info));
   return 0;
 }
 
@@ -519,7 +596,10 @@ int UnhookLibraryCallback(struct dl_phdr_info* info, size_t /*size*/,
     std::lock_guard<std::mutex> map_lock(original_functions_mutex);
     auto& map = OriginalFunctionsMap();
     auto lib_it = map.find(library_id);
-    if (lib_it == map.end() || lib_it->second.hooked_slots.empty()) {
+    if (lib_it == map.end() || lib_it->second.hooked_slots.empty() ||
+        !IsSameHookedLibrary(info, libname_str, lib_it->second)) {
+      // Skip libraries we never hooked, including any library newly mapped at
+      // an unloaded library's `library_id` before pruning could run.
       return 0;
     }
     saved_slots = lib_it->second.hooked_slots;
@@ -642,6 +722,33 @@ bool InstallDynamicGotHooks(std::span<const HookTarget> targets) {
   }
   RtSafeLog("Custom GOT hooks successfully installed for dynamic loading.");
   return true;
+}
+
+void PruneUnloadedDynamicGotHooks() {
+  ScopedPlthookOperation op_guard;
+  std::uint64_t snapshot_generation = 0;
+  {
+    std::lock_guard<std::mutex> lock(original_functions_mutex);
+    snapshot_generation = current_hook_generation;
+  }
+
+  std::unordered_set<LoadedLibraryId> loaded_libraries;
+  if (dl_iterate_phdr(CollectLoadedLibrariesCallback, &loaded_libraries) != 0) {
+    return;
+  }
+
+  std::lock_guard<std::mutex> lock(original_functions_mutex);
+  auto& map = OriginalFunctionsMap();
+  for (auto it = map.begin(); it != map.end();) {
+    // Skip entries added or refreshed concurrently after `snapshot_generation`
+    // so we never prune a library loaded after our `dl_iterate_phdr` pass.
+    if (it->second.generation <= snapshot_generation &&
+        !loaded_libraries.contains(it->first)) {
+      it = map.erase(it);
+    } else {
+      ++it;
+    }
+  }
 }
 
 void UninstallDynamicGotHooks() {
