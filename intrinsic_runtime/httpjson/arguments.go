@@ -43,6 +43,7 @@ type CLIArguments struct {
 	ProtoRegistryAddress                  string
 	SceneObjectImportServiceAddress       string
 	SkillRegistryAddress                  string
+	SolutionDeploymentServiceAddress      string
 	SolutionServiceAddress                string
 	SystemServiceStateAddress             string
 	TrainServiceAddress                   string
@@ -96,6 +97,7 @@ func Get() *CLIArguments {
 		flag.StringVar(&instance.ProtoRegistryAddress, "proto-registry-endpoint", ingressAddress, "Proto Registry service endpoint")
 		flag.StringVar(&instance.SceneObjectImportServiceAddress, "scene-object-import-service-endpoint", ingressAddress, "Scene object import service endpoint")
 		flag.StringVar(&instance.SkillRegistryAddress, "skill-registry-endpoint", ingressAddress, "Skill registry service endpoint")
+		flag.StringVar(&instance.SolutionDeploymentServiceAddress, "solution-deployment-service-endpoint", ingressAddress, "Solution deployment service endpoint")
 		flag.StringVar(&instance.SolutionServiceAddress, "solution-service-endpoint", ingressAddress, "Solution service endpoint")
 		flag.StringVar(&instance.SystemServiceStateAddress, "system-service-state-endpoint", ingressAddress, "System service state service endpoint")
 		flag.StringVar(&instance.TrainServiceAddress, "train-service-endpoint", ingressAddress, "Train service endpoint")

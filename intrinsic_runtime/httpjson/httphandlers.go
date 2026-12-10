@@ -28,6 +28,7 @@ import (
 	aaggp "intrinsic/assets/proto/v1/asset_artifacts_go_proto"
 	acsggp "intrinsic/assets/proto/v1/asset_configuration_go_proto"
 	aiggp "intrinsic/assets/proto/v1/asset_instances_go_proto"
+	sdggp "intrinsic/assets/proto/v1/solution_deployment_go_proto"
 	sssggp "intrinsic/assets/services/proto/v1/system_service_state_go_proto"
 	bbggp "intrinsic/executive/proto/blackboard_service_go_proto"
 	esggp "intrinsic/executive/proto/executive_service_go_proto"
@@ -220,6 +221,12 @@ func RegisterHandlers(
 
 	// Register handlers for the AssetArtifacts service
 	err = aaggp.RegisterAssetArtifactsHandlerFromEndpoint(ctx, mux, cliArgs.AssetArtifactsAddress, insecureOpts)
+	if err != nil {
+		return err
+	}
+
+	// Register handlers for the SolutionDeploymentService
+	err = sdggp.RegisterSolutionDeploymentServiceHandlerFromEndpoint(ctx, mux, cliArgs.SolutionDeploymentServiceAddress, insecureOpts)
 	if err != nil {
 		return err
 	}
