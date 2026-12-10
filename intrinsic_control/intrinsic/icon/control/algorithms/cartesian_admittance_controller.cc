@@ -315,10 +315,14 @@ RealtimeStatus CartesianAdmittanceController::PrepareControl(
       Wrench(tool_F_tip * post_sensor_dynamic_load_in_tip_frame));
 
   // Due to ICON sign conventions, the post-sensor dynamic load must be
-  // added to the error wrench.
+  // added to the error wrench. Rotate from task frame into base frame to match
+  // `error_state_in_base_frame_.wrench`, keeping
+  // `post_sensor_dynamic_load_in_task_frame_` in the task frame for telemetry.
   error_state_in_base_frame_.wrench +=
       algorithm_configuration_.post_sensor_dynamic_load_multiplier *
-      post_sensor_dynamic_load_in_task_frame_;
+      RotateCartesianVector(
+          cartesian_reference_->robot_base_t_task.quaternion(),
+          post_sensor_dynamic_load_in_task_frame_);
 
   // Compute pose error between current motion reference (=currently commanded
   // pose) and desired tool pose, expressed in base frame.
