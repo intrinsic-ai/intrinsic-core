@@ -135,17 +135,18 @@ absl::Status WorldTfPublisher::ComputeAssociationsIfChanged() {
   {
     std::shared_ptr<WorldAndMutex> world_ptr = world_and_mutex.value();
 
-    absl::ReaderMutexLock lock(*world_ptr->mtx);
+    const WorldAndMutex& world_and_mtx = *world_ptr;
+    absl::ReaderMutexLock lock(*world_and_mtx.mtx);
     absl::MutexLock assoc_lock(&associations_mtx_);
 
     // As an optimization, we only construct the TF associations message when
     // the world structure has changed (indicated by the world_structure_hash).
     // Constructing the associations message is more expensive than standard TF
     // publishing as it iterates over the entire tree.
-    if (world_ptr->world_structure_hash != world_structure_hash_ ||
+    if (world_and_mtx.world_structure_hash != world_structure_hash_ ||
         !cached_associations_.has_value()) {
-      world_structure_hash_ = world_ptr->world_structure_hash;
-      const World& world = world_ptr->world();
+      world_structure_hash_ = world_and_mtx.world_structure_hash;
+      const World& world = world_and_mtx.world();
       INTR_ASSIGN_OR_RETURN(cached_associations_,
                             world.ConstructTfAssociations());
       associations_changed = true;
@@ -186,9 +187,9 @@ absl::Status WorldTfPublisher::UpdateAndPublishTf() {
     // To avoid replicating ECS queries for both updating TF and preparing
     // a TFMessage to publish, the generated TFMessage will be used to update
     // the TF buffer, because required work is identical in both steps.
-    std::shared_ptr<WorldAndMutex> world_ptr = world_and_mutex.value();
-    absl::ReaderMutexLock lock(*world_ptr->mtx);
-    const World& world = world_ptr->world();
+    const WorldAndMutex& world_and_mtx = *world_and_mutex.value();
+    absl::ReaderMutexLock lock(*world_and_mtx.mtx);
+    const World& world = world_and_mtx.world();
     // In order to release the lock as quickly as possible, the tf_message
     // returned by World::PopulateTfMessage() is copied into the outer scope,
     // to allow the Publish() call to happen after the lock is released.

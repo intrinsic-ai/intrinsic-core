@@ -90,8 +90,9 @@ absl::StatusOr<EntityWithMetadata> WorldServiceImpl::GetEntity(
     absl::string_view world_id, const EntitySearchCriteria& entity) {
   INTR_ASSIGN_OR_RETURN(std::shared_ptr<WorldAndMutex> world_ptr,
                         world_storage_.GetWorld(world_id));
-  absl::ReaderMutexLock lock(*world_ptr->mtx);
-  const World& world = world_ptr->world();
+  const WorldAndMutex& world_and_mtx = *world_ptr;
+  absl::ReaderMutexLock lock(*world_and_mtx.mtx);
+  const World& world = world_and_mtx.world();
 
   INTR_ASSIGN_OR_RETURN(EntityId entity_id, GetSingleEntity(world, entity));
   INTR_ASSIGN_OR_RETURN(const WorldEntity* world_entity,

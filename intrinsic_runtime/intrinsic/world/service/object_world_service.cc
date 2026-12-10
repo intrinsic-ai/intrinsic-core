@@ -1819,11 +1819,11 @@ grpc::Status ObjectWorldService::CloneWorld(
       old_publisher = std::move((*maybe_world_ptr)->publisher);
     }
     {  // Create a new world from the base world.
-      absl::ReaderMutexLock lock(*base_world_ptr->mtx);
-      world_ptr =
-          std::make_shared<WorldAndMutex>(base_world_ptr->world().Clone());
-      base_world_last_update = base_world_ptr->LastUpdate();
-      base_world_user_tag = base_world_ptr->user_tag;
+      const WorldAndMutex& base_world = *base_world_ptr;
+      absl::ReaderMutexLock lock(*base_world.mtx);
+      world_ptr = std::make_shared<WorldAndMutex>(base_world.world().Clone());
+      base_world_last_update = base_world.LastUpdate();
+      base_world_user_tag = base_world.user_tag;
     }
     {  // Copy over the publisher from the old world.
       absl::MutexLock lock(*world_ptr->mtx);
@@ -1836,15 +1836,16 @@ grpc::Status ObjectWorldService::CloneWorld(
   } else if (absl::IsNotFound(maybe_world_ptr.status())) {
     const stats::ScopedSpan span("ObjectWorldService/CloneWorld/Add", context);
 
-    absl::ReaderMutexLock lock(*base_world_ptr->mtx);
+    const WorldAndMutex& base_world = *base_world_ptr;
+    absl::ReaderMutexLock lock(*base_world.mtx);
 
     // The target world does not exist, so add a new world from a clone of the
     // base world.
     INTR_ASSIGN_OR_RETURN_GRPC(
-        world_ptr, WorldStore().AddWorldLocked(
-                       updated_world_id, base_world_ptr->world().Clone()));
-    base_world_last_update = base_world_ptr->LastUpdate();
-    base_world_user_tag = base_world_ptr->user_tag;
+        world_ptr, WorldStore().AddWorldLocked(updated_world_id,
+                                               base_world.world().Clone()));
+    base_world_last_update = base_world.LastUpdate();
+    base_world_user_tag = base_world.user_tag;
 
   } else {
     // Other errors are raised to the caller.
@@ -2599,10 +2600,11 @@ grpc::Status ObjectWorldService::AreFootprintsCompatible(
   std::vector<intrinsic_proto::skills::Footprint> right_entity_footprints;
 
   {
-    absl::ReaderMutexLock lock(*world_ptr->mtx);
+    const WorldAndMutex& world_and_mtx = *world_ptr;
+    absl::ReaderMutexLock lock(*world_and_mtx.mtx);
     // TODO(stoyang): Cache the ObjectWorld view to improve performance.
     absl::AnyInvocable<absl::StatusOr<const ObjectWorld*>()>
-        world_view_provider = LazyObjectView(world_ptr->world());
+        world_view_provider = LazyObjectView(world_and_mtx.world());
 
     left_entity_footprints.reserve(request->left_set_size());
     for (const intrinsic_proto::skills::Footprint& left_footprint :
@@ -2619,7 +2621,7 @@ grpc::Status ObjectWorldService::AreFootprintsCompatible(
                                      right_footprint, world_view_provider));
     }
 
-    const World& world = world_ptr->world();
+    const World& world = world_and_mtx.world();
     for (int left_index = 0; left_index < left_entity_footprints.size();
          ++left_index) {
       for (int right_index = 0; right_index < right_entity_footprints.size();

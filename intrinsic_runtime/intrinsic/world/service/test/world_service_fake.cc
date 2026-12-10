@@ -158,8 +158,9 @@ absl::StatusOr<World> FakeWorldService::GetWorldCopy(
   INTR_ASSIGN_OR_RETURN(std::shared_ptr<WorldAndMutex> world_ptr,
                         world_storage_->GetWorld(world_id));
 
-  absl::ReaderMutexLock lock(*world_ptr->mtx);
-  return world_ptr->world().Clone();
+  const WorldAndMutex& world_and_mtx = *world_ptr;
+  absl::ReaderMutexLock lock(*world_and_mtx.mtx);
+  return world_and_mtx.world().Clone();
 }
 
 absl::StatusOr<std::string> FakeWorldService::GetAddress() const {
