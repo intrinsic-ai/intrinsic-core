@@ -791,6 +791,16 @@ class MoveToContactExecuteTest(parameterized.TestCase):
     ):
       self._run_skill(params, self._default_behaviour(params))
 
+  def test_omitted_fixed_vector_direction_uses_default(self):
+    params = self._build_params(self._world)
+    params.fixed_vector.ClearField("direction")
+    params.fixed_vector.reference.CopyFrom(params.tool)
+
+    self.assertTrue(params.HasField("fixed_vector"))
+    self.assertFalse(params.fixed_vector.HasField("direction"))
+
+    self._run_skill(params, self._default_behaviour(params))
+
   def test_zero_fixed_vector_raises_error(self):
     params = move_to_contact_pb2.MoveToContactParams(
         timeout_sec=10.0,
