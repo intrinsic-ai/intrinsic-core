@@ -59,7 +59,7 @@ service AssetArtifacts {
       response_type: "ProcessResponse"
     };
     option (google.api.http) = {
-      post: "/v1/assetArtifacts:process"
+      post: "/assetArtifacts/v1/assetArtifacts:process"
       body: "*"
     };
   }
@@ -67,7 +67,7 @@ service AssetArtifacts {
   // Starts a chunked upload session.
   rpc StartUpload(StartUploadRequest) returns (StartUploadResponse) {
     option (google.api.http) = {
-      post: "/v1/assetArtifacts:startUpload"
+      post: "/assetArtifacts/v1/assetArtifacts:startUpload"
       body: "*"
     };
   }
@@ -78,7 +78,7 @@ service AssetArtifacts {
   // matches the expected next offset for the session.
   rpc UploadChunk(UploadChunkRequest) returns (UploadChunkResponse) {
     option (google.api.http) = {
-      post: "/v1/assetArtifacts:uploadChunk"
+      post: "/assetArtifacts/v1/assetArtifacts:uploadChunk"
       body: "*"
     };
   }
@@ -90,7 +90,7 @@ service AssetArtifacts {
   // data and the final digest.
   rpc FinalizeUpload(FinalizeUploadRequest) returns (FinalizeUploadResponse) {
     option (google.api.http) = {
-      post: "/v1/assetArtifacts:finalizeUpload"
+      post: "/assetArtifacts/v1/assetArtifacts:finalizeUpload"
       body: "*"
     };
   }
