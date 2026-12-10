@@ -31,12 +31,12 @@ go_library(
     srcs = ["gcpauth.go"],
     importpath = "intrinsic/tools/inctl/util/gcpauth",
     deps = [
+        "//intrinsic_sdk/intrinsic/stats/go:telemetry",
         "//intrinsic_sdk/intrinsic/tools/inctl/auth",
         "@com_github_golang_glog//:go_default_library",
         "@com_github_google_go_containerregistry//pkg/v1/google:go_default_library",
         "@com_github_google_go_containerregistry//pkg/v1/remote:go_default_library",
         "@com_github_pkg_errors//:go_default_library",
-        "@io_opencensus_go//plugin/ocgrpc:go_default_library",
         "@org_golang_google_api//option:go_default_library",
         "@org_golang_google_grpc//:go_default_library",
         "@org_golang_google_grpc//credentials:go_default_library",

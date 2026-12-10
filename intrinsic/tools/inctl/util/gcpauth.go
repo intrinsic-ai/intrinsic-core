@@ -23,13 +23,13 @@ import (
 	"os/user"
 	"path/filepath"
 
+	"intrinsic/stats/go/telemetry"
 	"intrinsic/tools/inctl/auth/auth"
 
 	log "github.com/golang/glog"
 	"github.com/google/go-containerregistry/pkg/v1/google"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/pkg/errors"
-	"go.opencensus.io/plugin/ocgrpc"
 	"golang.org/x/oauth2"
 	googleoauth "golang.org/x/oauth2/google"
 	"google.golang.org/api/option"
@@ -185,11 +185,10 @@ func defaultTokenSourceFallback(ctx context.Context, project string) (*grpc.Clie
 		return nil, fmt.Errorf("unable to retrieve token: %w", err)
 	}
 	creds := oauth.TokenSource{TokenSource: ts}
-	opts := []grpc.DialOption{
-		grpc.WithStatsHandler(new(ocgrpc.ClientHandler)),
+	opts := append(telemetry.NewOtelGRPCClientOptions(),
 		grpc.WithTransportCredentials(credentials.NewTLS(new(tls.Config))),
 		grpc.WithPerRPCCredentials(creds),
-	}
+	)
 	addr := fmt.Sprintf("www.endpoints.%s.cloud.goog:443", project)
 	conn, err := grpc.NewClient(addr, opts...)
 	if err != nil {

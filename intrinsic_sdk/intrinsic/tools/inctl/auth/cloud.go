@@ -26,10 +26,10 @@ import (
 	"strings"
 
 	"intrinsic/kubernetes/acl/identity"
+	"intrinsic/stats/go/telemetry"
 	"intrinsic/tools/inctl/util/vmalias"
 
 	"github.com/spf13/viper"
-	"go.opencensus.io/plugin/ocgrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 )
@@ -252,7 +252,7 @@ func NewCloudClient(ctx context.Context, optsFuncs ...ConnectionOptsFunc) (*http
 	}
 	hc := &http.Client{
 		Transport: &authenticatedTransport{
-			base:       http.DefaultTransport,
+			base:       telemetry.NewOtelHTTPTransport(nil),
 			ts:         tkSource,
 			md:         addMd,
 			staticOpts: staticOpts,
@@ -357,11 +357,10 @@ func newOrLoadTokenSource(ctx context.Context, optsFuncs ...ConnectionOptsFunc) 
 }
 
 func newConnection(ctx context.Context, opts *ConnectionOpts, tkSource *cachedTokenSource, md *AddMetadata, staticOpts []identity.Option) (*grpc.ClientConn, error) {
-	grpcOpts := []grpc.DialOption{
+	grpcOpts := append(telemetry.NewOtelGRPCClientOptions(),
 		grpc.WithPerRPCCredentials(&perRPCCreds{ts: tkSource, md: md, staticOpts: staticOpts}),
-		grpc.WithStatsHandler(new(ocgrpc.ClientHandler)),
 		grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{})),
-	}
+	)
 	if !opts.disableRetries {
 		grpcOpts = append(grpcOpts, grpc.WithDefaultServiceConfig(defaultRetryPolicy))
 	}
