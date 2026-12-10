@@ -23,7 +23,6 @@ package(
 
 exports_files([
     "LICENSE.md",
-    "LICENSES/GPL-3.0-or-later.txt",
     "LICENSES/LGPL-3.0-or-later.txt",
 ])
 
@@ -34,16 +33,6 @@ license(
         "@rules_license//licenses/spdx:LGPL-3.0-or-later",
     ],
     license_text = "LICENSES/LGPL-3.0-or-later.txt",
-    package_url = "https://github.com/CGAL/cgal",
-)
-
-license(
-    name = "license_gpl",
-    package_name = "cgal (restricted packages)",
-    license_kinds = [
-        "@rules_license//licenses/spdx:GPL-3.0-or-later",
-    ],
-    license_text = "LICENSES/GPL-3.0-or-later.txt",
     package_url = "https://github.com/CGAL/cgal",
 )
 
@@ -174,26 +163,4 @@ cc_library(
         "@onetbb//:tbb",
         "@openmesh",
     ],
-)
-
-cc_library(
-    name = "cgal_restricted",
-    hdrs = glob(
-        ["%s/include/**/*.h" % x for x in RESTRICTED_CGAL_PACKAGES] +
-        ["%s/include/**/*.hpp" % x for x in RESTRICTED_CGAL_PACKAGES],
-        allow_empty = True,
-    ),
-    applicable_licenses = [":license_gpl"],
-    includes = glob(
-        ["%s/include" % x for x in RESTRICTED_CGAL_PACKAGES],
-        allow_empty = True,
-        exclude_directories = 0,
-    ),
-    textual_hdrs = glob(
-        ["%s/include/**/*.inc" % x for x in RESTRICTED_CGAL_PACKAGES] +
-        ["%s/include/**/*.tcc" % x for x in RESTRICTED_CGAL_PACKAGES],
-        allow_empty = True,
-    ),
-    visibility = ["//visibility:public"],
-    deps = [":cgal"],
 )
