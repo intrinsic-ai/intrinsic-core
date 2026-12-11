@@ -68,7 +68,6 @@
 #include "intrinsic/executive/proto/run_metadata.pb.h"
 #include "intrinsic/frontend/solution_service/proto/solution_service.grpc.pb.h"
 #include "intrinsic/logging/data_logger_client.h"
-#include "intrinsic/logging/errors/proto/error_report.pb.h"
 #include "intrinsic/logging/proto/log_item.pb.h"
 #include "intrinsic/logging/proto/logger_service.pb.h"
 #include "intrinsic/simulation/service/proto/first_party/simulation_service.grpc.pb.h"

@@ -392,7 +392,6 @@ cc_library(
         "@intrinsic_apis//intrinsic/executive/proto:run_metadata_cc_proto",
         "@intrinsic_apis//intrinsic/frontend/solution_service/proto:solution_service_cc_grpc_proto",
         "//intrinsic_sdk/intrinsic/logging:data_logger_client",
-        "@intrinsic_apis//intrinsic/logging/errors/proto:error_report_cc_proto",
         "//intrinsic_sdk/intrinsic/logging/proto:log_item_cc_proto",
         "//intrinsic_sdk/intrinsic/logging/proto:logger_service_cc_proto",
         "//intrinsic/simulation/service/proto/first_party:simulation_service_cc_grpc_proto",
