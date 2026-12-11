@@ -38,6 +38,7 @@ import (
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
 	corelisters "k8s.io/client-go/listers/core/v1"
+	"k8s.io/client-go/tools/cache"
 
 	servicestatepb "intrinsic/assets/services/proto/v1/service_state_go_proto"
 	systemservicestatepb "intrinsic/assets/services/proto/v1/system_service_state_go_proto"
@@ -117,12 +118,15 @@ type Options struct {
 	reportedStateTimeout time.Duration
 }
 
-// New creates a new system service state server.
+// New creates a new system service state server that uses informers from opts.Factory.
 //
-// The server will also start running the kubernetes informers to watch over specific k8s resources.
-func New(ctx context.Context, opts *Options) (systemservicestatepb.SystemServiceStateServer, error) {
+// It registers the informers it needs with the factory, but does not start it. The returned function
+// reports whether the server has registered all service instances from the informers' initial list.
+// Callers should start the factory and pass the returned function to cache.WaitForCacheSync before
+// serving requests, so that service instances which already exist in the cluster are reported.
+func New(ctx context.Context, opts *Options) (systemservicestatepb.SystemServiceStateServer, cache.InformerSynced, error) {
 	if opts.Factory == nil {
-		return nil, fmt.Errorf("opts.Factory is required")
+		return nil, nil, fmt.Errorf("opts.Factory is required")
 	}
 
 	s := &server{
@@ -135,7 +139,7 @@ func New(ctx context.Context, opts *Options) (systemservicestatepb.SystemService
 		s.reportedStateTimeout = opts.reportedStateTimeout
 	}
 
-	configmapwatcher.StartConfigMapWatcher(
+	handlersSynced, err := configmapwatcher.StartConfigMapWatcher(
 		opts.Factory,
 		configmapwatcher.WithNamespace(serviceNamespace),
 		configmapwatcher.WithLabelSelector(instanceNameServiceLabel),
@@ -152,8 +156,11 @@ func New(ctx context.Context, opts *Options) (systemservicestatepb.SystemService
 			}
 		}),
 	)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to start ConfigMap watcher: %w", err)
+	}
 
-	return s, nil
+	return s, handlersSynced, nil
 }
 
 func (s *server) GetInstanceState(ctx context.Context, req *systemservicestatepb.GetInstanceStateRequest) (*systemservicestatepb.InstanceState, error) {

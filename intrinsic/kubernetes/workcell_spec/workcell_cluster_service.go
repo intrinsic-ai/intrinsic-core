@@ -67,6 +67,7 @@ import (
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/cache"
 
 	acigrpcpb "intrinsic/assets/catalog/proto/v1/asset_catalog_internal_go_proto"
 	dasgrpcpb "intrinsic/assets/data/proto/v1/data_assets_go_proto"
@@ -527,7 +528,7 @@ func main() {
 
 	factory := informers.NewSharedInformerFactory(coreClient, 10*time.Minute)
 
-	systemServiceState, err := systemservicestate.New(ctx, &systemservicestate.Options{
+	systemServiceState, stateSynced, err := systemservicestate.New(ctx, &systemservicestate.Options{
 		K8sClient: coreClient,
 		Factory:   factory,
 	})
@@ -536,7 +537,9 @@ func main() {
 	}
 
 	factory.Start(ctx.Done())
-	factory.WaitForCacheSync(ctx.Done())
+	if !cache.WaitForCacheSync(ctx.Done(), stateSynced) {
+		log.ExitContextf(ctx, "Failed to sync SystemServiceState service")
+	}
 
 	assetConfigService := assetconfigurationservice.New(assetconfigurationservice.Options{
 		RRClient:  reader,

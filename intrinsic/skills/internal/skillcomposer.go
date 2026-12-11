@@ -115,11 +115,13 @@ func NewClient(rtrClient resourcetyperuntime.Client, factory informers.SharedInf
 		skillInfoClient: skillinfo.NewCachedClient(),
 		mu:              sync.RWMutex{},
 	}
-	configmapwatcher.StartConfigMapWatcher(factory,
+	if _, err := configmapwatcher.StartConfigMapWatcher(factory,
 		configmapwatcher.WithUpdaterFn(client.updateAddress),
 		configmapwatcher.WithDeleterFn(client.deleteAddress),
 		configmapwatcher.WithLabelSelector(fmt.Sprintf("%s=%s", configMapLabelKey, configMapLabelValue)),
-	)
+	); err != nil {
+		log.Errorf("Failed to start ConfigMap watcher for skill addresses: %v", err)
+	}
 	return client
 }
 
