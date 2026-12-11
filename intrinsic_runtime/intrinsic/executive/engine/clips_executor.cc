@@ -20,19 +20,15 @@
 #include <chrono>
 #include <cstdint>
 #include <functional>
-#include <iterator>
 #include <limits>
 #include <memory>
 #include <optional>
-#include <ostream>
-#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
 
-#include "absl/algorithm/container.h"
 #include "absl/base/attributes.h"
 #include "absl/base/log_severity.h"
 #include "absl/base/no_destructor.h"
@@ -132,10 +128,6 @@ ABSL_FLAG(std::string, clips_trace_logfile, "",
 ABSL_FLAG(bool, enable_internal_logging, false,
           "Enable output of privileged internal logging.");
 
-ABSL_FLAG(bool, enable_detailed_extended_status_debug, false,
-          "When issuing an ExtendedStatus attach detailed internal debug "
-          "information");
-
 namespace intrinsic {
 namespace executive {
 namespace {
@@ -147,7 +139,6 @@ using ::intrinsic_proto::executive::BehaviorTree;
 constexpr absl::Duration kRunThreadSleepTime = absl::Microseconds(50);
 constexpr char kWorldIdFlag[] = "world-id";
 constexpr char kInternalLogger[] = "clips-executor-internal";
-constexpr char kIntrinsicInternalProject[] = "giza-workcells";
 
 constexpr char kSymbolRegex[] = R"re([[:alpha:]][a-zA-Z0-9_-]+)re";
 
@@ -1088,8 +1079,6 @@ absl::Status ClipsExecutor::RecordOperationExtendedStatus(
     operation_extended_status_full.emplace(op_es);
   }
 
-  AddExtendedStatusDebugInformation(*operation_extended_status_full,
-                                    facts_before, trace);
   absl::Status log_status = LogExecutiveExtendedStatus(
       *operation_extended_status_full, operation_name);
   if (!log_status.ok()) {
@@ -1116,56 +1105,6 @@ absl::Status ClipsExecutor::RecordOperationExtendedStatus(
   }
 
   return absl::OkStatus();
-}
-
-void ClipsExecutor::AddExtendedStatusDebugInformation(
-    intrinsic_proto::status::ExtendedStatus& es,
-    const std::vector<clips::Fact>& facts_before, const clips::Trace& trace)
-    ABSL_EXCLUSIVE_LOCKS_REQUIRED(clips_->mutex()) {
-  if (config_.google_cloud_project() != kIntrinsicInternalProject) {
-    return;
-  }
-  std::stringstream report_stream;
-  if (absl::GetFlag(FLAGS_enable_detailed_extended_status_debug)) {
-    // Internally, we can add all information
-    const std::vector<std::string> facts_after_str = clips_->GetFactsAsStrings(
-        /*template_name=*/"", /*include_identifier=*/true);
-    std::vector<std::string> facts_before_str;
-    facts_before_str.reserve(facts_before.size());
-    absl::c_transform(facts_before, std::back_inserter(facts_before_str),
-                      [](const clips::Fact& f) {
-                        return f.DebugString(/*include_identifier=*/true);
-                      });
-
-    report_stream << "Facts before run:" << std::endl
-                  << absl::StrJoin(facts_before_str, "\n") << std::endl
-                  << std::endl
-                  << "Trace:" << std::endl
-                  << trace << std::endl
-                  << std::endl
-                  << "Facts after run:" << std::endl
-                  << absl::StrJoin(facts_after_str, "\n");
-  } else {
-    // Internally, by default add information about the operation-envelope
-    // fact only
-    const std::vector<std::string> facts_after_str = clips_->GetFactsAsStrings(
-        /*template_name=*/"operation-envelope",
-        /*include_identifier=*/true);
-    std::vector<std::string> facts_before_str;
-    for (const clips::Fact& f : facts_before) {
-      if (f.GetTemplateName() != "operation-envelope") {
-        continue;
-      }
-      facts_before_str.push_back(f.DebugString(/*include_identifier=*/true));
-    }
-    report_stream << "Facts before run:" << std::endl
-                  << absl::StrJoin(facts_before_str, "\n") << std::endl
-                  << std::endl
-                  << "Facts after run:" << std::endl
-                  << absl::StrJoin(facts_after_str, "\n");
-  }
-
-  es.mutable_debug_report()->mutable_message()->append(report_stream.str());
 }
 
 absl::Status ClipsExecutor::LogExecutiveExtendedStatus(
@@ -2306,7 +2245,6 @@ absl::Status ClipsExecutor::DeleteOperation(std::string_view operation_name)
       *delete_fail_es.add_context() = std::move(*operation_es);
     }
     AddExtendedStatusLegacyErrors(clips_.get(), delete_fail_es);
-    AddExtendedStatusDebugInformation(delete_fail_es, facts_before, trace);
     LogExecutiveExtendedStatus(delete_fail_es, operation_name).IgnoreError();
 
     full_status.AttachExtendedStatus(std::move(delete_fail_es));
