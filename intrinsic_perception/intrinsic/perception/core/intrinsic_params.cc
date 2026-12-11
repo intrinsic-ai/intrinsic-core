@@ -35,6 +35,10 @@ namespace perception {
 absl::StatusOr<IntrinsicParams> Crop(const IntrinsicParams& intrinsic_params,
                                      const Rectangle& roi,
                                      bool allow_out_of_bounds) {
+  if (!Rectangle::IsValid(roi)) {
+    return ::intrinsic::InvalidArgumentErrorBuilder()
+           << "Cropped roi must have positive dimensions: " << roi;
+  }
   if (!allow_out_of_bounds &&
       !Contains(Rectangle(intrinsic_params.dimensions()), roi)) {
     return ::intrinsic::InvalidArgumentErrorBuilder()
