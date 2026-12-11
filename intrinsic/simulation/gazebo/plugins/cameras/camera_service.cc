@@ -74,6 +74,10 @@
 #include "intrinsic/util/status/status_macros_grpc.h"
 #include "intrinsic/util/thread/stop_token.h"
 
+ABSL_FLAG(
+    bool, gazebo_camera_service_enable_streaming_debug_stats, false,
+    "Whether to enable camera streaming debug stat collection and printing.");
+
 namespace intrinsic {
 namespace perception {
 
@@ -177,6 +181,26 @@ absl::StatusOr<ParsedCaptureRequest> ParseGazeboCaptureRequest(
   }
 
   return parsed_request;
+}
+
+// Applies any changed camera settings from `consumer_capture_args` to the
+// active stream and replaces an existing consumer's post-processing, sensor
+// IDs, and encoding wholesale.
+absl::Status UpdateStreamConsumer(GazeboCameraConnection& camera,
+                                  CaptureArgs consumer_capture_args,
+                                  EncodingBySensorId encoding_by_sensor_id,
+                                  ConsumerStreamState& consumer_state) {
+  INTR_RETURN_IF_ERROR(camera.ApplyCameraSettings(
+      consumer_capture_args.camera_config.camera_settings));
+  INTR_RETURN_IF_ERROR(camera.UpdateCaptureCallbackOptions(
+      consumer_state.callback_token(),
+      CaptureCallbackOptions{
+          .post_processing_by_sensor_id =
+              std::move(consumer_capture_args.post_processing_by_sensor_id),
+          .sensor_ids = std::move(consumer_capture_args.sensor_ids),
+      }));
+  consumer_state.UpdateEncodingBySensorId(std::move(encoding_by_sensor_id));
+  return absl::OkStatus();
 }
 
 }  // namespace
@@ -563,6 +587,271 @@ grpc::Status GazeboCameraGrpcService::Capture(
   return grpc::Status::OK;
 }
 
+absl::StatusOr<std::function<void()>>
+GazeboCameraGrpcService::StartCameraStream(
+    GazeboCameraConnection& camera, absl::string_view base_topic,
+    const CaptureArgs& stream_capture_args) {
+  const std::string& camera_handle = camera.camera_handle();
+  LOG(INFO) << "Starting streaming for camera: " << camera_handle;
+
+  INTR_ASSIGN_OR_RETURN(
+      ImageSourceInterface::CaptureCallback base_publishing_callback,
+      CreateBaseTopicPublishingCaptureCallback(pubsub_, base_topic));
+
+  ImageSourceInterface::CaptureCallback base_capture_callback;
+  if (absl::GetFlag(FLAGS_gazebo_camera_service_enable_streaming_debug_stats)) {
+    ImageSourceInterface::CaptureCallback debug_callback =
+        CreateDebugLogsCaptureCallback(camera_handle);
+    base_capture_callback =
+        [base_publishing_callback = std::move(base_publishing_callback),
+         debug_callback = std::move(debug_callback)](
+            const CaptureResult& capture) mutable -> absl::Status {
+      INTR_RETURN_IF_ERROR(base_publishing_callback(capture));
+      INTR_RETURN_IF_ERROR(debug_callback(capture));
+      return absl::OkStatus();
+    };
+  } else {
+    base_capture_callback = std::move(base_publishing_callback);
+  }
+
+  INTR_ASSIGN_OR_RETURN(
+      ImageSourceInterface::CallbackToken base_callback_token,
+      camera.AddCaptureCallback(std::move(base_capture_callback),
+                                /*options=*/std::nullopt),
+      _.LogError() << "Failed to add base capture callback with camera");
+
+  absl::Cleanup remove_base_on_error = [&] {
+    camera.RemoveCaptureCallback(base_callback_token).IgnoreError();
+  };
+
+  INTR_RETURN_IF_ERROR(camera.StartStream(stream_capture_args)).LogError()
+      << "Failed to start stream with camera";
+  std::move(remove_base_on_error).Cancel();
+
+  return [this, base_callback_token, camera_handle]() {
+    LOG(INFO) << "Closing stream for camera: " << camera_handle;
+    absl::StatusOr<GazeboCameraConnection*> camera =
+        GetCameraConnection(camera_handle);
+    if (!camera.ok()) {
+      LOG(WARNING) << "Error while getting the camera connection for "
+                      "stopping the stream and removing the callbacks: "
+                   << camera.status();
+      return;
+    }
+
+    if (const absl::Status status = (*camera)->StopStream(); !status.ok()) {
+      LOG(ERROR) << "Failed to stop stream: " << status;
+    } else {
+      LOG(INFO) << "Stream closed for camera: " << camera_handle;
+    }
+
+    (*camera)->RemoveCaptureCallback(base_callback_token).IgnoreError();
+  };
+}
+
+absl::StatusOr<std::unique_ptr<ConsumerStreamState>>
+GazeboCameraGrpcService::RegisterStreamConsumer(
+    GazeboCameraConnection& camera, CaptureArgs consumer_capture_args,
+    EncodingBySensorId encoding_by_sensor_id, grpc::ServerContext* context,
+    StreamingSession& session) {
+  const std::string& camera_handle = camera.camera_handle();
+
+  absl::MutexLock lock(session.mutex);
+  if (session.stop_source.stop_requested()) {
+    return absl::AbortedError("Streaming session has been stopped.");
+  }
+  if (session.cleanup != nullptr) {
+    INTR_RETURN_IF_ERROR(camera.CheckStreamSettingsCompatibility(
+        consumer_capture_args.camera_config.camera_settings));
+  }
+
+  const std::string base_topic =
+      absl::StrCat("/assets/", camera.instance_name(), "/capture_result");
+  std::unique_ptr<ConsumerStreamState> consumer_state =
+      AllocateConsumerStreamState(base_topic, std::move(encoding_by_sensor_id),
+                                  session.occupied_consumer_slots);
+  const size_t slot_index = consumer_state->slot_index();
+  absl::Cleanup release_slot_on_error =
+      [&]() ABSL_EXCLUSIVE_LOCKS_REQUIRED(session.mutex) {
+        if (slot_index < session.occupied_consumer_slots.size()) {
+          session.occupied_consumer_slots[slot_index] = false;
+        }
+      };
+  INTR_ASSIGN_OR_RETURN(
+      ImageSourceInterface::CaptureCallback publishing_callback,
+      CreatePublishingCaptureCallback(pubsub_, *consumer_state));
+  INTR_ASSIGN_OR_RETURN(
+      ImageSourceInterface::CallbackToken callback_token,
+      camera.AddCaptureCallback(
+          std::move(publishing_callback),
+          CaptureCallbackOptions{
+              .post_processing_by_sensor_id =
+                  std::move(consumer_capture_args.post_processing_by_sensor_id),
+              .sensor_ids = std::move(consumer_capture_args.sensor_ids),
+          }),
+      _.LogError() << "Failed to add capture callback with camera");
+  consumer_state->set_callback_token(std::move(callback_token));
+  consumer_state->set_cleanup(
+      [this, camera_handle, token = consumer_state->callback_token()]() {
+        if (absl::StatusOr<GazeboCameraConnection*> cam =
+                GetCameraConnection(camera_handle);
+            cam.ok()) {
+          (*cam)->RemoveCaptureCallback(token).IgnoreError();
+        }
+      });
+
+  if (session.cleanup == nullptr) {
+    CaptureArgs stream_capture_args{
+        .timeout = consumer_capture_args.timeout,
+        .sensor_ids = {},
+        .camera_config = std::move(consumer_capture_args.camera_config),
+        .post_processing_by_sensor_id = {},
+    };
+    INTR_ASSIGN_OR_RETURN(
+        session.cleanup,
+        StartCameraStream(camera, base_topic, stream_capture_args));
+  }
+
+  std::move(release_slot_on_error).Cancel();
+  session.active_consumers.insert(consumer_state.get());
+  if (context != nullptr) {
+    session.active_contexts.insert(context);
+  }
+  return consumer_state;
+}
+
+grpc::Status GazeboCameraGrpcService::CaptureStream(
+    grpc::ServerContext* context,
+    grpc::ServerReaderWriter<
+        intrinsic_proto::perception::v1::CaptureStreamResponse,
+        intrinsic_proto::perception::v1::CaptureRequest>* stream) {
+  intrinsic_proto::perception::v1::CaptureRequest initial_request;
+  if (!stream->Read(&initial_request)) {
+    LOG(WARNING) << "Failed to read initial CaptureStream request.";
+    return grpc::Status::CANCELLED;
+  }
+
+  INTR_ASSIGN_OR_RETURN_GRPC(ParsedCaptureRequest parsed_request,
+                             ParseGazeboCaptureRequest(initial_request),
+                             _.LogError());
+  WarnOnUnusedCaptureStreamFields(initial_request);
+
+  const std::string camera_handle =
+      CanonicalString(parsed_request.camera_identifier);
+
+  INTR_ASSIGN_OR_RETURN_GRPC(GazeboCameraConnection * camera,
+                             GetCameraConnection(camera_handle), _.LogError());
+
+  // Check that the intrinsic parameters in the requested camera config
+  // match the ones in the found config.
+  INTR_RETURN_IF_ERROR_GRPC(VerifyIntrinsicParams(
+      parsed_request.capture_args.camera_config, camera->camera_config()));
+
+  std::shared_ptr<StreamingSession> local_streaming_session;
+  {
+    absl::MutexLock lock(streaming_mutex_);
+    local_streaming_session = streaming_sessions_[camera_handle].lock();
+    if (local_streaming_session == nullptr) {
+      local_streaming_session = std::make_shared<StreamingSession>();
+      streaming_sessions_[camera_handle] = local_streaming_session;
+    }
+  }
+
+  // In case of errors from the server side we should close the RPC connection.
+  const StopToken stop_token = local_streaming_session->stop_source.get_token();
+
+  INTR_ASSIGN_OR_RETURN_GRPC(
+      std::unique_ptr<ConsumerStreamState> consumer_state,
+      RegisterStreamConsumer(*camera, std::move(parsed_request.capture_args),
+                             std::move(parsed_request.encoding_by_sensor_id),
+                             context, *local_streaming_session),
+      _.LogError());
+  absl::Cleanup teardown_consumer = [&]() {
+    absl::MutexLock streaming_lock(streaming_mutex_);
+    absl::MutexLock session_lock(local_streaming_session->mutex);
+    local_streaming_session->active_contexts.erase(context);
+    if (consumer_state != nullptr) {
+      local_streaming_session->active_consumers.erase(consumer_state.get());
+      const size_t slot_index = consumer_state->slot_index();
+      consumer_state->RunCleanup();
+      consumer_state.reset();
+      if (slot_index <
+          local_streaming_session->occupied_consumer_slots.size()) {
+        local_streaming_session->occupied_consumer_slots[slot_index] = false;
+      }
+    }
+    const bool all_consumers_done =
+        !absl::c_any_of(local_streaming_session->occupied_consumer_slots,
+                        [](bool occupied) { return occupied; });
+    if (all_consumers_done) {
+      if (local_streaming_session->cleanup != nullptr) {
+        local_streaming_session->cleanup();
+        local_streaming_session->cleanup = nullptr;
+      }
+      const auto it = streaming_sessions_.find(camera_handle);
+      if (it != streaming_sessions_.end() &&
+          it->second.lock() == local_streaming_session) {
+        streaming_sessions_.erase(it);
+      }
+    }
+  };
+
+  intrinsic_proto::perception::v1::CaptureStreamResponse response_proto;
+  response_proto.set_topic_name(consumer_state->topic_name());
+
+  if (!stream->Write(response_proto)) {
+    LOG(WARNING) << "Failed to write initial response proto.";
+    return grpc::Status::CANCELLED;
+  }
+
+  intrinsic_proto::perception::v1::CaptureRequest updated_request;
+  while (!stop_token.stop_requested() && stream->Read(&updated_request)) {
+    INTR_ASSIGN_OR_RETURN_GRPC(ParsedCaptureRequest parsed_update,
+                               ParseGazeboCaptureRequest(updated_request),
+                               _.LogError());
+    WarnOnUnusedCaptureStreamFields(updated_request);
+    if (CanonicalString(parsed_update.camera_identifier) != camera_handle) {
+      return FailedPreconditionErrorBuilderGrpc().LogError()
+             << "CaptureStream() update cannot change camera identifier.";
+    }
+    {
+      absl::MutexLock lock(local_streaming_session->mutex);
+      if (stop_token.stop_requested()) {
+        break;
+      }
+      INTR_ASSIGN_OR_RETURN_GRPC(GazeboCameraConnection * current_camera,
+                                 GetCameraConnection(camera_handle),
+                                 _.LogError());
+      INTR_RETURN_IF_ERROR_GRPC(
+          VerifyIntrinsicParams(parsed_update.capture_args.camera_config,
+                                current_camera->camera_config()));
+      INTR_RETURN_IF_ERROR_GRPC(
+          UpdateStreamConsumer(
+              *current_camera, std::move(parsed_update.capture_args),
+              std::move(parsed_update.encoding_by_sensor_id), *consumer_state))
+              .LogError()
+          << "Failed to update capture callback args";
+    }
+
+    if (!stream->Write(response_proto)) {
+      LOG(WARNING) << "Failed to write updated response proto.";
+      return grpc::Status::CANCELLED;
+    }
+  }
+
+  // Keep the stream alive for legacy clients that half-close their write stream
+  // via WritesDone() after sending the initial CaptureRequest.
+  while (!stop_token.stop_requested() && !context->IsCancelled() &&
+         stream->Write(response_proto)) {
+    absl::SleepFor(absl::Milliseconds(100));
+  }
+
+  LOG(INFO) << "Closing streaming session for camera '" << camera_handle
+            << "'. This may not stop the streaming as another RPC may be using "
+               "the same camera.";
+  return grpc::Status::OK;
+}
+
 grpc::Status GazeboCameraGrpcService::ReadCameraSettingProperties(
     grpc::ServerContext* context,
     const intrinsic_proto::perception::v1::ReadCameraSettingPropertiesRequest*
@@ -668,6 +957,39 @@ absl::Status GazeboCameraGrpcService::RegisterCamera(
 
 absl::Status GazeboCameraGrpcService::UnRegisterCamera(
     absl::string_view camera_handle) {
+  {
+    // If we were streaming we should stop the stream and the waiting RPCs
+    // during a reset.
+    absl::MutexLock lock(streaming_mutex_);
+    std::shared_ptr<StreamingSession> session;
+    if (const auto it = streaming_sessions_.find(camera_handle);
+        it != streaming_sessions_.end()) {
+      session = it->second.lock();
+      streaming_sessions_.erase(it);
+    }
+    if (session != nullptr) {
+      // Notify RPCs that they should close (unblocking any active bidirectional
+      // `stream->Read()` calls via `TryCancel()`) and remove active consumer
+      // callbacks while `camera_handle` is still registered in `cameras_`.
+      absl::MutexLock session_lock(session->mutex);
+      session->stop_source.request_stop();
+      for (grpc::ServerContext* ctx : session->active_contexts) {
+        ctx->TryCancel();
+      }
+      session->active_contexts.clear();
+      for (ConsumerStreamState* consumer : session->active_consumers) {
+        consumer->RunCleanup();
+      }
+      session->active_consumers.clear();
+
+      // We remove the cleanup function as that will no longer be able to do the
+      // right thing, and we defer the cleanup to the camera plugin destructor.
+      // The destructor will call StopStream() and join the streaming thread if
+      // there was one.
+      session->cleanup = nullptr;
+    }
+  }
+
   absl::MutexLock lock(mutex_);
   if (cameras_.erase(camera_handle) == 0) {
     return absl::NotFoundError(

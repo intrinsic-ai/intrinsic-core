@@ -76,6 +76,54 @@ service CameraService {
     };
   }
 
+  // Begin streaming camera images over PubSub as
+  // `intrinsic_proto.perception.v1.CaptureResult` messages for the duration of
+  // the RPC.
+  //
+  // Each CaptureStream caller receives an opaque per-consumer PubSub topic
+  // name in `CaptureStreamResponse.topic_name` (e.g.
+  // `/assets/<instance_name>/capture_result/stream_1`; topic names may be
+  // reused across non-overlapping streams). While the client write stream
+  // remains open, the server emits one `CaptureStreamResponse` (with the
+  // unchanged `topic_name`) acknowledging each accepted `CaptureRequest`;
+  // half-closing via `WritesDone()` keeps the stream alive with periodic
+  // responses until the RPC is cancelled or closed. Invalid updates terminate
+  // the RPC with `INVALID_ARGUMENT` or `FAILED_PRECONDITION`, while failed
+  // setting updates propagate underlying driver errors (such as
+  // `UNIMPLEMENTED`).
+  //
+  // Subsequent CaptureRequests on the same stream replace the consumer's
+  // `post_processing_by_sensor_id` (including image encoding; an empty map
+  // resets to default undistortion when distortion parameters are configured,
+  // unless `skip_undistortion` is set) and `sensor_ids` wholesale, and
+  // incrementally apply any entries in `camera_config.camera_settings` without
+  // restarting the stream or changing `topic_name` (`camera_config.identifier`
+  // is required on every request and must match the initial request; omitted
+  // settings and an empty `camera_settings` list leave active settings
+  // unchanged, and settings are applied sequentially without rollback if an
+  // entry fails partway through, affecting all active consumers). Stream-level
+  // `timeout` and `camera_config.sensor_configs` are established by the
+  // stream-initiating request, and `capture_result_location`,
+  // `store_image_buffers_separately`, and `context` are unused.
+  //
+  // In addition, while any stream is active on the camera, raw (not
+  // undistorted, cropped, resized, or encoded) frames for the sensors acquired
+  // by the active stream are published on the canonical base topic (e.g.
+  // `/assets/<instance_name>/capture_result`) whenever subscribers are
+  // listening to that topic.
+  //
+  // Multiple concurrent calls to this RPC are allowed for the same
+  // `camera_config.identifier` with compatible `camera_config.camera_settings`,
+  // enabling independent keep-alive streams for multiple consumers (concurrent
+  // streams for a different camera identifier return `FAILED_PRECONDITION`).
+  rpc CaptureStream(stream CaptureRequest)
+      returns (stream CaptureStreamResponse) {
+    // Auth annotations for consumption by the following helm_chart:
+    //   cs/symbol://intrinsic/kubernetes/api_relay/cloud:api-relay
+    option (intrinsic_proto.auth.method_options).auth_methods =
+        AUTH_METHOD_API_KEY;
+  }
+
   // Reads and returns the access mode of a specific setting from a camera.
   // The function returns an error if the camera is unknown.
   rpc ReadCameraSettingAccess(ReadCameraSettingAccessRequest)
@@ -228,6 +276,20 @@ message CaptureResponse {
     CaptureResult capture_result = 1;
     kvstore.StorageLocation capture_result_location = 2;
   }
+}
+
+message CaptureStreamResponse {
+  // Opaque per-consumer PubSub topic used for streaming this caller's camera
+  // images for the duration of the RPC (e.g.
+  // `/assets/<instance_name>/capture_result/stream_1`; may be reused after the
+  // RPC ends).
+  // Note: Raw (not undistorted, cropped, resized, or encoded) frames for the
+  // sensors acquired by the active stream are also available to passive
+  // listeners on the canonical base topic (e.g.
+  // `/assets/<instance_name>/capture_result`).
+  // Both the per-consumer topic and the canonical base topic publish
+  // `intrinsic_proto.perception.v1.CaptureResult` messages.
+  string topic_name = 1;
 }
 
 message ReadCameraSettingAccessRequest {

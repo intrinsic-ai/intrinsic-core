@@ -685,6 +685,55 @@ class Camera:
       logging.warning("Could not capture from camera.")
       raise e
 
+  def start_capture_stream(
+      self,
+      camera_config: data_classes.CameraConfig | None = None,
+      sensor_names: list[str] | None = None,
+      timeout: datetime.timedelta = (
+          camera_client.DEFAULT_CAPTURE_STREAM_HANDSHAKE_TIMEOUT
+      ),
+  ) -> str:
+    """Starts a streaming capture.
+
+    The captures (`intrinsic_proto.perception.v1.CaptureResult` messages) are
+    streamed on the pubsub topic returned by this function. The stream continues
+    until stop_capture_stream() is called.
+
+    Args:
+      camera_config: Optional. The camera config to use. If not specified, the
+        config that was used to instantiate this class will be used. This can be
+        the camera config which was retrieved from the skill context or the
+        resource handle.
+      sensor_names: Optional. List of sensor names to include in the
+        CaptureStream() request. If None or empty, all sensors will be used.
+      timeout: Optional. Maximum duration to wait for the initial
+        CaptureStream() response containing the topic name (does not limit the
+        lifetime of the stream). Defaults to 5 seconds.
+
+    Returns:
+      The pubsub topic name of the capture stream.
+
+    Raises:
+      ValueError: The identifier in camera_config does not match the identifier
+        this camera was instantiated with, a requested sensor name is invalid or
+        factory sensor info is unavailable, timeout is not positive, or the
+        stream terminates without returning a response.
+      RuntimeError: A capture stream is already active on this camera.
+      TimeoutError: The initial stream response was not received within timeout.
+      grpc.RpcError: A gRPC error occurred while starting the stream.
+    """
+    camera_config = self._validate_camera_config(camera_config)
+    sensor_ids = self._resolve_sensor_ids(sensor_names)
+    return self._client.start_capture_stream(
+        camera_config=camera_config.proto,
+        sensor_ids=sensor_ids,
+        timeout=timeout,
+    ).topic_name
+
+  def stop_capture_stream(self) -> None:
+    """Stops the streaming capture."""
+    self._client.stop_capture_stream()
+
   def read_camera_setting_properties(
       self,
       name: str,

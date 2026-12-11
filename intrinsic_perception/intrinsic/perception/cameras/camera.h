@@ -379,6 +379,51 @@ class GrpcCamera {
   mutable ChannelCache channel_cache_;
 };
 
+// Move-only RAII handle owning a single active CameraService.CaptureStream RPC.
+// The stream does not contain the images; they are published on PubSub at
+// `topic_name()`. Does not borrow `GrpcCamera` after `Start()` returns.
+//
+// Thread-compatible: independent handles may be started and stopped
+// concurrently (including against the same endpoint), while operations on a
+// single handle require external synchronization.
+class GrpcCameraStream {
+ public:
+  // Starts a stream using `grpc_camera`'s channel cache. Blocks until the first
+  // response is received, the RPC terminates, or `timeout` expires (`timeout`
+  // bounds the initial stream handshake, not `GrpcCamera::GetChannel()`).
+  static absl::StatusOr<GrpcCameraStream> Start(
+      const GrpcCamera& grpc_camera,
+      const intrinsic_proto::perception::v1::CaptureRequest& request,
+      const ConnectionParams& connection_params, absl::Duration timeout);
+
+  GrpcCameraStream(GrpcCameraStream&& other) noexcept;
+  GrpcCameraStream& operator=(GrpcCameraStream&& other) noexcept;
+  GrpcCameraStream(const GrpcCameraStream&) = delete;
+  GrpcCameraStream& operator=(const GrpcCameraStream&) = delete;
+
+  // Asynchronously cancels the stream if still active.
+  ~GrpcCameraStream();
+
+  // Returns the PubSub topic name from the stream's first response.
+  [[nodiscard]] absl::string_view topic_name() const { return topic_name_; }
+
+  // Cancels the stream and waits up to `timeout` for local RPC completion.
+  // No-op returning OkStatus if already stopped or moved from. Returns
+  // DeadlineExceededError on timeout while retaining ownership so callers can
+  // retry Stop().
+  absl::Status Stop(absl::Duration timeout);
+
+ private:
+  class CaptureStreamReactor;
+  friend class GrpcCameraStreamTestPeer;
+
+  GrpcCameraStream(std::shared_ptr<CaptureStreamReactor> absl_nonnull reactor,
+                   std::string topic_name);
+
+  std::shared_ptr<CaptureStreamReactor> absl_nullable reactor_;
+  std::string topic_name_;
+};
+
 }  // namespace intrinsic::perception
 
 #endif  // INTRINSIC_PERCEPTION_PUBLIC_CAMERA_H_

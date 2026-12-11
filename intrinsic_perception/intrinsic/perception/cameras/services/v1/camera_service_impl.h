@@ -74,6 +74,13 @@ class CameraServiceImpl final
       intrinsic_proto::perception::v1::CaptureResponse* absl_nonnull response)
       override;
 
+  grpc::Status CaptureStream(
+      grpc::ServerContext* absl_nonnull context,
+      grpc::ServerReaderWriter<
+          intrinsic_proto::perception::v1::CaptureStreamResponse,
+          intrinsic_proto::perception::v1::CaptureRequest>* absl_nonnull stream)
+      override;
+
   grpc::Status ReadCameraSettingAccess(
       grpc::ServerContext* absl_nonnull context,
       const intrinsic_proto::perception::v1::
@@ -103,11 +110,46 @@ class CameraServiceImpl final
           response) override;
 
  private:
+  struct StreamingSession {
+    CameraIdentifier camera_identifier;
+    std::shared_ptr<ConcurrentCamera> camera;
+    std::vector<bool> occupied_consumer_slots;
+    std::function<void()> cleanup;
+
+    ~StreamingSession() {
+      if (cleanup) {
+        cleanup();
+      }
+    }
+  };
+
+  // Registers session-level metrics and debug callbacks, starts the hardware
+  // stream on `session.camera` with `stream_capture_args`, and returns a
+  // cleanup closure that stops the stream and removes the session callbacks.
+  absl::StatusOr<std::function<void()>> StartCameraStream(
+      const StreamingSession& session, const CaptureArgs& stream_capture_args)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(streaming_mutex_);
+
+  // Registers or attaches a consumer for `camera_identifier`, allocating or
+  // reusing a topic name and starting the underlying hardware stream if not
+  // already running. Returns `FailedPreconditionError` if another camera is
+  // currently streaming or if `consumer_capture_args.camera_config` has
+  // `camera_settings` incompatible with the active stream.
+  absl::StatusOr<std::unique_ptr<ConsumerStreamState>> RegisterStreamConsumer(
+      const CameraIdentifier& camera_identifier,
+      const std::shared_ptr<ConcurrentCamera>& camera,
+      CaptureArgs consumer_capture_args,
+      EncodingBySensorId encoding_by_sensor_id)
+      ABSL_LOCKS_EXCLUDED(streaming_mutex_);
+
   const absl_nonnull std::shared_ptr<CameraManager> camera_manager_;
   const std::string streaming_topic_name_;
   const PubSub pubsub_;
   const SingleThreadExecutor executor_;
 
+  absl::Mutex streaming_mutex_;
+  std::optional<StreamingSession> streaming_session_
+      ABSL_GUARDED_BY(streaming_mutex_);
 };
 
 }  // namespace intrinsic::perception

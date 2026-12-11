@@ -196,6 +196,12 @@ class GazeboCameraGrpcService final
       const intrinsic_proto::perception::v1::CaptureRequest* request,
       intrinsic_proto::perception::v1::CaptureResponse* response) override;
 
+  grpc::Status CaptureStream(
+      grpc::ServerContext* context,
+      grpc::ServerReaderWriter<
+          intrinsic_proto::perception::v1::CaptureStreamResponse,
+          intrinsic_proto::perception::v1::CaptureRequest>* stream) override;
+
   grpc::Status ReadCameraSettingProperties(
       grpc::ServerContext* context,
       const intrinsic_proto::perception::v1::ReadCameraSettingPropertiesRequest*
@@ -246,6 +252,45 @@ class GazeboCameraGrpcService final
   PubSub pubsub_;
   SingleThreadExecutor executor_;
 
+  struct StreamingSession {
+    absl::Mutex mutex;
+    std::function<void()> cleanup ABSL_GUARDED_BY(mutex);
+    std::vector<bool> occupied_consumer_slots ABSL_GUARDED_BY(mutex);
+    absl::flat_hash_set<ConsumerStreamState*> active_consumers
+        ABSL_GUARDED_BY(mutex);
+    absl::flat_hash_set<grpc::ServerContext*> active_contexts
+        ABSL_GUARDED_BY(mutex);
+    const StopSource stop_source;
+
+    ~StreamingSession() {
+      if (cleanup != nullptr) {
+        cleanup();
+      }
+    }
+  };
+
+  // Starts the underlying camera stream and registers the base topic
+  // publishing callback, returning a cleanup closure that stops the stream
+  // and removes the callback.
+  absl::StatusOr<std::function<void()>> StartCameraStream(
+      GazeboCameraConnection& camera, absl::string_view base_topic,
+      const CaptureArgs& stream_capture_args);
+
+  // Registers a per-consumer stream callback and allocates a unique
+  // consumer topic on `session`, starting the underlying camera stream if
+  // not already running.
+  absl::StatusOr<std::unique_ptr<ConsumerStreamState>> RegisterStreamConsumer(
+      GazeboCameraConnection& camera, CaptureArgs consumer_capture_args,
+      EncodingBySensorId encoding_by_sensor_id, grpc::ServerContext* context,
+      StreamingSession& session) ABSL_LOCKS_EXCLUDED(session.mutex);
+
+  absl::Mutex streaming_mutex_;
+  // The streaming sessions is keyed on the camera handle. Each CaptureStream
+  // RPC thread will share in the ownership of the StreamingSession object and
+  // when all RPCs are closed, the StreamingSession object will be destroyed and
+  // the publishing on the pubsub topic will be stopped.
+  absl::flat_hash_map<std::string, std::weak_ptr<StreamingSession>>
+      streaming_sessions_ ABSL_GUARDED_BY(streaming_mutex_);
 };
 
 }  // namespace perception

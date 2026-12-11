@@ -117,6 +117,19 @@ class RemoteImageSource : public ImageSourceInterface {
   absl::flat_hash_map<CallbackToken, std::weak_ptr<CaptureCallback>>
       in_flight_removed_callbacks_ ABSL_GUARDED_BY(callback_mutex_);
 
+  struct StreamingSession {
+    std::unique_ptr<grpc::ClientContext> context;
+    std::unique_ptr<grpc::ClientReaderWriterInterface<
+        intrinsic_proto::perception::v1::CaptureRequest,
+        intrinsic_proto::perception::v1::CaptureStreamResponse>>
+        stream;
+    Subscription subscription;
+  };
+
+  absl::Mutex streaming_mutex_;
+  PubSub pubsub_ ABSL_GUARDED_BY(streaming_mutex_);
+  std::optional<StreamingSession> streaming_session_
+      ABSL_GUARDED_BY(streaming_mutex_);
 };
 
 }  // namespace intrinsic::perception

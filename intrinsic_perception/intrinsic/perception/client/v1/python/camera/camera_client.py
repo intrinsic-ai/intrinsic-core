@@ -16,9 +16,15 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from concurrent import futures
+import dataclasses
 import datetime
+import sys
+import threading
 from typing import Optional
 
+from absl import logging
 import grpc
 
 from intrinsic.assets import interface_utils
@@ -33,6 +39,47 @@ from intrinsic.perception.proto.v1 import capture_result_pb2
 from intrinsic.util.grpc import connection
 from intrinsic.util.grpc import error_handling
 from intrinsic.util.grpc import interceptor
+
+DEFAULT_CAPTURE_STREAM_HANDSHAKE_TIMEOUT = datetime.timedelta(seconds=5)
+_STREAM_STOP_JOIN_TIMEOUT_SECONDS = 1.0
+
+
+@dataclasses.dataclass(frozen=True)
+class _ActiveCaptureStream:
+  """Holds the active gRPC streaming call and its daemon drainer thread."""
+
+  call: grpc.Call
+  thread: threading.Thread
+
+
+def _run_capture_stream(
+    stream: Iterator[camera_service_pb2.CaptureStreamResponse],
+    first_response: futures.Future[camera_service_pb2.CaptureStreamResponse],
+) -> None:
+  """Resolves `first_response` from `stream` and drains keep-alive messages."""
+  try:
+    response = next(stream, None)
+    if response is None:
+      first_response.set_exception(
+          ValueError("No response received from the camera.")
+      )
+      return
+    first_response.set_result(response)
+  except grpc.RpcError as e:
+    first_response.set_exception(e)
+    return
+  finally:
+    if not first_response.done():
+      first_response.set_exception(
+          RuntimeError("Capture stream failed unexpectedly during startup.")
+      )
+
+  try:
+    for _ in stream:
+      pass
+  except grpc.RpcError as e:
+    if not (isinstance(e, grpc.Call) and e.code() == grpc.StatusCode.CANCELLED):
+      logging.warning("Capture stream RPC ended unexpectedly: %s", e)
 
 
 def _camera_service_interface_uri() -> str:
@@ -52,6 +99,15 @@ class CameraClient:
 
   camera_identifier: camera_identifier_pb2.CameraIdentifier
   _camera_stub: camera_service_pb2_grpc.CameraServiceStub
+  # Cached on the class because module globals (such as `sys`) may already be
+  # cleared when `__del__` invokes `stop_capture_stream()` during late
+  # interpreter shutdown. While CPython is finalizing, waking the daemon drainer
+  # thread via `cancel()` can terminate it without releasing its completion
+  # lock, which would deadlock an unbounded `thread.join()`.
+  _is_finalizing = staticmethod(sys.is_finalizing)
+  _capture_stream_lock: threading.Lock
+  _capture_stream: _ActiveCaptureStream | None = None
+
   @classmethod
   def create_from_resolved_dependency(
       cls,
@@ -77,6 +133,7 @@ class CameraClient:
       camera_identifier: camera_identifier_pb2.CameraIdentifier,
   ):
     """Creates a CameraClient object."""
+    self._capture_stream_lock = threading.Lock()
     self.camera_identifier = camera_identifier
 
     # Create stub.
@@ -88,6 +145,9 @@ class CameraClient:
     self._camera_stub = camera_service_pb2_grpc.CameraServiceStub(
         camera_channel
     )
+
+  def __del__(self):
+    self.stop_capture_stream()
 
   @error_handling.retry_on_grpc_unavailable
   def describe_camera(
@@ -201,6 +261,109 @@ class CameraClient:
     else:
       response = self._camera_stub.Capture(request)
     return response.capture_result
+
+  def start_capture_stream(
+      self,
+      camera_config: camera_config_pb2.CameraConfig,
+      sensor_ids: list[int] | None = None,
+      timeout: datetime.timedelta = DEFAULT_CAPTURE_STREAM_HANDSHAKE_TIMEOUT,
+  ) -> camera_service_pb2.CaptureStreamResponse:
+    """Starts a streaming capture.
+
+    The image stream (`intrinsic_proto.perception.v1.CaptureResult` messages) is
+    published on the topic returned by the first response. The stream continues
+    until stop_capture_stream() is called.
+
+    Args:
+      camera_config: The camera config to use.
+      sensor_ids: Optional. Request data only for the following sensor ids (i.e.
+        transmit mask). Empty returns all sensor images.
+      timeout: Optional. Maximum duration to wait for the initial
+        CaptureStream() response containing the topic name (does not limit the
+        lifetime of the stream). Defaults to 5 seconds.
+
+    Returns:
+      The first response from the capture stream containing the topic name on
+      which images are published.
+
+    Raises:
+      ValueError: When the identifier in camera_config does not match the
+        identifier this client was instantiated with, when timeout is not
+        positive, or when the stream terminates without returning a response.
+      RuntimeError: When a capture stream is already active on this client, or
+        if startup fails unexpectedly.
+      TimeoutError: When the initial stream response is not received within
+        timeout.
+      grpc.RpcError: A gRPC error occurred while starting the stream.
+    """
+    if camera_config.identifier != self.camera_identifier:
+      raise ValueError(
+          "The identifier in camera_config does not match the identifier this"
+          " camera client was instantiated with."
+      )
+    if timeout <= datetime.timedelta(0):
+      raise ValueError("timeout must be positive.")
+
+    request = camera_service_pb2.CaptureRequest(
+        camera_config=camera_config,
+        sensor_ids=sensor_ids or [],
+    )
+
+    first_response: futures.Future[camera_service_pb2.CaptureStreamResponse] = (
+        futures.Future()
+    )
+    with self._capture_stream_lock:
+      if self._capture_stream is not None:
+        raise RuntimeError(
+            "A capture stream is already active. Call stop_capture_stream()"
+            " first."
+        )
+      stream = self._camera_stub.CaptureStream(iter([request]))
+      thread = threading.Thread(
+          target=_run_capture_stream,
+          args=(stream, first_response),
+          daemon=True,
+      )
+      started = False
+      try:
+        thread.start()
+        started = True
+      finally:
+        if not started:
+          stream.cancel()
+      active_stream = _ActiveCaptureStream(call=stream, thread=thread)
+      self._capture_stream = active_stream
+
+    succeeded = False
+    try:
+      response = first_response.result(timeout=timeout.total_seconds())
+      succeeded = True
+      return response
+    finally:
+      if not succeeded:
+        with self._capture_stream_lock:
+          if self._capture_stream is active_stream:
+            try:
+              active_stream.call.cancel()
+              if not self._is_finalizing():
+                active_stream.thread.join(
+                    timeout=_STREAM_STOP_JOIN_TIMEOUT_SECONDS
+                )
+            finally:
+              self._capture_stream = None
+
+  def stop_capture_stream(self) -> None:
+    """Stops the streaming capture."""
+    with self._capture_stream_lock:
+      if self._capture_stream is None:
+        return
+      active_stream = self._capture_stream
+      try:
+        active_stream.call.cancel()
+        if not self._is_finalizing():
+          active_stream.thread.join()
+      finally:
+        self._capture_stream = None
 
   @error_handling.retry_on_grpc_unavailable
   def read_camera_setting_properties(
