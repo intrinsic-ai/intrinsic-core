@@ -17,6 +17,7 @@
 
 #include <cstddef>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -24,6 +25,7 @@
 
 #include "absl/log/check.h"
 #include "absl/status/statusor.h"
+#include "absl/types/span.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/geometry/api/triangle.h"
 #include "intrinsic/geometry/internal/util/eigen_serialization.h"  // IWYU pragma: keep
@@ -85,14 +87,12 @@ class Mesh {
     return faces_[index];
   }
 
+  // Returns true if every vertex has finite (non-NaN, non-Inf) coordinates.
+  bool HasFiniteVertices() const;
+
   // Returns true if every face references vertex indices in
   // [0, vertex_count()).
-  [[nodiscard]] bool HasValidFaceIndices() const;
-
-  // Returns true if `face` has three distinct vertex indices.
-  [[nodiscard]] static bool IsNonDegenerateFace(const Face& face) {
-    return face[0] != face[1] && face[1] != face[2] && face[2] != face[0];
-  }
+  bool HasValidFaceIndices() const;
 
   // Returns all faces as triangles.
   inline std::vector<Triangle> ExtractTriangles() const {
@@ -130,6 +130,30 @@ class Mesh {
   // Faces
   FaceCollection faces_;
 };
+
+// Returns true if `face` has three distinct vertex indices.
+inline bool HasDistinctVertexIndices(const Mesh::Face& face) {
+  return face[0] != face[1] && face[1] != face[2] && face[2] != face[0];
+}
+
+// Returns true if `(vertex0, vertex1, vertex2)` is non-finite or degenerate
+// (coincident or collinear within `tolerance`, relative to edge scale).
+bool IsDegenerateTriangle(
+    const eigenmath::Vector3d& vertex0, const eigenmath::Vector3d& vertex1,
+    const eigenmath::Vector3d& vertex2,
+    double tolerance = std::numeric_limits<double>::epsilon());
+
+// Returns true if `face` has out-of-bounds or repeated indices, or if its
+// vertices in `vertices` form a degenerate triangle within `tolerance`.
+bool IsDegenerateTriangle(
+    absl::Span<const eigenmath::Vector3d> vertices, const Mesh::Face& face,
+    double tolerance = std::numeric_limits<double>::epsilon());
+
+// Returns `face` with its winding flipped if its geometric normal opposes
+// `outward`, or unchanged if any vertex index is out of bounds.
+Mesh::Face OrientFaceOutward(absl::Span<const eigenmath::Vector3d> vertices,
+                             Mesh::Face face,
+                             const eigenmath::Vector3d& outward);
 
 // To and from proto for Mesh.
 absl::StatusOr<intrinsic_proto::geometry::Mesh> ToProto(const Mesh& mesh);

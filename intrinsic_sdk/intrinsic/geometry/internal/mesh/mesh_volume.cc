@@ -58,7 +58,7 @@ bool IsClosedMesh(const Mesh& mesh) {
   absl::flat_hash_set<std::pair<int, int>> directed_edges;
   directed_edges.reserve(deduped.face_count() * kHalfEdgesPerTriangle);
   for (const Mesh::Face& face : deduped.faces()) {
-    if (!Mesh::IsNonDegenerateFace(face)) {
+    if (!HasDistinctVertexIndices(face)) {
       continue;
     }
     if (!directed_edges.emplace(face[0], face[1]).second ||
@@ -96,7 +96,7 @@ absl::StatusOr<MeshVolumeProperties> ComputeMeshVolumeProperties(
   // dividing by (4 * total_vol_6).
   eigenmath::Vector3d weighted_centroid_sum = eigenmath::Vector3d::Zero();
   for (const Mesh::Face& face : mesh.faces()) {
-    if (!Mesh::IsNonDegenerateFace(face)) {
+    if (!HasDistinctVertexIndices(face)) {
       continue;
     }
     const eigenmath::Vector3d v0 = mesh.vertex(face[0]);

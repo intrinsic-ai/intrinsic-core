@@ -64,7 +64,7 @@ double ComputeMinCircumradius(const Mesh& mesh) {
   }
   double min_sq_circumradius = std::numeric_limits<double>::max();
   for (const Mesh::Face& face : mesh.faces()) {
-    if (!Mesh::IsNonDegenerateFace(face)) {
+    if (!HasDistinctVertexIndices(face)) {
       continue;
     }
     const eigenmath::Vector3d& p1 = mesh.vertex(face[0]);

@@ -14,12 +14,15 @@
 
 #include "intrinsic/geometry/internal/mesh/mesh.h"
 
+#include <algorithm>
 #include <cstddef>
+#include <limits>
 #include <optional>
 #include <utility>
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/types/span.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/geometry/proto/mesh.pb.h"
 #include "intrinsic/geometry/proto/triangle_mesh.pb.h"
@@ -39,13 +42,76 @@ Mesh& Mesh::operator=(Mesh&& other) noexcept {
 
 Mesh Mesh::Clone() const { return Mesh(vertices_, faces_); }
 
+bool Mesh::HasFiniteVertices() const {
+  return absl::c_all_of(
+      vertices_, [](const Vertex& vertex) { return vertex.allFinite(); });
+}
+
+namespace {
+
+bool HasValidVertexIndices(size_t num_vertices, const Mesh::Face& face) {
+  return face[0] >= 0 && std::cmp_less(face[0], num_vertices) && face[1] >= 0 &&
+         std::cmp_less(face[1], num_vertices) && face[2] >= 0 &&
+         std::cmp_less(face[2], num_vertices);
+}
+
+}  // namespace
+
 bool Mesh::HasValidFaceIndices() const {
   const size_t num_vertices = vertices_.size();
   return absl::c_all_of(faces_, [num_vertices](const Face& face) {
-    return face[0] >= 0 && static_cast<size_t>(face[0]) < num_vertices &&
-           face[1] >= 0 && static_cast<size_t>(face[1]) < num_vertices &&
-           face[2] >= 0 && static_cast<size_t>(face[2]) < num_vertices;
+    return HasValidVertexIndices(num_vertices, face);
   });
+}
+
+bool IsDegenerateTriangle(const eigenmath::Vector3d& vertex0,
+                          const eigenmath::Vector3d& vertex1,
+                          const eigenmath::Vector3d& vertex2,
+                          double tolerance) {
+  if (!vertex0.allFinite() || !vertex1.allFinite() || !vertex2.allFinite()) {
+    return true;
+  }
+  eigenmath::Vector3d edge1 = vertex1 - vertex0;
+  eigenmath::Vector3d edge2 = vertex2 - vertex0;
+  eigenmath::Vector3d edge3 = vertex2 - vertex1;
+  if (!edge1.allFinite() || !edge2.allFinite() || !edge3.allFinite()) {
+    constexpr double kHalf = 0.5;
+    edge1 = kHalf * vertex1 - kHalf * vertex0;
+    edge2 = kHalf * vertex2 - kHalf * vertex0;
+    edge3 = kHalf * vertex2 - kHalf * vertex1;
+  }
+  const double scale =
+      std::max({edge1.cwiseAbs().maxCoeff(), edge2.cwiseAbs().maxCoeff(),
+                edge3.cwiseAbs().maxCoeff()});
+  if (scale <= std::numeric_limits<double>::min()) {
+    return true;
+  }
+  return (edge1 / scale).cross(edge2 / scale).isZero(tolerance);
+}
+
+bool IsDegenerateTriangle(absl::Span<const eigenmath::Vector3d> vertices,
+                          const Mesh::Face& face, double tolerance) {
+  if (!HasValidVertexIndices(vertices.size(), face) ||
+      !HasDistinctVertexIndices(face)) {
+    return true;
+  }
+  return IsDegenerateTriangle(vertices[face[0]], vertices[face[1]],
+                              vertices[face[2]], tolerance);
+}
+
+Mesh::Face OrientFaceOutward(absl::Span<const eigenmath::Vector3d> vertices,
+                             Mesh::Face face,
+                             const eigenmath::Vector3d& outward) {
+  if (!HasValidVertexIndices(vertices.size(), face)) {
+    return face;
+  }
+  const eigenmath::Vector3d& vertex0 = vertices[face[0]];
+  const eigenmath::Vector3d& vertex1 = vertices[face[1]];
+  const eigenmath::Vector3d& vertex2 = vertices[face[2]];
+  if ((vertex1 - vertex0).cross(vertex2 - vertex0).dot(outward) < 0.0) {
+    std::swap(face[1], face[2]);
+  }
+  return face;
 }
 
 Mesh& Mesh::Append(const Mesh& other_mesh) {
