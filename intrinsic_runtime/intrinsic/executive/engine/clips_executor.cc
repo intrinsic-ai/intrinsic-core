@@ -1034,16 +1034,14 @@ absl::Status ClipsExecutor::InternalLoop()
   INTR_ASSIGN_OR_RETURN(std::vector<std::string> operations,
                         GetOperationNames());
   for (const std::string& op_name : operations) {
-    INTR_RETURN_IF_ERROR(
-        RecordOperationExtendedStatus(op_name, facts_before, trace));
+    INTR_RETURN_IF_ERROR(RecordOperationExtendedStatus(op_name, trace));
   }
 
   return absl::OkStatus();
 }
 
 absl::Status ClipsExecutor::RecordOperationExtendedStatus(
-    absl::string_view operation_name,
-    const std::vector<clips::Fact>& facts_before, const clips::Trace& trace)
+    absl::string_view operation_name, const clips::Trace& trace)
     ABSL_EXCLUSIVE_LOCKS_REQUIRED(clips_->mutex()) {
   INTR_ASSIGN_OR_RETURN(intrinsic_proto::executive::RunMetadata::State state,
                         GetOperationStateNoLock(operation_name));
@@ -1089,13 +1087,8 @@ absl::Status ClipsExecutor::RecordOperationExtendedStatus(
 
   if (quit_) {
     return absl::AbortedError(absl::StrFormat(
-        "Execution has failed. \nFACTS (before loop):%s\n\nFACTS (after "
+        "Execution has failed. \n\nFACTS (after "
         "loop):\n%s\n\nTRACE: %s\n\nExtended Status:\n%s",
-        absl::StrJoin(facts_before, "\n",
-                      [](std::string* out, const clips::Fact& f) {
-                        absl::StrAppend(
-                            out, f.DebugString(/*include_identifier=*/true));
-                      }),
         absl::StrJoin(clips_->GetFactsAsStrings(/*template_name=*/"",
                                                 /*include_identifier=*/true),
                       "\n"),
@@ -2223,10 +2216,6 @@ absl::Status ClipsExecutor::DeleteOperation(std::string_view operation_name)
             "error. Please report this error, and if the problem persists "
             "restart "
             "the application. "));
-    clips::Trace trace(clips_.get());
-    if (run_status.ok()) {
-      trace = *run_status;
-    }
 
     intrinsic_proto::status::ExtendedStatus delete_fail_es =
         CreateExtendedStatus(12010, "");

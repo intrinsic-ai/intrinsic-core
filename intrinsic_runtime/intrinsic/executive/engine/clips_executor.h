@@ -427,9 +427,8 @@ class ClipsExecutor {
   absl::Status InternalLoop() ABSL_LOCKS_EXCLUDED(clips_->mutex());
 
   // Record ExtendedStatus when the operation FAILED after running InternalLoop.
-  absl::Status RecordOperationExtendedStatus(
-      absl::string_view operation_name,
-      const std::vector<clips::Fact>& facts_before, const clips::Trace& trace)
+  absl::Status RecordOperationExtendedStatus(absl::string_view operation_name,
+                                             const clips::Trace& trace)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(clips_->mutex());
 
   // Logs the given ExtendedStatus for the operation
