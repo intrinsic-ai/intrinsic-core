@@ -77,13 +77,20 @@ std::string ZenohConfig::GenerateJsonString() const {
     listen_endpoints.push_back(listen_endpoint_);
   }
   j["listen"]["endpoints"] = listen_endpoints;
-
-  j["mode"] = "peer";
-  j["plugins"] = nlohmann::json::object();
   j["scouting"]["multicast"]["enabled"] = false;
-  j["scouting"]["gossip"]["enabled"] = true;
-  j["scouting"]["gossip"]["multihop"] = false;
-  j["scouting"]["gossip"]["autoconnect"]["peer"] = {"peer", "router"};
+
+  if (mode_ == Mode::kClient) {
+    j["mode"] = "client";
+    j["scouting"]["gossip"]["enabled"] = false;
+    j["connect"]["timeout_ms"] = -1;
+  } else {
+    j["mode"] = "peer";
+    j["scouting"]["gossip"]["enabled"] = true;
+    j["scouting"]["gossip"]["multihop"] = false;
+    j["scouting"]["gossip"]["autoconnect"]["peer"] = {"peer", "router"};
+  }
+
+  j["plugins"] = nlohmann::json::object();
   j["transport"]["shared_memory"]["enabled"] = false;
 
   return j.dump(2);
@@ -104,9 +111,11 @@ std::string GetZenohPeerConfig(absl::string_view router_override) {
     config.set_listen_endpoint({});
   } else if (const char* allowed_ip = getenv("ALLOWED_PUBSUB_IPv4");
              allowed_ip != nullptr) {
+    // ALLOWED_PUBSUB_IPv4 is set - enabling listening on that IP address.
     config.set_listen_endpoint(absl::StrFormat("tcp/%s:0", allowed_ip));
   } else if (RunningInKubernetes()) {
     config.set_listen_endpoint({});
+    config.set_mode(ZenohConfig::Mode::kClient);
   }
 
   // If requested by the zenoh_router flag or override parameter, try to alter

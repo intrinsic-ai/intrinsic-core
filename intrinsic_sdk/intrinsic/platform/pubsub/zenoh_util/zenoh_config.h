@@ -30,17 +30,22 @@ ABSL_DECLARE_FLAG(std::string, zenoh_router);
 
 namespace intrinsic {
 
-// The ZenohConfig object holds the two state variables that are potentially
+// The ZenohConfig object holds the state variables that are potentially
 // adjusted when the config is generated: the "connect" endpoint, which can be
 // used to adjust the IP:port of the Zenoh router that this Zenoh peer tries to
-// connect to, and the "listen" endpoint, which can be used to limit which
-// interface, if any, that Zenoh will listen on for incoming connections. It
-// is important in some test environments to be able to disable listening.
-// This is detected and handled appropriately in the GetZenohPeerConfig()
-// implementation.
+// connect to, the "listen" endpoint, which can be used to limit which
+// interface, if any, that Zenoh will listen on for incoming connections, and
+// the "mode" (peer or client). It is important in some test environments to be
+// able to disable listening. This is detected and handled appropriately in the
+// GetZenohPeerConfig() implementation.
 
 class ZenohConfig {
  public:
+  enum class Mode {
+    kPeer,
+    kClient,
+  };
+
   std::string GenerateJsonString() const;
 
   void set_connect_endpoint(absl::string_view endpoint) {
@@ -51,10 +56,13 @@ class ZenohConfig {
     listen_endpoint_ = endpoint;
   }
 
+  void set_mode(Mode mode) { mode_ = mode; }
+
  private:
   std::string connect_endpoint_ =
       "tcp/zenoh-router.app-intrinsic-base.svc.cluster.local:7447";
   std::string listen_endpoint_ = "tcp/0.0.0.0:0";
+  Mode mode_ = Mode::kPeer;
 };
 
 // GetZenohPeerConfig() uses a ZenohConfig instance to generate a JSON string
