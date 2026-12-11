@@ -506,6 +506,10 @@ absl::Status SimulationRuntime::ResetSimulation(
     google::protobuf::Empty* response) {
   absl::ReaderMutexLock l(&simulator_mutex_);
   const bool has_simulator = simulator_.ok();
+  // ResetSimulation resets both the simulator world in ObjectWorldService and
+  // the simulator itself. When no simulator is present (`NotFound`), the
+  // simulator world is still reset and only the simulator reset is skipped.
+  // Other error states fail the RPC.
   if (!has_simulator && !absl::IsNotFound(simulator_.status())) {
     return absl::FailedPreconditionError(simulator_.status().message());
   }
@@ -570,6 +574,8 @@ absl::Status SimulationRuntime::PauseSimulation(
     ::grpc::ServerContext* context, const google::protobuf::Empty* request,
     google::protobuf::Empty* response) {
   absl::ReaderMutexLock l(&simulator_mutex_);
+  // PauseSimulation only acts on the simulator, so it succeeds as a no-op when
+  // no simulator is present.
   if (absl::IsNotFound(simulator_.status())) {
     return absl::OkStatus();
   }
@@ -594,6 +600,8 @@ absl::Status SimulationRuntime::UnpauseSimulation(
     ::grpc::ServerContext* context, const google::protobuf::Empty* request,
     google::protobuf::Empty* response) {
   absl::ReaderMutexLock l(&simulator_mutex_);
+  // UnpauseSimulation only acts on the simulator, so it succeeds as a no-op
+  // when no simulator is present.
   if (absl::IsNotFound(simulator_.status())) {
     return absl::OkStatus();
   }
@@ -621,6 +629,7 @@ absl::Status SimulationRuntime::GetSimulationStatus(
     ::grpc::ServerContext* context, const google::protobuf::Empty* request,
     GetSimulationStatusResponse* response) {
   absl::ReaderMutexLock l(&simulator_mutex_);
+  // Without a connected simulator, there is no simulation status to report.
   if (absl::IsNotFound(simulator_.status())) {
     return absl::OkStatus();
   }
@@ -1145,6 +1154,10 @@ absl::Status SimulationRuntime::UpdateSimulator(
   std::string simulator_name;
   {
     absl::ReaderMutexLock l(&simulator_mutex_);
+    // UpdateSimulator applies simulator-level world edits and keeps the
+    // simulator world in ObjectWorldService in sync with them. When no
+    // simulator is present, there is no simulator to update, so the RPC
+    // succeeds as a no-op without modifying ObjectWorldService.
     if (absl::IsNotFound(simulator_.status())) {
       return absl::OkStatus();
     } else if (!simulator_.ok()) {

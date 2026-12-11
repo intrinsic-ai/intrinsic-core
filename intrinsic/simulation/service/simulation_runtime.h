@@ -230,6 +230,10 @@ class SimulationRuntime {
           ABSL_LOCKS_EXCLUDED(sync_stream_mutex_);
 
   mutable absl::Mutex simulator_mutex_;
+  // Holds the connected simulator client, or a status describing why none is
+  // connected, for example:
+  // - `NotFound`: No simulator is instantiated.
+  // - `FailedPrecondition`: Multiple simulators are installed.
   absl::StatusOr<std::unique_ptr<Simulator>> simulator_
       ABSL_GUARDED_BY(simulator_mutex_);
   SimulatorClientFactory create_simulator_client_;
