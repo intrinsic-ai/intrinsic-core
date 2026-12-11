@@ -180,13 +180,17 @@ common --@opencv//:with_eigen=True
 common --@opencv//:cpu_baseline=sse4_2
 
 # TODO(b/451846278): Review AVX setup
-common --copt='-DPCL_SILENCE_MALLOC_WARNING'
+# Use --per_file_copt rather than --copt so linux_x86_64's platform.flags
+# (--copt=-msse4.2) does not overwrite these flags.
+common --per_file_copt=//.*@-DPCL_SILENCE_MALLOC_WARNING
 
 # Disable warnings for external code that we don't control.
 common      --per_file_copt=+external/.*@-Wno-everything
 common --host_per_file_copt=+external/.*@-Wno-everything
 # Use `-Werror` to make sure warnings don't slip past.
-common --copt=-Werror
+# Use --per_file_copt rather than --copt so linux_x86_64's platform.flags
+# (--copt=-msse4.2) does not overwrite these flags.
+common --per_file_copt=//.*@-Werror
 
 # Disable "grandfathered" warnings failing the build.
 # These are required to make code build which has been migrated from google3
@@ -200,7 +204,9 @@ common --per_file_copt=//.*@-Wno-nullability-completeness # TODO(b/467268103): E
 
 # Turn on "beta" features of thread safety analysis. Required for some
 # absl-related thread safety analysis to work.
-common --copt=-Wthread-safety-beta
+# Use --per_file_copt rather than --copt so linux_x86_64's platform.flags
+# (--copt=-msse4.2) does not overwrite these flags.
+common --per_file_copt=//.*@-Wthread-safety-beta
 
 # Disable warnings again for some parts we enabled above, in particular
 # third_party vendored code.
