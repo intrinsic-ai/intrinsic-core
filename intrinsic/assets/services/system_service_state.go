@@ -120,17 +120,21 @@ type Options struct {
 
 // New creates a new system service state server that uses informers from opts.Factory.
 //
-// It registers the informers it needs with the factory, but does not start it. The returned function
-// reports whether the server has registered all service instances from the informers' initial list.
-// Callers should start the factory and pass the returned function to cache.WaitForCacheSync before
-// serving requests, so that service instances which already exist in the cluster are reported.
+// It registers the informers it needs with the factory, but does not start it. The returned
+// function reports whether both the Pods informer cache and ConfigMap handler registrations have
+// synced with the initial cluster state. Callers should start the factory and pass the returned
+// function to cache.WaitForCacheSync before serving requests, so that existing service instances
+// and their pod states are reported immediately.
 func New(ctx context.Context, opts *Options) (systemservicestatepb.SystemServiceStateServer, cache.InformerSynced, error) {
 	if opts.Factory == nil {
 		return nil, nil, fmt.Errorf("opts.Factory is required")
 	}
 
+	podInformer := opts.Factory.Core().V1().Pods()
+	podsSynced := podInformer.Informer().HasSynced
+
 	s := &server{
-		podLister:            opts.Factory.Core().V1().Pods().Lister(),
+		podLister:            podInformer.Lister(),
 		k8sClient:            opts.K8sClient,
 		reportedStateTimeout: defaultReportedStateTimeout,
 	}
@@ -139,7 +143,7 @@ func New(ctx context.Context, opts *Options) (systemservicestatepb.SystemService
 		s.reportedStateTimeout = opts.reportedStateTimeout
 	}
 
-	handlersSynced, err := configmapwatcher.StartConfigMapWatcher(
+	cmHandlersSynced, err := configmapwatcher.StartConfigMapWatcher(
 		opts.Factory,
 		configmapwatcher.WithNamespace(serviceNamespace),
 		configmapwatcher.WithLabelSelector(instanceNameServiceLabel),
@@ -160,7 +164,9 @@ func New(ctx context.Context, opts *Options) (systemservicestatepb.SystemService
 		return nil, nil, fmt.Errorf("failed to start ConfigMap watcher: %w", err)
 	}
 
-	return s, handlersSynced, nil
+	return s, func() bool {
+		return podsSynced() && cmHandlersSynced()
+	}, nil
 }
 
 func (s *server) GetInstanceState(ctx context.Context, req *systemservicestatepb.GetInstanceStateRequest) (*systemservicestatepb.InstanceState, error) {
