@@ -31,3 +31,14 @@ config_setting(
     name = "incompatible_disallow_exclude_data_from_bundle_enabled",
     flag_values = {":incompatible_disallow_exclude_data_from_bundle": "true"},
 )
+
+# Disallows using InstalledAssetsResolver in intrinsic_http_image.
+bool_flag(
+    name = "incompatible_disallow_installed_assets_resolver",
+    build_setting_default = False,
+)
+
+config_setting(
+    name = "incompatible_disallow_installed_assets_resolver_enabled",
+    flag_values = {":incompatible_disallow_installed_assets_resolver": "true"},
+)

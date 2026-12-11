@@ -29,12 +29,12 @@ import (
 )
 
 var (
-	flagServiceGoImportPath                    string
-	flagGrpcService                            string
-	flagOpenAPIPath                            string
-	flagOutput                                 string
-	flagHttpServices                           []string
-	flagIncompatibleUseInstalledAssetsResolver bool
+	flagServiceGoImportPath                         string
+	flagGrpcService                                 string
+	flagOpenAPIPath                                 string
+	flagOutput                                      string
+	flagHttpServices                                []string
+	flagIncompatibleDisallowInstalledAssetsResolver bool
 )
 
 //go:embed templates/main.go.template
@@ -62,7 +62,7 @@ func resetGenerateCommand() {
 	GenerateMainCmd.Flags().StringVar(&flagOpenAPIPath, "openapi_path", "", "Path to a generated OpenAPI specification.")
 	GenerateMainCmd.Flags().StringVar(&flagOutput, "output", "main.go", "Name of the golang file to generate.")
 	GenerateMainCmd.Flags().StringSliceVar(&flagHttpServices, "http_service", nil, "Mapping of gRPC service FQN and Go proto import path, formatted as <service_fqn>:<import_path>. Can be specified multiple times.")
-	GenerateMainCmd.Flags().BoolVar(&flagIncompatibleUseInstalledAssetsResolver, "incompatible_use_installed_assets_resolver", true, "Use InstalledAssetsResolver to resolve google.protobuf.Any messages (deprecated in intrinsic_http_image).")
+	GenerateMainCmd.Flags().BoolVar(&flagIncompatibleDisallowInstalledAssetsResolver, "incompatible_disallow_installed_assets_resolver", false, "Disallow InstalledAssetsResolver for resolving google.protobuf.Any messages in intrinsic_http_image.")
 }
 
 type HttpServiceMapping struct {
@@ -137,8 +137,8 @@ func run(cmd *cobra.Command, args []string) error {
 		seen[key] = true
 	}
 
-	if flagIncompatibleUseInstalledAssetsResolver {
-		fmt.Fprintln(os.Stderr, "WARNING: Using InstalledAssetsResolver in intrinsic_http_image (--incompatible_use_installed_assets_resolver=true) is deprecated and will be removed in a future release.")
+	if !flagIncompatibleDisallowInstalledAssetsResolver {
+		fmt.Fprintln(os.Stderr, "WARNING: Using InstalledAssetsResolver in intrinsic_http_image is deprecated and will be removed. To disable it, set incompatible_disallow_installed_assets_resolver = True on the target or enable the incompatible_disallow_installed_assets_resolver build flag.")
 	}
 
 	fmt.Printf("Generating HTTP/JSON golang binary for %d services...\n", len(services))
@@ -151,7 +151,7 @@ func run(cmd *cobra.Command, args []string) error {
 	openAPIB64 := base64.StdEncoding.EncodeToString(openAPIBytes)
 
 	// Use all collected information to generate a main file
-	err = generateMainDotGo(flagOutput, openAPIB64, services, flagIncompatibleUseInstalledAssetsResolver)
+	err = generateMainDotGo(flagOutput, openAPIB64, services, !flagIncompatibleDisallowInstalledAssetsResolver)
 	if err != nil {
 		return err
 	}

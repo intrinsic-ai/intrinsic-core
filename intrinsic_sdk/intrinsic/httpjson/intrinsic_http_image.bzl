@@ -33,11 +33,7 @@ _attrs = {
         doc = "The fully qualified name of an annotated gRPC service (deprecated - use services)",
         configurable = False,
     ),
-    "incompatible_use_installed_assets_resolver": attr.bool(
-        default = True,
-        doc = "Use InstalledAssetsResolver to resolve google.protobuf.Any messages from the InstalledAssets service (deprecated in intrinsic_http_image). This default and attribute will be removed in a future release.",
-        configurable = False,
-    ),
+    "openapi_path": None,
     "openapi_yaml": attr.label(
         default = None,
         allow_single_file = True,
@@ -64,7 +60,8 @@ def _intrinsic_http_image_impl(
         go_proto,
         services,
         openapi_yaml,
-        incompatible_use_installed_assets_resolver):
+        incompatible_disallow_installed_assets_resolver = None,
+        **_kwargs):
     # Backwards compatibility normalization
     if grpc_service and go_proto:
         services = {go_proto: grpc_service}
@@ -92,7 +89,7 @@ def _intrinsic_http_image_impl(
     # Generate main.go using `inbuild httpservice generate`
     _gen_http_bridge(
         name = gen_name,
-        incompatible_use_installed_assets_resolver = incompatible_use_installed_assets_resolver,
+        incompatible_disallow_installed_assets_resolver = incompatible_disallow_installed_assets_resolver,
         openapi_path = openapi_yaml,
         services = services,
     )
@@ -163,4 +160,5 @@ intrinsic_http_image = macro(
     doc = "Generate an OCI image that offers HTTP/JSON endpoints for one or more gRPC services in the same Service Asset.",
     implementation = _intrinsic_http_image_impl,
     attrs = _attrs,
+    inherit_attrs = _gen_http_bridge,
 )
