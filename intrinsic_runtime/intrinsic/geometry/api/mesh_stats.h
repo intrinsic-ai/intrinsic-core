@@ -16,15 +16,15 @@
 #define INTRINSIC_GEOMETRY_API_MESH_STATS_H_
 
 #include "absl/status/statusor.h"
+#include "intrinsic/eigenmath/types.h"
 #include "intrinsic/geometry/api/axis_aligned_bounding_box_3d.h"
-#include "intrinsic/geometry/internal/kernel_3/exact_predicates_inexact_constructions_kernel.h"
 #include "intrinsic/marshal/riegeli_proto_coder.h"
 #include "intrinsic/scene/proto/v1/geometry_stats.pb.h"
 
 namespace intrinsic::geo {
 struct MeshStats {
-  EpicPoint3 vertex_centroid = EpicPoint3(0.0, 0.0, 0.0);
-  EpicPoint3 volumetric_centroid = EpicPoint3(0.0, 0.0, 0.0);
+  eigenmath::Vector3d vertex_centroid = eigenmath::Vector3d::Zero();
+  eigenmath::Vector3d volumetric_centroid = eigenmath::Vector3d::Zero();
   int num_vertices = 0;
   int num_triangles = 0;
   bool closed = true;

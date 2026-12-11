@@ -18,7 +18,6 @@
 #include "absl/status/statusor.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/geometry/api/axis_aligned_bounding_box_3d.h"
-#include "intrinsic/geometry/internal/kernel_3/exact_predicates_inexact_constructions_kernel.h"
 #include "intrinsic/math/proto/point.pb.h"
 #include "intrinsic/math/proto/vector3.pb.h"
 #include "intrinsic/scene/proto/v1/geometry_stats.pb.h"
@@ -68,30 +67,25 @@ absl::StatusOr<MeshStats> FromProto(
   mesh_stats.min_circumradius = proto.min_circumradius();
 
   if (proto.has_aabb_center() && proto.has_aabb_extent()) {
-    EpicPoint3 aabb_center =
-        EpicPoint3(proto.aabb_center().x(), proto.aabb_center().y(),
-                   proto.aabb_center().z());
+    eigenmath::Vector3d center_vec(proto.aabb_center().x(),
+                                   proto.aabb_center().y(),
+                                   proto.aabb_center().z());
     eigenmath::Vector3d aabb_half_lengths =
         eigenmath::Vector3d(proto.aabb_extent().x(), proto.aabb_extent().y(),
                             proto.aabb_extent().z()) /
         2.0;
 
-    eigenmath::Vector3d center_vec(aabb_center.x(), aabb_center.y(),
-                                   aabb_center.z());
     eigenmath::Vector3d min_vec = center_vec - aabb_half_lengths;
     eigenmath::Vector3d max_vec = center_vec + aabb_half_lengths;
-
-    EpicPoint3 aabb_min = EpicPoint3(min_vec.x(), min_vec.y(), min_vec.z());
-    EpicPoint3 aabb_max = EpicPoint3(max_vec.x(), max_vec.y(), max_vec.z());
-    mesh_stats.aabb = AxisAlignedBoundingBox3d(aabb_min, aabb_max);
+    mesh_stats.aabb = AxisAlignedBoundingBox3d(min_vec, max_vec);
   }
 
-  mesh_stats.vertex_centroid =
-      EpicPoint3(proto.vertex_centroid().x(), proto.vertex_centroid().y(),
-                 proto.vertex_centroid().z());
-  mesh_stats.volumetric_centroid = EpicPoint3(proto.volumetric_centroid().x(),
-                                              proto.volumetric_centroid().y(),
-                                              proto.volumetric_centroid().z());
+  mesh_stats.vertex_centroid = eigenmath::Vector3d(proto.vertex_centroid().x(),
+                                                   proto.vertex_centroid().y(),
+                                                   proto.vertex_centroid().z());
+  mesh_stats.volumetric_centroid = eigenmath::Vector3d(
+      proto.volumetric_centroid().x(), proto.volumetric_centroid().y(),
+      proto.volumetric_centroid().z());
   mesh_stats.min_circumradius = proto.min_circumradius();
   return mesh_stats;
 }

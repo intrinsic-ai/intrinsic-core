@@ -115,6 +115,21 @@ cc_library(
 )
 
 cc_library(
+    name = "mesh_volume",
+    srcs = ["mesh_volume.cc"],
+    hdrs = ["mesh_volume.h"],
+    deps = [
+        ":mesh",
+        ":remove_duplicate_vertices_from_mesh",
+        "//intrinsic_sdk/intrinsic/eigenmath",
+        "@abseil-cpp//absl/algorithm:container",
+        "@abseil-cpp//absl/container:flat_hash_set",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+    ],
+)
+
+cc_library(
     name = "mesh_primitives",
     srcs = ["mesh_primitives.cc"],
     hdrs = ["mesh_primitives.h"],

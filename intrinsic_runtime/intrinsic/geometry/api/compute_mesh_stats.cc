@@ -16,27 +16,23 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstddef>
 #include <limits>
+#include <optional>
 #include <utility>
 
-#include "CGAL/Kernel/global_functions_3.h"
-#include "CGAL/Origin.h"
-#include "CGAL/Polygon_mesh_processing/measure.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "intrinsic/eigenmath/types.h"
 #include "intrinsic/geometry/api/axis_aligned_bounding_box_3d.h"
 #include "intrinsic/geometry/api/exact_geometry.h"
 #include "intrinsic/geometry/api/geometry.h"
 #include "intrinsic/geometry/api/mesh_stats.h"
-#include "intrinsic/geometry/internal/conversion_utils/mesh_conversion.h"
-#include "intrinsic/geometry/internal/kernel_3/exact_predicates_inexact_constructions_kernel.h"
 #include "intrinsic/geometry/internal/mesh/mesh.h"
-#include "intrinsic/geometry/internal/surface_mesh_3/surface_mesh_3d.h"
-#include "intrinsic/geometry/internal/surface_mesh_3/unary_predicates.h"
-#include "intrinsic/geometry/internal/util/cgal_utils.h"
+#include "intrinsic/geometry/internal/mesh/mesh_volume.h"
+#include "intrinsic/geometry/internal/mesh/remove_duplicate_vertices_from_mesh.h"
 #include "intrinsic/geometry/shapes/point_cloud.h"
+#include "intrinsic/util/demangle.h"
 #include "intrinsic/util/object_store/memoize.h"
 #include "intrinsic/util/object_store/object_ref.h"
 #include "intrinsic/util/status/status_macros.h"
@@ -44,43 +40,51 @@
 namespace intrinsic::geo {
 namespace {
 
-absl::StatusOr<EpicPoint3> ComputeVertexCentroid(
-    const EpicSurfaceMesh3& surface_mesh) {
-  size_t num_vertices = surface_mesh.vertices().size();
-  if (num_vertices == 0) {
-    return EpicPoint3(0.0, 0.0, 0.0);
+constexpr double kCircumradiusAreaFactor = 4.0;
+// Scale-invariant sin^2(theta) threshold (~1e-12 rad) below which a triangle is
+// treated as collinear/degenerate when computing circumradius.
+constexpr double kMinSinSqCollinear = 1e-24;
+
+eigenmath::Vector3d ComputeVertexCentroid(const Mesh& mesh) {
+  if (mesh.vertices().empty()) {
+    return eigenmath::Vector3d::Zero();
   }
-  EpicKernel::Vector_3 centroid(0.0, 0.0, 0.0);
-  for (const auto& vertex : surface_mesh.vertices()) {
-    if (!vertex.is_valid()) {
-      return absl::InvalidArgumentError(
-          "Vertex in mesh is invalid so cannot compute vertex center. ");
-    }
-    // CGAL convert point to vector
-    centroid += surface_mesh.point(vertex) - CGAL::ORIGIN;
+  eigenmath::Vector3d sum = eigenmath::Vector3d::Zero();
+  for (const eigenmath::Vector3d& vertex : mesh.vertices()) {
+    sum += vertex;
   }
-  return CGAL::ORIGIN + (centroid / num_vertices);
+  const double num_vertices = static_cast<double>(mesh.vertices().size());
+  return sum / num_vertices;
 }
 
-double ComputeMinCircumradius(const EpicSurfaceMesh3& surface_mesh) {
-  if (surface_mesh.is_empty()) {
+// Returns the smallest triangle circumradius in `mesh`, or 0 if none are valid.
+double ComputeMinCircumradius(const Mesh& mesh) {
+  if (mesh.faces().empty()) {
     return 0.0;
   }
   double min_sq_circumradius = std::numeric_limits<double>::max();
-  for (const auto& face : surface_mesh.faces()) {
-    auto half_edge = surface_mesh.halfedge(face);
-    auto p1 = surface_mesh.point(surface_mesh.source(half_edge));
-    auto p2 = surface_mesh.point(surface_mesh.target(half_edge));
-    half_edge = surface_mesh.next(half_edge);
-    auto p3 = surface_mesh.point(surface_mesh.target(half_edge));
-
-    if (CGAL::collinear(p1, p2, p3)) {
+  for (const Mesh::Face& face : mesh.faces()) {
+    if (!Mesh::IsNonDegenerateFace(face)) {
       continue;
     }
+    const eigenmath::Vector3d& p1 = mesh.vertex(face[0]);
+    const eigenmath::Vector3d& p2 = mesh.vertex(face[1]);
+    const eigenmath::Vector3d& p3 = mesh.vertex(face[2]);
 
-    const auto center = CGAL::circumcenter(p1, p2, p3);
-    const double sq_radius = (p1 - center).squared_length();
-    min_sq_circumradius = std::min(min_sq_circumradius, sq_radius);
+    const eigenmath::Vector3d e1 = p2 - p1;
+    const eigenmath::Vector3d e2 = p3 - p1;
+    const double e1_sq = e1.squaredNorm();
+    const double e2_sq = e2.squaredNorm();
+    const double cross_sq = e1.cross(e2).squaredNorm();
+    if (cross_sq <= kMinSinSqCollinear * e1_sq * e2_sq) {
+      continue;
+    }
+    const eigenmath::Vector3d e3 = p3 - p2;
+    const double sq_radius = (e1_sq * e2_sq * e3.squaredNorm()) /
+                             (kCircumradiusAreaFactor * cross_sq);
+    if (std::isfinite(sq_radius)) {
+      min_sq_circumradius = std::min(min_sq_circumradius, sq_radius);
+    }
   }
 
   return (min_sq_circumradius == std::numeric_limits<double>::max())
@@ -94,40 +98,41 @@ absl::StatusOr<MeshStats> ComputeMeshStatsImpl(const Mesh& mesh,
   if (mesh.empty()) {
     return MeshStats();
   }
+  if (!mesh.HasValidFaceIndices()) {
+    return absl::InvalidArgumentError(
+        "Mesh contains out-of-bounds vertex index.");
+  }
 
-  EpicSurfaceMesh3 surface_mesh = ToEpicSurfaceMesh3(mesh);
-  if (surface_mesh.is_empty()) {
+  const Mesh deduped =
+      RemoveDuplicateVerticesFromMesh(mesh, /*maybe_epsilon=*/std::nullopt);
+  if (deduped.empty()) {
     return MeshStats();
   }
 
-  bool closed = IsClosed(surface_mesh);
-  EpicPoint3 volumetric_centroid = EpicPoint3(0.0, 0.0, 0.0);
-  EpicPoint3 vertex_centroid = EpicPoint3(0.0, 0.0, 0.0);
+  const bool closed = IsClosedMesh(deduped);
+  const eigenmath::Vector3d vertex_centroid = ComputeVertexCentroid(deduped);
+  eigenmath::Vector3d volumetric_centroid = eigenmath::Vector3d::Zero();
   double volume = 0.0;
   if (closed) {
-    INTR_ASSIGN_OR_RETURN(
-        volumetric_centroid, ProtectedCGALCall([&]() {
-          return CGAL::Polygon_mesh_processing::centroid(surface_mesh);
-        }));
-    INTR_ASSIGN_OR_RETURN(
-        volume, ProtectedCGALCall([&]() {
-          return CGAL::Polygon_mesh_processing::volume(surface_mesh);
-        }));
+    INTR_ASSIGN_OR_RETURN(const MeshVolumeProperties vol,
+                          ComputeMeshVolumeProperties(deduped));
+    volumetric_centroid = vol.volumetric_centroid;
+    volume = vol.signed_volume;
   }
-  INTR_ASSIGN_OR_RETURN(vertex_centroid, ComputeVertexCentroid(surface_mesh));
 
-  int num_vertices = mesh.vertices().size();
-  int num_triangles = mesh.faces().size();
+  const int num_vertices = mesh.vertex_count();
+  const int num_triangles = mesh.face_count();
+  const double min_circumradius = ComputeMinCircumradius(deduped);
   return MeshStats{
-      .vertex_centroid = std::move(vertex_centroid),
-      .volumetric_centroid = std::move(volumetric_centroid),
+      .vertex_centroid = vertex_centroid,
+      .volumetric_centroid = volumetric_centroid,
       .num_vertices = num_vertices,
       .num_triangles = num_triangles,
       .closed = closed,
       .contains_primitives = contains_primitives,
       .volume = volume,
       .aabb = std::move(aabb),
-      .min_circumradius = ComputeMinCircumradius(surface_mesh),
+      .min_circumradius = min_circumradius,
   };
 }
 

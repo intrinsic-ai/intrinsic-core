@@ -33,7 +33,6 @@
 #include "intrinsic/geometry/api/geometry_options.h"
 #include "intrinsic/geometry/api/io.h"
 #include "intrinsic/geometry/api/mesh_stats.h"
-#include "intrinsic/geometry/internal/conversion_utils/to_epic.h"
 #include "intrinsic/math/proto_conversion.h"
 #include "intrinsic/scene/proto/v1/entity.pb.h"
 #include "intrinsic/scene/proto/v1/scene_object.pb.h"
@@ -101,17 +100,16 @@ void UpdateVolumeProperties(GeometryStats& stats, const MeshStats& mesh_stats) {
     stats.clear_volumetric_centroid();
     stats.clear_volume();
   } else {
-    *stats.mutable_volumetric_centroid() = ToProto(
-        ComputeWeightedAverage(FromProto(stats.volumetric_centroid()),
-                               FromEpic3(mesh_stats.volumetric_centroid),
-                               stats.volume(), mesh_stats.volume));
+    *stats.mutable_volumetric_centroid() = ToProto(ComputeWeightedAverage(
+        FromProto(stats.volumetric_centroid()), mesh_stats.volumetric_centroid,
+        stats.volume(), mesh_stats.volume));
     stats.set_volume(stats.volume() + mesh_stats.volume);
   }
 }
 
 void UpdateVertexProperties(GeometryStats& stats, const MeshStats& mesh_stats) {
   *stats.mutable_vertex_centroid() = ToProto(ComputeWeightedAverage(
-      FromProto(stats.vertex_centroid()), FromEpic3(mesh_stats.vertex_centroid),
+      FromProto(stats.vertex_centroid()), mesh_stats.vertex_centroid,
       stats.num_vertices(), mesh_stats.num_vertices));
   stats.set_num_vertices(stats.num_vertices() + mesh_stats.num_vertices);
 }
