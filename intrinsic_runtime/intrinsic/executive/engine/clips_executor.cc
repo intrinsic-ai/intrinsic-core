@@ -14,7 +14,6 @@
 
 #include "intrinsic/executive/engine/clips_executor.h"
 
-#include <malloc.h>
 #include <stddef.h>
 
 #include <algorithm>
@@ -2329,12 +2328,6 @@ absl::Status ClipsExecutor::DeleteOperation(std::string_view operation_name)
       invocations, opentelemetry::context::RuntimeContext::GetCurrent());
 
   operation_extended_status_with_legacy_errors_.erase(operation_name);
-
-  // Force memory allocator to release unused memory. This should happen
-  // automatically by the allocator, but often seems to not be triggered and
-  // thus the process accumulates freed memory.
-  // TODO(b/522727421): Remove this when switching to tcmalloc.
-  malloc_trim(0);
 
   return absl::OkStatus();
 }

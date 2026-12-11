@@ -35,6 +35,7 @@ cc_binary(
         "//intrinsic_runtime/intrinsic/executive/clips",
         "//intrinsic_sdk/intrinsic/executive/proto:world_query_proto_descriptor_set",
     ],
+    malloc = "@tcmalloc//tcmalloc",
     deps = [
         "//intrinsic/stats:opencensus",
         "//intrinsic_control/intrinsic/icon/release/portable:init_intrinsic",
@@ -42,6 +43,7 @@ cc_binary(
         "//intrinsic_runtime/intrinsic/executive/engine:clips_metrics",
         "//intrinsic_runtime/intrinsic/executive/engine:extended_status_codes",
         "//intrinsic_runtime/intrinsic/executive/proto:process_tree_cc_proto",  # fixdeps: keep
+        "//intrinsic_sdk/intrinsic/util/memory:tcmalloc_background_actions",
         "//intrinsic_sdk/intrinsic/util/path_resolver",
         "//intrinsic_sdk/intrinsic/util/status:return",
         "//intrinsic_sdk/intrinsic/util/status:status_builder",

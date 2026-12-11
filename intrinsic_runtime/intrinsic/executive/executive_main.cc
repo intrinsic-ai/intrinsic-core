@@ -39,6 +39,7 @@ It is run as part of the Intrinsic platform.
 #include "intrinsic/executive/engine/extended_status_codes.h"
 #include "intrinsic/icon/release/portable/init_intrinsic.h"
 #include "intrinsic/stats/opencensus.h"
+#include "intrinsic/util/memory/tcmalloc_background_actions.h"
 #include "intrinsic/util/path_resolver/path_resolver.h"
 #include "intrinsic/util/status/return.h"
 #include "intrinsic/util/status/status_builder.h"
@@ -66,6 +67,8 @@ constexpr int kExecutiveGrpcMaxMessageSize = 64 * 1024 * 1024;
 
 int main(int argc, char** argv) {
   InitIntrinsic(argv[0], argc, argv);
+  const intrinsic::ScopedTcmallocBackgroundActions tcmalloc_background_actions(
+      intrinsic::kDefaultTcmallocReleaseBytesPerSec);
   intrinsic::OpenCensusPlugin open_census(/*service_name=*/"executive");
   intrinsic::executive::RegisterExecutiveMetrics();
 
