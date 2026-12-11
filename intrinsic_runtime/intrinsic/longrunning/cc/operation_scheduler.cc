@@ -14,15 +14,15 @@
 
 #include "intrinsic/longrunning/cc/operation_scheduler.h"
 
-#include <chrono>  // NOLINT(build/c++11)
+#include <exception>
 #include <future>  // NOLINT(build/c++11)
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "absl/container/flat_hash_map.h"
-#include "absl/functional/bind_front.h"
-#include "absl/log/check.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -31,78 +31,214 @@
 #include "absl/strings/string_view.h"
 #include "absl/synchronization/mutex.h"
 #include "absl/time/clock.h"
+#include "absl/time/time.h"
 #include "google/longrunning/operations.pb.h"
 #include "google/protobuf/any.pb.h"
 #include "google/rpc/status.pb.h"
 #include "intrinsic/longrunning/cc/operation_context.h"
 #include "intrinsic/longrunning/cc/operation_scheduler_interface.h"
+#include "intrinsic/util/proto_time.h"
 #include "intrinsic/util/status/status_conversion_rpc.h"
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/util/thread/stop_token.h"
 
 namespace intrinsic::longrunning {
+namespace {
+
+// Invokes `operation_func` and converts any thrown exception into an internal
+// error so the operation does not remain unfinished when exceptions are
+// enabled.
+absl::StatusOr<google::protobuf::Any> InvokeOperationFunc(
+    absl::string_view operation_name,
+    const OperationSchedulerInterface::OperationFuncT<google::protobuf::Any>&
+        operation_func,
+    OperationContext context) {
+#if defined(__cpp_exceptions)
+  try {
+    return operation_func(std::move(context));
+  } catch (const std::exception& e) {
+    return absl::InternalError(absl::StrCat(
+        "Operation '", operation_name, "' threw an exception: ", e.what()));
+  } catch (...) {
+    return absl::InternalError(absl::StrCat("Operation '", operation_name,
+                                            "' threw an unknown exception."));
+  }
+#else
+  return operation_func(std::move(context));
+#endif
+}
+
+}  // namespace
 
 OperationScheduler::OperationScheduler() = default;
 OperationScheduler::~OperationScheduler() {
-  for (auto& active_operation : active_operations_) {
-    if (active_operation.second.operation_future.valid()) {
-      active_operation.second.operation_context.GetStopSource().request_stop();
-      active_operation.second.operation_future.wait();
-    }
+  absl::flat_hash_map<std::string, OperationEntry> active_operations;
+  {
+    absl::MutexLock lock(mutex_);
+    active_operations.swap(active_operations_);
+  }
+  for (const auto& [_, entry] : active_operations) {
+    entry.Cancel();
+  }
+  for (const auto& [_, entry] : active_operations) {
+    entry.WaitForWorker();
   }
 }
 
-bool OperationScheduler::IsCancelled(const OperationData& operation_data) {
-  return operation_data.operation_context.GetStopToken().stop_requested();
+// The state of one operation. It is shared between the scheduler and the
+// worker thread, which calls Complete() when the operation function returns.
+// Waiters block on `mu_` until the operation has a result or is cancelled.
+class OperationScheduler::OperationState {
+ public:
+  OperationState(std::string name,
+                 std::optional<google::protobuf::Any> custom_data,
+                 absl::Time start_time,
+                 StatusFuncT<google::protobuf::Any> status_func)
+      : name_(std::move(name)),
+        custom_data_(std::move(custom_data)),
+        start_time_(start_time),
+        status_func_(std::move(status_func)) {}
+
+  // Returns a copy of the operation context for the worker thread. Copies
+  // share the stop source and the progress state.
+  OperationContext MakeWorkerContext() const { return operation_context_; }
+
+  // Stores the value returned by the operation function and wakes up waiters.
+  void Complete(OperationResult result) ABSL_LOCKS_EXCLUDED(mu_) {
+    absl::MutexLock lock(mu_);
+    result_ = std::move(result);
+  }
+
+  // Marks the operation as cancelled and requests the worker to stop. Does
+  // nothing if the operation already returned a result.
+  void CancelIfRunning() ABSL_LOCKS_EXCLUDED(mu_) {
+    absl::MutexLock lock(mu_);
+    // Cancelling a finished operation must not replace its result.
+    if (!result_.has_value()) {
+      cancelled_ = true;
+      operation_context_.GetStopSource().request_stop();
+    }
+  }
+
+  bool IsDoneOrCancelled() const ABSL_LOCKS_EXCLUDED(mu_) {
+    absl::MutexLock lock(mu_);
+    return IsDoneOrCancelledLocked();
+  }
+
+  // Blocks until the operation has a result, is cancelled, or `timeout`
+  // expires.
+  void Wait(absl::Duration timeout) const ABSL_LOCKS_EXCLUDED(mu_) {
+    absl::MutexLock lock(mu_);
+    mu_.AwaitWithTimeout(
+        absl::Condition(this, &OperationState::IsDoneOrCancelledLocked),
+        timeout);
+  }
+
+  // Builds the Operation proto. Calls the status function without holding
+  // `mu_`.
+  absl::StatusOr<google::longrunning::Operation> BuildOperation() const
+      ABSL_LOCKS_EXCLUDED(mu_);
+
+ private:
+  bool IsDoneOrCancelledLocked() const ABSL_EXCLUSIVE_LOCKS_REQUIRED(mu_) {
+    return result_.has_value() || cancelled_;
+  }
+
+  mutable absl::Mutex mu_;
+
+  // The value returned by the operation function, once it has returned.
+  std::optional<OperationResult> result_ ABSL_GUARDED_BY(mu_);
+
+  // True if the operation was cancelled before it returned a result.
+  bool cancelled_ ABSL_GUARDED_BY(mu_) = false;
+
+  // The fields below are set by the constructor and never written again, so
+  // they are read without holding `mu_`.
+  const std::string name_;
+
+  // User specified custom data that is passed to the status function.
+  const std::optional<google::protobuf::Any> custom_data_;
+
+  // Timestamp when this operation was submitted.
+  const absl::Time start_time_;
+
+  // Operation context for worker cancellation and progress reporting.
+  OperationContext operation_context_;
+
+  // The status function used to gauge how the long running operation is doing
+  // and what the progress might be.
+  const StatusFuncT<google::protobuf::Any> status_func_;
 };
 
-absl::StatusOr<google::longrunning::Operation> OperationScheduler::GetOperation(
-    absl::string_view operation_name, OperationData& operation_data) {
+absl::StatusOr<google::longrunning::Operation>
+OperationScheduler::OperationState::BuildOperation() const {
   google::longrunning::Operation result_operation;
-  result_operation.set_name(operation_name);
+  result_operation.set_name(name_);
 
-  INTR_ASSIGN_OR_RETURN(*result_operation.mutable_metadata(),
-                        operation_data.CallStatus());
+  INTR_ASSIGN_OR_RETURN(
+      *result_operation.mutable_metadata(),
+      status_func_(start_time_, custom_data_, operation_context_));
 
-  // 'has_data' is true if the operation is still running or if the data has not
-  // yet been retrieved.
-  const bool has_data = operation_data.operation_future.valid();
-  // 'data_is_ready' is true, if the data has not yet been retrieved, but can be
-  // retrieved via .get() now (i.e. w/o waiting).
-  const bool data_is_ready =
-      has_data &&
-      operation_data.operation_future.wait_for(std::chrono::milliseconds(10)) ==
-          std::future_status::ready;
-  // 'data_has_been_retrieved' is true, if the job has executed and if the data
-  // has been retrieved before.
-  const bool data_has_been_retrieved = !operation_data.operation_future.valid();
-
+  absl::MutexLock lock(mu_);
   // The operation may still be running even though it is cancelled. We set the
   // result respective error state in any case.
-  if (IsCancelled(operation_data)) {
+  if (cancelled_) {
     *result_operation.mutable_error() =
-        SaveStatusAsRpcStatus(absl::CancelledError(absl::StrFormat(
-            "The Operation '%s' has been cancelled.", operation_name)));
+        SaveStatusAsRpcStatus(absl::CancelledError(
+            absl::StrFormat("The Operation '%s' has been cancelled.", name_)));
     result_operation.set_done(true);
-  } else if (data_is_ready || data_has_been_retrieved) {
-    // This function can be called multiple times. While the future is still
-    // valid, get and persist its result.
-    if (!data_has_been_retrieved) {
-      operation_data.future_result = operation_data.operation_future.get();
-    }
-    if (OperationResult result = operation_data.future_result.value();
-        result.ok()) {
-      *result_operation.mutable_response() = result.value();
+  } else if (result_.has_value()) {
+    if (result_->ok()) {
+      *result_operation.mutable_response() = **result_;
     } else {
       *result_operation.mutable_error() =
-          SaveStatusAsRpcStatus(result.status());
+          SaveStatusAsRpcStatus(result_->status());
     }
     result_operation.set_done(true);
-  } else {
-    result_operation.set_done(false);
   }
 
   return result_operation;
+}
+
+OperationScheduler::OperationEntry OperationScheduler::OperationEntry::Start(
+    std::string operation_name,
+    std::optional<google::protobuf::Any> custom_data,
+    StatusFuncT<google::protobuf::Any> status_func,
+    OperationFuncT<google::protobuf::Any> operation_func) {
+  OperationEntry entry;
+  entry.state_ =
+      std::make_shared<OperationState>(operation_name, std::move(custom_data),
+                                       absl::Now(), std::move(status_func));
+  entry.worker_future_ = std::async(
+      std::launch::async,
+      [state = entry.state_, operation_name = std::move(operation_name),
+       operation_func = std::move(operation_func)]() {
+        state->Complete(InvokeOperationFunc(operation_name, operation_func,
+                                            state->MakeWorkerContext()));
+      });
+  return entry;
+}
+
+void OperationScheduler::OperationEntry::Cancel() const {
+  if (state_ != nullptr) {
+    state_->CancelIfRunning();
+  }
+}
+
+void OperationScheduler::OperationEntry::WaitForWorker() const {
+  if (worker_future_.valid()) {
+    worker_future_.wait();
+  }
+}
+
+std::shared_ptr<OperationScheduler::OperationState>
+OperationScheduler::FindOperationState(absl::string_view operation_name) {
+  absl::MutexLock lock(mutex_);
+  const auto itr = active_operations_.find(operation_name);
+  if (itr == active_operations_.end()) {
+    return nullptr;
+  }
+  return itr->second.state();
 }
 
 absl::StatusOr<google::longrunning::Operation> OperationScheduler::AddOperation(
@@ -110,28 +246,26 @@ absl::StatusOr<google::longrunning::Operation> OperationScheduler::AddOperation(
     std::optional<google::protobuf::Any> custom_data,
     OperationScheduler::StatusFuncT<google::protobuf::Any> status_func,
     OperationScheduler::OperationFuncT<google::protobuf::Any> operation_func) {
-  absl::MutexLock lock(mutex_);
-  if (active_operations_.contains(operation_name)) {
-    return absl::AlreadyExistsError(absl::StrCat(
-        "Operation with the name '", operation_name, "' already exists"));
+  std::shared_ptr<OperationState> state;
+  {
+    absl::MutexLock lock(mutex_);
+    if (active_operations_.contains(operation_name)) {
+      return absl::AlreadyExistsError(absl::StrCat(
+          "Operation with the name '", operation_name, "' already exists"));
+    }
+
+    OperationEntry entry = OperationEntry::Start(
+        std::string(operation_name), std::move(custom_data),
+        std::move(status_func), std::move(operation_func));
+    state = entry.state();
+    active_operations_.emplace(operation_name, std::move(entry));
   }
 
-  OperationContext operation_context;
-  auto operation_future = std::async(
-      std::launch::async, absl::bind_front(operation_func, operation_context));
+  // Give short operations a chance to finish before the first response.
+  state->Wait(absl::Milliseconds(10));
 
-  auto [itr, success] = active_operations_.emplace(
-      operation_name, OperationData{
-                          .operation_future = std::move(operation_future),
-                          .custom_data = custom_data,
-                          .start_time = absl::Now(),
-                          .operation_context = std::move(operation_context),
-                          .status_func = status_func,
-                      });
-  CHECK(success) << "Unable to add operation";
-
-  INTR_ASSIGN_OR_RETURN(
-      auto operation, GetOperation(operation_name, itr->second), _.LogError());
+  INTR_ASSIGN_OR_RETURN(google::longrunning::Operation operation,
+                        state->BuildOperation(), _.LogError());
   return operation;
 }
 
@@ -152,12 +286,19 @@ OperationScheduler::ListOperations(
         "Pagination of operations during ListOperations() is not supported.");
   }
 
-  absl::MutexLock lock(mutex_);
+  std::vector<std::shared_ptr<OperationState>> states;
+  {
+    absl::MutexLock lock(mutex_);
+    states.reserve(active_operations_.size());
+    for (const auto& [_, entry] : active_operations_) {
+      states.push_back(entry.state());
+    }
+  }
+
   google::longrunning::ListOperationsResponse list_operations_response;
-  for (auto& [operation_name, operation_data] : active_operations_) {
-    INTR_ASSIGN_OR_RETURN(auto active_operation,
-                          GetOperation(operation_name, operation_data));
-    *list_operations_response.add_operations() = std::move(active_operation);
+  for (const std::shared_ptr<OperationState>& state : states) {
+    INTR_ASSIGN_OR_RETURN(*list_operations_response.add_operations(),
+                          state->BuildOperation());
   }
 
   return std::move(list_operations_response);
@@ -165,88 +306,95 @@ OperationScheduler::ListOperations(
 
 absl::StatusOr<google::longrunning::Operation> OperationScheduler::GetOperation(
     const google::longrunning::GetOperationRequest& get_operation_request) {
-  absl::MutexLock lock(mutex_);
   const auto& op_name = get_operation_request.name();
-  auto itr = active_operations_.find(op_name);
-  if (itr == active_operations_.end()) {
+  const std::shared_ptr<OperationState> state = FindOperationState(op_name);
+  if (state == nullptr) {
     return absl::NotFoundError(
         absl::StrFormat("Operation '%s' not found.", op_name));
   }
 
-  INTR_ASSIGN_OR_RETURN(auto get_operation_response,
-                        GetOperation(op_name, itr->second), _.LogError());
+  INTR_ASSIGN_OR_RETURN(auto get_operation_response, state->BuildOperation(),
+                        _.LogError());
   return std::move(get_operation_response);
 }
 
 absl::Status OperationScheduler::DeleteOperation(
     const google::longrunning::DeleteOperationRequest&
         delete_operation_request) {
-  absl::MutexLock lock(mutex_);
-  if (auto it = active_operations_.find(delete_operation_request.name());
-      it != active_operations_.end()) {
-    // The check below ensures that DeleteOperation() does not block by
-    // skipping still running operations.
-    const bool is_cancelled = IsCancelled(it->second);
-    const bool data_has_been_retrieved = !it->second.operation_future.valid();
-    if (data_has_been_retrieved || is_cancelled) {
-      active_operations_.erase(it);
-      return absl::OkStatus();
-    } else {
-      return absl::InvalidArgumentError(
-          absl::StrFormat("The Operation '%s' is still running. Only cancelled "
-                          "operations can be deleted.",
-                          delete_operation_request.name()));
-    }
+  const std::shared_ptr<OperationState> state =
+      FindOperationState(delete_operation_request.name());
+  if (state == nullptr) {
+    return absl::NotFoundError(
+        absl::StrFormat("Cannot delete unknown operation '%s'.",
+                        delete_operation_request.name()));
   }
 
-  return absl::NotFoundError(
-      absl::StrFormat("Cannot delete unknown operation '%s'.",
-                      delete_operation_request.name()));
+  // The check below ensures that DeleteOperation() does not block by
+  // skipping still running operations.
+  if (!state->IsDoneOrCancelled()) {
+    return absl::InvalidArgumentError(
+        absl::StrFormat("The Operation '%s' is still running. Only "
+                        "cancelled operations can be deleted.",
+                        delete_operation_request.name()));
+  }
+
+  // Destroying the extracted node waits for its worker, so it happens after
+  // `mutex_` is released.
+  const auto deleted_entry = [this, &delete_operation_request, &state]()
+      -> absl::flat_hash_map<std::string, OperationEntry>::node_type {
+    absl::MutexLock lock(mutex_);
+    const auto it = active_operations_.find(delete_operation_request.name());
+    if (it == active_operations_.end() || it->second.state() != state) {
+      return {};
+    }
+    return active_operations_.extract(it);
+  }();
+  if (deleted_entry.empty()) {
+    return absl::NotFoundError(
+        absl::StrFormat("Cannot delete unknown operation '%s'.",
+                        delete_operation_request.name()));
+  }
+  return absl::OkStatus();
 }
 
 absl::Status OperationScheduler::CancelOperation(
     const google::longrunning::CancelOperationRequest&
         cancel_operation_request) {
-  absl::MutexLock lock(mutex_);
-  if (auto it = active_operations_.find(cancel_operation_request.name());
-      it != active_operations_.end()) {
-    // If operation is finished, we don't need to cancel the operation future.
-    // Note that this prevents side effects such as loosing operation results of
-    // finished operations.
-
-    // 'has_data' is true if the operation is still running or if the data has
-    // not yet been retrieved.
-    const bool has_data = it->second.operation_future.valid();
-    // 'data_is_ready' is true, if the data has not yet been retrieved, but can
-    // be retrieved via .get() now (i.e. w/o waiting).
-    const bool data_is_ready = has_data && it->second.operation_future.wait_for(
-                                               std::chrono::milliseconds(10)) ==
-                                               std::future_status::ready;
-    // 'data_has_been_retrieved' is true, if the job has executed and if the
-    // data has been retrieved before.
-    const bool data_has_been_retrieved = !it->second.operation_future.valid();
-
-    if (!data_is_ready && !data_has_been_retrieved) {
-      it->second.operation_context.GetStopSource().request_stop();
-    }
-    return absl::OkStatus();
+  const std::shared_ptr<OperationState> state =
+      FindOperationState(cancel_operation_request.name());
+  if (state == nullptr) {
+    return absl::NotFoundError(
+        absl::StrFormat("Cannot cancel unknown operation '%s'.",
+                        cancel_operation_request.name()));
   }
 
-  return absl::NotFoundError(
-      absl::StrFormat("Cannot cancel unknown operation '%s'.",
-                      cancel_operation_request.name()));
+  state->CancelIfRunning();
+  return absl::OkStatus();
 }
 
 absl::StatusOr<google::longrunning::Operation>
 OperationScheduler::WaitOperation(
     const google::longrunning::WaitOperationRequest& request) {
-  // The current structure of this scheduler means that the mutex guarding all
-  // operations would need to be held for the duration of this call.  That would
-  // block all requests in the meantime.  If someone wants to look at this in
-  // the future, then we'd probably want to change this to have a mutex per
-  // operation, such that we can await the done condition.  This is what is done
-  // in the go operations library.
-  return absl::UnimplementedError("WaitOperation is not implemented");
+  // Look up the name before validating the timeout, so that a proxy that fans
+  // out to several schedulers gets NOT_FOUND from the ones that do not own the
+  // operation.
+  const std::shared_ptr<OperationState> state =
+      FindOperationState(request.name());
+  if (state == nullptr) {
+    return absl::NotFoundError(
+        absl::StrFormat("Operation '%s' not found.", request.name()));
+  }
+
+  absl::Duration timeout = absl::InfiniteDuration();
+  if (request.has_timeout()) {
+    INTR_ASSIGN_OR_RETURN(
+        timeout, ToAbslDurationRejectNegative(request.timeout()),
+        _ << "Invalid timeout for operation '" << request.name() << "'");
+  }
+
+  // An expired timeout is not an error: the caller gets the latest state.
+  state->Wait(timeout);
+  return state->BuildOperation();
 }
 
 }  // namespace intrinsic::longrunning

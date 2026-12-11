@@ -26,10 +26,8 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
 #include "absl/synchronization/mutex.h"
-#include "absl/time/time.h"
 #include "google/longrunning/operations.pb.h"
 #include "google/protobuf/any.pb.h"
-#include "intrinsic/longrunning/cc/operation_context.h"
 #include "intrinsic/longrunning/cc/operation_scheduler_interface.h"
 
 namespace intrinsic::longrunning {
@@ -63,57 +61,67 @@ class OperationScheduler : public OperationSchedulerInterface {
       const google::longrunning::CancelOperationRequest&
           cancel_operation_request) override ABSL_LOCKS_EXCLUDED(mutex_);
 
+  // Blocks until the operation is done, cancelled, or `request.timeout()`
+  // expires, then returns the latest state of the operation. An unset timeout
+  // waits with no limit. If the timeout expires first, returns OK with `done`
+  // set to false. Returns NOT_FOUND for unknown names before it validates the
+  // timeout, and INVALID_ARGUMENT for a negative or invalid timeout.
   absl::StatusOr<google::longrunning::Operation> WaitOperation(
-      const google::longrunning::WaitOperationRequest& request) override;
+      const google::longrunning::WaitOperationRequest& request) override
+      ABSL_LOCKS_EXCLUDED(mutex_);
 
  private:
   // Result type for a long running operations
   using OperationResult = absl::StatusOr<google::protobuf::Any>;
-  // Future type for a long running operations
-  using OperationFuture = std::future<OperationResult>;
 
-  // The metadata surrounding an ongoing operation. It contains useful data as
-  // well as some references to the underlying lambda being run in the form a
-  // future.
-  struct OperationData {
-    // Note: if we plan to integrate process information, we can do it here.
-    // A future which holds the operation result (on success) or the status
-    // information about process failures.
-    OperationFuture operation_future;
+  // The state of one operation, shared between the scheduler and the worker
+  // thread. Defined in the .cc file.
+  class OperationState;
 
-    // Once we retrieve the result from the future, we store it here since it
-    // can only be retrieved once from an actual future.
-    std::optional<OperationResult> future_result;
+  // An entry in `active_operations_`. It owns the worker thread of one
+  // operation. The worker only holds the shared state, so there is no
+  // reference cycle between the future and the state.
+  class OperationEntry {
+   public:
+    // Creates the state of `operation_name` and runs `operation_func` on a new
+    // thread.
+    static OperationEntry Start(
+        std::string operation_name,
+        std::optional<google::protobuf::Any> custom_data,
+        StatusFuncT<google::protobuf::Any> status_func,
+        OperationFuncT<google::protobuf::Any> operation_func);
 
-    // User specified custom data that will be returned in the response.
-    std::optional<google::protobuf::Any> custom_data;
+    OperationEntry() = default;
+    OperationEntry(OperationEntry&&) noexcept = default;
+    OperationEntry& operator=(OperationEntry&&) noexcept = default;
+    OperationEntry(const OperationEntry&) = delete;
+    OperationEntry& operator=(const OperationEntry&) = delete;
 
-    // Timestamp when this operation was submitted.
-    absl::Time start_time;
+    const std::shared_ptr<OperationState>& state() const { return state_; }
 
-    // Operation context for worker cancellation and progress reporting.
-    OperationContext operation_context;
+    // Cancels the operation if it has not returned a result yet.
+    void Cancel() const;
 
-    // The status function used to gauge how the long running operation is doing
-    // and what the progress might be.
-    OperationSchedulerInterface::StatusFuncT<google::protobuf::Any> status_func;
+    // Blocks until the worker thread returns.
+    void WaitForWorker() const;
 
-    // Helper method for calling the status lambda with the data stored within
-    // this struct itself.
-    absl::StatusOr<google::protobuf::Any> CallStatus() const {
-      return status_func(start_time, custom_data, operation_context);
-    }
+   private:
+    // Destroying the future blocks until the worker returns, so never destroy
+    // an entry while holding `mutex_`.
+    std::future<void> worker_future_;
+    std::shared_ptr<OperationState> state_;
   };
 
-  static bool IsCancelled(const OperationData& operation_data);
-  static absl::StatusOr<google::longrunning::Operation> GetOperation(
-      absl::string_view operation_name, OperationData& operation_data);
+  // Returns the state of the operation named `operation_name`, or nullptr if
+  // there is no such operation.
+  std::shared_ptr<OperationState> FindOperationState(
+      absl::string_view operation_name) ABSL_LOCKS_EXCLUDED(mutex_);
 
   absl::Mutex mutex_;
 
   // A map between unique operation identifiers and data associated with the
   // operation.
-  absl::flat_hash_map<std::string, OperationData> active_operations_
+  absl::flat_hash_map<std::string, OperationEntry> active_operations_
       ABSL_GUARDED_BY(mutex_);
 };
 
