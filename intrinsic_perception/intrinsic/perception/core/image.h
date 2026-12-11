@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <string>
 #include <type_traits>
@@ -239,7 +240,19 @@ class Image {
 template <typename ImageTrait>
 absl::StatusOr<Image<ImageTrait>> Image<ImageTrait>::CreateImage(
     const Dimensions& dimensions, absl::Cord data) {
-  const size_t image_data_size = dimensions.area() * sizeof(PixelType);
+  if (dimensions.cols <= 0 || dimensions.rows <= 0) {
+    return absl::InvalidArgumentError(
+        absl::StrCat("Dimensions must be positive: ", dimensions.cols, " x ",
+                     dimensions.rows));
+  }
+  const int64_t area = static_cast<int64_t>(dimensions.cols) * dimensions.rows;
+  if (area > std::numeric_limits<int32_t>::max() /
+                 static_cast<int64_t>(sizeof(PixelType))) {
+    return absl::InvalidArgumentError(
+        absl::StrCat("Image dimensions overflow maximum supported byte size: ",
+                     dimensions.cols, " x ", dimensions.rows));
+  }
+  const size_t image_data_size = static_cast<size_t>(area) * sizeof(PixelType);
   if (data.size() != image_data_size) {
     return absl::InvalidArgumentError(absl::StrCat(
         "Data size must be equal to the image area times the pixel size: ",
