@@ -27,25 +27,40 @@ const (
 	keyRevokeAll = "all"
 )
 
-var revokeCmdFlags = cmdutils.NewCmdFlags()
+var (
+	revokeCmd      *cobra.Command
+	revokeCmdFlags *cmdutils.CmdFlags
+)
 
-var revokeCmd = &cobra.Command{
-	Use:     "revoke",
-	Aliases: []string{"ls"},
-	Short:   "Removes local credentials",
-	Long:    "Remove selected local credentials. Credentials are currently not revoked on server.",
-	Args:    cobra.NoArgs,
-	RunE:    revokeCredentialsE,
+func newRevokeCmd() (*cobra.Command, *cmdutils.CmdFlags) {
+	flags := cmdutils.NewCmdFlags()
+	cmd := &cobra.Command{
+		Use:     "revoke",
+		Aliases: []string{"ls"},
+		Short:   "Removes local credentials",
+		Long:    "Remove selected local credentials. Credentials are currently not revoked on server.",
+		Args:    cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return revokeCredentialsE(cmd, flags)
+		},
+	}
+
+	flags.SetCommand(cmd)
+	flags.AddFlagsProjectOrgOptional()
+	flags.MarkHidden(orgutil.KeyProject)
+	flags.OptionalBool(keyRevokeAll, false, fmt.Sprintf("Revokes all existing credentials. If --%s is omitted, removes all known credentials", orgutil.KeyOrganization))
+	flags.OptionalBool(keyBatch, false, "Suppresses command prompts and assume Yes or default as an answer. Use with shell scripts.")
+	return cmd, flags
 }
 
-func revokeCredentialsE(cmd *cobra.Command, _ []string) error {
-	isRevokeAll := revokeCmdFlags.GetBool(keyRevokeAll)
-	credName, isOrg := getConfigurationName()
+func revokeCredentialsE(cmd *cobra.Command, flags *cmdutils.CmdFlags) error {
+	isRevokeAll := flags.GetBool(keyRevokeAll)
+	credName, isOrg := getConfigurationName(flags)
 	if !isRevokeAll && credName == "" {
 		return fmt.Errorf("either --%s or --%s needs to be specified", orgutil.KeyOrganization, keyRevokeAll)
 	}
 
-	isBatch := revokeCmdFlags.GetBool(keyBatch)
+	isBatch := flags.GetBool(keyBatch)
 
 	rw := newReadWriterForCmd(cmd)
 	if credName == "" && isRevokeAll {
@@ -76,22 +91,17 @@ func revokeCredentialsE(cmd *cobra.Command, _ []string) error {
 	return authStore.RemoveConfiguration(credName)
 }
 
-func getConfigurationName() (name string, isOrg bool) {
-	if orgName := revokeCmdFlags.GetFlagOrganization(); orgName != "" {
-		return orgName, true
+func getConfigurationName(flags *cmdutils.CmdFlags) (name string, isOrg bool) {
+	if orgName := flags.GetFlagOrganization(); orgName != "" {
+		return orgutil.QualifiedOrg(flags.GetFlagProject(), orgName), true
 	}
-	if projectName := revokeCmdFlags.GetFlagProject(); projectName != "" {
+	if projectName := flags.GetFlagProject(); projectName != "" {
 		return projectName, false
 	}
 	return "", false
 }
 
 func init() {
+	revokeCmd, revokeCmdFlags = newRevokeCmd()
 	AuthCmd.AddCommand(revokeCmd)
-
-	revokeCmdFlags.SetCommand(revokeCmd)
-	revokeCmdFlags.AddFlagsProjectOrgOptional()
-	revokeCmdFlags.MarkHidden(orgutil.KeyProject)
-	revokeCmdFlags.OptionalBool(keyRevokeAll, false, fmt.Sprintf("Revokes all existing credentials. If --%s is omitted, removes all known credentials", orgutil.KeyOrganization))
-	revokeCmdFlags.OptionalBool(keyBatch, false, "Suppresses command prompts and assume Yes or default as an answer. Use with shell scripts.")
 }

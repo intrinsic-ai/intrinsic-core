@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -719,27 +720,87 @@ func (s *Store) ListOrgs() ([]string, error) {
 	return result, nil
 }
 
-// RemoveOrganization removes the named organization from the store and its
-// associated project if no other organization references it. Reference check
+// RemoveOrganization removes the named organization (and any paired short/qualified
+// alias pointing to the same organization and project) from the store, along with
+// its associated project if no other organization references it. Reference check
 // is done to ensure users belonging to multiple organizations in single
 // multi-tenancy project don't lose project credentials when removing
 // only one organization.
 func (s *Store) RemoveOrganization(name string) error {
-	info, err := s.ReadOrgInfo(name)
-	if err != nil {
-		return fmt.Errorf("organization not found: %w", err)
-	}
-
-	associatedProject := info.Project
-	deleteProject := true
-
 	orgs, err := s.ListOrgs()
 	if err != nil {
 		return err
 	}
 
+	shortName, reqProject, hasAt := strings.Cut(name, "@")
+	toRemove := make(map[string]bool)
+
+	var info OrgInfo
+	if hasAt {
+		if shortName == "" || reqProject == "" {
+			return fmt.Errorf("organization not found: %w", os.ErrNotExist)
+		}
+		if qInfo, qErr := s.ReadOrgInfo(name); qErr == nil {
+			info = qInfo
+			toRemove[name] = true
+			if sInfo, sErr := s.ReadOrgInfo(shortName); sErr == nil && sInfo.Project == info.Project {
+				toRemove[shortName] = true
+			}
+		} else if !errors.Is(qErr, os.ErrNotExist) {
+			return fmt.Errorf("organization not found: %w", qErr)
+		} else {
+			sInfo, sErr := s.ReadOrgInfo(shortName)
+			if sErr != nil || sInfo.Project != reqProject {
+				return fmt.Errorf("organization not found: %w", qErr)
+			}
+			info = sInfo
+			toRemove[shortName] = true
+		}
+	} else {
+		// Unqualified name: scan all matching bare and qualified entries so a
+		// legacy bare org.json cannot bypass multi-project ambiguity checks.
+		var matches []struct {
+			name string
+			info OrgInfo
+		}
+		projects := make(map[string]bool)
+		for _, candidate := range orgs {
+			candShort, _, _ := strings.Cut(candidate, "@")
+			if candShort != shortName {
+				continue
+			}
+			candInfo, cErr := s.ReadOrgInfo(candidate)
+			if cErr != nil {
+				continue
+			}
+			matches = append(matches, struct {
+				name string
+				info OrgInfo
+			}{name: candidate, info: candInfo})
+			projects[candInfo.Project] = true
+		}
+		if len(matches) == 0 {
+			return fmt.Errorf("organization not found: %w", os.ErrNotExist)
+		}
+		if len(projects) > 1 {
+			options := make([]string, 0, len(projects))
+			for project := range projects {
+				options = append(options, shortName+"@"+project)
+			}
+			slices.Sort(options)
+			return fmt.Errorf("organization %q is ambiguous; please specify one of: %s", name, strings.Join(options, ", "))
+		}
+		info = matches[0].info
+		for _, m := range matches {
+			toRemove[m.name] = true
+		}
+	}
+
+	associatedProject := info.Project
+	deleteProject := true
+
 	for _, orgName := range orgs {
-		if orgName == name {
+		if toRemove[orgName] {
 			continue
 		}
 		orgInfo, err := s.ReadOrgInfo(orgName)
@@ -752,13 +813,14 @@ func (s *Store) RemoveOrganization(name string) error {
 		}
 	}
 
-	filename, err := s.orgFilename(name)
-	if err != nil {
-		return err
-	}
-	err = os.Remove(filename)
-	if err != nil {
-		return fmt.Errorf("cannot remove organization: %w", err)
+	for orgName := range toRemove {
+		filename, err := s.orgFilename(orgName)
+		if err != nil {
+			return err
+		}
+		if err := os.Remove(filename); err != nil {
+			return fmt.Errorf("cannot remove organization %q: %w", orgName, err)
+		}
 	}
 
 	if deleteProject {
