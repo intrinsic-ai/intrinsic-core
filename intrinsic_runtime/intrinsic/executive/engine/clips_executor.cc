@@ -958,7 +958,6 @@ absl::Status ClipsExecutor::InternalLoop()
   LOG_IF(WARNING, !clips::AssertTimeNow(clips_.get()).ok())
       << "Failed to assert time fact";
 
-  const std::vector<clips::Fact> facts_before = clips_->GetFacts();
   clips_->RefreshAgenda();
   const std::chrono::system_clock::time_point clips_run_start_system =
       std::chrono::system_clock::now();
@@ -2188,8 +2187,6 @@ absl::Status ClipsExecutor::DeleteOperation(std::string_view operation_name)
   INTR_RETURN_IF_ERROR(VerifyCompatibleState(
       GetOperationStateNoLock(operation_name), GetWaitingStates()))
       << "Cannot delete process behavior tree in current state";
-
-  const std::vector<clips::Fact> facts_before = clips_->GetFacts();
 
   absl::Status delete_status =
       clips_
