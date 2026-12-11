@@ -31,7 +31,6 @@
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
 #include "intrinsic/executive/clips_cpp/value.h"
-#include "intrinsic/executive/proto/clips_snapshot.pb.h"
 #include "re2/re2.h"
 
 namespace intrinsic {
@@ -210,56 +209,6 @@ absl::StatusOr<Trace::Entry> Trace::IterateView::Current() const {
 std::ostream& operator<<(std::ostream& os, const Trace& trace) {
   trace.Print(&os);
   return os;
-}
-
-intrinsic_proto::executive::ClipsTrace Trace::ToProto() const {
-  EnsureLogMessagesParsed();
-
-  intrinsic_proto::executive::ClipsTrace proto;
-
-  for (const auto& e : entries_) {
-    if (std::holds_alternative<RuleFireEntry>(e)) {
-      auto* entry = proto.add_entries()->mutable_rule_fired_entry();
-      const auto& cpp_entry = std::get<RuleFireEntry>(e);
-      entry->set_sequence_number(cpp_entry.sequence_number);
-      entry->set_rule_name(cpp_entry.rule_name);
-      entry->set_facts_string(cpp_entry.facts_string);
-      entry->set_line(cpp_entry.line);
-    } else if (std::holds_alternative<FactEntry>(e)) {
-      auto* entry = proto.add_entries()->mutable_fact_entry();
-      const auto& cpp_entry = std::get<FactEntry>(e);
-      switch (cpp_entry.op) {
-        case FactEntry::Op::kDontCare:
-          entry->set_op(
-              intrinsic_proto::executive::ClipsTrace::FactEntry::OP_UNSET);
-          break;
-        case FactEntry::Op::kAssert:
-          entry->set_op(
-              intrinsic_proto::executive::ClipsTrace::FactEntry::OP_ASSERT);
-          break;
-        case FactEntry::Op::kRetract:
-          entry->set_op(
-              intrinsic_proto::executive::ClipsTrace::FactEntry::OP_RETRACT);
-          break;
-        default:
-          LOG(ERROR) << "Unknown Op type in trace";
-      }
-      entry->set_fact_index(cpp_entry.fact_index);
-      entry->set_fact_string(cpp_entry.fact_string);
-      entry->set_line(cpp_entry.line);
-    } else if (std::holds_alternative<GlobalVarEntry>(e)) {
-      auto* entry = proto.add_entries()->mutable_global_var_entry();
-      const auto& cpp_entry = std::get<GlobalVarEntry>(e);
-      entry->set_global_name(cpp_entry.global_name);
-      entry->set_new_value(cpp_entry.new_value.ToString());
-      entry->set_old_value(cpp_entry.old_value.ToString());
-    }
-  }
-
-  std::stringstream trace_stream;
-  Print(&trace_stream);
-  proto.set_human_readable(trace_stream.str());
-  return proto;
 }
 
 std::string Trace::ToString() const {

@@ -31,7 +31,6 @@
 #include "absl/strings/str_join.h"
 #include "absl/strings/string_view.h"
 #include "intrinsic/executive/clips_cpp/value.h"
-#include "intrinsic/executive/proto/clips_snapshot.pb.h"
 
 namespace intrinsic {
 namespace executive {
@@ -137,7 +136,6 @@ class Trace {
   void PrintLineWise(absl::LogSeverity severity = absl::LogSeverity::kInfo,
                      absl::string_view file = __builtin_FILE(),
                      int line = __builtin_LINE()) const;
-  intrinsic_proto::executive::ClipsTrace ToProto() const;
   std::string ToString() const;
 
   size_t CountRulesFired() const { return rules_fired_count_; }

@@ -65,7 +65,6 @@ cc_library(
         "@abseil-cpp//absl/types:span",
         "@com_googlesource_code_re2//:re2",
         "@intrinsic-clips//clips",
-        "@intrinsic_apis//intrinsic/executive/proto:clips_snapshot_cc_proto",
         "@or_tools//ortools/base:file",
     ],
 )
