@@ -661,15 +661,14 @@ grpc::Status ClipsExecutiveService::GetOperationView(
   absl::MutexLock lock_operations(operations_mutex_);
   INTR_RETURN_IF_ERROR_GRPC(CheckOperationExists(request->name()));
   absl::MutexLock lock_executor(executor_mutex_);
-  ClipsExecutor::OperationView view =
-      intrinsic_proto::executive::GetOperationViewRequest::VIEW_DEFAULT;
   if (request->has_metadata_fieldmask()) {
-    view = request->metadata_fieldmask();
-  } else if (request->has_view()) {
-    view = request->view();
+    INTR_ASSIGN_OR_RETURN_GRPC(
+        *response, executor_->GetOperationFiltered(
+                       request->name(), request->metadata_fieldmask()));
+  } else {
+    INTR_ASSIGN_OR_RETURN_GRPC(
+        *response, executor_->GetOperation(request->name(), request->view()));
   }
-  INTR_ASSIGN_OR_RETURN_GRPC(*response,
-                             executor_->GetOperation(request->name(), view));
   return grpc::Status::OK;
 }
 

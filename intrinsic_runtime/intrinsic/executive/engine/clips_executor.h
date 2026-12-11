@@ -24,7 +24,6 @@
 #include <string>
 #include <string_view>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "absl/base/thread_annotations.h"
@@ -255,16 +254,18 @@ class ClipsExecutor {
   virtual absl::StatusOr<std::vector<std::string>> GetOperationNames()
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(clips_->mutex());
 
-  // Defines which part of the RunMetadata is included in `Operation.metadata`:
-  // either a predefined view or a FieldMask (an empty mask omits `metadata`).
-  using OperationView =
-      std::variant<intrinsic_proto::executive::GetOperationViewRequest::View,
-                   google::protobuf::FieldMask>;
-
   // Retrieves a snapshot of the Operation proto for the given operation, with
   // `metadata` populated according to `view`.
   virtual absl::StatusOr<google::longrunning::Operation> GetOperation(
-      absl::string_view operation_name, const OperationView& view)
+      absl::string_view operation_name,
+      intrinsic_proto::executive::GetOperationViewRequest::View view)
+      ABSL_LOCKS_EXCLUDED(clips_->mutex());
+
+  // Retrieves a snapshot of the Operation proto for the given operation, with
+  // metadata trimmed to the RunMetadata fields in mask. An empty mask omits
+  // metadata entirely.
+  virtual absl::StatusOr<google::longrunning::Operation> GetOperationFiltered(
+      absl::string_view operation_name, const google::protobuf::FieldMask& mask)
       ABSL_LOCKS_EXCLUDED(clips_->mutex());
 
   // Returns the Operation with full RunMetadata.
@@ -441,6 +442,14 @@ class ClipsExecutor {
   absl::StatusOr<intrinsic_proto::executive::RunMetadata::State>
   GetOperationStateNoLock(absl::string_view operation_name)
       ABSL_ASSERT_EXCLUSIVE_LOCK(clips_->mutex());
+  // Returns the id of the Operation proto of the given operation.
+  absl::StatusOr<clips::ProtoMessageId> GetOperationProtoIdNoLock(
+      absl::string_view operation_name)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(clips_->mutex());
+  // Returns the id of the RunMetadata proto of the given operation.
+  absl::StatusOr<clips::ProtoMessageId> GetOperationRunMetadataProtoIdNoLock(
+      absl::string_view operation_name)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(clips_->mutex());
   // Get the fact for the given NodeIdentifier node.
   // The function returns the node fact, if the node fact can be found, its
   // referred tree exists and - when operation_name is not empty - if the node

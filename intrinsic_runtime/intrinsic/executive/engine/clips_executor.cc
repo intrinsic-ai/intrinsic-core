@@ -26,7 +26,6 @@
 #include <string>
 #include <string_view>
 #include <utility>
-#include <variant>
 #include <vector>
 
 #include "absl/base/attributes.h"
@@ -1229,64 +1228,99 @@ absl::StatusOr<std::vector<std::string>> ClipsExecutor::GetOperationNames()
   return operation_names;
 }
 
-absl::StatusOr<google::longrunning::Operation> ClipsExecutor::GetOperation(
-    absl::string_view operation_name, const OperationView& view)
-    ABSL_LOCKS_EXCLUDED(clips_->mutex()) {
-  absl::MutexLock lock(*clips_->mutex());
+absl::StatusOr<clips::ProtoMessageId> ClipsExecutor::GetOperationProtoIdNoLock(
+    absl::string_view operation_name)
+    ABSL_EXCLUSIVE_LOCKS_REQUIRED(clips_->mutex()) {
   INTR_ASSIGN_OR_RETURN(
       clips::Fact operation_fact,
       clips_->GetUniqueFact("operation-envelope", {{"name", operation_name}}));
-
   INTR_ASSIGN_OR_RETURN(clips::Value operation_proto_id_val,
                         operation_fact.GetSlotValue("operation-proto"));
   INTR_ASSIGN_OR_RETURN(int64_t operation_proto_id,
                         operation_proto_id_val.GetInteger());
+  return clips::ProtoMessageId(operation_proto_id);
+}
 
+absl::StatusOr<clips::ProtoMessageId>
+ClipsExecutor::GetOperationRunMetadataProtoIdNoLock(
+    absl::string_view operation_name)
+    ABSL_EXCLUSIVE_LOCKS_REQUIRED(clips_->mutex()) {
   INTR_ASSIGN_OR_RETURN(
-      std::unique_ptr<google::longrunning::Operation> operation,
-      proto_mgr_->GetProtoAs<google::longrunning::Operation>(
-          clips::ProtoMessageId(operation_proto_id)));
-
-  const google::protobuf::FieldMask* mask =
-      std::get_if<google::protobuf::FieldMask>(&view);
-  const intrinsic_proto::executive::GetOperationViewRequest::View* view_enum =
-      std::get_if<intrinsic_proto::executive::GetOperationViewRequest::View>(
-          &view);
-
-  // Empty FieldMask: skip reading or packing run-metadata-proto entirely.
-  if (mask != nullptr && mask->paths().empty()) {
-    operation->clear_metadata();
-    return std::move(*operation);
-  }
-
+      clips::Fact operation_fact,
+      clips_->GetUniqueFact("operation-envelope", {{"name", operation_name}}));
   INTR_ASSIGN_OR_RETURN(clips::Value run_metadata_id_val,
                         operation_fact.GetSlotValue("run-metadata-proto"));
   INTR_ASSIGN_OR_RETURN(int64_t run_metadata_id,
                         run_metadata_id_val.GetInteger());
-  const clips::ProtoMessageId metadata_proto_id(run_metadata_id);
+  return clips::ProtoMessageId(run_metadata_id);
+}
 
-  // Full view (anything other than VIEW_STATE_ONLY)
-  if (view_enum != nullptr &&
-      *view_enum != intrinsic_proto::executive::GetOperationViewRequest::
-                        VIEW_STATE_ONLY) {
-    INTR_RETURN_IF_ERROR(proto_mgr_->PackToAny(*operation->mutable_metadata(),
-                                               metadata_proto_id));
+absl::StatusOr<google::longrunning::Operation> ClipsExecutor::GetOperation(
+    absl::string_view operation_name,
+    intrinsic_proto::executive::GetOperationViewRequest::View view)
+    ABSL_LOCKS_EXCLUDED(clips_->mutex()) {
+  absl::MutexLock lock(*clips_->mutex());
+  INTR_ASSIGN_OR_RETURN(clips::ProtoMessageId operation_proto_id,
+                        GetOperationProtoIdNoLock(operation_name));
+  INTR_ASSIGN_OR_RETURN(
+      std::unique_ptr<google::longrunning::Operation> operation,
+      proto_mgr_->GetProtoAs<google::longrunning::Operation>(
+          operation_proto_id));
+  INTR_ASSIGN_OR_RETURN(clips::ProtoMessageId run_metadata_proto_id,
+                        GetOperationRunMetadataProtoIdNoLock(operation_name));
+
+  switch (view) {
+    case intrinsic_proto::executive::GetOperationViewRequest::VIEW_DEFAULT: {
+      INTR_RETURN_IF_ERROR(proto_mgr_->PackToAny(*operation->mutable_metadata(),
+                                                 run_metadata_proto_id));
+      return std::move(*operation);
+    }
+    case intrinsic_proto::executive::GetOperationViewRequest::VIEW_STATE_ONLY: {
+      INTR_ASSIGN_OR_RETURN(
+          std::unique_ptr<intrinsic_proto::executive::RunMetadata> run_metadata,
+          proto_mgr_->GetProtoAs<intrinsic_proto::executive::RunMetadata>(
+              run_metadata_proto_id));
+      run_metadata->clear_behavior_tree();
+      if (!operation->mutable_metadata()->PackFrom(*run_metadata)) {
+        return absl::InternalError(absl::StrFormat(
+            "Failed to pack RunMetadata for operation '%s'.", operation_name));
+      }
+      return std::move(*operation);
+    }
+    default: {
+      return absl::InvalidArgumentError(absl::StrFormat(
+          "Invalid operation view: %d. Expected VIEW_DEFAULT or "
+          "VIEW_STATE_ONLY.",
+          view));
+    }
+  }
+}
+
+absl::StatusOr<google::longrunning::Operation>
+ClipsExecutor::GetOperationFiltered(absl::string_view operation_name,
+                                    const google::protobuf::FieldMask& mask)
+    ABSL_LOCKS_EXCLUDED(clips_->mutex()) {
+  absl::MutexLock lock(*clips_->mutex());
+  INTR_ASSIGN_OR_RETURN(clips::ProtoMessageId operation_proto_id,
+                        GetOperationProtoIdNoLock(operation_name));
+  INTR_ASSIGN_OR_RETURN(
+      std::unique_ptr<google::longrunning::Operation> operation,
+      proto_mgr_->GetProtoAs<google::longrunning::Operation>(
+          operation_proto_id));
+
+  // Empty FieldMask: skip reading or packing run-metadata-proto entirely.
+  if (mask.paths().empty()) {
+    operation->clear_metadata();
     return std::move(*operation);
   }
 
-  // Filtered view (VIEW_STATE_ONLY or non-empty FieldMask)
+  INTR_ASSIGN_OR_RETURN(clips::ProtoMessageId run_metadata_proto_id,
+                        GetOperationRunMetadataProtoIdNoLock(operation_name));
   INTR_ASSIGN_OR_RETURN(
       std::unique_ptr<intrinsic_proto::executive::RunMetadata> run_metadata,
       proto_mgr_->GetProtoAs<intrinsic_proto::executive::RunMetadata>(
-          metadata_proto_id));
-
-  if (view_enum != nullptr) {
-    run_metadata->clear_behavior_tree();
-  } else {
-    google::protobuf::util::FieldMaskUtil::TrimMessage(*mask,
-                                                       run_metadata.get());
-  }
-
+          run_metadata_proto_id));
+  google::protobuf::util::FieldMaskUtil::TrimMessage(mask, run_metadata.get());
   if (!operation->mutable_metadata()->PackFrom(*run_metadata)) {
     return absl::InternalError(absl::StrFormat(
         "Failed to pack RunMetadata for operation '%s'.", operation_name));
