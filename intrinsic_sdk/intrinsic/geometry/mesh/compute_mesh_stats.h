@@ -12,12 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef INTRINSIC_GEOMETRY_API_COMPUTE_MESH_STATS_H_
-#define INTRINSIC_GEOMETRY_API_COMPUTE_MESH_STATS_H_
+#ifndef INTRINSIC_GEOMETRY_MESH_COMPUTE_MESH_STATS_H_
+#define INTRINSIC_GEOMETRY_MESH_COMPUTE_MESH_STATS_H_
 
 #include "absl/status/statusor.h"
 #include "intrinsic/geometry/api/geometry.h"
-#include "intrinsic/geometry/api/mesh_stats.h"
+#include "intrinsic/geometry/mesh/mesh_stats.h"
 
 namespace intrinsic::geo {
 // Compute the MeshStats of the given Geometry.
@@ -27,4 +27,4 @@ namespace intrinsic {
 using ::intrinsic::geo::MeshStats;
 }  // namespace intrinsic
 
-#endif  // INTRINSIC_GEOMETRY_API_COMPUTE_MESH_STATS_H_
+#endif  // INTRINSIC_GEOMETRY_MESH_COMPUTE_MESH_STATS_H_

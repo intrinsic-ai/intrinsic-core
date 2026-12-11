@@ -107,49 +107,6 @@ cc_library(
 )
 
 cc_library(
-    name = "compute_mesh_stats",
-    srcs = ["compute_mesh_stats.cc"],
-    hdrs = ["compute_mesh_stats.h"],
-    visibility = [
-        "//intrinsic_runtime/intrinsic/scene/service:__pkg__",
-    ],
-    deps = [
-        ":mesh_stats",
-        "//intrinsic_sdk/intrinsic/eigenmath",
-        "//intrinsic_sdk/intrinsic/geometry/api:axis_aligned_bounding_box_3d",
-        "//intrinsic_sdk/intrinsic/geometry/api:exact_geometry",
-        "//intrinsic_sdk/intrinsic/geometry/api:geometry",
-        "//intrinsic_sdk/intrinsic/geometry/internal/mesh",
-        "//intrinsic_sdk/intrinsic/geometry/internal/mesh:mesh_volume",
-        "//intrinsic_sdk/intrinsic/geometry/internal/mesh:remove_duplicate_vertices_from_mesh",
-        "//intrinsic_sdk/intrinsic/geometry/shapes",
-        "//intrinsic_sdk/intrinsic/util:demangle",
-        "//intrinsic_sdk/intrinsic/util/object_store:memoize",
-        "//intrinsic_sdk/intrinsic/util/object_store:object_ref",
-        "//intrinsic_sdk/intrinsic/util/status:status_macros",
-        "@abseil-cpp//absl/log",
-        "@abseil-cpp//absl/status",
-        "@abseil-cpp//absl/status:statusor",
-    ],
-)
-
-cc_library(
-    name = "mesh_stats",
-    srcs = ["mesh_stats.cc"],
-    hdrs = ["mesh_stats.h"],
-    deps = [
-        "//intrinsic_sdk/intrinsic/eigenmath",
-        "//intrinsic_sdk/intrinsic/geometry/api:axis_aligned_bounding_box_3d",
-        "//intrinsic_sdk/intrinsic/marshal:riegeli_proto_coder",
-        "@abseil-cpp//absl/status:statusor",
-        "@com_gitlab_libeigen_eigen//:eigen",
-        "@intrinsic_apis//intrinsic/math/proto:point_cc_proto",
-        "@intrinsic_apis//intrinsic/math/proto:vector3_cc_proto",
-        "@intrinsic_apis//intrinsic/scene/proto/v1:geometry_stats_cc_proto",
-    ],
-)
-
-cc_library(
     name = "construct_alpha_hull",
     srcs = ["construct_alpha_hull.cc"],
     hdrs = ["construct_alpha_hull.h"],

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "intrinsic/geometry/api/compute_mesh_stats.h"
+#include "intrinsic/geometry/mesh/compute_mesh_stats.h"
 
 #include <algorithm>
 #include <cmath>
@@ -27,10 +27,10 @@
 #include "intrinsic/geometry/api/axis_aligned_bounding_box_3d.h"
 #include "intrinsic/geometry/api/exact_geometry.h"
 #include "intrinsic/geometry/api/geometry.h"
-#include "intrinsic/geometry/api/mesh_stats.h"
 #include "intrinsic/geometry/internal/mesh/mesh.h"
 #include "intrinsic/geometry/internal/mesh/mesh_volume.h"
 #include "intrinsic/geometry/internal/mesh/remove_duplicate_vertices_from_mesh.h"
+#include "intrinsic/geometry/mesh/mesh_stats.h"
 #include "intrinsic/geometry/shapes/point_cloud.h"
 #include "intrinsic/util/demangle.h"
 #include "intrinsic/util/object_store/memoize.h"

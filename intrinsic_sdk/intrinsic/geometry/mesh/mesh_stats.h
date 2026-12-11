@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef INTRINSIC_GEOMETRY_API_MESH_STATS_H_
-#define INTRINSIC_GEOMETRY_API_MESH_STATS_H_
+#ifndef INTRINSIC_GEOMETRY_MESH_MESH_STATS_H_
+#define INTRINSIC_GEOMETRY_MESH_MESH_STATS_H_
 
 #include "absl/status/statusor.h"
 #include "intrinsic/eigenmath/types.h"
@@ -50,4 +50,4 @@ namespace intrinsic {
 using ::intrinsic::geo::FromProto;
 using ::intrinsic::geo::ToProto;
 }  // namespace intrinsic
-#endif  // INTRINSIC_GEOMETRY_API_MESH_STATS_H_
+#endif  // INTRINSIC_GEOMETRY_MESH_MESH_STATS_H_

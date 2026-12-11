@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "intrinsic/geometry/api/mesh_stats.h"
+#include "intrinsic/geometry/mesh/mesh_stats.h"
 
 #include "Eigen/Core"
 #include "absl/status/statusor.h"
@@ -52,7 +52,9 @@ absl::StatusOr<intrinsic_proto::scene_object::v1::GeometryStats> ToProto(
       mesh_stats.volumetric_centroid.y());
   proto.mutable_volumetric_centroid()->set_z(
       mesh_stats.volumetric_centroid.z());
+
   proto.set_min_circumradius(mesh_stats.min_circumradius);
+
   return proto;
 }
 
@@ -64,7 +66,9 @@ absl::StatusOr<MeshStats> FromProto(
   mesh_stats.closed = proto.closed();
   mesh_stats.contains_primitives = proto.contains_primitives();
   mesh_stats.volume = proto.volume();
+
   mesh_stats.min_circumradius = proto.min_circumradius();
+
 
   if (proto.has_aabb_center() && proto.has_aabb_extent()) {
     eigenmath::Vector3d center_vec(proto.aabb_center().x(),
@@ -86,7 +90,6 @@ absl::StatusOr<MeshStats> FromProto(
   mesh_stats.volumetric_centroid = eigenmath::Vector3d(
       proto.volumetric_centroid().x(), proto.volumetric_centroid().y(),
       proto.volumetric_centroid().z());
-  mesh_stats.min_circumradius = proto.min_circumradius();
   return mesh_stats;
 }
 
