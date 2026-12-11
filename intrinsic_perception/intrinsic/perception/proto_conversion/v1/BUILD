@@ -271,6 +271,7 @@ cc_library(
         "//intrinsic_perception/intrinsic/perception/core:image",
         "//intrinsic_perception/intrinsic/perception/core:image_traits",
         "//intrinsic_perception/intrinsic/perception/storage:kvstore_options",
+        "//intrinsic_perception/intrinsic/perception/storage:kvstore_utils",
         "//intrinsic_sdk/intrinsic/math:pose3",
         "//intrinsic_sdk/intrinsic/math:proto_conversion",
         "//intrinsic_sdk/intrinsic/util:proto_time",

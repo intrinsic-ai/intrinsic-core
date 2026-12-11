@@ -43,17 +43,11 @@ absl::Status RetryOnTransientKeyNotFound(
 
 }  // namespace kvstore_utils_internal
 
-// Validates that `key` is a non-empty literal KeyValueStore key without leading
-// or trailing `/`, empty `//` segments, `.` or `..` path segments, ASCII
-// control characters (`< 0x20` or `0x7f`, including NUL), or Zenoh
-// wildcard/selector characters (`*?$#[]`). Uses `field_name` in returned
-// `InvalidArgumentError` messages.
-absl::Status ValidateKeyValueStoreKey(
-    absl::string_view key,
-    absl::string_view field_name = "storage_location.key");
-
-// Validates `location.key()` (via `ValidateKeyValueStoreKey`) and optional
-// `location.store()`. An empty `store` is valid (selecting the default store);
+// Validates `location.key()` and optional `location.store()`. `key` must be a
+// non-empty literal KeyValueStore key without leading or trailing `/`, empty
+// `//` segments, `.` or `..` path segments, ASCII control characters
+// (`< 0x20` or `0x7f`, including NUL), or Zenoh wildcard/selector characters
+// (`*?$#[]`). An empty `store` is valid (selecting the default store);
 // otherwise `store` must satisfy the same literal key rules and must not target
 // reserved Zenoh/system root namespaces (`"in"`, any `"@"`-prefixed root,
 // `"interipc_ps"`, `"interipc_kv"`, or `"kv_store_repl"`).
@@ -62,9 +56,10 @@ absl::Status ValidateStorageLocation(
 
 // Resolves a non-null `KeyValueStore` for `store`, falling back to
 // `OpenDefaultKeyValueStore()` when `kvstore_factory` is `std::nullopt`.
-// When `store` is non-empty, validates it with `ValidateKeyValueStoreKey` and
-// rejects reserved Zenoh/system root namespaces (`"in"`, any `"@"`-prefixed
-// root, `"interipc_ps"`, `"interipc_kv"`, and `"kv_store_repl"`).
+// When `store` is non-empty, validates it with the same literal key rules as
+// `ValidateStorageLocation` and rejects reserved Zenoh/system root namespaces
+// (`"in"`, any `"@"`-prefixed root, `"interipc_ps"`, `"interipc_kv"`, and
+// `"kv_store_repl"`).
 absl::StatusOr<absl_nonnull std::shared_ptr<KeyValueStore>>
 ResolveKeyValueStore(absl::string_view store,
                      std::optional<KeyValueStoreFactoryRef> kvstore_factory);

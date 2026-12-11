@@ -58,6 +58,37 @@ constexpr double kRetryDelayFactor = 2.0;
 
 constexpr absl::Duration kDeletePollTimeout = absl::Milliseconds(100);
 
+absl::Status ValidateKeyValueStoreKey(absl::string_view key,
+                                      absl::string_view field_name) {
+  if (key.empty()) {
+    return absl::InvalidArgumentError(absl::StrCat(field_name, " is empty."));
+  }
+  const bool has_control_char =
+      std::any_of(key.begin(), key.end(), [](char ch) {
+        const auto byte = static_cast<unsigned char>(ch);
+        return byte < 0x20 || byte == 0x7f;
+      });
+  if (has_control_char ||
+      key.find_first_of("*?$#[]") != absl::string_view::npos) {
+    return absl::InvalidArgumentError(
+        absl::StrCat(field_name, " is invalid: ", key));
+  }
+  // Rejects leading/trailing `/`, empty `//` segments, and `.` / `..` segments.
+  for (absl::string_view remaining = key;;) {
+    const size_t slash = remaining.find('/');
+    const absl::string_view segment = remaining.substr(0, slash);
+    if (segment.empty() || segment == "." || segment == "..") {
+      return absl::InvalidArgumentError(
+          absl::StrCat(field_name, " is invalid: ", key));
+    }
+    if (slash == absl::string_view::npos) {
+      break;
+    }
+    remaining.remove_prefix(slash + 1);
+  }
+  return absl::OkStatus();
+}
+
 absl::Status ValidateKeyValueStoreName(absl::string_view store) {
   if (store.empty()) {
     return absl::OkStatus();
@@ -121,40 +152,10 @@ absl::Status RetryOnTransientKeyNotFound(
 
 }  // namespace kvstore_utils_internal
 
-absl::Status ValidateKeyValueStoreKey(absl::string_view key,
-                                      absl::string_view field_name) {
-  if (key.empty()) {
-    return absl::InvalidArgumentError(absl::StrCat(field_name, " is empty."));
-  }
-  const bool has_control_char =
-      std::any_of(key.begin(), key.end(), [](char ch) {
-        const auto byte = static_cast<unsigned char>(ch);
-        return byte < 0x20 || byte == 0x7f;
-      });
-  if (has_control_char ||
-      key.find_first_of("*?$#[]") != absl::string_view::npos) {
-    return absl::InvalidArgumentError(
-        absl::StrCat(field_name, " is invalid: ", key));
-  }
-  // Rejects leading/trailing `/`, empty `//` segments, and `.` / `..` segments.
-  for (absl::string_view remaining = key;;) {
-    const size_t slash = remaining.find('/');
-    const absl::string_view segment = remaining.substr(0, slash);
-    if (segment.empty() || segment == "." || segment == "..") {
-      return absl::InvalidArgumentError(
-          absl::StrCat(field_name, " is invalid: ", key));
-    }
-    if (slash == absl::string_view::npos) {
-      break;
-    }
-    remaining.remove_prefix(slash + 1);
-  }
-  return absl::OkStatus();
-}
-
 absl::Status ValidateStorageLocation(
     const intrinsic_proto::kvstore::StorageLocation& location) {
-  INTR_RETURN_IF_ERROR(ValidateKeyValueStoreKey(location.key()));
+  INTR_RETURN_IF_ERROR(
+      ValidateKeyValueStoreKey(location.key(), "storage_location.key"));
   return ValidateKeyValueStoreName(location.store());
 }
 

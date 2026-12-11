@@ -110,9 +110,8 @@ PrepareExternalStorage(
   if (!kvstore_options.storage_location.has_value()) {
     return nullptr;
   }
-  INTR_RETURN_IF_ERROR(intrinsic::perception::ValidateKeyValueStoreKey(
-      kvstore_options.storage_location->key(),
-      "CaptureResult storage_location.key"));
+  INTR_RETURN_IF_ERROR(intrinsic::perception::ValidateStorageLocation(
+      *kvstore_options.storage_location));
   if (!intrinsic::perception::IsUnique(
           capture_result.sensor_images,
           &intrinsic::perception::SensorImage::sensor_id)) {

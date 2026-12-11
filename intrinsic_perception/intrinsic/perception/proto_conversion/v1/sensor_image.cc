@@ -34,6 +34,7 @@
 #include "intrinsic/perception/proto_conversion/v1/camera_params.h"
 #include "intrinsic/perception/proto_conversion/v1/image_buffer.h"
 #include "intrinsic/perception/storage/kvstore_options.h"
+#include "intrinsic/perception/storage/kvstore_utils.h"
 #include "intrinsic/platform/pubsub/storage_location.pb.h"
 #include "intrinsic/util/proto_time.h"
 #include "intrinsic/util/status/status_macros.h"
@@ -62,7 +63,8 @@ template <typename ImageBufferRef>
 absl::StatusOr<intrinsic::perception::SensorImage> FromProtoImpl(
     const SensorImage& sensor_image, ImageBufferRef&& image_buffer,
     const intrinsic::perception::KeyValueStoreReadOptions& kvstore_options) {
-  if (image_buffer.packing_type() == PACKING_TYPE_UNSPECIFIED) {
+  if (image_buffer.has_packing_type() &&
+      image_buffer.packing_type() == PACKING_TYPE_UNSPECIFIED) {
     return absl::InvalidArgumentError("Invalid packing type");
   }
 
@@ -148,36 +150,31 @@ absl::StatusOr<SensorImage> CreateSensorImageMetadataProto(
   return sensor_image_proto;
 }
 
-template <typename SensorImageRef, typename ExportImageFn>
-absl::StatusOr<ImageBuffer> ExportSensorImageBuffer(
-    SensorImageRef&& sensor_image, ExportImageFn&& export_fn) {
-  return std::visit(std::forward<ExportImageFn>(export_fn),
-                    std::forward<SensorImageRef>(sensor_image).image());
-}
-
 template <typename SensorImageRef>
 absl::StatusOr<SensorImage> ToProtoImpl(
     SensorImageRef&& sensor_image, intrinsic::perception::Encoding encoding,
     const intrinsic::perception::KeyValueStoreWriteOptions& kvstore_options) {
-  if (kvstore_options.storage_location.has_value() &&
-      kvstore_options.storage_location->key().empty()) {
-    return absl::InvalidArgumentError(
-        "SensorImage storage_location.key is empty.");
+  if (kvstore_options.storage_location.has_value()) {
+    INTR_RETURN_IF_ERROR(intrinsic::perception::ValidateStorageLocation(
+        *kvstore_options.storage_location));
   }
 
   INTR_ASSIGN_OR_RETURN(SensorImage sensor_image_proto,
                         CreateSensorImageMetadataProto(sensor_image));
 
-  INTR_ASSIGN_OR_RETURN(
-      ImageBuffer buffer,
-      ExportSensorImageBuffer(
-          std::forward<SensorImageRef>(sensor_image), [&](auto&& image) {
-            return ToProto(std::forward<decltype(image)>(image), encoding,
-                           /*compression_effort=*/std::nullopt,
-                           kvstore_options);
-          }));
-  buffer.set_packing_type(PACKING_TYPE_INTERLEAVED);
-  *sensor_image_proto.mutable_buffer() = std::move(buffer);
+  INTR_RETURN_IF_ERROR(std::visit(
+      [&sensor_image_proto, encoding,
+       &kvstore_options](auto&& image) -> absl::Status {
+        if (image.empty()) {
+          return absl::OkStatus();
+        }
+        INTR_ASSIGN_OR_RETURN(
+            *sensor_image_proto.mutable_buffer(),
+            ToProto(std::forward<decltype(image)>(image), encoding,
+                    /*compression_effort=*/std::nullopt, kvstore_options));
+        return absl::OkStatus();
+      },
+      std::forward<SensorImageRef>(sensor_image).image()));
   return sensor_image_proto;
 }
 

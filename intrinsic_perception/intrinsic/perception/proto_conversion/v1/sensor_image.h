@@ -41,16 +41,18 @@ absl::StatusOr<SensorImage> ToProto(
         {});
 
 // Converts `sensor_image` to its v1 proto representation. When
-// `kvstore_options.storage_location` is set (with a non-empty `key()`) and
-// `encoding` is `kUnspecified`, a non-empty image buffer is moved out and
-// adopted zero-copy into an `ImmutableBuffer` (kept alive until the store
-// releases all references; any custom deleter must be thread-safe and
-// non-throwing). Inline (`!storage_location.has_value()`) and encoded writes
-// copy the payload and leave `sensor_image` untouched. Returns
-// `InvalidArgumentError` on empty `storage_location.key()`,
-// invalid/overflowing dimensions, unsupported `encoding` (or odd dimensions
-// for `kYuv420p`), or out-of-range `acquisition_time`, and propagates
-// KeyValueStore or encoding errors.
+// `kvstore_options.storage_location` is set (and valid) and `encoding` is
+// `kUnspecified`, a non-empty image buffer is moved out and adopted zero-copy
+// into an `ImmutableBuffer` (kept alive until the store releases all
+// references; any custom deleter must be thread-safe and non-throwing). Inline
+// (`!storage_location.has_value()`) and encoded writes copy the payload and
+// leave `sensor_image` untouched. When `sensor_image` holds an empty image
+// (0x0 / moved-from), returns a metadata-only proto with `buffer` unset
+// without writing to KeyValueStore (after `storage_location` validation).
+// Returns `InvalidArgumentError` on invalid `storage_location` (empty/malformed
+// `key()` or invalid/reserved `store()`), invalid/overflowing dimensions,
+// unsupported `encoding` (or odd dimensions for `kYuv420p`), or out-of-range
+// `acquisition_time`, and propagates KeyValueStore or encoding errors.
 absl::StatusOr<SensorImage> ToProto(
     intrinsic::perception::SensorImage&& sensor_image,
     intrinsic::perception::Encoding encoding =

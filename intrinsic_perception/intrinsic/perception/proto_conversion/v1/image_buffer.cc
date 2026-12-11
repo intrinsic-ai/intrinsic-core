@@ -197,6 +197,7 @@ ImageBuffer CreateUnencodedImageBufferMetadata(
   image_buffer.set_pixel_type(GetPixelType<ImageTrait>());
   image_buffer.set_num_channels(ImageTrait::kNumChannels);
   image_buffer.set_type(GetDataType<ImageTrait>());
+  image_buffer.set_packing_type(PACKING_TYPE_INTERLEAVED);
   *image_buffer.mutable_dimensions() = ToProto(image.dimensions());
   return image_buffer;
 }
@@ -257,6 +258,7 @@ absl::StatusOr<ImageBuffer> CreateEncodedImageBuffer(
   image_buffer.set_pixel_type(PIXEL_INTENSITY);
   image_buffer.set_num_channels(3);
   image_buffer.set_type(TYPE_UINT8);
+  image_buffer.set_packing_type(PACKING_TYPE_INTERLEAVED);
   *image_buffer.mutable_dimensions() = ToProto(image.dimensions());
   // Note: Since opencv uses std::vector we need to copy the buffer here.
   *image_buffer.mutable_data() =
@@ -279,6 +281,7 @@ absl::StatusOr<ImageBuffer> CreateEncodedImageBuffer(
   image_buffer.set_pixel_type(PIXEL_INTENSITY);
   image_buffer.set_num_channels(1);
   image_buffer.set_type(TYPE_UINT8);
+  image_buffer.set_packing_type(PACKING_TYPE_INTERLEAVED);
   *image_buffer.mutable_dimensions() = ToProto(image.dimensions());
   // Note: Since opencv uses std::vector we need to copy the buffer here.
   *image_buffer.mutable_data() =
@@ -314,6 +317,7 @@ absl::StatusOr<ImageBuffer> CreateEncodedImageBuffer(
   image_buffer.set_pixel_type(PIXEL_INTENSITY);
   image_buffer.set_num_channels(3);
   image_buffer.set_type(TYPE_UINT8);
+  image_buffer.set_packing_type(PACKING_TYPE_INTERLEAVED);
   *image_buffer.mutable_dimensions() = ToProto(image.dimensions());
   // Note: Since opencv uses std::vector we need to copy the buffer here.
   *image_buffer.mutable_data() =
@@ -796,9 +800,8 @@ absl::StatusOr<ImageBuffer> ToProto(
     std::optional<int> compression_effort,
     const intrinsic::perception::KeyValueStoreWriteOptions& kvstore_options) {
   if (kvstore_options.storage_location.has_value()) {
-    INTR_RETURN_IF_ERROR(intrinsic::perception::ValidateKeyValueStoreKey(
-        kvstore_options.storage_location->key(),
-        "ImageBuffer buffer_storage_location.key"));
+    INTR_RETURN_IF_ERROR(intrinsic::perception::ValidateStorageLocation(
+        *kvstore_options.storage_location));
   }
   if (image.empty()) return ImageBuffer{};
   INTR_RETURN_IF_ERROR(ValidateAndComputeImageByteSize(image).status());
@@ -862,9 +865,8 @@ absl::StatusOr<ImageBuffer> ToProto(
     return ToProto(std::as_const(image), encoding, compression_effort,
                    kvstore_options);
   }
-  INTR_RETURN_IF_ERROR(intrinsic::perception::ValidateKeyValueStoreKey(
-      kvstore_options.storage_location->key(),
-      "ImageBuffer buffer_storage_location.key"));
+  INTR_RETURN_IF_ERROR(intrinsic::perception::ValidateStorageLocation(
+      *kvstore_options.storage_location));
   if (image.empty()) return ImageBuffer{};
   INTR_ASSIGN_OR_RETURN(const size_t raw_size,
                         ValidateAndComputeImageByteSize(image));
