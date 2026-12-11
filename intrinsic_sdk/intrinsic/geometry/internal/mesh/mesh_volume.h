@@ -23,8 +23,11 @@
 
 namespace intrinsic::geo {
 
+// Signed volume and volumetric centroid enclosed by a mesh.
 struct MeshVolumeProperties {
+  // Signed enclosed volume (positive for outward-oriented faces).
   double signed_volume = 0.0;
+  // Center of mass assuming uniform density within the enclosed volume.
   eigenmath::Vector3d volumetric_centroid = eigenmath::Vector3d::Zero();
 };
 

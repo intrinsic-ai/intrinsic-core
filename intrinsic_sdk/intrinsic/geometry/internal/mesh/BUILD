@@ -123,6 +123,7 @@ cc_library(
         ":mesh",
         ":remove_duplicate_vertices_from_mesh",
         "//intrinsic_sdk/intrinsic/eigenmath",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/algorithm:container",
         "@abseil-cpp//absl/container:flat_hash_set",
         "@abseil-cpp//absl/status",

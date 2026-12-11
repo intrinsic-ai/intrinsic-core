@@ -26,6 +26,7 @@
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/geometry/internal/mesh/mesh.h"
 #include "intrinsic/geometry/internal/mesh/remove_duplicate_vertices_from_mesh.h"
+#include "intrinsic/util/status/status_macros.h"
 
 namespace intrinsic::geo {
 namespace {
@@ -143,12 +144,9 @@ absl::StatusOr<MeshVolumeProperties> ComputeMeshVolumeProperties(
 }
 
 absl::StatusOr<double> ComputeSignedMeshVolume(const Mesh& mesh) {
-  const absl::StatusOr<MeshVolumeProperties> props =
-      ComputeMeshVolumeProperties(mesh);
-  if (!props.ok()) {
-    return props.status();
-  }
-  return props->signed_volume;
+  INTR_ASSIGN_OR_RETURN(const MeshVolumeProperties props,
+                        ComputeMeshVolumeProperties(mesh));
+  return props.signed_volume;
 }
 
 }  // namespace intrinsic::geo
