@@ -598,6 +598,39 @@ class Camera:
         capture_result_proto, self._sensor_id_to_name, self.world_t_camera
     )
 
+  def _validate_camera_config(
+      self,
+      camera_config: Optional[data_classes.CameraConfig],
+  ) -> data_classes.CameraConfig:
+    """Returns `camera_config` (or `self.config`) after validating its identifier."""
+    if camera_config is None:
+      return self.config
+    if camera_config.proto.identifier != self.config.proto.identifier:
+      raise ValueError(
+          "The identifier in camera_config does not match the identifier"
+          " this camera was instantiated with."
+      )
+    return camera_config
+
+  def _resolve_sensor_ids(
+      self,
+      sensor_names: Optional[list[str]],
+  ) -> Optional[list[int]]:
+    """Resolves requested sensor names to sensor IDs using cached factory info."""
+    if not sensor_names:
+      return None
+    if not self.factory_sensor_info:
+      raise ValueError(
+          "No factory sensor info found, cannot find sensor ids for"
+          f" {sensor_names!r}"
+      )
+    sensor_ids: list[int] = []
+    for sensor_name in sensor_names:
+      if sensor_name not in self.factory_sensor_info:
+        raise ValueError(f"Invalid sensor name: {sensor_name!r}")
+      sensor_ids.append(self.factory_sensor_info[sensor_name].sensor_id)
+    return sensor_ids
+
   def capture(
       self,
       camera_config: Optional[data_classes.CameraConfig] = None,
@@ -639,29 +672,9 @@ class Camera:
         this camera was instantiated with.
       grpc.RpcError: A gRPC error occurred.
     """
-    if camera_config is None:
-      camera_config = self.config
-    elif camera_config.identifier != self.config.identifier:
-      raise ValueError(
-          "The identifier in camera_config does not match the identifier"
-          " this camera was instantiated with."
-      )
+    camera_config = self._validate_camera_config(camera_config)
     try:
-      if sensor_names is not None:
-        if not self.factory_sensor_info:
-          raise ValueError(
-              "No factory sensor info found, cannot find sensor ids for"
-              f" {sensor_names}"
-          )
-        sensor_ids: list[int] = []
-        for sensor_name in sensor_names:
-          if sensor_name not in self.factory_sensor_info:
-            raise ValueError(f"Invalid sensor name: {sensor_name}")
-          sensor_id = self.factory_sensor_info[sensor_name].sensor_id
-          sensor_ids.append(sensor_id)
-      else:
-        sensor_ids = None
-
+      sensor_ids = self._resolve_sensor_ids(sensor_names)
       return self._capture(
           camera_config=camera_config,
           timeout=timeout,

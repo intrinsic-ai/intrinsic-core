@@ -78,6 +78,7 @@ py_library(
         "//intrinsic_sdk/intrinsic/util/grpc:error_handling",
         "//intrinsic_sdk/intrinsic/util/grpc:interceptor",
         "@com_github_grpc_grpc//src/python/grpcio/grpc:grpcio",
+        "@com_google_absl_py//absl/logging",
         "@intrinsic_apis//intrinsic/assets/proto/v1:resolved_dependency_py_pb2",
         "@intrinsic_apis//intrinsic/perception/proto/v1:camera_config_py_pb2",
         "@intrinsic_apis//intrinsic/perception/proto/v1:camera_identifier_py_pb2",
