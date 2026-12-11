@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from collections.abc import Mapping
+import contextlib
 import enum
 from typing import Optional
 from typing import Union
@@ -92,16 +93,19 @@ def _create_stub(
     channel_creds = grpc.local_channel_credentials()
     channel = grpc.secure_channel(connection_params.address, channel_creds)
 
-  try:
-    grpc.channel_ready_future(channel).result(timeout=connect_timeout)
-  except grpc.FutureTimeoutError as e:
-    raise errors.Client.ServerError("Failed to connect to ICON server") from e
+  with contextlib.ExitStack() as stack:
+    stack.callback(channel.close)
+    try:
+      grpc.channel_ready_future(channel).result(timeout=connect_timeout)
+    except grpc.FutureTimeoutError as e:
+      raise errors.Client.ServerError("Failed to connect to ICON server") from e
 
-  channel = grpc.intercept_channel(
-      channel, interceptor.HeaderAdderInterceptor(connection_params.headers)
-  )
-
-  return service_pb2_grpc.IconApiStub(channel)
+    intercepted_channel = grpc.intercept_channel(
+        channel, interceptor.HeaderAdderInterceptor(connection_params.headers)
+    )
+    stub = service_pb2_grpc.IconApiStub(intercepted_channel)
+    stack.pop_all()
+    return stub
 
 
 class Client:

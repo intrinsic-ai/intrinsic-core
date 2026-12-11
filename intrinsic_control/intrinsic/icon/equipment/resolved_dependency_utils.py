@@ -14,6 +14,7 @@
 
 """Helper functions to interact with ICON ResolvedDependency assets in Python."""
 
+import contextlib
 import dataclasses
 from typing import Optional
 from typing import TypeAlias
@@ -395,30 +396,33 @@ def connect_to_icon_resolved_dependency(
   except (asset_utils.MissingInterfaceError, asset_utils.NotGRPCError) as e:
     raise KeyError("No ICON connection config was provided.") from e
 
-  try:
-    grpc.channel_ready_future(channel).result(timeout=connect_timeout)
-  except grpc.FutureTimeoutError as e:
-    raise errors.Client.ServerError("Failed to connect to ICON server") from e
+  with contextlib.ExitStack() as stack:
+    stack.callback(channel.close)
+    try:
+      grpc.channel_ready_future(channel).result(timeout=connect_timeout)
+    except grpc.FutureTimeoutError as e:
+      raise errors.Client.ServerError("Failed to connect to ICON server") from e
 
-  client = icon_api.Client(service_pb2_grpc.IconApiStub(channel))
-  config = client.get_config()
-  out = IconResolvedDependency(
-      client=client, server_name=config.server_config.name
-  )
+    client = icon_api.Client(service_pb2_grpc.IconApiStub(channel))
+    config = client.get_config()
+    out = IconResolvedDependency(
+        client=client, server_name=config.server_config.name
+    )
 
-  for part_config in config.part_configs:
-    if not part_config.part_type_name:
-      raise errors.Client.ServerError(
-          "ICON server returned empty part_type_name for part"
-          f" '{part_config.name}'."
-      )
-    if not part_config.hardware_resource_name:
-      raise errors.Client.ServerError(
-          "ICON server returned empty hardware_resource_name for part"
-          f" '{part_config.name}'."
-      )
-    out.parts.setdefault(part_config.part_type_name, {})[
-        part_config.name
-    ] = part_config.hardware_resource_name
-    out.part_configs[part_config.name] = part_config
-  return out
+    for part_config in config.part_configs:
+      if not part_config.part_type_name:
+        raise errors.Client.ServerError(
+            "ICON server returned empty part_type_name for part"
+            f" '{part_config.name}'."
+        )
+      if not part_config.hardware_resource_name:
+        raise errors.Client.ServerError(
+            "ICON server returned empty hardware_resource_name for part"
+            f" '{part_config.name}'."
+        )
+      out.parts.setdefault(part_config.part_type_name, {})[
+          part_config.name
+      ] = part_config.hardware_resource_name
+      out.part_configs[part_config.name] = part_config
+    stack.pop_all()
+    return out

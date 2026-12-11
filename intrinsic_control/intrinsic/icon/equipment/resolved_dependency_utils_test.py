@@ -132,9 +132,12 @@ class ConnectToIconResolvedDependencyTest(absltest.TestCase):
         42.0,
     )
 
+  @mock.patch.object(
+      resolved_dependency_utils.asset_utils, "connect", autospec=True
+  )
   @mock.patch.object(grpc, "channel_ready_future", autospec=True)
   def test_connect_to_icon_resolved_dependency_raises_server_error_on_timeout(
-      self, mock_ready_future
+      self, mock_ready_future, mock_connect
   ):
     mock_ready_future.return_value.result.side_effect = (
         grpc.FutureTimeoutError()
@@ -146,11 +149,15 @@ class ConnectToIconResolvedDependencyTest(absltest.TestCase):
           dep, connect_timeout=0.5
       )
     mock_ready_future.return_value.result.assert_called_once_with(timeout=0.5)
+    mock_connect.return_value.close.assert_called_once()
 
+  @mock.patch.object(
+      resolved_dependency_utils.asset_utils, "connect", autospec=True
+  )
   @mock.patch.object(grpc, "channel_ready_future", autospec=True)
   @mock.patch.object(icon_api, "Client", autospec=True)
   def test_connect_to_icon_resolved_dependency_populates_parts(
-      self, mock_client_cls, mock_ready_future
+      self, mock_client_cls, mock_ready_future, mock_connect
   ):
     mock_client = mock_client_cls.return_value
     mock_client.get_config.return_value = service_pb2.GetConfigResponse(
@@ -200,6 +207,7 @@ class ConnectToIconResolvedDependencyTest(absltest.TestCase):
     )
 
     mock_ready_future.return_value.result.assert_called_once_with(timeout=5)
+    mock_connect.return_value.close.assert_not_called()
     self.assertEqual(icon_resolved_dependency.client, mock_client)
     self.assertEqual(icon_resolved_dependency.server_name, "icon_server")
     self.assertEqual(
@@ -224,10 +232,13 @@ class ConnectToIconResolvedDependencyTest(absltest.TestCase):
         },
     )
 
+  @mock.patch.object(
+      resolved_dependency_utils.asset_utils, "connect", autospec=True
+  )
   @mock.patch.object(grpc, "channel_ready_future", autospec=True)
   @mock.patch.object(icon_api, "Client", autospec=True)
   def test_connect_to_icon_resolved_dependency_raises_server_error_on_empty_part_type_name(
-      self, mock_client_cls, mock_ready_future
+      self, mock_client_cls, mock_ready_future, mock_connect
   ):
     del mock_ready_future
     mock_client = mock_client_cls.return_value
@@ -244,11 +255,15 @@ class ConnectToIconResolvedDependencyTest(absltest.TestCase):
 
     with self.assertRaises(errors.Client.ServerError):
       resolved_dependency_utils.connect_to_icon_resolved_dependency(dep)
+    mock_connect.return_value.close.assert_called_once()
 
+  @mock.patch.object(
+      resolved_dependency_utils.asset_utils, "connect", autospec=True
+  )
   @mock.patch.object(grpc, "channel_ready_future", autospec=True)
   @mock.patch.object(icon_api, "Client", autospec=True)
   def test_connect_to_icon_resolved_dependency_raises_server_error_on_empty_hardware_resource_name(
-      self, mock_client_cls, mock_ready_future
+      self, mock_client_cls, mock_ready_future, mock_connect
   ):
     del mock_ready_future
     mock_client = mock_client_cls.return_value
@@ -265,6 +280,7 @@ class ConnectToIconResolvedDependencyTest(absltest.TestCase):
 
     with self.assertRaises(errors.Client.ServerError):
       resolved_dependency_utils.connect_to_icon_resolved_dependency(dep)
+    mock_connect.return_value.close.assert_called_once()
 
 
 class IconResolvedDependencyMethodsTest(absltest.TestCase):
