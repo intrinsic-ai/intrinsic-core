@@ -4012,6 +4012,13 @@ absl::StatusOr<DescriptorPoolId> ProtobufManager::AddDescriptorPool(
     std::string_view operation_name) {
   const DescriptorPoolId next_pool_id = GenerateNextDescriptorPoolId();
 
+  // Strip source_code_info from all file descriptors since it is not needed to
+  // build a DescriptorDatabase, and DescriptorPool.
+  for (google::protobuf::FileDescriptorProto& file :
+       *file_descriptor_set.mutable_file()) {
+    file.clear_source_code_info();
+  }
+
   INTR_RETURN_IF_ERROR(AddStandardMessageTypes(file_descriptor_set));
 
   auto db = std::make_unique<google::protobuf::SimpleDescriptorDatabase>();

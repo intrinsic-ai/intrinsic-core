@@ -135,7 +135,8 @@ class ProtobufManager {
   void RemoveProto(ProtoMessageId id) ABSL_LOCKS_EXCLUDED(protos_mutex_);
   void RemoveAllProtos() ABSL_LOCKS_EXCLUDED(protos_mutex_);
 
-  // The passed file_descriptor_set is moved into the DescriptorPoolInfo
+  // The passed file_descriptor_set is moved into the DescriptorPoolInfo.
+  // Strips source_code_info from all file descriptors.
   absl::StatusOr<DescriptorPoolId> AddDescriptorPool(
       google::protobuf::FileDescriptorSet file_descriptor_set,
       std::string_view display_name, std::string_view type_url_prefix,
