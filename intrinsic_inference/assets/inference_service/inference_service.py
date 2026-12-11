@@ -42,6 +42,7 @@ GRPC_OPTIONS = [
 MAX_PUBSUB_RETRIEVAL_TIMEOUT_IN_SECONDS = 30.0
 
 
+
 @dataclasses.dataclass
 class RuntimeState:
   """Mutable runtime state of the inference service, protected by _state_lock.
