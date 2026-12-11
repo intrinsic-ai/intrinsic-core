@@ -55,7 +55,7 @@ cc_library(
     hdrs = ["outfeed_component.h"],
     deps = [
         "@abseil-cpp//absl/log",
-        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
         "@gz-math",
         "@gz-sim",
     ],

@@ -31,7 +31,10 @@ import (
 )
 
 type fakeSimOutfeedService struct {
-	count int
+	count   int
+	removed bool
+	err     error
+	lastReq *simoutfeedpb.ProcessOutfeedRequest
 }
 
 func trivialFakeSimOutfeed() *fakeSimOutfeedService {
@@ -41,8 +44,12 @@ func trivialFakeSimOutfeed() *fakeSimOutfeedService {
 }
 
 func (so *fakeSimOutfeedService) ProcessOutfeed(ctx context.Context, request *simoutfeedpb.ProcessOutfeedRequest, opts ...grpc.CallOption) (*simoutfeedpb.ProcessOutfeedResponse, error) {
+	so.lastReq = request
+	if so.err != nil {
+		return nil, so.err
+	}
 	if so.count == 0 {
-		return &simoutfeedpb.ProcessOutfeedResponse{}, nil
+		return &simoutfeedpb.ProcessOutfeedResponse{Removed: so.removed}, nil
 	}
 
 	so.count--
@@ -149,6 +156,91 @@ func TestProcessOutfeed(t *testing.T) {
 				}
 			} else if test.expectedErrorCode != codes.OK {
 				t.Errorf("SpawnObject(%v): OK, want %q.", request, test.expectedErrorCode)
+			}
+		})
+	}
+}
+
+func TestProcessOutfeedByName(t *testing.T) {
+	tests := []struct {
+		name              string
+		request           *outfeedpb.ProcessOutfeedRequest
+		simRemoved        bool
+		simErr            error
+		expectedErrorCode codes.Code
+		expectedRemoved   bool
+	}{
+		{
+			name: "Removes by object_name without position",
+			request: &outfeedpb.ProcessOutfeedRequest{
+				ObjectName: "my_object",
+			},
+			simRemoved:        true,
+			expectedErrorCode: codes.OK,
+			expectedRemoved:   true,
+		},
+		{
+			name: "Forwards removed=false from noop sim client",
+			request: &outfeedpb.ProcessOutfeedRequest{
+				ObjectName: "my_object",
+			},
+			simRemoved:        false,
+			expectedErrorCode: codes.OK,
+			expectedRemoved:   false,
+		},
+		{
+			name: "Forwards NotFound from simulator without retrying",
+			request: &outfeedpb.ProcessOutfeedRequest{
+				ObjectName: "missing_object",
+			},
+			simErr:            status.Error(codes.NotFound, "not found"),
+			expectedErrorCode: codes.NotFound,
+		},
+		{
+			name: "Rejects object_name combined with position",
+			request: &outfeedpb.ProcessOutfeedRequest{
+				ObjectName: "my_object",
+				Position:   &vecpb.Vector3{X: 1.0, Y: 2.0, Z: 3.0},
+			},
+			expectedErrorCode: codes.InvalidArgument,
+		},
+		{
+			name: "Rejects object_name combined with prefix",
+			request: &outfeedpb.ProcessOutfeedRequest{
+				ObjectName: "my_object",
+				Prefix:     "my_",
+			},
+			expectedErrorCode: codes.InvalidArgument,
+		},
+		{
+			name:              "Rejects empty request",
+			request:           &outfeedpb.ProcessOutfeedRequest{},
+			expectedErrorCode: codes.InvalidArgument,
+		},
+	}
+
+	for _, test := range tests {
+		test := test
+		t.Run(test.name, func(t *testing.T) {
+			fakeSim := &fakeSimOutfeedService{removed: test.simRemoved, err: test.simErr}
+			server, err := Create(fakeSim, time.Second, 5*time.Second)
+			if err != nil {
+				t.Fatalf("Create failed: %v", err)
+			}
+			resp, err := server.ProcessOutfeed(context.Background(), test.request)
+			if got := status.Code(err); got != test.expectedErrorCode {
+				t.Fatalf("ProcessOutfeed(%v): got code %v, want %v (err=%v)", test.request, got, test.expectedErrorCode, err)
+			}
+			if test.expectedErrorCode == codes.OK {
+				if resp.GetRemoved() != test.expectedRemoved {
+					t.Errorf("resp.GetRemoved() = %v, want %v", resp.GetRemoved(), test.expectedRemoved)
+				}
+				if fakeSim.lastReq.GetObjectName() != test.request.GetObjectName() {
+					t.Errorf("forwarded ObjectName = %q, want %q", fakeSim.lastReq.GetObjectName(), test.request.GetObjectName())
+				}
+				if fakeSim.lastReq.GetPosition() != nil {
+					t.Errorf("forwarded Position = %v, want nil", fakeSim.lastReq.GetPosition())
+				}
 			}
 		})
 	}

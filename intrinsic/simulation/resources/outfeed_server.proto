@@ -31,9 +31,19 @@ message ProcessOutfeedRequest {
   // The world object name prefix that we will remove from the bounds specified
   // by this outfeed request.
   string prefix = 3;
+
+  // If set, removes only the world object with this exact name (returns
+  // NOT_FOUND if no matching object exists in simulation; succeeds as a no-op
+  // with removed=false outside physics simulation). Cannot be combined with
+  // position, bounds, or prefix (returns INVALID_ARGUMENT if combined).
+  string object_name = 4;
 }
 
-message ProcessOutfeedResponse {}
+message ProcessOutfeedResponse {
+  // True if at least one object was removed from simulation. Always false when
+  // running outside physics simulation (no-op).
+  bool removed = 1;
+}
 
 // This service removes objects in simulation based on the configured outfeed in
 // the world.

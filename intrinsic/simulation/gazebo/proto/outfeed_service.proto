@@ -34,11 +34,19 @@ message ProcessOutfeedRequest {
   // by this outfeed request. Ignored if the outfeed_resource_name is non-empty.
   string prefix = 4;
 
+  // If set, removes only the world object with this exact name (returns
+  // NOT_FOUND if no matching object exists). Cannot be combined with
+  // position, bounds, or prefix (returns INVALID_ARGUMENT if combined).
+  string object_name = 5;
+
   reserved 1;
   reserved "outfeed_resource_name";
 }
 
-message ProcessOutfeedResponse {}
+message ProcessOutfeedResponse {
+  // True if at least one object was removed from simulation.
+  bool removed = 1;
+}
 
 service OutfeedService {
   // Removes all of the products whose origin is currently occupying the volume

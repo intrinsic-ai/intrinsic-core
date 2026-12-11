@@ -80,14 +80,19 @@ func (s *SimOutfeedServer) ProcessOutfeed(ctx context.Context, req *outfeedpb.Pr
 		return nil, status.Error(codes.Internal, "Sim outfeed service doesn't have valid connection to simulator")
 	}
 
-	if req.GetPosition() == nil {
-		return nil, status.Error(codes.InvalidArgument, "Outfeed requires at least a position set.")
+	if req.GetObjectName() != "" {
+		if req.GetPosition() != nil || req.GetBounds() != nil || req.GetPrefix() != "" {
+			return nil, status.Error(codes.InvalidArgument, "Cannot specify both object_name and position/bounds/prefix.")
+		}
+	} else if req.GetPosition() == nil {
+		return nil, status.Error(codes.InvalidArgument, "Outfeed requires either object_name or position set.")
 	}
 	log.InfoContextf(ctx, "Processing outfeed request: %v", req)
 	simReq := &simoutfeedpb.ProcessOutfeedRequest{
-		Position: req.GetPosition(),
-		Bounds:   req.GetBounds(),
-		Prefix:   req.GetPrefix(),
+		Position:   req.GetPosition(),
+		Bounds:     req.GetBounds(),
+		Prefix:     req.GetPrefix(),
+		ObjectName: req.GetObjectName(),
 	}
 
 	// It could be the case that we request to remove an object before the
@@ -98,7 +103,7 @@ func (s *SimOutfeedServer) ProcessOutfeed(ctx context.Context, req *outfeedpb.Pr
 	// returning an error.
 	startTime := time.Now()
 	for {
-		_, err := s.cl.ProcessOutfeed(ctx, simReq)
+		simResp, err := s.cl.ProcessOutfeed(ctx, simReq)
 		if grpcStatus, ok := status.FromError(errors.Cause(err)); ok && grpcStatus.Code() == codes.Unavailable {
 			if s.retryDuration-time.Since(startTime) < s.retryInterval {
 				return nil, status.Errorf(codes.DeadlineExceeded, "Outfeed resource timed out when connecting to simulator: %v", err)
@@ -106,8 +111,13 @@ func (s *SimOutfeedServer) ProcessOutfeed(ctx context.Context, req *outfeedpb.Pr
 			time.Sleep(s.retryInterval)
 			continue
 		}
+		if err != nil {
+			return nil, err
+		}
 
-		return &outfeedpb.ProcessOutfeedResponse{}, err
+		return &outfeedpb.ProcessOutfeedResponse{
+			Removed: simResp.GetRemoved(),
+		}, nil
 	}
 }
 

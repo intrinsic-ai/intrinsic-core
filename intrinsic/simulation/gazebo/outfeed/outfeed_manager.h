@@ -17,12 +17,12 @@
 
 #include <memory>
 #include <string>
+#include <string_view>
 #include <variant>
 
 #include "absl/base/thread_annotations.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/flags/declare.h"
-#include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "grpcpp/server.h"
 #include "grpcpp/support/status.h"
@@ -91,11 +91,13 @@ class GZ_SIM_VISIBLE OutfeedManager
 
   std::unique_ptr<grpc::Server> outfeed_service_ = nullptr;
 
-  absl::Status RemoveProduct(gz::sim::Entity model_entity,
-                             gz::sim::EntityComponentManager& ecm);
+  absl::StatusOr<bool> RemoveProductByName(
+      std::string_view object_name, gz::sim::EntityComponentManager& ecm);
+  absl::StatusOr<bool> RemoveProductByBounds(
+      const OutfeedByBounds& by_bounds, gz::sim::EntityComponentManager& ecm);
 
   // OutfeedCmdData is a notification from the calling RPC that we would
-  // like to remove some objects from simulataion.
+  // like to remove some objects from simulation.
   intrinsic::ConcurrentQueue<OutfeedCmdData> to_be_outfed_;
 
   std::unique_ptr<gz::sim::SdfEntityCreator> entity_creator_ = nullptr;

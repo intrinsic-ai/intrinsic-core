@@ -18,15 +18,16 @@
 #include <memory>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/flags/flag.h"
+#include "absl/functional/overload.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/match.h"
-#include "absl/strings/substitute.h"
 #include "absl/synchronization/notification.h"
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
@@ -43,6 +44,7 @@
 #include "gz/sim/SdfEntityCreator.hh"
 #include "gz/sim/Types.hh"
 #include "gz/sim/Util.hh"
+#include "gz/sim/components/Model.hh"
 #include "gz/sim/components/Pose.hh"
 #include "gz/sim/components/World.hh"
 #include "intrinsic/math/proto_conversion.h"
@@ -160,30 +162,51 @@ grpc::Status OutfeedManager::ProcessOutfeed(
     grpc::ServerContext* context,
     const xfa::simulation::ProcessOutfeedRequest* request,
     xfa::simulation::ProcessOutfeedResponse* response) {
+  if (!request->object_name().empty()) {
+    if (request->has_position() || request->has_bounds() ||
+        !request->prefix().empty()) {
+      return InvalidArgumentErrorBuilderGrpc()
+             << "Cannot specify both object_name and position/bounds/prefix.";
+    }
+  } else if (!request->has_position()) {
+    return InvalidArgumentErrorBuilderGrpc()
+           << "Outfeed requires either object_name or position to be set.";
+  } else if (request->prefix().empty()) {
+    return InvalidArgumentErrorBuilderGrpc()
+           << "Must specify object name prefix for outfeed.";
+  }
+
   const absl::Duration kOutfeedTimeout = absl::Seconds(5);
   const absl::Time start_time = absl::Now();
 
-  OutfeedCmdData outfeed_request{
-      .world_pos = gz::math::eigen3::convert(
-          intrinsic_proto::FromProto(request->position())),
-      .bounds = kDefaultOutfeedBounds,
-      .prefix = request->prefix(),
-  };
-
-  if (request->has_bounds()) {
-    outfeed_request.bounds = gz::math::eigen3::convert(
-        intrinsic_proto::FromProto(request->bounds()));
+  OutfeedTarget target;
+  if (!request->object_name().empty()) {
+    target = OutfeedByName{.object_name = request->object_name()};
+  } else {
+    target = OutfeedByBounds{
+        .world_pos = gz::math::eigen3::convert(
+            intrinsic_proto::FromProto(request->position())),
+        .bounds = request->has_bounds()
+                      ? gz::math::eigen3::convert(
+                            intrinsic_proto::FromProto(request->bounds()))
+                      : kDefaultOutfeedBounds,
+        .prefix = request->prefix(),
+    };
   }
 
   struct OutfeedNotification {
-    absl::Status outfeed_status;
+    absl::StatusOr<bool> outfeed_result;
     absl::Notification outfeed_notification;
   };
   auto notification = std::make_shared<OutfeedNotification>();
 
-  outfeed_request.callback = [notification](const absl::Status& s) {
-    notification->outfeed_status = s;
-    notification->outfeed_notification.Notify();
+  OutfeedCmdData outfeed_request{
+      .target = std::move(target),
+      .callback =
+          [notification](const absl::StatusOr<bool>& result) {
+            notification->outfeed_result = result;
+            notification->outfeed_notification.Notify();
+          },
   };
 
   INTR_RETURN_IF_ERROR_GRPC(ToGrpcStatus(
@@ -195,33 +218,103 @@ grpc::Status OutfeedManager::ProcessOutfeed(
            << ". Is the simulator running very slow?";
   }
 
-  absl::Status outfeed_result = notification->outfeed_status;
-  LOG(INFO) << "Serviced outfeed request with status: " << outfeed_result;
-  return ToGrpcStatus(outfeed_result);
+  absl::StatusOr<bool> outfeed_result = notification->outfeed_result;
+  LOG(INFO) << "Serviced outfeed request with status: "
+            << outfeed_result.status();
+  if (!outfeed_result.ok()) {
+    return ToGrpcStatus(outfeed_result.status());
+  }
+  response->set_removed(*outfeed_result);
+  return grpc::Status::OK;
 }
 
-absl::Status OutfeedManager::RemoveProduct(
-    gz::sim::Entity model_entity, gz::sim::EntityComponentManager& ecm) {
-  // Delete the object from the sim world
-  auto world_id_component = ecm.Component<WorldObjectResourceId>(model_entity);
-  if (world_id_component == nullptr) {
-    return absl::InternalError(
-        absl::Substitute("Could not find world resource id for product '$0'.",
-                         gz::sim::scopedName(model_entity, ecm, "::", false)));
-  }
-  const std::string object_id = world_id_component->Data();
-
+absl::StatusOr<bool> OutfeedManager::RemoveProductByName(
+    std::string_view object_name, gz::sim::EntityComponentManager& ecm) {
   world::ObjectWorldClient sim_world_client(simulator_world_id_,
                                             object_world_service_stub_);
-  INTR_ASSIGN_OR_RETURN(
-      world::WorldObject product_object,
-      sim_world_client.GetObject(ObjectWorldResourceId(object_id)));
-  LOG(INFO) << "Removing product from outfeed: " << product_object.Name();
-  INTR_RETURN_IF_ERROR(sim_world_client.DeleteObject(product_object));
+  absl::StatusOr<world::WorldObject> product_object =
+      sim_world_client.GetObject(intrinsic::WorldObjectName(object_name));
+  INTR_RETURN_IF_ERROR(product_object.status());
 
-  // Delete the object from the simulator.
-  entity_creator_->RequestRemoveEntity(model_entity);
-  return absl::OkStatus();
+  LOG(INFO) << "Removing product from outfeed: " << product_object->Name();
+
+  // Remove from sim_world, then remove from Gazebo
+  INTR_RETURN_IF_ERROR(sim_world_client.DeleteObject(*product_object));
+
+  gz::sim::Entity model_entity = ecm.EntityByComponents(
+      gz::sim::components::Model(),
+      WorldObjectResourceId(product_object->Id().value()));
+  if (model_entity != gz::sim::kNullEntity) {
+    entity_creator_->RequestRemoveEntity(model_entity);
+  } else {
+    LOG(WARNING) << "Could not find Gazebo model entity for product '"
+                 << product_object->Name() << "' (resource id: '"
+                 << product_object->Id().value() << "').";
+  }
+  return true;
+}
+
+absl::StatusOr<bool> OutfeedManager::RemoveProductByBounds(
+    const OutfeedByBounds& by_bounds, gz::sim::EntityComponentManager& ecm) {
+  if (by_bounds.prefix.empty()) {
+    return InvalidArgumentErrorBuilder()
+           << "Must specify object name prefix for outfeed.";
+  }
+
+  // Find all entities within the bounds that have a product PPR name.
+  absl::flat_hash_map<gz::sim::Entity, std::string> entity_object_names;
+  ecm.Each<intrinsic::simulation::WorldObjectName>(
+      [&by_bounds, &ecm, &entity_object_names](
+          const gz::sim::Entity& entity,
+          const intrinsic::simulation::WorldObjectName* object_name) {
+        // Does this entity have a world pose? If so we can update its pose in
+        // the Intrinsic world.
+        if (ecm.Component<gz::sim::components::Pose>(entity) == nullptr) {
+          return true;
+        }
+
+        const gz::math::AxisAlignedBox worldBoundsBox(
+            by_bounds.world_pos - 0.5 * by_bounds.bounds,
+            by_bounds.world_pos + 0.5 * by_bounds.bounds);
+
+        gz::math::Pose3d pose = gz::sim::worldPose(entity, ecm);
+        if (worldBoundsBox.Contains(pose.Pos())) {
+          entity_object_names[entity] = object_name->Data();
+        }
+        return true;
+      });
+
+  // For each entity, if it matches the outfeed configuration then we need to
+  // remove it.
+  world::ObjectWorldClient sim_world_client(simulator_world_id_,
+                                            object_world_service_stub_);
+  bool removed = false;
+  for (auto&& [entity, object_name] : entity_object_names) {
+    if (!absl::StartsWith(object_name, by_bounds.prefix)) {
+      continue;
+    }
+
+    // Delete the object from the sim world.
+    auto world_id_component = ecm.Component<WorldObjectResourceId>(entity);
+    if (world_id_component == nullptr) {
+      return InternalErrorBuilder().LogError()
+             << "Could not find world resource id for product '"
+             << gz::sim::scopedName(entity, ecm, "::", false) << "'.";
+    }
+    INTR_ASSIGN_OR_RETURN(world::WorldObject product_object,
+                          sim_world_client.GetObject(ObjectWorldResourceId(
+                              world_id_component->Data())),
+                          _.LogError());
+    LOG(INFO) << "Removing product from outfeed: " << product_object.Name();
+    INTR_RETURN_IF_ERROR(sim_world_client.DeleteObject(product_object))
+        .LogError();
+
+    // Delete the object from the simulator.
+    entity_creator_->RequestRemoveEntity(entity);
+    removed = true;
+  }
+
+  return removed;
 }
 
 void OutfeedManager::PreUpdate(const gz::sim::UpdateInfo& _info,
@@ -233,52 +326,18 @@ void OutfeedManager::PreUpdate(const gz::sim::UpdateInfo& _info,
     processed_entities.push_back(entity);
 
     const OutfeedCmdData& data = cmd->Data();
-    if (data.prefix.empty()) {
-      data.callback(InvalidArgumentErrorBuilder()
-                    << "Must specify object name prefix for outfeed.");
-      return true;
-    }
+    absl::StatusOr<bool> result =
+        std::visit(absl::Overload{
+                       [&](const OutfeedByName& by_name) {
+                         return RemoveProductByName(by_name.object_name, ecm);
+                       },
+                       [&](const OutfeedByBounds& by_bounds) {
+                         return RemoveProductByBounds(by_bounds, ecm);
+                       },
+                   },
+                   data.target);
 
-    const gz::math::Vector3d& outfeed_bounds = data.bounds;
-
-    // Find all entities within the bounds that have a product PPR name.
-    absl::flat_hash_map<gz::sim::Entity, std::string> entity_object_names;
-    ecm.Each<intrinsic::simulation::WorldObjectName>(
-        [outfeed_pos = data.world_pos, &outfeed_bounds, &ecm,
-         &entity_object_names](
-            const gz::sim::Entity& entity,
-            const intrinsic::simulation::WorldObjectName* object_name) {
-          // Does this entity have a world pose? If so we can update its pose in
-          // the Intrinsic world.
-          if (ecm.Component<gz::sim::components::Pose>(entity) == nullptr) {
-            return true;
-          }
-
-          const gz::math::AxisAlignedBox worldBoundsBox(
-              outfeed_pos - 0.5 * outfeed_bounds,
-              outfeed_pos + 0.5 * outfeed_bounds);
-
-          gz::math::Pose3d pose = gz::sim::worldPose(entity, ecm);
-          if (worldBoundsBox.Contains(pose.Pos())) {
-            entity_object_names[entity] = object_name->Data();
-          }
-          return true;
-        });
-
-    // For each entity, if it matches the outfeed configuration then we need to
-    // remove it.
-    for (auto&& [entity, object_name] : entity_object_names) {
-      if (absl::StartsWith(object_name, data.prefix)) {
-        INTR_RETURN_IF_ERROR(RemoveProduct(entity, ecm))
-            .LogError()
-            .With([data](const absl::Status& s) {
-              data.callback(s);
-              return false;
-            });
-      }
-    }
-
-    data.callback(absl::OkStatus());
+    data.callback(result);
     return true;
   });
 
