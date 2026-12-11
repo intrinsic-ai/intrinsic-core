@@ -203,6 +203,8 @@ var (
 		"gpu.intel.com/xe":   {},
 	}
 	allowedEtherCatDriverNames = map[string]struct{}{
+		// EtherLab main-device plugin (see //incode/kubernetes/ethercat_device_plugin/discovery.go).
+		"etherlab.intrinsic.ai/ethercat-main-device": {},
 	}
 	// allowedK8sResourceNames specifies allowed k8s resource labels for resource requirements. Any
 	// resource that is not in this list (or matched by allowedK8sResourceNamesRegex) will not be

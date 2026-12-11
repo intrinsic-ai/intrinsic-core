@@ -52,6 +52,7 @@ helm_chart(
     images = {
         # keep-sorted start
         "artifacts_service": "//intrinsic/storage/artifacts:artifacts-service-image.tar",
+        "ethercat_device_plugin": "//incode/kubernetes/ethercat_device_plugin:ethercat-device-plugin-image.tar",
         "geometry": "//intrinsic_runtime/intrinsic/geometry/service:geometry-image.tar",
         "hot_shared_state": "//intrinsic/storage/hot_shared_state:hot-shared-state-image.tar",
         "http_gateway_service": "//intrinsic_runtime/httpjson:http-gateway-image.tar",
@@ -92,6 +93,7 @@ helm_chart(
         "//intrinsic_runtime/intrinsic/world/binary:world-template",
         "//intrinsic_runtime/intrinsic/world/service/updater:world_updater_template",
         "//intrinsic_runtime/solution_service:solution-service-template",
+        "//incode/kubernetes/ethercat_device_plugin:ethercat-device-plugin-templates",
         # keep-sorted end
     ] + [
         # keep-sorted start

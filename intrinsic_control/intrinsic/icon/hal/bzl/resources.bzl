@@ -63,6 +63,9 @@ wrap_in_any_textproto = rule(
 
 
 def _hal_manifest_impl(ctx):
+    if ctx.attr.running_ethercat_oss and ctx.attr.requires_etherlab:
+        fail("running_ethercat_oss and requires_etherlab are mutually exclusive")
+
     out = ctx.actions.declare_file("%s.textproto" % ctx.label.name)
 
     args = ctx.actions.args().add(
@@ -71,6 +74,9 @@ def _hal_manifest_impl(ctx):
     ).add(
         ctx.attr.provides_service_inspection,
         format = "--provides_service_inspection=%s",
+    ).add(
+        ctx.attr.requires_etherlab,
+        format = "--requires_etherlab=%s",
     ).add(
         ctx.attr.requires_rtpc_node,
         format = "--requires_rtpc_node=%s",
@@ -136,6 +142,13 @@ hardware_module_manifest = rule(
         "provides_service_inspection": attr.bool(
             default = False,
             doc = "Flag to indicate that the module provides service inspection",
+        ),
+        "requires_etherlab": attr.bool(
+            default = False,
+            doc = """If the hardware module requires an EtherLab main-device allocated via the
+            ethercat-device-plugin Kubernetes DaemonSet (mutually exclusive with
+            running_ethercat_oss). Target clusters must deploy ethercat-device-plugin in
+            intrinsic-base.""",
         ),
         "requires_rtpc_node": attr.bool(
             default = True,
