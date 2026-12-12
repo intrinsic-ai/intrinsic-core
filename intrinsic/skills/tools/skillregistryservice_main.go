@@ -56,7 +56,6 @@ import (
 	"intrinsic/util/go/shutdown"
 
 	log "github.com/golang/glog"
-	"go.opencensus.io/plugin/ocgrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/reflection"
@@ -105,7 +104,6 @@ func main() {
 		telemetry.WithTracing(*opencensusTracing), // on-prem!
 		telemetry.WithProbability(*traceProbability),
 		telemetry.EnableMetrics(*prometheusPort),
-		telemetry.WithViews(ocgrpc.DefaultServerViews),
 	)
 
 	lis, err := net.Listen("tcp", fmt.Sprintf("0.0.0.0:%d", *port))
@@ -114,17 +112,16 @@ func main() {
 	}
 	log.InfoContextf(ctx, "Server is now listening on port: %d", *port)
 
-	server := grpc.NewServer(grpc.StatsHandler(&ocgrpc.ServerHandler{}))
+	server := grpc.NewServer(telemetry.NewOtelGRPCServerOptions()...)
 	if err != nil {
 		log.ExitContextf(ctx, "Failed to create new grpcprod server: %v", err)
 	}
-	runtimeDBConn, err := grpc.NewClient(
-		*runtimeDbServiceAddress,
+	runtimeDBOpts := append(telemetry.NewOtelGRPCClientOptions(),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithStatsHandler(new(ocgrpc.ClientHandler)),
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(math.MaxInt)),
 		grpc.WithDefaultCallOptions(grpc.MaxCallSendMsgSize(math.MaxInt)),
 	)
+	runtimeDBConn, err := grpc.NewClient(*runtimeDbServiceAddress, runtimeDBOpts...)
 	if err != nil {
 		log.ExitContextf(ctx, "Failed to establish connection to the runtime db service %q: %v", *runtimeDbServiceAddress, err)
 	}
