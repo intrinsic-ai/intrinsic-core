@@ -45,7 +45,10 @@ go_library(
     name = "gzffile",
     srcs = ["gzffile.go"],
     importpath = "intrinsic/scene/gzfile/gzffile",
-    visibility = ["//intrinsic_sdk/intrinsic/assets/scene_objects:__pkg__"],
+    visibility = [
+        "//intrinsic_sdk/intrinsic/assets/scene_objects:__pkg__",
+        "//intrinsic_sdk/intrinsic/tools/inbuild/cmd/scene_object:__pkg__",
+    ],
     deps = [
         "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_go_proto",
         "@org_golang_google_protobuf//proto",
