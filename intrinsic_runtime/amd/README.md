@@ -2,7 +2,8 @@
 
 Scripts for running Intrinsic Core and the OMTS demo on a single AMD GPU
 workstation (developed on a Ryzen AI Max+ PRO 395 with ROCm 10.2). See
-`PORTING_TO_AMD.md` at the repository root for the port itself.
+`intrinsic_amd_port_report.md` at the repository root for a summary of the
+port itself.
 
 | Script | Runs as | Purpose |
 |---|---|---|
