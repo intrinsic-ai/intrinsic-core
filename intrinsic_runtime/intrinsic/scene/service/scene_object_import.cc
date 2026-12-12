@@ -163,8 +163,11 @@ class SceneObjectImportImpl {
   std::unique_ptr<GeometryClientWithProcessGeometryCache> geometry_client_;
   std::unique_ptr<ImportedSceneInstantiator> imported_scene_instantiator_;
 
-  std::shared_ptr<longrunning::OperationSchedulerInterface> scheduler_;
   std::unique_ptr<SceneObjectImporter> importer_;
+  // Declared last so that if this holds the last reference to the scheduler,
+  // all background operation workers are cancelled and joined before
+  // `importer_` and its dependencies are destroyed.
+  std::shared_ptr<longrunning::OperationSchedulerInterface> scheduler_;
 };
 
 SceneObjectImportImpl::SceneObjectImportImpl(

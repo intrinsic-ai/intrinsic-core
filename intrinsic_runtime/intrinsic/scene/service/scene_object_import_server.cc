@@ -184,7 +184,11 @@ absl::Status RunSceneObjectImportServer(
       auto scene_object_edit_service,
       scene_object::SceneObjectEditServiceImpl::CreateService());
 
-  intrinsic::longrunning::OperationsServiceImpl operations_service(scheduler);
+  // Moves `scheduler` so `services` holds the last reference after
+  // `operations_service` is destroyed, ensuring background workers are joined
+  // before `services` internals are torn down.
+  intrinsic::longrunning::OperationsServiceImpl operations_service(
+      std::move(scheduler));
 
   // Set the authentication mechanism.
   // NOTE(pushkarj): Loas2ServerCredentials is not available for config=gce,
