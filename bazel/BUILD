@@ -248,7 +248,10 @@ cc_library(
         ":gpu_backend_hip": [],
         "//conditions:default": ["@platforms//:incompatible"],
     }),
-    deps = ["@rocm//:hip_headers"],
+    deps = [
+        "@abseil-cpp//absl/base:no_destructor",
+        "@rocm//:hip_headers",
+    ],
     alwayslink = True,
 )
 

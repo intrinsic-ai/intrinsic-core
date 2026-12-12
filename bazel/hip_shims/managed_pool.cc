@@ -33,6 +33,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "absl/base/no_destructor.h"
+
 namespace {
 
 using MallocManagedFn = hipError_t (*)(void**, size_t, unsigned int);
@@ -111,7 +113,7 @@ class ManagedPool {
 };
 
 ManagedPool& Pool() {
-  static ManagedPool* pool = new ManagedPool();  // never destroyed on purpose
+  static absl::NoDestructor<ManagedPool> pool;  // never destroyed on purpose
   return *pool;
 }
 
