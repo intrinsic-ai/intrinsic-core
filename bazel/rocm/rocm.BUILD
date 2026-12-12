@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-# BUILD file for the system ROCm installation, exposed as @rocm.
+# BUILD file for the system ROCm 10.2 installation, exposed as @rocm.
 # Used only when building with --//bazel:gpu_backend=hip.
 
 load("@rules_cc//cc:cc_import.bzl", "cc_import")

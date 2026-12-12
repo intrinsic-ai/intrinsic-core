@@ -968,12 +968,14 @@ use_repo(
 
 new_local_repository = use_repo_rule("@bazel_tools//tools/build_defs/repo:local.bzl", "new_local_repository")
 
-# System ROCm installation for the HIP build of the GPU libraries
+# System ROCm 10.2 installation for the HIP build of the GPU libraries
 # (--//bazel:gpu_backend=hip). Only resolved when a HIP target is built.
+# /opt/rocm/core-10.2 is the directory AMD's ROCm 10.2 packages install to;
+# naming it keeps another ROCm release found at /opt/rocm from being used.
 new_local_repository(
     name = "rocm",
     build_file = "//bazel/rocm:rocm.BUILD",
-    path = "/opt/rocm",
+    path = "/opt/rocm/core-10.2",
 )
 
 # SCALE (CUDA toolchain for AMD GPUs) for the CUDA reference build of the GPU

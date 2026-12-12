@@ -10,14 +10,17 @@ a non-zero exit code on any failure. Logs go to `$LOG_DIR`.
 
 | Tier | Checks | Needs | Time |
 |---|---|---|---|
-| `kernels` | `hdr_mertens_test` (HDR fusion against OpenCV) and `image_proc_test` (pixelwise, resize, smoothing, pyramids against exact references), built with `--//bazel:gpu_backend=hip` | the GPU, ROCm 10.2 | minutes, more on a cold build |
+| `kernels` | `hdr_mertens_test` (HDR fusion against OpenCV) and `image_proc_test` (pixelwise, resize, smoothing, pyramids against exact references), built with `--//bazel:gpu_backend=hip` | the GPU, ROCm 10.2: the compiler from `/opt/rocm/core-10.2`, the runtime from the Python environment (below) | minutes, more on a cold build |
 | `models` | `model_parity.py`: each ONNX model on the MIGraphX provider (FP16) against the CPU provider (FP32) with fixed random inputs: the generated `smallnet`, the FoundationPose refiner and scorer; SAM 3 encoders with `WITH_SAM3=1` | the GPU, a Python environment (below), the model files | under a minute without SAM 3 |
 | `cluster` | all pods running; only `amd.com/gpu` requested, by the simulator and the pose estimator; one pose estimation after a scene reset against the expected pose; the inference service end to end with its test model assets; one vision-guided OMTS cycle | the cluster from `../recover_and_install.sh` | about ten minutes |
 
 ## Setup
 
-Python environment for the `models` tier and the inference client, from the
-repository's hashed lock file:
+Python environment for the `kernels` and `models` tiers and the inference
+client, from the repository's hashed lock file. Its `rocm-sdk-core` package
+is the ROCm 10.2 runtime: the kernel tests load it through
+`LD_LIBRARY_PATH`, as the images do, so a different ROCm release in the
+host's loader configuration is not used.
 
 ```bash
 uv venv --python 3.11 /mnt/models/venvs/amd-ort

@@ -18,7 +18,8 @@
 #   run_regression.sh [kernels] [models] [cluster]     (default: all three)
 #
 # kernels  The HIP build of the perception GPU kernels against their CPU
-#          references (bazel test, needs the GPU).
+#          references (bazel test, needs the GPU and PARITY_PYTHON, whose
+#          rocm-sdk-core package is the ROCm 10.2 runtime the tests load).
 # models   Each ONNX model on the MIGraphX provider against the CPU provider
 #          (model_parity.py, needs the GPU and PARITY_PYTHON).
 # cluster  The deployed OMTS demo: pod health and GPU requests, one pose
@@ -71,12 +72,22 @@ omts_bazel() {  # bazel in the OMTS workspace against this checkout
 }
 
 tier_kernels() {
-  local target name
+  local target name rocm_lib
+  # The tests load the ROCm 10.2 runtime of the Python environment, the
+  # package the images carry (//bazel/rocm:rocm_core_layer), not whichever
+  # ROCm release the host's loader configuration names.
+  if ! rocm_lib="$("${PARITY_PYTHON}" -c 'import os, _rocm_sdk_core
+print(os.path.join(os.path.dirname(_rocm_sdk_core.__file__), "lib"))' \
+      2> "${LOG_DIR}/kernels-rocm-runtime.log")"; then
+    report FAIL kernels "no ROCm 10.2 runtime in PARITY_PYTHON, see ${LOG_DIR}/kernels-rocm-runtime.log"
+    return
+  fi
   for target in \
     //intrinsic_perception/intrinsic/perception/gpu/cuda_hdr:hdr_mertens_test \
     //intrinsic_perception/intrinsic/perception/gpu/cuda_image_proc:image_proc_test; do
     name="${target##*:}"
     if (cd "${CORE_DIR}" && bazel test --//bazel:gpu_backend=hip --test_output=errors \
+        "--test_env=LD_LIBRARY_PATH=${rocm_lib}" \
         "${target}") > "${LOG_DIR}/kernels-${name}.log" 2>&1; then
       report PASS "kernels/${name}"
     else

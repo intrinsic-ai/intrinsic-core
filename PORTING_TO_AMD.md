@@ -324,7 +324,7 @@ and both problems it solved are handled by the two forwarding headers.
 1. **Host.** Ubuntu 24.04 LTS, in-tree `amdgpu`. Keep well over 10 percent
    free on the filesystem holding `/var/lib/kubelet`, `/var/lib/rancher`,
    `/var/lib/file-storage`, and `/opt/rocm`, or bind-mount them to a data
-   partition. Add `/etc/ld.so.conf.d/rocm.conf` with `/opt/rocm/lib`. Service
+   partition. Add `/etc/ld.so.conf.d/rocm.conf` with `/opt/rocm/core-10.2/lib`. Service
    containers need the `render` and `video` groups or a udev rule.
 2. **ROCm 10.2.0** from AMD's apt repository through `amdgpu-install` 31.70,
    `--usecase=rocm --no-dkms`, then `amdrocm-core-dev10.2-gfx1151`.
@@ -335,7 +335,11 @@ and both problems it solved are handled by the two forwarding headers.
 4. **Cluster.** `setup_k3s.sh`, then the generic device plugin advertising
    `amd.com/gpu` x48; the renderer maps `nvidia.com/gpu` requests to it.
 5. **Kernels.** `bazel build --//bazel:gpu_backend=hip <targets>`; nothing
-   else. hipify-clang and hipcc come from `/opt/rocm` through `@rocm`.
+   else. hipify-clang and hipcc come from `/opt/rocm/core-10.2`, the directory
+   the ROCm 10.2 packages install to, through `@rocm`. The built programs
+   run on the ROCm 10.2 runtime of the `rocm-sdk-core` Python package: in the
+   images through `//bazel/rocm:rocm_core_layer`, in the kernel tests
+   through the Python environment of step 3 (`run_regression.sh`).
 6. **Validation.** The differential tests against OpenCV, then the SCALE
    configuration of the same tests for the CUDA reference.
 
@@ -420,8 +424,9 @@ Pose estimator port (added 2026-11-25):
   packages every kernel launch fails with `hipErrorInvalidKernelFile`.
 - The ROCm execution provider is gone from ONNX Runtime since 1.23; MIGraphX
   is the only GPU provider and it is an out-of-tree plugin.
-- AMD's Radeon packaging installs to a plain `/opt/rocm` and ships
-  `hipify-clang` in the core set; MIGraphX is pip-only.
+- AMD's ROCm 10.2 packages install to `/opt/rocm/core-10.2`, not to
+  `/opt/rocm` itself, and ship `hipify-clang` in the core set; MIGraphX is
+  pip-only.
 - Objects compiled by an external compiler must use the repository's
   from-source libc++, obtained from the toolchain via `cc_common`, or they do
   not link.
