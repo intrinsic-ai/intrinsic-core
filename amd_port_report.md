@@ -73,6 +73,11 @@ intrinsic_runtime/amd/tests/run_regression.sh kernels models cluster
 The cluster needs a Kubernetes device plugin that offers the GPU as
 `amd.com/gpu`. It is not part of this branch.
 
+The demo that the install script deploys and the `cluster` tests run is the
+Open Machine Tending Solution (OMTS, repository `intrinsic-omts`). Its branch
+`AMD_acceleration` has its own summary, `amd_port_report.md` at the root of
+that repository, and holds the script the `cluster` tests use to run a cycle.
+
 ## Known limits
 
 - The SAM 3 box decoder runs on the CPU until

@@ -170,8 +170,7 @@ fi
 
 # A solution deploy removes registered pose estimators. The upstream prompt
 # "cuboid" with threshold 0.15 does not detect the workpiece in the simulated
-# camera image ("Known limits" in intrinsic_amd_port_report.md), hence these
-# defaults.
+# camera image ("Known limits" in amd_port_report.md), hence these defaults.
 say "register the workpiece pose estimator"
 (cd "${OMTS_DIR}" && bazel run -c opt "--override_module=intrinsic-core=${CORE_DIR}" \
   "@intrinsic-core//intrinsic_perception/intrinsic/perception/service/ioc_train_service/tools:register_using_ioc_train_service" -- \

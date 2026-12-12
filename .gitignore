@@ -71,5 +71,5 @@ Sessionx.vim
 # Agent planning files stay local.
 /intrinsic_inference_amd_*_plan.md
 
-# Local HTML rendering of intrinsic_amd_port_report.md.
-/intrinsic_amd_port_report.html
+# Local HTML rendering of amd_port_report.md.
+/amd_port_report.html
