@@ -5,17 +5,35 @@ uses an NVIDIA GPU today: the perception GPU kernels, the pose estimator
 (FoundationPose and SAM 3, optionally FoundationStereo), the inference
 service, and the camera rendering of the Gazebo simulator.
 
-One build flag selects the AMD build:
+Moving to an AMD GPU takes one build flag:
 
 ```
 --//bazel:gpu_backend=hip
 ```
 
-Without the flag the build selects the same sources, images and manifests as
-before. No CUDA source file, skill, behavior or interface of this repository
-is edited. The port is made of build rules, AMD variants of images and
-manifests, two patches on external libraries, helper scripts and tests:
-63 files, 50 of them new and 13 changed.
+Add it to a build command, and the same targets are built for the AMD GPU:
+the kernels, the service images and their manifests. No skill, behavior,
+interface or solution has to change.
+
+The port is straightforward, because it stays in the build:
+
+- **No source file of this repository is edited.** Of the 63 files of the
+  port, 50 are new. The 13 changed ones are 12 Bazel build files and
+  `.gitignore`.
+- **The CUDA sources are used as they are.** AMD's hipify-clang converts them
+  to HIP, AMD's counterpart of CUDA, when they are built. There is no second
+  copy to maintain.
+- **Each inference engine has an AMD counterpart behind the same interface.**
+  MIGraphX, AMD's inference engine, takes the place of TensorRT for
+  FoundationPose and SAM 3. Two patches on the two external libraries of the
+  pose estimator add it.
+- **Images and manifests have an AMD variant.** The existing asset targets
+  select it when the flag is set.
+- **A build without the flag is the same as before.** It selects the same
+  sources, images and manifests.
+
+The build machine needs ROCm 10.2, AMD's GPU software, and the cluster needs
+a Kubernetes device plugin for the AMD GPU; see "Build, deploy and test".
 
 **Every file name in this report is a link.** It opens the history of that
 file on this branch: the list of commits that touched it. Click a commit
@@ -36,7 +54,7 @@ stack), HIP (its programming interface, the counterpart of CUDA) and MIGraphX
 
 ## What was changed
 
-| Part | NVIDIA build (default) | AMD build | What the port adds |
+| Part | NVIDIA build | AMD build (with the flag) | What the port adds |
 |---|---|---|---|
 | GPU kernels (image processing, HDR fusion) | CUDA, compiled by nvcc | HIP, compiled by hipcc | Build rules only. The existing `cuda_library` macro converts the unchanged CUDA sources with hipify-clang at build time. A pooled allocator for GPU memory is linked into HIP builds. |
 | FoundationPose refiner and scorer | TensorRT | MIGraphX, 16-bit floating point | A second inference runner next to the TensorRT one, as a patch on the external library, chosen at build time. |
@@ -53,9 +71,10 @@ stack), HIP (its programming interface, the counterpart of CUDA) and MIGraphX
 A few files carry the design. Read them in this order, in seven steps; the
 rest follows from them.
 
-1. [`bazel/BUILD`]: the flag `gpu_backend` with its three values (`cuda`, the
-   default; `hip`; `scale`) and the settings that every other change selects
-   on.
+1. [`bazel/BUILD`]: the flag `gpu_backend` with its three values, `cuda`,
+   `hip` and `scale`, and the settings that every other change selects on. A
+   build command that does not name the flag gets `cuda`, so existing
+   commands work as before.
 2. [`bazel/cc_macros.bzl`]: the existing macro `cuda_library` now builds each
    CUDA library in three variants and hands out the one the flag names.
 3. [`bazel/hip.bzl`]: the rules behind the AMD variant. hipify-clang converts
@@ -75,10 +94,13 @@ rest follows from them.
 
 ## Look closely at
 
-These are the places where a mistake would do the most harm.
+Most of the port only takes effect when the AMD flag is set. The five points
+below deserve the closest reading: the first two are shared with the NVIDIA
+build, and the other three decide memory use, numerical accuracy and what the
+build downloads.
 
 - **The macro that the NVIDIA build also uses.** Every CUDA library of the
-  default build goes through `cuda_library` in [`bazel/cc_macros.bzl`]. It
+  NVIDIA build goes through `cuda_library` in [`bazel/cc_macros.bzl`]. It
   used to hand a package outside its listed source directories straight to
   the CUDA rule; it now always splits the headers into their own library, and
   marks the CUDA variant as not buildable under `hip` and `scale`.
@@ -135,8 +157,8 @@ the SCALE build differ from OpenCV by the same amounts.
 
 Not checked:
 
-- The default (NVIDIA) build was not tested, and no result was compared with
-  an NVIDIA GPU. No NVIDIA machine was available.
+- The NVIDIA build was not tested on this branch, and no result was compared
+  with an NVIDIA GPU. No NVIDIA machine was available.
 - Everything ran on one machine: Ryzen AI Max+ PRO 395, Radeon 8060S, ROCm
   10.2.0, Ubuntu 24.04.
 - No continuous-integration job runs any of this.
