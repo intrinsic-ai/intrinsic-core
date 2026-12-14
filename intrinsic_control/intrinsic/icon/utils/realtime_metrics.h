@@ -21,7 +21,9 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 #include "absl/base/attributes.h"
@@ -309,8 +311,9 @@ using CycleTimeHistogram10 = CycleTimeHistogram<10>;
 struct CycleTimeMetrics {
   static absl::StatusOr<CycleTimeMetrics> Create(absl::Duration cycle_duration);
 
-  // Resets the values stored in the histograms to start a new measuring cycle.
-  void Reset();
+  // Resets the values stored in the histograms to start a new measuring cycle
+  // and increments `episode_counter` when set.
+  void Reset() INTRINSIC_CHECK_REALTIME_SAFE;
 
   // ApplyCommand start to ApplyCommand end.
   CycleTimeHistogram10 apply_command_duration;
@@ -325,7 +328,15 @@ struct CycleTimeMetrics {
   CycleTimeHistogram10 process_duration;
   // From ApplyCommand end to ReadStatus start. (=Hardware duration).
   CycleTimeHistogram10 execution_duration;
+  // Monotonic counter incremented on every `Reset()` so the non-RT publisher
+  // (`MetricsLogger`) can detect a new measurement episode and mint a fresh
+  // UUID. Unset (`std::nullopt`) on default-constructed `CycleTimeMetrics`.
+  std::optional<uint64_t> episode_counter;
 };
+
+static_assert(std::is_trivially_copyable_v<CycleTimeMetrics>,
+              "CycleTimeMetrics must stay trivially copyable for "
+              "RealtimeWriteQueue.");
 
 // Helper to measure cycle time metrics.
 // Optionally logs warnings when the cycle time is breached, or a
@@ -373,7 +384,7 @@ class CycleTimeMetricsHelper {
 
   // Resets the helper to the initial state.
   // Resets the values stored in the histograms to start a new measuring cycle.
-  void Reset();
+  void Reset() INTRINSIC_CHECK_REALTIME_SAFE;
   // Resets the read_status_start_ time so that the first ReadStatus cycle is
   // measured correctly when not calling `Reset()` to fully reset the metrics.
   // Call in `Activate` to reset the `read_status_start_` time.
@@ -482,6 +493,12 @@ void InsertNumericField(
     absl::string_view field_name,
     double field_value) INTRINSIC_NON_REALTIME_ONLY;
 
+void InsertStringField(
+    intrinsic_proto::performance::analysis::proto::PerformanceMetrics&
+        perf_metrics,
+    absl::string_view field_name,
+    absl::string_view field_value) INTRINSIC_NON_REALTIME_ONLY;
+
 void InsertListValueField(
     intrinsic_proto::performance::analysis::proto::PerformanceMetrics&
         perf_metrics,
@@ -585,9 +602,11 @@ ToPerformanceMetrics(absl::string_view metric_name,
 
 // Converts an instance of CycleTimeMetrics to a vector of PerformanceMetrics
 // protos for exporting. See ToPerformanceMetrics above for details on the proto
-// format.
+// format. When `episode_id` is non-empty, also inserts an "episode_id" string
+// field into every exported proto.
 std::vector<intrinsic_proto::performance::analysis::proto::PerformanceMetrics>
-ToPerformanceMetrics(const CycleTimeMetrics& metrics)
+ToPerformanceMetrics(const CycleTimeMetrics& metrics,
+                     absl::string_view episode_id = "")
     INTRINSIC_NON_REALTIME_ONLY;
 
 }  // namespace intrinsic::icon

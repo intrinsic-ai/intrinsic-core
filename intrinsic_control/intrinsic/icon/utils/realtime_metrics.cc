@@ -57,6 +57,7 @@ absl::StatusOr<CycleTimeMetrics> CycleTimeMetrics::Create(
                         CycleTimeHistogram10::Create(cycle_duration));
   INTR_ASSIGN_OR_RETURN(metrics.execution_duration,
                         CycleTimeHistogram10::Create(cycle_duration));
+  metrics.episode_counter = 0;
   return metrics;
 }
 
@@ -66,6 +67,11 @@ void CycleTimeMetrics::Reset() {
   duration_between_read_status_calls.Reset();
   process_duration.Reset();
   execution_duration.Reset();
+  // Advance the monotonic episode counter only when initialized via Create()
+  // so default-constructed structs stay unset (`std::nullopt`).
+  if (episode_counter.has_value()) {
+    ++(*episode_counter);
+  }
 }
 
 CycleTimeMetricsHelper::CycleTimeMetricsHelper(
@@ -321,6 +327,17 @@ void InsertNumericField(
       std::make_pair(std::string(field_name), field_value_proto));
 }
 
+void InsertStringField(
+    intrinsic_proto::performance::analysis::proto::PerformanceMetrics&
+        perf_metrics,
+    absl::string_view field_name,
+    absl::string_view field_value) INTRINSIC_NON_REALTIME_ONLY {
+  google::protobuf::Value field_value_proto;
+  field_value_proto.set_string_value(field_value);
+  perf_metrics.mutable_metrics()->mutable_metrics()->mutable_fields()->insert(
+      std::make_pair(std::string(field_name), field_value_proto));
+}
+
 void InsertListValueField(
     intrinsic_proto::performance::analysis::proto::PerformanceMetrics&
         perf_metrics,
@@ -430,8 +447,8 @@ google::protobuf::ListValue InsertGreaterEqualCycleDurationEntries(
 }  // namespace metrics_internal
 
 std::vector<intrinsic_proto::performance::analysis::proto::PerformanceMetrics>
-ToPerformanceMetrics(const CycleTimeMetrics& metrics)
-    INTRINSIC_NON_REALTIME_ONLY {
+ToPerformanceMetrics(const CycleTimeMetrics& metrics,
+                     absl::string_view episode_id) INTRINSIC_NON_REALTIME_ONLY {
   std::vector<intrinsic_proto::performance::analysis::proto::PerformanceMetrics>
       metrics_protos;
   metrics_protos.reserve(5);
@@ -451,6 +468,12 @@ ToPerformanceMetrics(const CycleTimeMetrics& metrics)
   // From ApplyCommand end to ReadStatus start. (=Hardware duration).
   metrics_protos.push_back(
       ToPerformanceMetrics("execution_duration", metrics.execution_duration));
+  if (!episode_id.empty()) {
+    for (auto& metric_proto : metrics_protos) {
+      metrics_internal::InsertStringField(metric_proto, "episode_id",
+                                          episode_id);
+    }
+  }
   return metrics_protos;
 }
 
