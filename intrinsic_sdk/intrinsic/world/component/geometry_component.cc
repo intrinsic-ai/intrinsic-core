@@ -381,6 +381,16 @@ absl::Status GeometryComponentImpl::SetGeometryOptions(
 absl::Status GeometryComponentImpl::ApplyGeometryOptionOverridesImpl(
     const intrinsic_proto::world::GeometryOptions& options,
     absl::string_view geometry_set_name) {
+  for (const auto& [geo_name, proto_and_geo] :
+       geometries_.at(geometry_set_name)) {
+    if (!proto_and_geo.geo.has_value()) {
+      return FailedPreconditionErrorBuilder()
+             << "Cannot apply geometry option overrides for geometry '"
+             << geo_name << "' in set '" << geometry_set_name
+             << "' without a deserialized geometry. Deserialize the component "
+             << "with a GeometryDeserializer first.";
+    }
+  }
   for (auto& [_, proto_and_geo] : geometries_.at(geometry_set_name)) {
     GeometryOptions merged_options =
         proto_and_geo.geo->shape().GetExactGeometry().options();
