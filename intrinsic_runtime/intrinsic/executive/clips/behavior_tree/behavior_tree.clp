@@ -1274,7 +1274,7 @@
   (do-for-fact ((?tree behavior-tree)) (eq ?tree:id ?tree-id)
     (bind ?scopes (append$ ?scopes ?tree:blackboard-scope))
 
-    (do-for-fact ((?child-tree behavior-tree))
+    (do-for-all-facts ((?child-tree behavior-tree))
       (eq ?child-tree:parent-behavior-tree-id ?tree-id)
       (bind ?child-scopes
         (behavior-tree-get-contained-blackboard-scopes ?child-tree:id))
