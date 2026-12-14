@@ -545,9 +545,7 @@ class ProtoBuilder:
       stub: The gRPC stub to be used for communication with the service.
     """
     self._stub = stub
-    self._well_known_types_loaded = False
-    self._well_known_types = proto_builder_pb2.GetWellKnownTypesResponse()
-    self._well_known_types_imports = {}
+    self.update()
 
   @classmethod
   def connect(cls, grpc_channel: grpc.Channel) -> ProtoBuilder:
@@ -647,6 +645,17 @@ class ProtoBuilder:
     """
     self._load_well_known_types()
     return list(self._well_known_types.type_names)
+
+  def update(self) -> None:
+    """Clears all locally cached types.
+
+    The types are fetched again from the proto builder service when they are
+    needed next. Call this, e.g., after installing, updating or removing assets
+    in the solution.
+    """
+    self._well_known_types_loaded = False
+    self._well_known_types = proto_builder_pb2.GetWellKnownTypesResponse()
+    self._well_known_types_imports = {}
 
   def create_message(
       self,

@@ -352,7 +352,28 @@ class Solution:
       if with_doc:
         print(f"\n{inspect.getdoc(skill)}\n")
 
+  def update(self) -> None:
+    """Updates all locally cached data of the solution.
+
+    This includes the available skills and the types known to the proto builder.
+    Call this, e.g., after installing, updating or removing assets in the
+    solution.
+
+    All objects and classes provided through 'solution.skills' and
+    'solution.proto_builder' might be re-created, so anything obtained through
+    'solution.skills' and 'solution.proto_builder' should not be used anymore
+    after this method is called.
+    """
+    self.skills.update()
+    self.proto_builder.update()
+
   def update_skills(self) -> None:
+    """Updates all locally cached skill data of the solution.
+
+    All objects and classes provided through 'solution.skills' might be
+    re-created, so anything obtained through 'solution.skills' should not be
+    used anymore after this method is called.
+    """
     self.skills.update()
 
   def generate_stubs(self, output_path: str) -> None:
