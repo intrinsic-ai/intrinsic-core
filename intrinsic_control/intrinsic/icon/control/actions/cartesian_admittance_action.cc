@@ -284,10 +284,25 @@ RealtimeStatus CartesianAdmittanceAction::OnEnter(OnEnterParameters params)
       state_->ComputeJacobian(
           chain->GetTipId(),
           init_rt_cartesian_target.robot_tip_t_robot_tool.translation()));
+  // `RealTimeCartesianTarget` stores reference twist and acceleration in the
+  // task frame, whereas `ComputeJacobian` returns a base-frame Jacobian.
+  // Since the task frame is stationary w.r.t. base and both twists share the
+  // tool origin as reference point, transforming base -> task is a pure
+  // block-diagonal rotation by `task_q_base`.
+  const eigenmath::Quaterniond task_q_base =
+      init_rt_cartesian_target.robot_base_t_task.quaternion().conjugate();
+  const Twist init_twist_in_base(jacobian *
+                                 previously_commanded_joint_state.velocity);
   init_rt_cartesian_target.tool_reference_twist =
-      jacobian * previously_commanded_joint_state.velocity;
+      cartesian_impedance::RotateCartesianVector(task_q_base,
+                                                 init_twist_in_base);
+  // Note: the term from the Jacobian time derivative (J_dot * q_dot) is
+  // missing here.
+  const Acceleration init_acceleration_in_base(
+      jacobian * previously_commanded_joint_state.acceleration);
   init_rt_cartesian_target.tool_reference_acceleration =
-      jacobian * previously_commanded_joint_state.acceleration;
+      cartesian_impedance::RotateCartesianVector(task_q_base,
+                                                 init_acceleration_in_base);
 
   // Read sensed wrench, compute current wrench at tool and use it as
   // reference wrench for the controller.
@@ -327,10 +342,10 @@ RealtimeStatus CartesianAdmittanceAction::OnEnter(OnEnterParameters params)
   INTRINSIC_RT_RETURN_IF_ERROR(is_settled_criterion_->Initialize());
 
   // Reset current targets and controller internal state.
-  return controller_->ResetInternalState(
-      init_base_t_tool, init_rt_cartesian_target.tool_reference_twist,
-      init_rt_cartesian_target.tool_reference_acceleration,
-      previously_commanded_joint_state);
+  // `ResetInternalState` expects pose, twist, and acceleration in base frame.
+  return controller_->ResetInternalState(init_base_t_tool, init_twist_in_base,
+                                         init_acceleration_in_base,
+                                         previously_commanded_joint_state);
 }
 
 RealtimeStatus CartesianAdmittanceAction::SetCompleteReference(
@@ -426,7 +441,11 @@ RealtimeStatus CartesianAdmittanceAction::SenseSubStep(
   // robots.
   CartStatePVA cart_state_nominal;
   cart_state_nominal.pose = controller_->GetRobotTaskToTool();
-  cart_state_nominal.velocity = controller_->GetTwist();
+  cart_state_nominal.velocity = cartesian_impedance::RotateCartesianVector(
+      controller_->GetCartesianTarget()
+          ->robot_base_t_task.quaternion()
+          .conjugate(),
+      controller_->GetTwist());
   INTRINSIC_RT_ASSIGN_OR_RETURN(
       cartesian_impedance::RealTimeCartesianTarget cartesian_target,
       impedance_reference_generator_holder_.GetActiveReferenceGenerator()
