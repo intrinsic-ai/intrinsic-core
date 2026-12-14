@@ -111,5 +111,24 @@ using ServiceVariableTypes =
 INSTANTIATE_TYPED_TEST_SUITE_P(ServiceVariableTestSuite, ServiceVariableTest,
                                ServiceVariableTypes);
 
+TEST(ServiceVariableShortReadTest, ZeroInitializesReadBufferAcrossCalls) {
+  int call_count = 0;
+  ServiceVariable sv(
+      [&call_count](uint8_t* data, std::size_t size) -> absl::Status {
+        ++call_count;
+        if (call_count == 1) {
+          std::memset(data, 0xAB, size);
+        } else {
+          // Simulate a short upload writing only the low byte.
+          data[0] = 0x12;
+        }
+        return absl::OkStatus();
+      },
+      [](const uint8_t*, std::size_t) { return absl::OkStatus(); });
+
+  EXPECT_THAT(sv.Read<uint32_t>(), absl_testing::IsOkAndHolds(0xABABABABu));
+  EXPECT_THAT(sv.Read<uint32_t>(), absl_testing::IsOkAndHolds(0x00000012u));
+}
+
 }  // namespace
 }  // namespace intrinsic::fieldbus

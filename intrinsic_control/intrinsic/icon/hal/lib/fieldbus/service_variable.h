@@ -48,7 +48,7 @@ class ServiceVariable {
   absl::StatusOr<T> Read() {
     static_assert(std::is_arithmetic_v<T> || std::is_enum_v<T>);
     constexpr std::size_t kBufferSize = sizeof(T);
-    static T value;
+    T value{};
     INTR_RETURN_IF_ERROR(service_variable_read_(
         reinterpret_cast<uint8_t*>(&value), kBufferSize));
     return value;

@@ -796,5 +796,61 @@ using BitsetTypes =
 INSTANTIATE_TYPED_TEST_SUITE_P(BitsetHighestTest, BitsetHighestTest,
                                BitsetTypes);
 
+TEST(ProcessVariable, NonByteAlignedBitSizesDoNotCorruptAdjacentBitsOrReadOob) {
+  // Exact-sized buffer: BIT1 at bit_offset=7 fits within 1 byte; must not
+  // touch byte 1.
+  std::array<uint8_t, 1> single_byte = {0x80};
+  ProcessVariable bit1_at_7(single_byte.data(),
+                            ProcessVariable::kUnsignedIntegral,
+                            /*bit_size=*/1, /*bit_offset=*/7);
+  EXPECT_EQ(bit1_at_7.ReadUnchecked<std::bitset<1>>(), std::bitset<1>(1));
+  bit1_at_7.WriteUnchecked(std::bitset<1>(0));
+  EXPECT_EQ(single_byte[0], 0x00);
+
+  // BIT10 at bit_offset=2 fits inside 2 bytes; must not touch byte 2.
+  std::array<uint8_t, 2> two_bytes = {0xFF, 0xFF};
+  ProcessVariable bit10_at_2(two_bytes.data(),
+                             ProcessVariable::kUnsignedIntegral,
+                             /*bit_size=*/10, /*bit_offset=*/2);
+  bit10_at_2.WriteUnchecked(std::bitset<10>(0x155));
+  EXPECT_EQ(bit10_at_2.ReadUnchecked<std::bitset<10>>(),
+            std::bitset<10>(0x155));
+  // Only bits [2..11] change (bits 0..1 of byte 0 and bits 4..7 of byte 1 stay
+  // 1).
+  EXPECT_EQ(two_bytes[0], 0x57);
+  EXPECT_EQ(two_bytes[1], 0xF5);
+
+  // BIT2 at bit_offset=7 spills 1 bit into byte 1; bits 1..7 of byte 1 must
+  // remain preserved.
+  std::array<uint8_t, 3> buf_zeros = {0x00, 0x00, 0x00};
+  ProcessVariable bit2_zeros(buf_zeros.data(),
+                             ProcessVariable::kUnsignedIntegral,
+                             /*bit_size=*/2, /*bit_offset=*/7);
+  bit2_zeros.WriteUnchecked(std::bitset<2>(0b10));
+  EXPECT_EQ(buf_zeros[0], 0x00);
+  EXPECT_EQ(buf_zeros[1], 0x01);
+  EXPECT_EQ(bit2_zeros.ReadUnchecked<std::bitset<2>>(), std::bitset<2>(0b10));
+
+  std::array<uint8_t, 3> buf_ones = {0xFF, 0xFF, 0xFF};
+  ProcessVariable bit2_ones(buf_ones.data(), ProcessVariable::kUnsignedIntegral,
+                            /*bit_size=*/2, /*bit_offset=*/7);
+  bit2_ones.WriteUnchecked(std::bitset<2>(0b01));
+  EXPECT_EQ(buf_ones[0], 0xFF);
+  EXPECT_EQ(buf_ones[1], 0xFE);
+  EXPECT_EQ(bit2_ones.ReadUnchecked<std::bitset<2>>(), std::bitset<2>(0b01));
+
+  // BIT10 at bit_offset=7 spills 1 bit into byte 2; bits 1..7 of byte 2 must
+  // remain preserved.
+  std::array<uint8_t, 3> buf10 = {0xFF, 0xFF, 0xAA};
+  ProcessVariable bit10_at_7(buf10.data(), ProcessVariable::kUnsignedIntegral,
+                             /*bit_size=*/10, /*bit_offset=*/7);
+  bit10_at_7.WriteUnchecked(std::bitset<10>(0x255));
+  EXPECT_EQ(bit10_at_7.ReadUnchecked<std::bitset<10>>(),
+            std::bitset<10>(0x255));
+  EXPECT_EQ(buf10[0], 0xFF);
+  EXPECT_EQ(buf10[1], 0x2A);
+  EXPECT_EQ(buf10[2], 0xAB);
+}
+
 }  // namespace
 }  // namespace intrinsic::fieldbus
