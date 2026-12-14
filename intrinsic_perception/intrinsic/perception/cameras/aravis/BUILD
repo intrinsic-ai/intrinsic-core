@@ -180,7 +180,7 @@ cc_dynamic_library(
         ":gmodule_wrapper",
         ":gobject_wrapper",
     ],
-    exports_filter = ["@zlib//:z"],
+    exports_filter = ["@zlib//:__subpackages__"],
     deps = select({
         ":host_glib_setting": ["//intrinsic/production/external/host_glib:gio"],
         "//conditions:default": ["@glib//gio"],
