@@ -44,7 +44,7 @@ enum class FootprintConflict : int {
 // cannot execute in parallel.
 class Footprint {
  public:
-  using IntersectFunction = std::function<bool(
+  using IntersectFunction = std::function<absl::StatusOr<bool>(
       const TransformedGeometry& left, const TransformedGeometry& right)>;
 
   // Add an entity reservation to the footprint.

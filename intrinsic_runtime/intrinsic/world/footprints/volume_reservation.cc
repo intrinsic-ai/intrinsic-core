@@ -75,9 +75,10 @@ absl::StatusOr<VolumeReservationConflict> VolumeReservation::HasConflict(
   }
 
   // Run the passed-in intersector function to determine if there's a conflict.
-  return intersector(*shape_data, *other_shape_data)
-             ? VolumeReservationConflict::kHasConflict
-             : VolumeReservationConflict::kNoConflict;
+  INTR_ASSIGN_OR_RETURN(const bool intersects,
+                        intersector(*shape_data, *other_shape_data));
+  return intersects ? VolumeReservationConflict::kHasConflict
+                    : VolumeReservationConflict::kNoConflict;
 }
 
 absl::StatusOr<intrinsic_proto::skills::VolumeReservation>

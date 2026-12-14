@@ -42,7 +42,7 @@ using VolumeReservationVariant = std::variant<TransformedGeometry>;
 //   2. the geometric volumes intersect
 class VolumeReservation {
  public:
-  using IntersectFunction = std::function<bool(
+  using IntersectFunction = std::function<absl::StatusOr<bool>(
       const TransformedGeometry& left, const TransformedGeometry& right)>;
 
   // Constructs a new VolumeReservation.

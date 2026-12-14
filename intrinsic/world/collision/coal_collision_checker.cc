@@ -25,6 +25,7 @@
 #include "absl/log/check.h"
 #include "absl/log/die_if_null.h"
 #include "absl/log/log.h"
+#include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "absl/synchronization/mutex.h"
 #include "absl/time/clock.h"
@@ -1254,8 +1255,8 @@ absl::StatusOr<geo::AxisAlignedBoundingBox3d> ComputeConservativeAABB(
 
 }  // namespace
 
-bool AreGeometriesInCollision(const TransformedGeometry& left,
-                              const TransformedGeometry& right) {
+absl::StatusOr<bool> AreGeometriesInCollision(
+    const TransformedGeometry& left, const TransformedGeometry& right) {
   const absl::StatusOr<geo::AxisAlignedBoundingBox3d> left_aabb =
       ComputeConservativeAABB(left);
   const absl::StatusOr<geo::AxisAlignedBoundingBox3d> right_aabb =
@@ -1266,9 +1267,9 @@ bool AreGeometriesInCollision(const TransformedGeometry& left,
 
   std::vector<CoalCollider> colliders_1;
   std::vector<CoalCollider> colliders_2;
-  CHECK_OK(AddCollidersFromTransformedGeometry(
+  INTR_RETURN_IF_ERROR(AddCollidersFromTransformedGeometry(
       left, PhysicalEntityId(kInvalidEntityId), colliders_1));
-  CHECK_OK(AddCollidersFromTransformedGeometry(
+  INTR_RETURN_IF_ERROR(AddCollidersFromTransformedGeometry(
       right, PhysicalEntityId(kInvalidEntityId), colliders_2));
   for (CoalCollider& collider : colliders_1) {
     collider.coal_obj.setTransform(ToCoalTransform(collider.entity_t_collider));
