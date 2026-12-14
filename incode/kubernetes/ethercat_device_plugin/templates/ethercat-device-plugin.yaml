@@ -40,6 +40,9 @@ spec:
           image: "{{ .Values.registry }}{{ .Values.images.ethercat_device_plugin }}"
           args:
             - /incode/kubernetes/ethercat_device_plugin/ethercat-device-plugin-bin
+          # Host /dev is mounted read-only below, so the default /dev/termination-log
+          # fails container creation (EROFS) on fresh nodes where that file does not exist.
+          terminationMessagePath: /tmp/termination-log
           resources:
             requests:
               cpu: "10m"
@@ -60,6 +63,8 @@ spec:
             - name: dev
               mountPath: /dev
               readOnly: true
+            - name: tmp
+              mountPath: /tmp
       volumes:
         - name: device-plugin
           hostPath:
@@ -67,3 +72,7 @@ spec:
         - name: dev
           hostPath:
             path: /dev
+        - name: tmp
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Mi
