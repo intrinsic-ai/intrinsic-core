@@ -21,30 +21,30 @@
 apiVersion: apps/v1
 kind: StatefulSet
 metadata:
-  name: rs-{{ .name }}
+  name: {{ printf "rs-%s" .name | quote }}
   labels:
-    solution.intrinsic.ai/instance: {{ .instance_name }}
+    solution.intrinsic.ai/instance: {{ .instance_name | quote }}
 spec:
   selector:
     matchLabels:
-      app: rs-{{ .name }}
+      app: {{ printf "rs-%s" .name | quote }}
   # We add this below to silence a lint.  That might be valid, but the existing
   # behavior seems to work, though it might have edge cases with problems.
   # TODO: b/463722014 - Remove or update once it's clear if this should be set.
   {{- if .test_only_disable_lint_b_463722014 }}
-  serviceName: rs-{{ .name }}
+  serviceName: {{ printf "rs-%s" .name | quote }}
   {{- end }}
   template:
     metadata:
       labels:
-        app: rs-{{ .name }}
+        app: {{ printf "rs-%s" .name | quote }}
         intrinsic.ai/platform-layer: resource
-        resource/{{ .name }}: "true"
-        solution.intrinsic.ai/instance: {{ .instance_name }}
+        {{ printf "resource/%s" .name | quote }}: "true"
+        solution.intrinsic.ai/instance: {{ .instance_name | quote }}
       annotations:
         # The pod should be restarted if the runtime context changes (and the Service doesn't
         # support DynamicReconfiguration).
-        context-id: {{ .context_id }}
+        context-id: {{ .context_id | quote }}
     spec:
 {{ .spec | indent 6 }}
 {{ $name := .name }}
@@ -54,11 +54,11 @@ spec:
 apiVersion: v1
 kind: Secret
 metadata:
-  name: rs-{{ $name }}-private-registry-key-{{ $index }}
+  name: {{ printf "rs-%s-private-registry-key-%d" $name $index | quote }}
   labels:
-    solution.intrinsic.ai/instance: {{ $instance_name }}
+    solution.intrinsic.ai/instance: {{ $instance_name | quote }}
 data:
-  .dockercfg: {{ $private_registry_key }}
+  .dockercfg: {{ $private_registry_key | quote }}
 type: kubernetes.io/dockercfg
 {{- end }}
 {{- end }}
@@ -66,23 +66,23 @@ type: kubernetes.io/dockercfg
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: rc-{{ .name }}
+  name: {{ printf "rc-%s" .name | quote }}
   labels:
-    solution.intrinsic.ai/instance: {{ .instance_name }}
+    solution.intrinsic.ai/instance: {{ .instance_name | quote }}
 data:
-  resource_id: {{ .instance_name }}
+  resource_id: {{ .instance_name | quote }}
   handle: istio-ingressgateway.app-ingress.svc.cluster.local:80
 binaryData:
-  runtime_config.pb: {{ .runtime_context_pb_base64 }}
+  runtime_config.pb: {{ .runtime_context_pb_base64 | quote }}
 ---
 # This configmap (unlike the one above) provides only metadata that can be
 # used by platform services to get more information on the Service.
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: rs-{{ .name }}
+  name: {{ printf "rs-%s" .name | quote }}
   labels:
-    solution.intrinsic.ai/instance: {{ .instance_name }}
+    solution.intrinsic.ai/instance: {{ .instance_name | quote }}
     # Indicates that the annotations meet a particular schema for use
     # by platform services. This could become a CRD in the future.
     solution.intrinsic.ai/service-metadata-version: "1"
@@ -99,31 +99,31 @@ metadata:
 apiVersion: v1
 kind: Service
 metadata:
-  name: rs-{{ .name }}
+  name: {{ printf "rs-%s" .name | quote }}
   labels:
-    app: rs-{{ .name }}
-    solution.intrinsic.ai/instance: {{ .instance_name }}
+    app: {{ printf "rs-%s" .name | quote }}
+    solution.intrinsic.ai/instance: {{ .instance_name | quote }}
 spec:
   ports:
     {{- if .service }}
     - port: {{ .service.port }}
-      name: grpc-rs-{{ .name }}
+      name: {{ printf "grpc-rs-%s" .name | quote }}
     {{- end }}
     {{- if .http }}
     - port: {{ .http.port }}
-      name: http-rs-{{ .name }}
+      name: {{ printf "http-rs-%s" .name | quote }}
       protocol: TCP
     {{- end }}
   selector:
-    app: rs-{{ .name }}
+    app: {{ printf "rs-%s" .name | quote }}
   type: ClusterIP
 ---
 apiVersion: networking.istio.io/v1beta1
 kind: VirtualService
 metadata:
-  name: rs-{{ .name }}
+  name: {{ printf "rs-%s" .name | quote }}
   labels:
-    solution.intrinsic.ai/instance: {{ .instance_name }}
+    solution.intrinsic.ai/instance: {{ .instance_name | quote }}
 spec:
   # hosts & gateways are boilerplate required for externally-reachable VirtualServices.
   hosts:
@@ -138,14 +138,14 @@ spec:
         {{- range .proto_prefixes }}
         - uri:
             # The URI prefix is based on the proto's package & service name.
-            prefix: {{ . }}
+            prefix: {{ . | quote }}
           headers:
             x-resource-instance-name:
-              exact: {{ $instance_name }}
+              exact: {{ $instance_name | quote }}
         {{- end }}
       route:
         - destination:
-            host: {{ .host_name }}
+            host: {{ .host_name | quote }}
             port:
               number: {{ .host_port }}
     {{- end }}
@@ -155,26 +155,26 @@ spec:
         # Route REST http request to the resource server. Choosing `resourceinstances` to not
         # collide with existing onprem frontend HTTP endpoints.
         - uri:
-            prefix: /api/resourceinstances/{{ .instance_name }}/
+            prefix: {{ printf "/api/resourceinstances/%s/" .instance_name | quote }}
         - uri:
-            exact: /api/resourceinstances/{{ .instance_name }}
+            exact: {{ printf "/api/resourceinstances/%s" .instance_name | quote }}
         # The HTTP route to services is not part of the "Intrinsic API" so we don't prefix it with
         # "/api" like many other HTTP routes. We cannot currently tell services (i.e. using a
         # service manifest) and resources (i.e. using a resource manifest) apart at this stage so we
         # provide both routes when HTTP routing is configured in the respective manifest.
         - uri:
-            prefix: {{ .http.path_prefix }}/
+            prefix: {{ printf "%s/" .http.path_prefix | quote }}
         - uri:
-            exact: {{ .http.path_prefix }}
+            exact: {{ .http.path_prefix | quote }}
       headers:
         request:
           set:
-            X-Forwarded-Prefix: {{ .http.path_prefix }}
+            X-Forwarded-Prefix: {{ .http.path_prefix | quote }}
       rewrite:
         uri: /
       route:
         - destination:
-            host: {{ .http.host_name }}
+            host: {{ .http.host_name | quote }}
             port:
               number: {{ .http.port }}
     {{- end }}
