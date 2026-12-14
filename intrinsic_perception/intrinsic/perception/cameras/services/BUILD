@@ -82,6 +82,7 @@ protoc_gen_openapi(
 
 intrinsic_http_image(
     name = "camera_service_http_image",
+    incompatible_disallow_installed_assets_resolver = True,
     openapi_yaml = ":camera_service_openapi",
     services = {
         "@intrinsic_apis//intrinsic/perception/proto/v1:camera_service_go_proto": "intrinsic_proto.perception.v1.CameraService",
