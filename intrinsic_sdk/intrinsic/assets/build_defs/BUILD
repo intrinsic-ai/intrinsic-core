@@ -44,6 +44,25 @@ go_binary(
 )
 
 go_binary(
+    name = "assetcatalogrefinfogen",
+    srcs = ["assetcatalogrefinfogen.go"],
+    importpath = "intrinsic/assets/build_defs/assetcatalogrefinfogen",
+    deps = [
+        "//intrinsic_sdk/intrinsic/assets:idutils",
+        "//intrinsic_sdk/intrinsic/assets:typeutils",
+        "//intrinsic_sdk/intrinsic/production:intrinsic",
+        "//intrinsic_sdk/intrinsic/util:flag",
+        "//intrinsic_sdk/intrinsic/util/proto:protoio",
+        "//intrinsic_sdk/intrinsic/util/proto:registryutil",
+        "@com_github_golang_glog//:go_default_library",
+        "@intrinsic_apis//intrinsic/assets/build_defs:asset_go_proto",
+        "@intrinsic_apis//intrinsic/assets/proto:asset_type_go_proto",
+        "@intrinsic_apis//intrinsic/assets/proto:id_go_proto",
+        "@org_golang_google_protobuf//types/descriptorpb:go_default_library",
+    ],
+)
+
+go_binary(
     name = "assetinstancegen",
     srcs = ["assetinstancegen.go"],
     embedsrcs = ["instance_config.textproto.tmpl"],
