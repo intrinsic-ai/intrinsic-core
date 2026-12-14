@@ -46,6 +46,9 @@ absl::Status WaitForChannelConnected(absl::string_view address,
 // services behind an Ingress without header-matching constraints, or for
 // channels created via ::intrinsic::assets::dependencies::Connect which
 // automatically inject headers into every request.
+//
+// Also supports in-process channels. For in-process and shut-down channels,
+// returns the health check result immediately without retrying.
 absl::Status WaitForChannelReady(
     std::shared_ptr<::grpc::Channel> channel,
     absl::Duration timeout = kGrpcClientConnectDefaultTimeout);

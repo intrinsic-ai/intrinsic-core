@@ -14,6 +14,7 @@
 
 #include "intrinsic/connect/cc/grpc/channel.h"
 
+#include <algorithm>
 #include <climits>
 #include <memory>
 #include <optional>
@@ -118,10 +119,21 @@ absl::Status WaitForChannelReady(std::shared_ptr<::grpc::Channel> channel,
                                  absl::Duration timeout) {
   const absl::Time deadline = intrinsic::ToDeadline(timeout);
   while (absl::Now() < deadline) {
-    if (channel->GetState(/*try_to_connect=*/true) != GRPC_CHANNEL_READY) {
+    grpc_connectivity_state state = channel->GetState(/*try_to_connect=*/true);
+    if (state == GRPC_CHANNEL_SHUTDOWN) {
+      // In-process gRPC channels are not client channels: `GetState()` reports
+      // `GRPC_CHANNEL_SHUTDOWN` and `WaitForConnected()` aborts. Probe health
+      // once directly (which also fails fast for genuinely shut-down channels
+      // instead of spinning until `deadline`).
+      return CheckChannelHealth(
+          channel,
+          std::min(kCheckChannelHealthTimeout, intrinsic::ToTimeout(deadline)),
+          /*server_instance_name=*/std::nullopt);
+    }
+    if (state != GRPC_CHANNEL_READY) {
       channel->WaitForConnected(absl::ToChronoTime(deadline));
     }
-    grpc_connectivity_state state = channel->GetState(/*try_to_connect=*/false);
+    state = channel->GetState(/*try_to_connect=*/false);
     if (state != GRPC_CHANNEL_READY) {
       LOG(WARNING) << "Channel not ready: state is "
                    << ConnectivityStateToString(state);
