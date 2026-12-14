@@ -58,6 +58,7 @@ absl::StatusOr<CycleTimeMetrics> CycleTimeMetrics::Create(
   INTR_ASSIGN_OR_RETURN(metrics.execution_duration,
                         CycleTimeHistogram10::Create(cycle_duration));
   metrics.episode_counter = 0;
+  metrics.episode_state = CycleTimeMetricsEpisodeState::kActive;
   return metrics;
 }
 
@@ -67,9 +68,11 @@ void CycleTimeMetrics::Reset() {
   duration_between_read_status_calls.Reset();
   process_duration.Reset();
   execution_duration.Reset();
-  // Advance the monotonic episode counter only when initialized via Create()
-  // so default-constructed structs stay unset (`std::nullopt`).
+  // Advance the monotonic episode counter and reset state to kActive only when
+  // initialized via Create() so default-constructed structs keep
+  // `episode_counter == std::nullopt` and `kUnknown`.
   if (episode_counter.has_value()) {
+    episode_state = CycleTimeMetricsEpisodeState::kActive;
     ++(*episode_counter);
   }
 }
@@ -92,7 +95,10 @@ absl::StatusOr<CycleTimeMetricsHelper> CycleTimeMetricsHelper::Create(
 void CycleTimeMetricsHelper::Reset() {
   metrics_.Reset();
   apply_command_start_ = TimeSteady::InfinitePast();
+  process_duration_pending_ = false;
   apply_command_end_ = TimeSteady::InfinitePast();
+  pending_read_status_start_ = TimeSteady::InfinitePast();
+  pending_read_status_prior_committed_ = false;
   read_status_start_ = TimeSteady::InfinitePast();
   read_status_end_ = TimeSteady::InfinitePast();
 
@@ -103,16 +109,13 @@ void CycleTimeMetricsHelper::Reset() {
 }
 
 void CycleTimeMetricsHelper::ResetReadStatusStart() {
+  pending_read_status_start_ = TimeSteady::InfinitePast();
+  pending_read_status_prior_committed_ = false;
   read_status_start_ = TimeSteady::InfinitePast();
 }
 
 RealtimeStatus CycleTimeMetricsHelper::ReadStatusStart() {
   const TimeSteady now = clock_.Now();
-  const TimeSteady previous_read_status_start = read_status_start_;
-  const absl::Duration duration_between_read_status_calls =
-      now - previous_read_status_start;
-  const absl::Duration& cycle_duration =
-      metrics_.read_status_duration.CycleDuration();
 
   if (metrics_.read_status_duration.NumEntries() >=
       std::numeric_limits<uint32_t>::max()) [[unlikely]] {
@@ -120,67 +123,87 @@ RealtimeStatus CycleTimeMetricsHelper::ReadStatusStart() {
     INTRINSIC_RT_LOG(INFO) << "Metrics reset due to overflow.";
   }
 
-  // Record `read_status_start_` before returning any error from prior-phase
-  // histograms. This ensures the matching `ReadStatusEnd()` call measures the
-  // current cycle instead of a stale start timestamp.
-  read_status_start_ = now;
-
-  if (apply_command_end_ != TimeSteady::InfinitePast()) [[likely]] {
-    previous_execution_duration_ = now - apply_command_end_;
-    INTRINSIC_RT_RETURN_IF_ERROR(
-        metrics_.execution_duration.Add(previous_execution_duration_));
-  }
-
-  if (previous_read_status_start != TimeSteady::InfinitePast()) [[likely]] {
-    INTRINSIC_RT_RETURN_IF_ERROR(
-        metrics_.duration_between_read_status_calls.Add(
-            duration_between_read_status_calls));
-
-    if (log_cycle_time_warnings_ &&
-        duration_between_read_status_calls >=
-            cycle_duration * kCycleTimeOverrunWarningFactor) [[unlikely]] {
-      // Non Throttled so we see all occurrences.
-      INTRINSIC_RT_LOG_THROTTLED(WARNING)
-          << "Long duration between read_status_calls: "
-          << duration_between_read_status_calls
-          << " expected: " << cycle_duration
-          << " [previous: rs=" << previous_read_status_duration_
-          << ", proc=" << previous_process_duration_
-          << ", ac=" << previous_apply_command_duration_
-          << ", exec=" << previous_execution_duration_ << "]";
-    }
-
-    if (log_cycle_time_warnings_ &&
-        duration_between_read_status_calls <=
-            cycle_duration * kCycleTimeUnderrunWarningFactor) [[unlikely]] {
-      // Non Throttled so we see all occurrences.
-      INTRINSIC_RT_LOG_THROTTLED(WARNING)
-          << "Short duration between read_status_calls: "
-          << duration_between_read_status_calls
-          << " expected: " << cycle_duration
-          << " [previous: rs=" << previous_read_status_duration_
-          << ", proc=" << previous_process_duration_
-          << ", ac=" << previous_apply_command_duration_
-          << ", exec=" << previous_execution_duration_ << "]";
-    }
-  }
-
+  // Capture the start timestamp without mutating histograms yet.
+  // `ReadStatusEnd()` commits `execution_duration`,
+  // `duration_between_read_status_calls`, and `read_status_duration` together
+  // so a caller can flush clean prior metrics and isolate a faulted
+  // `ReadStatus()` cycle into a separate episode before `ReadStatusEnd()` runs.
+  pending_read_status_start_ = now;
+  pending_read_status_prior_committed_ = false;
   return OkStatus();
 }
 
 RealtimeStatus CycleTimeMetricsHelper::ReadStatusEnd() {
   read_status_end_ = clock_.Now();
-  const absl::Duration& cycle_duration =
-      metrics_.read_status_duration.CycleDuration();
-  const absl::Duration max_op_duration =
-      cycle_duration * kSingleOpWarningFactor;
-  const absl::Duration duration = read_status_end_ - read_status_start_;
-
-  if (read_status_start_ == TimeSteady::InfinitePast()) [[unlikely]] {
+  if (pending_read_status_start_ == TimeSteady::InfinitePast()) [[unlikely]] {
     return FailedPreconditionError(
         "ReadStatusStart() was not called before ReadStatusEnd().");
   }
 
+  const TimeSteady current_read_status_start = pending_read_status_start_;
+  const absl::Duration& cycle_duration =
+      metrics_.read_status_duration.CycleDuration();
+  const absl::Duration max_op_duration =
+      cycle_duration * kSingleOpWarningFactor;
+
+  RealtimeStatus prior_phase_status = OkStatus();
+  if (!pending_read_status_prior_committed_) {
+    const TimeSteady previous_read_status_start = read_status_start_;
+    // Record `read_status_start_` before checking prior-phase durations so the
+    // next cycle measures from the current start timestamp even on error.
+    read_status_start_ = current_read_status_start;
+    pending_read_status_prior_committed_ = true;
+
+    if (apply_command_end_ != TimeSteady::InfinitePast()) [[likely]] {
+      previous_execution_duration_ =
+          current_read_status_start - apply_command_end_;
+      if (auto status =
+              metrics_.execution_duration.Add(previous_execution_duration_);
+          !status.ok() && prior_phase_status.ok()) {
+        prior_phase_status = status;
+      }
+    }
+
+    if (previous_read_status_start != TimeSteady::InfinitePast()) [[likely]] {
+      const absl::Duration duration_between_read_status_calls =
+          current_read_status_start - previous_read_status_start;
+      if (auto status = metrics_.duration_between_read_status_calls.Add(
+              duration_between_read_status_calls);
+          !status.ok() && prior_phase_status.ok()) {
+        prior_phase_status = status;
+      }
+
+      if (log_cycle_time_warnings_ &&
+          duration_between_read_status_calls >=
+              cycle_duration * kCycleTimeOverrunWarningFactor) [[unlikely]] {
+        // Non Throttled so we see all occurrences.
+        INTRINSIC_RT_LOG_THROTTLED(WARNING)
+            << "Long duration between read_status_calls: "
+            << duration_between_read_status_calls
+            << " expected: " << cycle_duration
+            << " [previous: rs=" << previous_read_status_duration_
+            << ", proc=" << previous_process_duration_
+            << ", ac=" << previous_apply_command_duration_
+            << ", exec=" << previous_execution_duration_ << "]";
+      }
+
+      if (log_cycle_time_warnings_ &&
+          duration_between_read_status_calls <=
+              cycle_duration * kCycleTimeUnderrunWarningFactor) [[unlikely]] {
+        // Non Throttled so we see all occurrences.
+        INTRINSIC_RT_LOG_THROTTLED(WARNING)
+            << "Short duration between read_status_calls: "
+            << duration_between_read_status_calls
+            << " expected: " << cycle_duration
+            << " [previous: rs=" << previous_read_status_duration_
+            << ", proc=" << previous_process_duration_
+            << ", ac=" << previous_apply_command_duration_
+            << ", exec=" << previous_execution_duration_ << "]";
+      }
+    }
+  }
+
+  const absl::Duration duration = read_status_end_ - current_read_status_start;
   INTRINSIC_RT_RETURN_IF_ERROR(metrics_.read_status_duration.Add(duration));
 
   if (log_cycle_time_warnings_ && duration >= max_op_duration) [[unlikely]] {
@@ -195,23 +218,19 @@ RealtimeStatus CycleTimeMetricsHelper::ReadStatusEnd() {
   }
 
   previous_read_status_duration_ = duration;
-  return OkStatus();
+  return prior_phase_status;
 };
 
 RealtimeStatus CycleTimeMetricsHelper::ApplyCommandStart() {
   const TimeSteady now = clock_.Now();
 
-  // Record `apply_command_start_` before returning any error from
-  // `process_duration.Add()` so `ApplyCommandEnd()` always sees the current
-  // start timestamp.
+  // Capture the start timestamp without mutating `process_duration` yet.
+  // `ApplyCommandEnd()` commits `process_duration` and
+  // `apply_command_duration` together so a caller can flush clean prior
+  // metrics and isolate a faulted `ApplyCommand()` cycle into a separate
+  // episode before `ApplyCommandEnd()` runs.
   apply_command_start_ = now;
-
-  if (read_status_end_ != TimeSteady::InfinitePast()) [[likely]] {
-    previous_process_duration_ = now - read_status_end_;
-    INTRINSIC_RT_RETURN_IF_ERROR(
-        metrics_.process_duration.Add(previous_process_duration_));
-  }
-
+  process_duration_pending_ = true;
   return OkStatus();
 }
 
@@ -221,6 +240,19 @@ RealtimeStatus CycleTimeMetricsHelper::ApplyCommandEnd() {
   if (apply_command_start_ == TimeSteady::InfinitePast()) [[unlikely]] {
     return FailedPreconditionError(
         "ApplyCommandStart() was not called before ApplyCommandEnd().");
+  }
+
+  RealtimeStatus prior_phase_status = OkStatus();
+  if (process_duration_pending_) {
+    process_duration_pending_ = false;
+    if (read_status_end_ != TimeSteady::InfinitePast()) [[likely]] {
+      previous_process_duration_ = apply_command_start_ - read_status_end_;
+      if (auto status =
+              metrics_.process_duration.Add(previous_process_duration_);
+          !status.ok()) {
+        prior_phase_status = status;
+      }
+    }
   }
 
   const absl::Duration& cycle_duration =
@@ -241,7 +273,7 @@ RealtimeStatus CycleTimeMetricsHelper::ApplyCommandEnd() {
         << ", proc=" << previous_process_duration_ << "]";
   }
   previous_apply_command_duration_ = duration;
-  return OkStatus();
+  return prior_phase_status;
 }
 
 ReadStatusScope::ReadStatusScope(CycleTimeMetricsHelper* metrics_helper,
@@ -468,8 +500,26 @@ ToPerformanceMetrics(const CycleTimeMetrics& metrics,
   // From ApplyCommand end to ReadStatus start. (=Hardware duration).
   metrics_protos.push_back(
       ToPerformanceMetrics("execution_duration", metrics.execution_duration));
-  if (!episode_id.empty()) {
-    for (auto& metric_proto : metrics_protos) {
+
+  absl::string_view episode_state_str = "unknown";
+  switch (metrics.episode_state) {
+    case CycleTimeMetricsEpisodeState::kUnknown:
+      episode_state_str = "unknown";
+      break;
+    case CycleTimeMetricsEpisodeState::kActive:
+      episode_state_str = "active";
+      break;
+    case CycleTimeMetricsEpisodeState::kDisabled:
+      episode_state_str = "disabled";
+      break;
+    case CycleTimeMetricsEpisodeState::kFaulted:
+      episode_state_str = "faulted";
+      break;
+  }
+  for (auto& metric_proto : metrics_protos) {
+    metrics_internal::InsertStringField(metric_proto, "episode_state",
+                                        episode_state_str);
+    if (!episode_id.empty()) {
       metrics_internal::InsertStringField(metric_proto, "episode_id",
                                           episode_id);
     }

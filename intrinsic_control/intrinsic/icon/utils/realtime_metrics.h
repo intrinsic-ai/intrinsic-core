@@ -305,14 +305,26 @@ class CycleTimeHistogram {
 // Histogram with ten normal buckets and ten bucket for "overruns".
 using CycleTimeHistogram10 = CycleTimeHistogram<10>;
 
+// Lifecycle state of the measurement episode at the time a snapshot is
+// exported. Allows downstream analytics to distinguish steady-state exports
+// from final snapshots flushed on normal disable vs. isolated fault-inducing
+// cycles.
+enum class CycleTimeMetricsEpisodeState : uint8_t {
+  kUnknown = 0,
+  kActive = 1,
+  kDisabled = 2,
+  kFaulted = 3,
+};
+
 // Collection of cycle time histograms that measure important cycle time
 // metrics.
 // To be put into the rt to non rt queue ~every few cycles e.g. every Second.
 struct CycleTimeMetrics {
   static absl::StatusOr<CycleTimeMetrics> Create(absl::Duration cycle_duration);
 
-  // Resets the values stored in the histograms to start a new measuring cycle
-  // and increments `episode_counter` when set.
+  // Resets the values stored in the histograms to start a new measuring cycle,
+  // resets `episode_state` to `kActive`, and increments `episode_counter` when
+  // set.
   void Reset() INTRINSIC_CHECK_REALTIME_SAFE;
 
   // ApplyCommand start to ApplyCommand end.
@@ -332,6 +344,9 @@ struct CycleTimeMetrics {
   // (`MetricsLogger`) can detect a new measurement episode and mint a fresh
   // UUID. Unset (`std::nullopt`) on default-constructed `CycleTimeMetrics`.
   std::optional<uint64_t> episode_counter;
+  // Episode lifecycle state when this snapshot was captured.
+  CycleTimeMetricsEpisodeState episode_state =
+      CycleTimeMetricsEpisodeState::kUnknown;
 };
 
 static_assert(std::is_trivially_copyable_v<CycleTimeMetrics>,
@@ -390,27 +405,29 @@ class CycleTimeMetricsHelper {
   // Call in `Activate` to reset the `read_status_start_` time.
   void ResetReadStatusStart();
 
-  // Returns FailedPreconditionError if:
-  // * now - time of `ReadStatusEnd()` <= 0 and `ReadStatusEnd()` has been
-  //  called at least once.
+  // Captures the `ApplyCommand` start timestamp without mutating histograms
+  // yet; `process_duration` is committed in `ApplyCommandEnd()`.
   RealtimeStatus ApplyCommandStart() INTRINSIC_CHECK_REALTIME_SAFE;
 
-  // Returns FailedPreconditionError if:
+  // Commits `process_duration` (if `ReadStatusEnd()` was called) and
+  // `apply_command_duration`. Returns FailedPreconditionError if:
   // * `ApplyCommandStart()` has not been called.
-  // * now -time of `ApplyCommandStart()` <= 0.
+  // * now - time of `ApplyCommandStart()` <= 0.
+  // * time of `ApplyCommandStart()` - time of `ReadStatusEnd()` <= 0.
   RealtimeStatus ApplyCommandEnd() INTRINSIC_CHECK_REALTIME_SAFE;
 
-  // Returns FailedPreconditionError if:
-  // * now - time of `ReadStatusStart()` <= 0 and `ReadStatusStart()` has been
-  //  called at least once.
-  // * now - time of `ApplyCommandEnd()` <= 0 and `ApplyCommandEnd()` has been
-  //  called at least once.
+  // Captures the `ReadStatus` start timestamp without mutating histograms yet;
+  // `execution_duration` and `duration_between_read_status_calls` are
+  // committed in `ReadStatusEnd()`.
   // Resets all histograms to the initial state before triggering an overflow.
   RealtimeStatus ReadStatusStart() INTRINSIC_CHECK_REALTIME_SAFE;
 
-  // Returns FailedPreconditionError if:
+  // Commits `execution_duration`, `duration_between_read_status_calls`, and
+  // `read_status_duration`. Returns FailedPreconditionError if:
   // * `ReadStatusStart()` has not been called.
-  // * time of now - `ReadStatusStart()` <= 0.
+  // * now - time of `ReadStatusStart()` <= 0.
+  // * time of `ReadStatusStart()` - previous `ReadStatusStart()` <= 0.
+  // * time of `ReadStatusStart()` - time of `ApplyCommandEnd()` <= 0.
   RealtimeStatus ReadStatusEnd() INTRINSIC_CHECK_REALTIME_SAFE;
   // Returns a read only reference to the metrics.
   const CycleTimeMetrics& Metrics() const INTRINSIC_CHECK_REALTIME_SAFE {
@@ -429,9 +446,21 @@ class CycleTimeMetricsHelper {
   bool log_cycle_time_warnings_;
   const ClockSteadyInterface& clock_;
 
+  // Captured in `ApplyCommandStart()` and committed in `ApplyCommandEnd()` so a
+  // caller can flush clean prior metrics and isolate a faulted `ApplyCommand()`
+  // cycle (including `process_duration`) into its own episode before
+  // `ApplyCommandEnd()` runs.
   TimeSteady apply_command_start_ = TimeSteady::InfinitePast();
+  // True between `ApplyCommandStart()` and the first `ApplyCommandEnd()` call
+  // so `process_duration` is committed once per cycle.
+  bool process_duration_pending_ = false;
   TimeSteady apply_command_end_ = TimeSteady::InfinitePast();
 
+  // Captured in `ReadStatusStart()` and committed in `ReadStatusEnd()` so a
+  // caller can flush clean prior metrics and isolate a faulted `ReadStatus()`
+  // cycle into its own episode before `ReadStatusEnd()` runs.
+  TimeSteady pending_read_status_start_ = TimeSteady::InfinitePast();
+  bool pending_read_status_prior_committed_ = false;
   TimeSteady read_status_start_ = TimeSteady::InfinitePast();
   TimeSteady read_status_end_ = TimeSteady::InfinitePast();
   CycleTimeMetrics metrics_;
@@ -602,8 +631,9 @@ ToPerformanceMetrics(absl::string_view metric_name,
 
 // Converts an instance of CycleTimeMetrics to a vector of PerformanceMetrics
 // protos for exporting. See ToPerformanceMetrics above for details on the proto
-// format. When `episode_id` is non-empty, also inserts an "episode_id" string
-// field into every exported proto.
+// format. Inserts "episode_state" ("unknown", "active", "disabled", or
+// "faulted") into every exported proto, and when `episode_id` is non-empty,
+// also inserts an "episode_id" string field.
 std::vector<intrinsic_proto::performance::analysis::proto::PerformanceMetrics>
 ToPerformanceMetrics(const CycleTimeMetrics& metrics,
                      absl::string_view episode_id = "")

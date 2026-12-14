@@ -26,6 +26,7 @@
 #include "absl/base/thread_annotations.h"
 #include "absl/status/status.h"
 #include "absl/synchronization/mutex.h"
+#include "absl/time/time.h"
 #include "intrinsic/icon/control/safety/extern/safety_status.fbs.h"
 #include "intrinsic/icon/control/safety/safety_messages.fbs.h"
 #include "intrinsic/icon/hal/default_hardware_interfaces.h"  // IWYU pragma: keep
@@ -150,6 +151,12 @@ class TestHardwareModule final : public HardwareModuleInterface {
   // during `Init()` whether the malloc guard should be enabled.
   void EnableMallocGuard(bool enable = true) { enable_malloc_guard_ = enable; }
 
+  // Call before `Init()` to enable `CycleTimeMetrics` gathering with the given
+  // cycle duration.
+  void EnableCycleTimeMetrics(absl::Duration cycle_duration) {
+    cycle_duration_for_metrics_ = cycle_duration;
+  }
+
  private:
   using ElectricalMotorCommand = ::intrinsic_fbs::ElectricalMotorCommand;
   using EncoderStatus = ::intrinsic_fbs::EncoderStatus;
@@ -198,6 +205,7 @@ class TestHardwareModule final : public HardwareModuleInterface {
   intrinsic::Clock clock_;
   // Prefix for the interface names declared with `k...Prefix`
   std::string interface_prefix_ = "";
+  absl::Duration cycle_duration_for_metrics_ = absl::ZeroDuration();
 };
 
 template <typename Sink>

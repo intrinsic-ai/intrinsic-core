@@ -26,6 +26,7 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
 #include "absl/synchronization/mutex.h"
+#include "absl/time/time.h"
 #include "intrinsic/icon/control/safety/extern/safety_status.fbs.h"
 #include "intrinsic/icon/control/safety/safety_messages.fbs.h"
 #include "intrinsic/icon/hal/hardware_interface_registry.h"
@@ -55,6 +56,10 @@ absl::Status TestHardwareModule::Init(
       init_context.GetModuleConfig();
   if (!enable_malloc_guard_) {
     init_context.DisableMallocGuard();
+  }
+  if (cycle_duration_for_metrics_ > absl::ZeroDuration()) {
+    init_context.EnableCycleTimeMetrics(cycle_duration_for_metrics_,
+                                        /*log_cycle_time_warnings=*/false);
   }
   if (!init_status_override_.ok()) {
     return init_status_override_;
