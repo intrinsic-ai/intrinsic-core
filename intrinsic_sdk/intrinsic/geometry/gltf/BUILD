@@ -116,6 +116,10 @@ cc_library(
     name = "unpack_renderable",
     srcs = ["unpack_renderable.cc"],
     hdrs = ["unpack_renderable.h"],
+    visibility = [
+        "//intrinsic_runtime/intrinsic/geometry/internal/mesh_simplification/appearance:__pkg__",
+        "//intrinsic_sdk/intrinsic/scene/conversion:__pkg__",
+    ],
     deps = [
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/container:flat_hash_map",

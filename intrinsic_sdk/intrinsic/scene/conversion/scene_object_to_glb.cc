@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -26,13 +27,17 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
 #include "intrinsic/eigenmath/types.h"
+#include "intrinsic/geometry/api/apply_material_properties.h"
 #include "intrinsic/geometry/api/geometric_transform.h"
 #include "intrinsic/geometry/api/geometry.h"
 #include "intrinsic/geometry/api/io.h"
 #include "intrinsic/geometry/api/renderable.h"
 #include "intrinsic/geometry/api/renderable_generation.h"
 #include "intrinsic/geometry/gltf/gltf_io.h"
+#include "intrinsic/geometry/gltf/gltf_materials.h"
 #include "intrinsic/geometry/gltf/gltf_merge.h"
+#include "intrinsic/geometry/gltf/unpack_renderable.h"
+#include "intrinsic/geometry/proto/v1/material.pb.h"
 #include "intrinsic/geometry/proto/v1/transformed_geometry.pb.h"
 #include "intrinsic/geometry/storage/geometry_library.h"
 #include "intrinsic/math/pose3.h"
@@ -53,16 +58,21 @@ using ::intrinsic::kKindVisualGeometry;
 using ::intrinsic::Pose3d;
 using ::intrinsic::eigenmath::Quaterniond;
 using ::intrinsic::eigenmath::Vector3d;
+using ::intrinsic::geo::AddGltfExtensionUsed;
 using ::intrinsic::geo::AttachOptions;
 using ::intrinsic::geo::AttachSubModelToModel;
-using ::intrinsic::geo::GenerateRenderableWithMaterialOverrides;
+using ::intrinsic::geo::GetOrGenerateRenderable;
 using ::intrinsic::geo::GetPoseAndScale;
+using ::intrinsic::geo::kKhrMaterialsTransmission;
 using ::intrinsic::geo::MergeGltfResources;
 using ::intrinsic::geo::MergeGltfResourcesResult;
 using ::intrinsic::geo::ParseGlb;
 using ::intrinsic::geo::Renderable;
 using ::intrinsic::geo::SerializeGltfToGlb;
 using ::intrinsic::geo::ToGeometry;
+using ::intrinsic::geo::ToGltfMaterial;
+using ::intrinsic::geo::UnpackRenderableGlbData;
+using ::intrinsic_proto::geometry::v1::MaterialProperties;
 using ::intrinsic_proto::geometry::v1::TransformedGeometry;
 using ::intrinsic_proto::scene_object::v1::Entity;
 using ::intrinsic_proto::scene_object::v1::SceneObject;
@@ -123,6 +133,27 @@ absl::StatusOr<absl::flat_hash_map<std::string, int>> BuildEntityNodeHierarchy(
   return entity_name_to_node_idx;
 }
 
+// Parses `unpacked_glb` into a glTF model and replaces all primitive materials
+// when `material_overrides` is present.
+absl::StatusOr<tinygltf::Model> ParseGlbWithMaterialOverrides(
+    absl::string_view unpacked_glb,
+    const std::optional<MaterialProperties>& material_overrides) {
+  if (!material_overrides.has_value()) {
+    return ParseGlb(unpacked_glb);
+  }
+  INTR_ASSIGN_OR_RETURN(tinygltf::Material material,
+                        ToGltfMaterial(*material_overrides));
+  INTR_ASSIGN_OR_RETURN(tinygltf::Model model, ParseGlb(unpacked_glb));
+  model.materials.clear();
+  model.materials.push_back(std::move(material));
+  for (tinygltf::Mesh& mesh : model.meshes) {
+    for (tinygltf::Primitive& primitive : mesh.primitives) {
+      primitive.material = 0;
+    }
+  }
+  return model;
+}
+
 // Generates a glTF sub-model for `transformed_geo`, merges its resources into
 // `main_model`, and attaches a child node for `geom_name` under
 // `parent_entity_node_idx` with any local `ref_t_shape` transform.
@@ -135,7 +166,7 @@ absl::Status AttachGeometryNode(absl::string_view geom_name,
       const Geometry geometry,
       ToGeometry(transformed_geo.geometry(), &geo_lib.Deserializer()));
   INTR_ASSIGN_OR_RETURN(const std::shared_ptr<const Renderable> renderable,
-                        GenerateRenderableWithMaterialOverrides(geometry));
+                        GetOrGenerateRenderable(geometry));
   if (renderable == nullptr) {
     return absl::InternalError(absl::StrCat(
         "Failed to generate renderable for geometry: ", geom_name));
@@ -145,9 +176,19 @@ absl::Status AttachGeometryNode(absl::string_view geom_name,
     return absl::InternalError(absl::StrCat(
         "Renderable has empty GLB string for geometry: ", geom_name));
   }
-  INTR_ASSIGN_OR_RETURN(const tinygltf::Model sub_model, ParseGlb(glb_bytes));
+  INTR_ASSIGN_OR_RETURN(
+      const std::string unpacked_glb, UnpackRenderableGlbData(glb_bytes),
+      _ << "Failed to unpack renderable for geometry: " << geom_name);
+  INTR_ASSIGN_OR_RETURN(
+      const tinygltf::Model sub_model,
+      ParseGlbWithMaterialOverrides(unpacked_glb,
+                                    geometry.material_properties()),
+      _ << "Failed to load renderable for geometry: " << geom_name);
   const MergeGltfResourcesResult merge_result =
       MergeGltfResources(sub_model, main_model);
+  if (geometry.material_properties().has_value()) {
+    AddGltfExtensionUsed(main_model, kKhrMaterialsTransmission);
+  }
 
   AttachOptions attach_options{
       .node_name = absl::StrCat(main_model.nodes[parent_entity_node_idx].name,
