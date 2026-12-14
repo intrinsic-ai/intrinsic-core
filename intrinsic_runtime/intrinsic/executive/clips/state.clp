@@ -37,7 +37,8 @@
 
 ; defined in behavior_tree.clp
 (deffunction behavior-tree-get-log-id (?tree-id))
-(deffunction behavior-tree-cancel (?tree-id))
+; defined in behavior_tree/operation_handling.clp
+(deffunction operation-force-cancel-all ())
 
 ; --------------------------------- FUNCTIONS ---------------------------------
 
@@ -95,16 +96,7 @@
                  (name EXECUTIVE-STATE-FORCE-CANCEL)
                  (message ?message)))
 
-  (do-for-fact ((?op operation-envelope)) TRUE
-    (printout error (str-cat "Canceling operation " ?op:name
-                             " in state " ?op:state) crlf)
-    (if (not (behavior-tree-cancel ?op:operation-tree-id))
-      then
-        (printout error "Failed to cancel process tree." crlf)
-      else
-        (modify ?op (state CANCELING))
-    )
-  )
+  (operation-force-cancel-all)
 )
 
 (defrule executive-state-fail-on-fatal-error

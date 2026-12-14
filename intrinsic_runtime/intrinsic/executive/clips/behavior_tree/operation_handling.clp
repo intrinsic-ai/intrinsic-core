@@ -357,6 +357,35 @@
   (return ?new-op)
 )
 
+; Force-cancels all cancellable operations.
+(deffunction operation-force-cancel-all ()
+  (delayed-do-for-all-facts ((?op operation-envelope))
+    (isoneof ?op:state PREPARING RUNNING SUSPENDING SUSPENDED)
+    (printout error (str-cat "Canceling operation " ?op:name
+                             " in state " ?op:state) crlf)
+    (if (eq ?op:start-tree-id nil)
+      then
+        (printout error "Tried to cancel while no behavior tree running." crlf)
+        (modify ?op (state FAILED))
+      else
+        ; Align with operation-state-update: if the start tree is ACCEPTED
+        ; (e.g., while PREPARING), behavior-tree-cancel is not called; setting
+        ; the operation state to CANCELING lets
+        ; operation-canceling-with-start-tree-accepted finish cancellation.
+        (bind ?start-tree-state nil)
+        (do-for-fact ((?bt behavior-tree)) (eq ?bt:id ?op:start-tree-id)
+          (bind ?start-tree-state ?bt:state))
+        (if (and (neq ?start-tree-state ACCEPTED)
+                 (not (behavior-tree-cancel ?op:start-tree-id)))
+          then
+            (printout error "Failed to cancel process tree." crlf)
+          else
+            (modify ?op (state CANCELING))
+        )
+    )
+  )
+)
+
 
 ; ----------------------------------- RULES -----------------------------------
 
