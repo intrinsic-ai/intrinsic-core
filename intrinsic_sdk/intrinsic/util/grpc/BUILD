@@ -102,19 +102,32 @@ cc_library(
 )
 
 cc_library(
+    name = "generic_channel_cache",
+    hdrs = ["generic_channel_cache.h"],
+    visibility = [
+        "//intrinsic_sdk/intrinsic/util/grpc:__pkg__",
+    ],
+    deps = [
+        "//intrinsic_sdk/third_party/simple_lru_cache",
+        "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/hash",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/synchronization",
+        "@abseil-cpp//absl/time",
+        "@com_github_grpc_grpc//:grpc++",
+    ],
+)
+
+cc_library(
     name = "channel_cache",
     srcs = ["channel_cache.cc"],
     hdrs = ["channel_cache.h"],
     deps = [
         ":channel",
         ":connection_params",
+        ":generic_channel_cache",
         "//intrinsic_sdk/intrinsic/connect/cc/grpc:channel",
-        "//intrinsic_sdk/intrinsic/util/status:status_macros",
-        "//intrinsic_sdk/third_party/simple_lru_cache",
-        "@abseil-cpp//absl/base:core_headers",
-        "@abseil-cpp//absl/hash",
         "@abseil-cpp//absl/status:statusor",
-        "@abseil-cpp//absl/synchronization",
         "@abseil-cpp//absl/time",
         "@com_github_grpc_grpc//:grpc++",
     ],
