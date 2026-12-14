@@ -11,8 +11,8 @@
         <!-- Read from the robot system variable $STMO_GRP[1].$MAX_SPD. If we would go faster,
         FANUC decreases the ACC/JERK limit further on the fly in $STMO_GRP[1].$LMT_MODE 0 and fails
         with "MOTN-725 ST: Cartesian speed limit exceeded" if $STMO_GRP[1].$LMT_MODE is set to 1. -->
-        <intrinsic:min_translational_velocity>-2 -2 -2</intrinsic:min_translational_velocity>
-        <intrinsic:max_translational_velocity>2 2 2</intrinsic:max_translational_velocity>
+        <intrinsic:min_translational_velocity>-1 -1 -1</intrinsic:min_translational_velocity>
+        <intrinsic:max_translational_velocity>1 1 1</intrinsic:max_translational_velocity>
         <!-- TODO(b/467909340): Required for smooth jogging in x-direction. -->
         <intrinsic:min_translational_jerk>-60 -60 -60</intrinsic:min_translational_jerk>
         <intrinsic:max_translational_jerk>60 60 60</intrinsic:max_translational_jerk>
