@@ -65,6 +65,7 @@ Domain-specific guidance is packaged as modular skills located in `.agents/skill
 * [`intrinsic-core-concepts`](.agents/skills/intrinsic-core-concepts/SKILL.md)
 * [`intrinsic-core-debugging`](.agents/skills/intrinsic-core-debugging/SKILL.md)
 * [`intrinsic-core-robot-motion`](.agents/skills/intrinsic-core-robot-motion/SKILL.md)
+* [`intrinsic-core-scene-object`](.agents/skills/intrinsic-core-scene-object/SKILL.md)
 * [`intrinsic-core-service-authoring`](.agents/skills/intrinsic-core-service-authoring/SKILL.md)
 * [`intrinsic-core-skill-authoring`](.agents/skills/intrinsic-core-skill-authoring/SKILL.md)
 * [`intrinsic-core-solution-building`](.agents/skills/intrinsic-core-solution-building/SKILL.md)
@@ -102,6 +103,7 @@ When developing new capabilities, consult the dedicated authoring skills:
 * **Custom Skills**: Define Protobuf contracts, manifests, Python logic, and `py_skill` Bazel targets in [`.agents/skills/intrinsic-core-skill-authoring`](.agents/skills/intrinsic-core-skill-authoring/SKILL.md).
 * **Custom Services**: Build containerized gRPC microservices with `intrinsic_service` in [`.agents/skills/intrinsic-core-service-authoring`](.agents/skills/intrinsic-core-service-authoring/SKILL.md).
 * **Solutions**: Compose assets, simulators, hardware modules, and Behavior Trees using `intrinsic_solution` in [`.agents/skills/intrinsic-core-solution-building`](.agents/skills/intrinsic-core-solution-building/SKILL.md) and [`.agents/skills/intrinsic-core-solutions`](.agents/skills/intrinsic-core-solutions/SKILL.md).
+* **SceneObjects & Kinematics**: Import SDF/mesh/USD assets, author kinematic joints with `sotk`, and export or bundle SceneObjects in [`.agents/skills/intrinsic-core-scene-object`](.agents/skills/intrinsic-core-scene-object/SKILL.md).
 
 ---
 
