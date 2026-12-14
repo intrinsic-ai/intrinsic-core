@@ -28,7 +28,6 @@ from intrinsic.assets.dependencies import platform
 from intrinsic.assets.instances.connect import connect as connect_module
 from intrinsic.assets.proto.v1 import grpc_connection_pb2
 from intrinsic.assets.proto.v1 import resolved_dependency_pb2
-from intrinsic.util.grpc import interceptor
 
 _INGRESS_ADDRESS = "istio-ingressgateway.app-ingress.svc.cluster.local:80"
 
@@ -218,7 +217,16 @@ def get_data_payload(
 def _get_grpc_connection(
     dep: resolved_dependency_pb2.ResolvedDependency, iface: str
 ) -> grpc_connection_pb2.GrpcConnection:
-  """Returns the GrpcConnection for the specified interface."""
+  """Returns the GrpcConnection for the specified interface.
+
+  The returned message references `dep`; copy it before modifying.
+
+  Raises:
+    MissingInterfaceError: If the specified interface is not found in the
+      resolved dependency.
+    NotGRPCError: If the specified interface is not gRPC or no connection
+      information is available.
+  """
   iface_proto = _find_interface(dep, iface)
   if not iface_proto.HasField("grpc") or not iface_proto.grpc.HasField(
       "connection"

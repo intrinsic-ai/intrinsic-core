@@ -30,11 +30,21 @@
 #include "grpcpp/client_context.h"
 #include "grpcpp/support/channel_arguments.h"
 #include "intrinsic/assets/data/proto/v1/data_assets.grpc.pb.h"
+#include "intrinsic/assets/proto/v1/grpc_connection.pb.h"
 #include "intrinsic/assets/proto/v1/resolved_dependency.pb.h"
 
 namespace intrinsic::assets::dependencies {
 
 namespace internal {
+
+// Retrieves the `GrpcConnection` for the specified gRPC interface.
+//
+// Returns `NotFoundError` if `iface` is not in `dep`, and
+// `InvalidArgumentError` if the interface is not gRPC or has no connection
+// information.
+absl::StatusOr<intrinsic_proto::assets::v1::GrpcConnection> GetGrpcConnection(
+    const intrinsic_proto::assets::v1::ResolvedDependency& dep,
+    absl::string_view iface);
 
 absl::Status ConnectManyImpl(
     const intrinsic_proto::assets::v1::ResolvedDependency& dep,

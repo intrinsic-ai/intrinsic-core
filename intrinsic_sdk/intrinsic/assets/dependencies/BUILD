@@ -73,7 +73,6 @@ py_library(
     deps = [
         ":platform_py",
         "//intrinsic_sdk/intrinsic/assets/instances/connect:connect_py",
-        "//intrinsic_sdk/intrinsic/util/grpc:interceptor",
         "@com_github_grpc_grpc//src/python/grpcio/grpc:grpcio",
         "@com_google_absl_py//absl/logging",
         "@com_google_protobuf//:protobuf_python",
