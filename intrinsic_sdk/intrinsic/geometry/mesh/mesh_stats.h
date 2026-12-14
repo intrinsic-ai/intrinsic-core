@@ -15,13 +15,17 @@
 #ifndef INTRINSIC_GEOMETRY_MESH_MESH_STATS_H_
 #define INTRINSIC_GEOMETRY_MESH_MESH_STATS_H_
 
+#include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/geometry/api/axis_aligned_bounding_box_3d.h"
-#include "intrinsic/marshal/riegeli_proto_coder.h"
-#include "intrinsic/scene/proto/v1/geometry_stats.pb.h"
+#include "intrinsic/marshal/riegeli_coder.h"
+#include "riegeli/records/record_reader.h"
+#include "riegeli/records/record_writer.h"
 
 namespace intrinsic::geo {
+
+// Summary geometric statistics for a mesh.
 struct MeshStats {
   eigenmath::Vector3d vertex_centroid = eigenmath::Vector3d::Zero();
   eigenmath::Vector3d volumetric_centroid = eigenmath::Vector3d::Zero();
@@ -34,20 +38,18 @@ struct MeshStats {
   double min_circumradius = 0.0;
 };
 
-absl::StatusOr<intrinsic_proto::scene_object::v1::GeometryStats> ToProto(
-    const MeshStats& mesh_stats);
-absl::StatusOr<MeshStats> FromProto(
-    const intrinsic_proto::scene_object::v1::GeometryStats& proto);
-
-// TODO(b/461588498) Use these methods to serialize/deserialize MeshStats.
 }  // namespace intrinsic::geo
 
-REGISTER_RIEGELI_PROTO_CODER_EXPLICIT(
-    intrinsic::geo::MeshStats, intrinsic_proto::scene_object::v1::GeometryStats,
-    intrinsic::geo::ToProto, intrinsic::geo::FromProto);
-
 namespace intrinsic {
-using ::intrinsic::geo::FromProto;
-using ::intrinsic::geo::ToProto;
+
+template <>
+absl::Status RiegeliCoder<geo::MeshStats>::Encode(
+    const geo::MeshStats& value, riegeli::RecordWriterBase& writer);
+
+template <>
+absl::StatusOr<geo::MeshStats> RiegeliCoder<geo::MeshStats>::Decode(
+    riegeli::RecordReaderBase& reader);
+
 }  // namespace intrinsic
+
 #endif  // INTRINSIC_GEOMETRY_MESH_MESH_STATS_H_

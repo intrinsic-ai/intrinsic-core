@@ -156,7 +156,7 @@ class ComputeMeshStatsFunctor {
     INTR_ASSIGN_OR_RETURN(
         const auto stats,
         Memoize(
-            MemoizeOptions("ComputeMeshStats-Mesh"),
+            MemoizeOptions("ComputeMeshStats-Mesh-v1"),
             [](const ObjectRef<Mesh>& geo,
                bool contains_primitives) -> absl::StatusOr<MeshStats> {
               AxisAlignedBoundingBox3d aabb;

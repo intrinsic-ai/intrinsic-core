@@ -14,83 +14,83 @@
 
 #include "intrinsic/geometry/mesh/mesh_stats.h"
 
-#include "Eigen/Core"
+#include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/geometry/api/axis_aligned_bounding_box_3d.h"
-#include "intrinsic/math/proto/point.pb.h"
-#include "intrinsic/math/proto/vector3.pb.h"
-#include "intrinsic/scene/proto/v1/geometry_stats.pb.h"
+#include "intrinsic/marshal/riegeli_coder.h"
+#include "intrinsic/util/status/status_macros.h"
+#include "riegeli/records/record_reader.h"
+#include "riegeli/records/record_writer.h"
 
-namespace intrinsic::geo {
-absl::StatusOr<intrinsic_proto::scene_object::v1::GeometryStats> ToProto(
-    const MeshStats& mesh_stats) {
-  intrinsic_proto::scene_object::v1::GeometryStats proto;
-  proto.set_num_vertices(mesh_stats.num_vertices);
-  proto.set_num_triangles(mesh_stats.num_triangles);
-  proto.set_closed(mesh_stats.closed);
-  proto.set_contains_primitives(mesh_stats.contains_primitives);
-  proto.set_volume(mesh_stats.volume);
+namespace intrinsic {
+namespace {
 
-  if (!mesh_stats.aabb.IsEmpty()) {
-    proto.mutable_aabb_center()->set_x(mesh_stats.aabb.GetCenter().x());
-    proto.mutable_aabb_center()->set_y(mesh_stats.aabb.GetCenter().y());
-    proto.mutable_aabb_center()->set_z(mesh_stats.aabb.GetCenter().z());
-
-    proto.mutable_aabb_extent()->set_x(mesh_stats.aabb.GetDiagonal().x());
-    proto.mutable_aabb_extent()->set_y(mesh_stats.aabb.GetDiagonal().y());
-    proto.mutable_aabb_extent()->set_z(mesh_stats.aabb.GetDiagonal().z());
-  }
-
-  proto.mutable_vertex_centroid()->set_x(mesh_stats.vertex_centroid.x());
-  proto.mutable_vertex_centroid()->set_y(mesh_stats.vertex_centroid.y());
-  proto.mutable_vertex_centroid()->set_z(mesh_stats.vertex_centroid.z());
-
-  proto.mutable_volumetric_centroid()->set_x(
-      mesh_stats.volumetric_centroid.x());
-  proto.mutable_volumetric_centroid()->set_y(
-      mesh_stats.volumetric_centroid.y());
-  proto.mutable_volumetric_centroid()->set_z(
-      mesh_stats.volumetric_centroid.z());
-
-  proto.set_min_circumradius(mesh_stats.min_circumradius);
-
-  return proto;
+absl::Status EncodeVector3d(const eigenmath::Vector3d& vector,
+                            riegeli::RecordWriterBase& writer) {
+  INTR_RETURN_IF_ERROR(RiegeliCoder<double>::Encode(vector.x(), writer));
+  INTR_RETURN_IF_ERROR(RiegeliCoder<double>::Encode(vector.y(), writer));
+  return RiegeliCoder<double>::Encode(vector.z(), writer);
 }
 
-absl::StatusOr<MeshStats> FromProto(
-    const intrinsic_proto::scene_object::v1::GeometryStats& proto) {
-  MeshStats mesh_stats;
-  mesh_stats.num_vertices = proto.num_vertices();
-  mesh_stats.num_triangles = proto.num_triangles();
-  mesh_stats.closed = proto.closed();
-  mesh_stats.contains_primitives = proto.contains_primitives();
-  mesh_stats.volume = proto.volume();
-
-  mesh_stats.min_circumradius = proto.min_circumradius();
-
-
-  if (proto.has_aabb_center() && proto.has_aabb_extent()) {
-    eigenmath::Vector3d center_vec(proto.aabb_center().x(),
-                                   proto.aabb_center().y(),
-                                   proto.aabb_center().z());
-    eigenmath::Vector3d aabb_half_lengths =
-        eigenmath::Vector3d(proto.aabb_extent().x(), proto.aabb_extent().y(),
-                            proto.aabb_extent().z()) /
-        2.0;
-
-    eigenmath::Vector3d min_vec = center_vec - aabb_half_lengths;
-    eigenmath::Vector3d max_vec = center_vec + aabb_half_lengths;
-    mesh_stats.aabb = AxisAlignedBoundingBox3d(min_vec, max_vec);
-  }
-
-  mesh_stats.vertex_centroid = eigenmath::Vector3d(proto.vertex_centroid().x(),
-                                                   proto.vertex_centroid().y(),
-                                                   proto.vertex_centroid().z());
-  mesh_stats.volumetric_centroid = eigenmath::Vector3d(
-      proto.volumetric_centroid().x(), proto.volumetric_centroid().y(),
-      proto.volumetric_centroid().z());
-  return mesh_stats;
+absl::StatusOr<eigenmath::Vector3d> DecodeVector3d(
+    riegeli::RecordReaderBase& reader) {
+  INTR_ASSIGN_OR_RETURN(const double x, RiegeliCoder<double>::Decode(reader));
+  INTR_ASSIGN_OR_RETURN(const double y, RiegeliCoder<double>::Decode(reader));
+  INTR_ASSIGN_OR_RETURN(const double z, RiegeliCoder<double>::Decode(reader));
+  return eigenmath::Vector3d(x, y, z);
 }
 
-}  // namespace intrinsic::geo
+}  // namespace
+
+template <>
+absl::Status RiegeliCoder<geo::MeshStats>::Encode(
+    const geo::MeshStats& value, riegeli::RecordWriterBase& writer) {
+  INTR_RETURN_IF_ERROR(EncodeVector3d(value.vertex_centroid, writer));
+  INTR_RETURN_IF_ERROR(EncodeVector3d(value.volumetric_centroid, writer));
+  INTR_RETURN_IF_ERROR(RiegeliCoder<int>::Encode(value.num_vertices, writer));
+  INTR_RETURN_IF_ERROR(RiegeliCoder<int>::Encode(value.num_triangles, writer));
+  INTR_RETURN_IF_ERROR(RiegeliCoder<bool>::Encode(value.closed, writer));
+  INTR_RETURN_IF_ERROR(
+      RiegeliCoder<bool>::Encode(value.contains_primitives, writer));
+  INTR_RETURN_IF_ERROR(RiegeliCoder<double>::Encode(value.volume, writer));
+  INTR_RETURN_IF_ERROR(
+      RiegeliCoder<geo::AxisAlignedBoundingBox3d>::Encode(value.aabb, writer));
+  return RiegeliCoder<double>::Encode(value.min_circumradius, writer);
+}
+
+template <>
+absl::StatusOr<geo::MeshStats> RiegeliCoder<geo::MeshStats>::Decode(
+    riegeli::RecordReaderBase& reader) {
+  INTR_ASSIGN_OR_RETURN(const eigenmath::Vector3d vertex_centroid,
+                        DecodeVector3d(reader));
+  INTR_ASSIGN_OR_RETURN(const eigenmath::Vector3d volumetric_centroid,
+                        DecodeVector3d(reader));
+  INTR_ASSIGN_OR_RETURN(const int num_vertices,
+                        RiegeliCoder<int>::Decode(reader));
+  INTR_ASSIGN_OR_RETURN(const int num_triangles,
+                        RiegeliCoder<int>::Decode(reader));
+  INTR_ASSIGN_OR_RETURN(const bool closed, RiegeliCoder<bool>::Decode(reader));
+  INTR_ASSIGN_OR_RETURN(const bool contains_primitives,
+                        RiegeliCoder<bool>::Decode(reader));
+  INTR_ASSIGN_OR_RETURN(const double volume,
+                        RiegeliCoder<double>::Decode(reader));
+  INTR_ASSIGN_OR_RETURN(
+      const geo::AxisAlignedBoundingBox3d aabb,
+      RiegeliCoder<geo::AxisAlignedBoundingBox3d>::Decode(reader));
+  INTR_ASSIGN_OR_RETURN(const double min_circumradius,
+                        RiegeliCoder<double>::Decode(reader));
+  return geo::MeshStats{
+      .vertex_centroid = vertex_centroid,
+      .volumetric_centroid = volumetric_centroid,
+      .num_vertices = num_vertices,
+      .num_triangles = num_triangles,
+      .closed = closed,
+      .contains_primitives = contains_primitives,
+      .volume = volume,
+      .aabb = aabb,
+      .min_circumradius = min_circumradius,
+  };
+}
+
+}  // namespace intrinsic
