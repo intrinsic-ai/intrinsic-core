@@ -53,6 +53,7 @@ import (
 	"google.golang.org/grpc"
 	grpccodes "google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/oauth"
+	grpcotel "google.golang.org/grpc/stats/opentelemetry"
 	"google.golang.org/grpc/status"
 )
 
@@ -440,6 +441,13 @@ func (t *Telemetry) enableMetrics(c metricsConfig) {
 
 	t.mp = metric.NewMeterProvider(
 		metric.WithReader(pe),
+		// gRPC asks the MeterProvider to set the bucket boundaries of its size metrics.
+		metric.WithView(metric.NewView(
+			metric.Instrument{Name: "grpc.*_total_compressed_message_size"},
+			metric.Stream{Aggregation: metric.AggregationExplicitBucketHistogram{
+				Boundaries: grpcotel.DefaultSizeBounds,
+			}},
+		)),
 	)
 	otel.SetMeterProvider(t.mp)
 

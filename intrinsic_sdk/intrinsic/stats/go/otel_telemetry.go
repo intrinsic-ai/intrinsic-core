@@ -19,7 +19,11 @@ import (
 
 	"go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/otel"
+	otelmetric "go.opentelemetry.io/otel/metric"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/stats"
+	grpcotel "google.golang.org/grpc/stats/opentelemetry"
 )
 
 // pathSpanNameFormatter names HTTP spans after the request path, which is what
@@ -38,7 +42,22 @@ func NewOtelGRPCServerOptions(opts ...otelgrpc.Option) []grpc.ServerOption {
 	defaults := []otelgrpc.Option{otelgrpc.WithPropagators(GRPCPropagator)}
 	return []grpc.ServerOption{
 		grpc.StatsHandler(otelgrpc.NewServerHandler(append(defaults, opts...)...)),
+		newGRPCServerMessageSizeOption(otel.GetMeterProvider()),
 	}
+}
+
+// newGRPCServerMessageSizeOption returns a grpc.ServerOption recording the
+// message bytes sent and received per server call with mp.
+func newGRPCServerMessageSizeOption(mp otelmetric.MeterProvider) grpc.ServerOption {
+	return grpcotel.ServerOption(grpcotel.Options{
+		MetricsOptions: grpcotel.MetricsOptions{
+			MeterProvider: mp,
+			Metrics: stats.NewMetricSet(
+				grpcotel.ServerCallSentCompressedTotalMessageSizeMetricName,
+				grpcotel.ServerCallRcvdCompressedTotalMessageSizeMetricName,
+			),
+		},
+	})
 }
 
 // NewOtelGRPCClientOptions returns a list of grpc.DialOption configuring a gRPC
@@ -47,7 +66,22 @@ func NewOtelGRPCClientOptions(opts ...otelgrpc.Option) []grpc.DialOption {
 	defaults := []otelgrpc.Option{otelgrpc.WithPropagators(GRPCPropagator)}
 	return []grpc.DialOption{
 		grpc.WithStatsHandler(otelgrpc.NewClientHandler(append(defaults, opts...)...)),
+		newGRPCClientMessageSizeOption(otel.GetMeterProvider()),
 	}
+}
+
+// newGRPCClientMessageSizeOption returns a grpc.DialOption recording the
+// message bytes sent and received per client call attempt with mp.
+func newGRPCClientMessageSizeOption(mp otelmetric.MeterProvider) grpc.DialOption {
+	return grpcotel.DialOption(grpcotel.Options{
+		MetricsOptions: grpcotel.MetricsOptions{
+			MeterProvider: mp,
+			Metrics: stats.NewMetricSet(
+				grpcotel.ClientAttemptSentCompressedTotalMessageSizeMetricName,
+				grpcotel.ClientAttemptRcvdCompressedTotalMessageSizeMetricName,
+			),
+		},
+	})
 }
 
 // NewOtelHTTPHandler wraps handler with OpenTelemetry server instrumentation.

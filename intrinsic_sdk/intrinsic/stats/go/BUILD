@@ -44,6 +44,7 @@ go_library(
         "@io_opentelemetry_go_otel_bridge_opencensus//:opencensus",
         "@io_opentelemetry_go_otel_exporters_otlp_otlptrace_otlptracegrpc//:otlptracegrpc",
         "@io_opentelemetry_go_otel_exporters_prometheus//:prometheus",
+        "@io_opentelemetry_go_otel_metric//:metric",
         "@io_opentelemetry_go_otel_sdk//resource",
         "@io_opentelemetry_go_otel_sdk//trace",
         "@io_opentelemetry_go_otel_sdk_metric//:metric",
@@ -51,6 +52,8 @@ go_library(
         "@org_golang_google_grpc//:go_default_library",
         "@org_golang_google_grpc//codes:go_default_library",
         "@org_golang_google_grpc//credentials/oauth:go_default_library",
+        "@org_golang_google_grpc//stats:go_default_library",
+        "@org_golang_google_grpc//stats/opentelemetry:go_default_library",
         "@org_golang_google_grpc//status:go_default_library",
     ],
 )
