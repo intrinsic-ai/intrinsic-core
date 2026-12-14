@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/container/btree_set.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/log/check.h"
 #include "absl/log/log.h"
@@ -314,11 +315,13 @@ grpc::Status ProtoBuilderService::Compile(
   LoadedDescriptorPool& pool =
     *well_known_types_loaded_pool_;
 
-  INTR_ASSIGN_OR_RETURN_GRPC(
-      *response->mutable_file_descriptor_set(),
+  absl::btree_set<std::string> failed_symbol_lookups;
+  absl::StatusOr<google::protobuf::FileDescriptorSet> file_descriptor_set_or =
       CompileSchema(request->proto_filename(), request->proto_schema(),
-                    pool.descriptor_db()),
-      _.LogError());
+                    pool.descriptor_db(), &failed_symbol_lookups);
+
+  INTR_ASSIGN_OR_RETURN_GRPC(*response->mutable_file_descriptor_set(),
+                             std::move(file_descriptor_set_or), _.LogError());
 
   return grpc::Status::OK;
 }
