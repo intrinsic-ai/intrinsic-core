@@ -226,6 +226,7 @@ protoc_gen_openapi(
 
 intrinsic_http_image(
     name = "motion_planner_service_httpjson_bridge",
+    incompatible_disallow_installed_assets_resolver = True,
     openapi_yaml = ":motion_planner_service_openapi",
     services = {
         "//intrinsic_motion_planning/intrinsic/motion_planning/proto/v1:motion_planner_service_go_proto": "intrinsic_proto.motion_planning.v1.MotionPlannerService",
