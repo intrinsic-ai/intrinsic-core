@@ -142,6 +142,13 @@
     (pb-remove ?op:recovery-state-proto)
 
     (behavior-tree-reset ?op:operation-tree-id ?keep-blackboard)
+    ; If a node within start-tree was executed that is not in operation-tree
+    ; also reset ?start-tree-id, otherwise resetting ?operation-tree-id would
+    ; short-circuit and do nothing. If the node is within ?operation-tree-id
+    ; this is a no-op and not double work.
+    (if (neq ?op:start-tree-id ?op:operation-tree-id) then
+      (behavior-tree-reset ?op:start-tree-id ?keep-blackboard)
+    )
 
     (do-for-fact ((?tm time-measurement))
       (eq ?tm:operation-name ?operation-name)
