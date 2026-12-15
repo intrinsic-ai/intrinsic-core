@@ -17,9 +17,10 @@ interface or solution has to change.
 
 The port is straightforward, because it stays in the build:
 
-- **No source file of this repository is edited.** Of the 63 files of the
-  port, 50 are new. The 13 changed ones are 12 Bazel build files and
-  `.gitignore`.
+- **No program source of this repository is edited.** Of the 64 files of the
+  port, 50 are new. The 14 changed ones are 12 Bazel build files,
+  `.gitignore`, and the model file of the Robotiq Hand-E gripper, which
+  carries a patch of the machine-tending demo (see "Decisions").
 - **The CUDA sources are used as they are.** AMD's hipify-clang converts them
   to HIP, AMD's counterpart of CUDA, when they are built. There is no second
   copy to maintain.
@@ -30,7 +31,8 @@ The port is straightforward, because it stays in the build:
 - **Images and manifests have an AMD variant.** The existing asset targets
   select it when the flag is set.
 - **A build without the flag is the same as before.** It selects the same
-  sources, images and manifests.
+  sources, images and manifests. The one exception is the gripper model,
+  which carries the demo's patch in every build of this branch.
 
 The build machine needs ROCm 10.2, AMD's GPU software, and the cluster needs
 a Kubernetes device plugin for the AMD GPU; see "Build, deploy and test".
@@ -137,6 +139,7 @@ build downloads.
 | FoundationStereo from its PyTorch checkpoint | Its ONNX files through MIGraphX | MIGraphX 2.19 does not compile them. |
 | SAM 3 box decoder on the CPU | On the GPU like the other three SAM 3 models | A fault in MIGraphX, see "Known limits". |
 | Keep a third build, `--//bazel:gpu_backend=scale` | | It compiles the unchanged CUDA sources with the SCALE compiler for the same AMD GPU, which gives the HIP results something to be compared with on one machine. |
+| Carry the demo's gripper patch in this branch | Leaving the gripper model as released | The demo applies its patch `robotiq_hande_finger_offset.patch` (5 mm offset of each finger) to the release it pins. A build for the AMD GPU takes a checkout of this branch instead of that release, which bypasses the patch. With the change in the branch, both builds use the same gripper model. |
 
 ## How it was checked, and what was not
 
@@ -165,6 +168,8 @@ Not checked:
 - A pose estimate that takes its depth from FoundationStereo. The service
   loads the model and the pipeline's own check of it passes, but the
   simulated camera of the demo supplies depth itself.
+- A cycle of the demo with the gripper offset. The cycles and the `cluster`
+  tests ran before the gripper model was changed on 15 December 2026.
 
 ## Build, deploy and test
 
@@ -326,6 +331,13 @@ that repository, and holds the script the `cluster` tests use to run a cycle.
   that run the PyTorch models of SAM 3 and FoundationStereo outside the
   service. They are not checks of the suite.
 
+### Gripper model of the demo
+
+- [`intrinsic_control/intrinsic/models/assets/standard_tooling/robotiq_hande/robotiq_hande/robotiq_hande.sdf`]
+  (changed): each finger of the Robotiq Hand-E is offset by 5 mm, as the
+  demo's patch `robotiq_hande_finger_offset.patch` does on the release it
+  pins.
+
 ### Scripts for one AMD workstation
 
 - [`intrinsic_runtime/amd/recover_and_install.sh`] (new): brings up Core, the
@@ -358,6 +370,10 @@ that repository, and holds the script the `cluster` tests use to run a cycle.
 - The flag `//bazel:scale_toolkit_path` names a local directory. Only the
   optional SCALE reference build uses it.
 - The branch is based on Intrinsic Core release 20261022.0.
+- The gripper model is a second copy of what the demo's patch file holds.
+  When that patch changes, the model in this branch has to follow, and a demo
+  that pins this branch directly has to drop the patch from its
+  `MODULE.bazel`.
 
 [`.gitignore`]: /../../commits/AMD_acceleration/.gitignore
 [`MODULE.bazel`]: /../../commits/AMD_acceleration/MODULE.bazel
@@ -393,6 +409,7 @@ that repository, and holds the script the `cluster` tests use to run a cycle.
 [`intrinsic/simulation/docker/BUILD`]: /../../commits/AMD_acceleration/intrinsic/simulation/docker/BUILD
 [`intrinsic/simulation/gazebo/asset/BUILD`]: /../../commits/AMD_acceleration/intrinsic/simulation/gazebo/asset/BUILD
 [`intrinsic/simulation/gazebo/asset/gazebo_simulator_manifest_amd.textproto`]: /../../commits/AMD_acceleration/intrinsic/simulation/gazebo/asset/gazebo_simulator_manifest_amd.textproto
+[`intrinsic_control/intrinsic/models/assets/standard_tooling/robotiq_hande/robotiq_hande/robotiq_hande.sdf`]: /../../commits/AMD_acceleration/intrinsic_control/intrinsic/models/assets/standard_tooling/robotiq_hande/robotiq_hande/robotiq_hande.sdf
 [`intrinsic_inference/assets/inference_service/BUILD`]: /../../commits/AMD_acceleration/intrinsic_inference/assets/inference_service/BUILD
 [`intrinsic_inference/assets/inference_service/bazel/BUILD`]: /../../commits/AMD_acceleration/intrinsic_inference/assets/inference_service/bazel/BUILD
 [`intrinsic_inference/assets/inference_service/bazel/onnxruntime_migraphx_config.pbtxt`]: /../../commits/AMD_acceleration/intrinsic_inference/assets/inference_service/bazel/onnxruntime_migraphx_config.pbtxt
