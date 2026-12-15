@@ -76,7 +76,6 @@ CartesianImpedanceController::CartesianImpedanceController(
       tip_frame_id_(tip_frame_id),
       njoints_(kinematics_model.GetNumberDegreesOfFreedom()),
       frequency_hz_(frequency_hz),
-      jacobian_(eigenmath::Matrix6Nd::Zero(6, njoints_)),
       settling_time_counter_(frequency_hz) {}
 
 void CartesianImpedanceController::SetCartesianTarget(

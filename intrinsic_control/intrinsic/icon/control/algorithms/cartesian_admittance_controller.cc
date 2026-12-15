@@ -119,7 +119,6 @@ CartesianAdmittanceController::CartesianAdmittanceController(
     size_t njoints, double frequency_hz)
     : njoints_(njoints),
       frequency_hz_(frequency_hz),
-      jacobian_(eigenmath::Matrix6Nd::Zero(6, njoints_)),
       settling_time_counter_(frequency_hz) {
   CHECK_OK(joint_space_motion_reference_.SetSize(njoints_));
 }
