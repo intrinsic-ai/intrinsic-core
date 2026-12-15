@@ -87,6 +87,7 @@ cc_library(
         "//intrinsic_control/intrinsic/icon/equipment:channel_factory",
         "//intrinsic_control/intrinsic/icon/equipment:equipment_utils",
         "//intrinsic_control/intrinsic/icon/equipment:resolved_dependency_utils",
+        "//intrinsic_sdk/intrinsic/assets/dependencies:channel_factory_cc",
         "//intrinsic_sdk/intrinsic/skills/cc:equipment_pack",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/status",

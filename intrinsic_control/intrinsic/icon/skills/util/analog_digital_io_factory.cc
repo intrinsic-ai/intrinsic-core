@@ -23,6 +23,7 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/assets/proto/v1/resolved_dependency.pb.h"
 #include "intrinsic/icon/equipment/channel_factory.h"
 #include "intrinsic/icon/equipment/equipment_utils.h"
@@ -38,9 +39,16 @@ namespace intrinsic::skills {
 absl::StatusOr<std::unique_ptr<AnalogDigitalIOInterface>> CreateAnalogDigitalIO(
     const intrinsic_proto::assets::v1::ResolvedDependency&
         resolved_dependency) {
-  INTR_ASSIGN_OR_RETURN(
-      icon::IconResolvedDependency adio_resolved_dependency,
-      icon::ConnectToIconResolvedDependency(resolved_dependency));
+  return CreateAnalogDigitalIO(resolved_dependency,
+                               *icon::DefaultIconChannelFactory());
+}
+
+absl::StatusOr<std::unique_ptr<AnalogDigitalIOInterface>> CreateAnalogDigitalIO(
+    const intrinsic_proto::assets::v1::ResolvedDependency& resolved_dependency,
+    const assets::dependencies::ChannelFactory& channel_factory) {
+  INTR_ASSIGN_OR_RETURN(icon::IconResolvedDependency adio_resolved_dependency,
+                        icon::ConnectToIconResolvedDependency(
+                            resolved_dependency, channel_factory));
   INTR_ASSIGN_OR_RETURN(std::vector<std::string> adio_part_names,
                         adio_resolved_dependency.GetAdioPartNames());
   return IconAnalogDigitalIO::Create(

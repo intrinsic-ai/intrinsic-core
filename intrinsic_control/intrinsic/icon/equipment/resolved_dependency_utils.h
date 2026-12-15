@@ -23,6 +23,7 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
 #include "absl/time/time.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/assets/proto/v1/resolved_dependency.pb.h"
 #include "intrinsic/connect/cc/grpc/channel.h"
 #include "intrinsic/icon/equipment/force_control_settings.pb.h"
@@ -126,6 +127,12 @@ struct IconResolvedDependency {
   GetForceControlSettings(absl::string_view force_torque_sensor_part) const;
 };
 
+// Returns a new `assets::dependencies::DefaultChannelFactory` for ICON
+// connections, configured with `connect::UnlimitedMessageSizeGrpcChannelArgs()`
+// because ICON returns long trajectories.
+std::unique_ptr<assets::dependencies::ChannelFactory>
+DefaultIconChannelFactory();
+
 // Connects to the ICON Application Layer at `resolved_dependency`, queries
 // `GetConfig()`, and populates `IconResolvedDependency::parts` keyed by
 // `part_type_name` and `name`, `IconResolvedDependency::part_configs` keyed by
@@ -134,8 +141,19 @@ struct IconResolvedDependency {
 // Returns an error if the connection is not made within `timeout`, if the
 // dependency configuration is malformed, or if any part in the ICON server
 // config has an empty `part_type_name` or `hardware_resource_name`.
+//
+// Equivalent to calling the overload below with `*DefaultIconChannelFactory()`.
 absl::StatusOr<IconResolvedDependency> ConnectToIconResolvedDependency(
     const intrinsic_proto::assets::v1::ResolvedDependency& resolved_dependency,
+    absl::Duration timeout = connect::kGrpcClientConnectDefaultTimeout);
+
+// Same as above, but connects via `channel_factory`. Production callers should
+// use `DefaultIconChannelFactory()`. Custom factories should configure their
+// channels with `connect::UnlimitedMessageSizeGrpcChannelArgs()` so that long
+// trajectories are not rejected.
+absl::StatusOr<IconResolvedDependency> ConnectToIconResolvedDependency(
+    const intrinsic_proto::assets::v1::ResolvedDependency& resolved_dependency,
+    const assets::dependencies::ChannelFactory& channel_factory,
     absl::Duration timeout = connect::kGrpcClientConnectDefaultTimeout);
 
 }  // namespace icon

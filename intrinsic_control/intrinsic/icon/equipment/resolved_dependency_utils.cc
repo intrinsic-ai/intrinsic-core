@@ -30,7 +30,7 @@
 #include "absl/time/time.h"
 #include "grpcpp/channel.h"
 #include "grpcpp/client_context.h"
-#include "intrinsic/assets/dependencies/utils.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/assets/interface_utils.h"
 #include "intrinsic/assets/proto/v1/resolved_dependency.pb.h"
 #include "intrinsic/connect/cc/grpc/channel.h"
@@ -135,13 +135,27 @@ absl::StatusOr<IconResolvedDependency::PartName> GetSinglePartNameByType(
 
 }  // namespace
 
+std::unique_ptr<assets::dependencies::ChannelFactory>
+DefaultIconChannelFactory() {
+  // ICON returns long trajectories, so use unlimited message size.
+  return std::make_unique<assets::dependencies::DefaultChannelFactory>(
+      connect::UnlimitedMessageSizeGrpcChannelArgs());
+}
+
 absl::StatusOr<IconResolvedDependency> ConnectToIconResolvedDependency(
     const intrinsic_proto::assets::v1::ResolvedDependency& resolved_dependency,
     absl::Duration timeout) {
-  INTR_ASSIGN_OR_RETURN(std::shared_ptr<grpc::Channel> grpc_channel,
-                        assets::dependencies::Connect(
-                            resolved_dependency, IconApiInterfaceUri(),
-                            connect::UnlimitedMessageSizeGrpcChannelArgs()));
+  return ConnectToIconResolvedDependency(resolved_dependency,
+                                         *DefaultIconChannelFactory(), timeout);
+}
+
+absl::StatusOr<IconResolvedDependency> ConnectToIconResolvedDependency(
+    const intrinsic_proto::assets::v1::ResolvedDependency& resolved_dependency,
+    const assets::dependencies::ChannelFactory& channel_factory,
+    absl::Duration timeout) {
+  INTR_ASSIGN_OR_RETURN(
+      std::shared_ptr<grpc::Channel> grpc_channel,
+      channel_factory.Connect(resolved_dependency, IconApiInterfaceUri()));
   INTR_RETURN_IF_ERROR(connect::WaitForChannelReady(grpc_channel, timeout));
 
   grpc::ClientContext ctx;

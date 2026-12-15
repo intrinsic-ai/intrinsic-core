@@ -57,7 +57,7 @@ cc_library(
     hdrs = ["resolved_dependency_utils.h"],
     deps = [
         "//intrinsic_sdk/intrinsic/assets:interface_utils",
-        "//intrinsic_sdk/intrinsic/assets/dependencies:utils_cc",
+        "//intrinsic_sdk/intrinsic/assets/dependencies:channel_factory_cc",
         "//intrinsic_sdk/intrinsic/connect/cc/grpc:channel",
         "//intrinsic_sdk/intrinsic/util/grpc:channel",
         "//intrinsic_sdk/intrinsic/util/grpc:channel_interface",
@@ -158,6 +158,7 @@ cc_test(
         "//intrinsic_control/intrinsic/icon/server/testing:fake_part_collection",
         "//intrinsic_control/intrinsic/icon/server/testing:in_process_server",
         "//intrinsic_sdk/intrinsic/assets:interface_utils",
+        "//intrinsic_sdk/intrinsic/assets/dependencies:fake_channel_factory_cc",
         "//intrinsic_sdk/intrinsic/util/proto:parse_text_proto",
         "//intrinsic_sdk/intrinsic/world/objects:object_world_client",
         "//intrinsic_sdk/intrinsic/world/objects:object_world_ids",

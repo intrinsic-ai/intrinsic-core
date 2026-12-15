@@ -27,8 +27,10 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
 #include "absl/time/time.h"
+#include "grpcpp/channel.h"
 #include "grpcpp/support/status.h"
 #include "internal/testing.h"
+#include "intrinsic/assets/dependencies/fake_channel_factory.h"
 #include "intrinsic/assets/interface_utils.h"
 #include "intrinsic/assets/proto/v1/resolved_dependency.pb.h"
 #include "intrinsic/icon/cc_client/client.h"
@@ -250,6 +252,53 @@ TEST_F(ResolvedDependencyUtilsTestFixture,
   EXPECT_TRUE(absl::IsInternal(
       ConnectToIconResolvedDependency(resolved_dependency, absl::Seconds(1))
           .status()));
+}
+
+TEST(ConnectToIconResolvedDependencyWithChannelFactoryTest,
+     UsesChannelFromChannelFactory) {
+  std::vector<intrinsic_proto::icon::v1::PartConfig> part_configs = {
+      ParseTextProtoOrDie(R"pb(
+        name: "robot_arm_1"
+        part_type_name: "HalArmPart"
+        hardware_resource_name: "my_robot_1"
+      )pb"),
+  };
+  ASSERT_OK_AND_ASSIGN(auto part_collection,
+                       FakePartCollectionWithConfigs(std::move(part_configs)));
+  FakeRobotConnection robot_connection(ServerConfig(),
+                                       std::move(part_collection));
+  // Uses an in-process channel, so no network connection is needed.
+  InProcessApplicationLayerServer server(robot_connection);
+  std::shared_ptr<grpc::Channel> grpc_channel = server.GetChannel();
+
+  const assets::dependencies::FakeChannelFactory factory(grpc_channel);
+  const intrinsic_proto::assets::v1::ResolvedDependency resolved_dependency =
+      assets::dependencies::MakeFakeGrpcResolvedDependency({absl::StrCat(
+          assets::kGrpcUriPrefix,
+          intrinsic_proto::icon::v1::IconApi::service_full_name())});
+  ASSERT_OK_AND_ASSIGN(IconResolvedDependency icon_resolved_dependency,
+                       ConnectToIconResolvedDependency(
+                           resolved_dependency, factory, absl::Seconds(1)));
+
+  EXPECT_EQ(icon_resolved_dependency.channel->GetChannel(), grpc_channel);
+  EXPECT_EQ(icon_resolved_dependency.server_name, kIconServerName);
+  EXPECT_THAT(icon_resolved_dependency.parts,
+              UnorderedElementsAre(Pair(
+                  "HalArmPart",
+                  UnorderedElementsAre(Pair("robot_arm_1", "my_robot_1")))));
+}
+
+TEST(ConnectToIconResolvedDependencyWithChannelFactoryTest,
+     ReturnsChannelFactoryError) {
+  const assets::dependencies::FakeChannelFactory factory(
+      absl::UnavailableError("Injected error"));
+  const intrinsic_proto::assets::v1::ResolvedDependency resolved_dependency =
+      assets::dependencies::MakeFakeGrpcResolvedDependency({absl::StrCat(
+          assets::kGrpcUriPrefix,
+          intrinsic_proto::icon::v1::IconApi::service_full_name())});
+  EXPECT_THAT(
+      ConnectToIconResolvedDependency(resolved_dependency, factory),
+      StatusIs(absl::StatusCode::kUnavailable, HasSubstr("Injected error")));
 }
 
 intrinsic_proto::world::Object MakeKinematicObjectProto(

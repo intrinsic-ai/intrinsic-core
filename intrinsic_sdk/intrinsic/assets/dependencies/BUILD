@@ -39,6 +39,46 @@ go_library(
 )
 
 cc_library(
+    name = "channel_factory_cc",
+    srcs = ["channel_factory.cc"],
+    hdrs = ["channel_factory.h"],
+    visibility = ["//intrinsic:public_api_users"],
+    deps = [
+        ":utils_cc",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/types:span",
+        "@com_github_grpc_grpc//:grpc++",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:resolved_dependency_cc_proto",
+    ],
+)
+
+cc_library(
+    name = "fake_channel_factory_cc",
+    testonly = True,
+    srcs = ["fake_channel_factory.cc"],
+    hdrs = ["fake_channel_factory.h"],
+    visibility = ["//intrinsic:public_api_users"],
+    deps = [
+        ":channel_factory_cc",
+        ":utils_cc",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "@abseil-cpp//absl/container:flat_hash_map",
+        "@abseil-cpp//absl/log:check",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/types:span",
+        "@com_github_grpc_grpc//:grpc++",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:resolved_dependency_cc_proto",
+    ],
+)
+
+cc_library(
     name = "utils_cc",
     srcs = ["utils.cc"],
     hdrs = ["utils.h"],
