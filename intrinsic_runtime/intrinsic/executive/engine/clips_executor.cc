@@ -146,6 +146,46 @@ constexpr char kExecutiveClipsInitFile[] = "executive-init.clp";
 constexpr char kClipsDebugTraceLogDefault[] =
     "/clips-logs/clips_debug_trace_%timestamp%.txt";
 
+// Maximum number of rules reserved at the end of `clips_run_limit` to run with
+// tracing if an untraced run approaches the limit.
+constexpr int64_t kMaxDiagnosticTailRules = 50;
+
+struct ClipsRunResult {
+  int64_t rules_fired = 0;
+  std::optional<clips::Trace> diagnostic_trace;
+};
+
+// Runs CLIPS for at most `run_limit` rules without tracing on the hot path.
+//
+// Reserves a small diagnostic tail budget inside `run_limit` so that if a
+// runaway loop hits `run_limit`, we still capture and log the repeating rules
+// without ever firing more than `run_limit` rules (for example, on a run that
+// would have finished just past `run_limit`):
+//   1. Execute up to `run_limit - tail_limit` rules via untraced Run().
+//   2. Only if that prefix fills up, execute the remaining `tail_limit` rules
+//      via RunWithTracing().
+// The tail size is run_limit/2 up to at most kMaxDiagnosticTailRules.
+absl::StatusOr<ClipsRunResult> RunClipsWithDiagnosticTail(
+    clips::Environment* env, int64_t run_limit)
+    ABSL_EXCLUSIVE_LOCKS_REQUIRED(env->mutex()) {
+  const int64_t tail_limit = std::min<int64_t>(
+      kMaxDiagnosticTailRules, std::max<int64_t>(1, run_limit / 2));
+  const int64_t fast_limit = run_limit - tail_limit;
+
+  int64_t rules_fired = 0;
+  if (fast_limit > 0) {
+    rules_fired = env->Run(fast_limit);
+    if (rules_fired < fast_limit) {
+      return ClipsRunResult{.rules_fired = rules_fired};
+    }
+  }
+
+  INTR_ASSIGN_OR_RETURN(clips::Trace trace, env->RunWithTracing(tail_limit));
+  rules_fired += static_cast<int64_t>(trace.CountRulesFired());
+  return ClipsRunResult{.rules_fired = rules_fired,
+                        .diagnostic_trace = std::move(trace)};
+}
+
 // Conjunctions of execute states used for testing compatibility of requests.
 
 // States in which the executor is not processing a request.
@@ -897,12 +937,12 @@ void ClipsExecutor::RemoveClipsRunContext()
 void ClipsExecutor::MaybeRecordDebugClipsRunSpan(
     std::chrono::system_clock::time_point start_system,
     std::chrono::steady_clock::time_point start_steady,
-    std::chrono::steady_clock::time_point end_steady, size_t rules_fired) const
+    std::chrono::steady_clock::time_point end_steady, int64_t rules_fired) const
     ABSL_EXCLUSIVE_LOCKS_REQUIRED(clips_->mutex()) {
   // Idle ticks fire up to 2 rules (time-measurement-live-update +
   // time-retract), so only record when more than 2 rules fire or the run takes
   // >= 5ms.
-  constexpr size_t kMinNonTrivialRulesFired = 2;
+  constexpr int64_t kMinNonTrivialRulesFired = 2;
   constexpr std::chrono::milliseconds kMinNonTrivialClipsRunDuration(5);
   if (!debug_extra_traces_clips_runs_ || !clips_runs_span_) {
     return;
@@ -919,8 +959,7 @@ void ClipsExecutor::MaybeRecordDebugClipsRunSpan(
       opentelemetry::common::SteadyTimestamp(start_steady);
   std::shared_ptr<opentelemetry::trace::Span> debug_run_span =
       stats::GetTracer()->StartSpan("Clips Run", start_options);
-  debug_run_span->SetAttribute("rules_fired",
-                               static_cast<int64_t>(rules_fired));
+  debug_run_span->SetAttribute("rules_fired", rules_fired);
   opentelemetry::trace::EndSpanOptions end_options;
   end_options.end_steady_time =
       opentelemetry::common::SteadyTimestamp(end_steady);
@@ -963,8 +1002,9 @@ absl::Status ClipsExecutor::InternalLoop()
   const std::chrono::steady_clock::time_point clips_run_start_steady =
       std::chrono::steady_clock::now();
   absl::Time clips_run_start = absl::Now();
-  INTR_ASSIGN_OR_RETURN(clips::Trace trace,
-                        clips_->RunWithTracing(config_.clips_run_limit()));
+  INTR_ASSIGN_OR_RETURN(
+      ClipsRunResult run_result,
+      RunClipsWithDiagnosticTail(clips_.get(), config_.clips_run_limit()));
   absl::Time clips_run_end = absl::Now();
   const std::chrono::steady_clock::time_point clips_run_end_steady =
       std::chrono::steady_clock::now();
@@ -975,7 +1015,7 @@ absl::Status ClipsExecutor::InternalLoop()
 
   RemoveClipsRunContext();
 
-  size_t rules_fired = trace.CountRulesFired();
+  int64_t rules_fired = run_result.rules_fired;
   RuleInvocationsMeasure().Record(
       rules_fired, opentelemetry::context::RuntimeContext::GetCurrent());
 
@@ -983,8 +1023,13 @@ absl::Status ClipsExecutor::InternalLoop()
     LOG(ERROR) << "CLIPS run fired " << rules_fired
                << " rules (>= " << config_.clips_run_limit()
                << "), aborting process tree";
-    LOG(ERROR) << "Full trace:";
-    trace.PrintLineWise(absl::LogSeverity::kError, __FILE__, __LINE__);
+    if (run_result.diagnostic_trace.has_value()) {
+      LOG(ERROR) << "Diagnostic trace (last "
+                 << run_result.diagnostic_trace->CountRulesFired()
+                 << " rules):";
+      run_result.diagnostic_trace->PrintLineWise(absl::LogSeverity::kError,
+                                                 __FILE__, __LINE__);
+    }
     INTR_RETURN_IF_ERROR(
         clips_
             ->AssertFact("executive-force-cancel",

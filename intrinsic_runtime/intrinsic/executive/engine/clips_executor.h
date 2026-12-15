@@ -500,7 +500,7 @@ class ClipsExecutor {
       std::chrono::system_clock::time_point start_system,
       std::chrono::steady_clock::time_point start_steady,
       std::chrono::steady_clock::time_point end_steady,
-      size_t rules_fired) const ABSL_EXCLUSIVE_LOCKS_REQUIRED(clips_->mutex());
+      int64_t rules_fired) const ABSL_EXCLUSIVE_LOCKS_REQUIRED(clips_->mutex());
 
   // Call the `Conductor::PrepareProcessStart` RPC and returns the client
   // operation name. Annotated as ABSL_LOCKS_EXCLUDED because the RPC is done
