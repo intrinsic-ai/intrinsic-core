@@ -135,6 +135,10 @@ common --@rules_cuda//cuda:copts="-D_ALLOW_UNSUPPORTED_LIBCPP"
 # aspect TS rules use stricter type checking.
 common --@aspect_rules_ts//ts:skipLibCheck=honor_tsconfig
 
+# Use official statically linked prebuilt protoc instead of compiling protoc and
+# upb from source.
+common --@com_google_protobuf//bazel/toolchains:prefer_prebuilt_protoc=true
+
 # Fail the build if there are lint violations.
 common --@aspect_rules_lint//lint:fail_on_violation=true
 
