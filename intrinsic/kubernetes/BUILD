@@ -209,7 +209,9 @@ go_binary(
         "chart_executable.go",
     ],
     importpath = "intrinsic/kubernetes/chart_executable",
-    visibility = ["//intrinsic:intrinsic_internal"],
+    visibility = [
+        "//intrinsic:intrinsic_internal",
+    ],
     deps = [
         ":chartassignmentrelease",
         ":chartrelease",

@@ -47,9 +47,7 @@ container_image(
     base = "//intrinsic/kubernetes:base-image-oci",
     data_path = "/",
     files = [":ethercat-device-plugin-bin"],
-    visibility = [
-        "//intrinsic_runtime/kubernetes/intrinsic_base:__pkg__",
-    ],
+    visibility = ["//intrinsic_runtime/kubernetes/intrinsic_base:__pkg__"],
 )
 
 filegroup(
@@ -57,7 +55,5 @@ filegroup(
     srcs = [
         "templates/ethercat-device-plugin.yaml",
     ],
-    visibility = [
-        "//intrinsic_runtime/kubernetes/intrinsic_base:__pkg__",
-    ],
+    visibility = ["//intrinsic_runtime/kubernetes/intrinsic_base:__pkg__"],
 )
