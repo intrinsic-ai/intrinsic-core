@@ -40,6 +40,7 @@
 #include "intrinsic/connect/cc/grpc/channel.h"
 #include "intrinsic/geometry/storage/cas_and_kvstore_storage.h"
 #include "intrinsic/geometry/storage/cas_client.h"
+#include "intrinsic/geometry/storage/cas_storage.h"
 #include "intrinsic/geometry/storage/geo_cache.h"
 #include "intrinsic/geometry/storage/geometry_library.h"
 #include "intrinsic/icon/equipment/channel_factory.h"
@@ -104,6 +105,7 @@ namespace {
 
 using ::intrinsic::conductor::ConductorImpl;
 using ::intrinsic::conductor::SrvParams;
+using ::intrinsic::geo::RegisterCasStorageMetrics;
 
 template <typename T>
 std::future<T*> PointerFromSharedFuture(
@@ -136,6 +138,7 @@ int main(int argc, char** argv) {
   InitIntrinsic(argv[0], argc, argv);
   std::fesetround(FE_TOWARDZERO);
   intrinsic::OpenCensusPlugin open_census(/*service_name=*/"world_service");
+  RegisterCasStorageMetrics();
 
   const int32_t world_port = absl::GetFlag(FLAGS_port);
   // Address the world services listen on.

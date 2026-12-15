@@ -134,6 +134,7 @@ cc_binary(
         ":geometry_server",
         "//intrinsic/stats:opencensus",
         "//intrinsic_control/intrinsic/icon/release/portable:init_intrinsic",
+        "//intrinsic_runtime/intrinsic/geometry/storage:cas_storage",
         "@abseil-cpp//absl/flags:flag",
         "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/log:flags",

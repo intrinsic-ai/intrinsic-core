@@ -100,6 +100,7 @@ cc_library(
     deps = [
         ":geo_cache",
         "//intrinsic/kubernetes/acl/cc:client_context",
+        "//intrinsic/stats:metrics_utils",
         "//intrinsic/storage/content_addressable_storage/cpp:client_helpers_cc",
         "//intrinsic_runtime/intrinsic/geometry/compatibility:io",
         "//intrinsic_sdk/intrinsic/geometry/api:exact_geometry",
@@ -115,6 +116,7 @@ cc_library(
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings:string_view",
         "@abseil-cpp//absl/time",
         "@com_github_grpc_grpc//:grpc++",
         "@intrinsic_apis//intrinsic/geometry/proto:geometry_cc_proto",
@@ -123,6 +125,7 @@ cc_library(
         "@intrinsic_apis//intrinsic/geometry/proto/v1:geometry_storage_refs_cc_proto",
         "@intrinsic_apis//intrinsic/geometry/proto/v1:material_cc_proto",
         "@intrinsic_apis//intrinsic/storage/content_addressable_storage/proto:cas_service_cc_grpc_proto",
+        "@io_opentelemetry_cpp//api",
     ],
 )
 

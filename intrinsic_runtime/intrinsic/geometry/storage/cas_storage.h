@@ -49,6 +49,13 @@ std::unique_ptr<GeometryLibrary> GetCasGeometryLibrary(
     grpc::ServerContext* context, GeometryFingerprintCache& geometry_cache,
     std::multimap<grpc::string_ref, grpc::string_ref> metadata = {});
 
+// Pre-registers OpenTelemetry counters for CAS geometry storage with initial
+// value 0 so Prometheus exports zero-valued series from service startup. Must
+// be called after the global OpenTelemetry MeterProvider is initialized (for
+// example, after OpenCensusPlugin in main()); calling it earlier binds the
+// counters to the no-op provider.
+void RegisterCasStorageMetrics();
+
 }  // namespace intrinsic::geo
 
 namespace intrinsic {

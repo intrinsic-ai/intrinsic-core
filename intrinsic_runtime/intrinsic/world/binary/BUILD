@@ -34,6 +34,7 @@ cc_binary(
         "//intrinsic_control/intrinsic/icon/release/portable:init_intrinsic",
         "//intrinsic_runtime/intrinsic/geometry/storage:cas_and_kvstore_storage",
         "//intrinsic_runtime/intrinsic/geometry/storage:cas_client",
+        "//intrinsic_runtime/intrinsic/geometry/storage:cas_storage",
         "//intrinsic_runtime/intrinsic/geometry/storage:geo_cache",
         "//intrinsic_runtime/intrinsic/world/service:object_world_service",
         "//intrinsic_runtime/intrinsic/world/service:world_service_cc_grpc_proto",

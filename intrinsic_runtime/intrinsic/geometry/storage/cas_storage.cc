@@ -14,6 +14,7 @@
 
 #include "intrinsic/geometry/storage/cas_storage.h"
 
+#include <cstdint>
 #include <functional>
 #include <map>
 #include <memory>
@@ -23,6 +24,7 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/string_view.h"
 #include "absl/time/time.h"
 #include "grpcpp/client_context.h"
 #include "grpcpp/server_context.h"
@@ -46,14 +48,37 @@
 #include "intrinsic/geometry/storage/geometry_library.h"
 #include "intrinsic/geometry/storage/geometry_serializer.h"
 #include "intrinsic/kubernetes/acl/cc/client_context.h"
+#include "intrinsic/stats/metrics_utils.h"
 #include "intrinsic/storage/content_addressable_storage/cpp/client_helpers.h"
 #include "intrinsic/storage/content_addressable_storage/proto/cas_service.grpc.pb.h"
 #include "intrinsic/util/status/status_macros.h"
+#include "opentelemetry/metrics/meter.h"
+#include "opentelemetry/metrics/sync_instruments.h"
 
 namespace intrinsic::geo {
 namespace {
 
 constexpr absl::Time kCasDeadline = absl::InfiniteFuture();
+
+// OpenTelemetry counter instrument name for V0 GeometryStorageRefs reads in
+// CasGeometryLibrary. Exported to Prometheus as
+// `intrinsic_geometry_v0_cas_reads_total`.
+constexpr absl::string_view kV0CasGeometryReadsMetricName =
+    "intrinsic/geometry/v0_cas_reads";
+
+// Returns the process-wide monotonic counter for V0 CAS geometry reads,
+// intentionally released so it outlives service teardown.
+opentelemetry::metrics::Counter<uint64_t>& V0CasGeometryReadsCounter() {
+  static opentelemetry::metrics::Counter<uint64_t>* const counter =
+      stats::GetMeter()
+          ->CreateUInt64Counter(
+              kV0CasGeometryReadsMetricName,
+              "Count of V0 GeometryStorageRefs reads handled by "
+              "CasGeometryLibrary.",
+              "1")
+          .release();
+  return *counter;
+}
 
 struct CasRefsV1 {
   std::string exact_geo_uri;
@@ -208,6 +233,7 @@ class CasGeometryLibrary : public GeometryLibrary,
       const GeometryOptions& options) const override {
     if (std::optional<Geometry> geo = cache_->GetGeometry(geo_storage_refs);
         geo.has_value()) {
+      V0CasGeometryReadsCounter().Add(1);
       return geo.value();
     }
 
@@ -230,6 +256,7 @@ class CasGeometryLibrary : public GeometryLibrary,
                           geometry_compatibility::ToGeometry(geo_proto, options,
                                                              geo_storage_refs));
 
+    V0CasGeometryReadsCounter().Add(1);
     cache_->InsertGeometry(geo_storage_refs, geo);
     return geo;
   }
@@ -271,5 +298,7 @@ std::unique_ptr<GeometryLibrary> GetCasGeometryLibrary(
         return ctx_with_cas_deadline;
       });
 }
+
+void RegisterCasStorageMetrics() { V0CasGeometryReadsCounter().Add(0); }
 
 }  // namespace intrinsic::geo

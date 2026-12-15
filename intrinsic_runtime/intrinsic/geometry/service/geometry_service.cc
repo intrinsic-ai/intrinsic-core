@@ -20,6 +20,7 @@
 #include "absl/synchronization/notification.h"
 #include "absl/time/time.h"
 #include "intrinsic/geometry/service/geometry_server.h"
+#include "intrinsic/geometry/storage/cas_storage.h"
 #include "intrinsic/icon/release/portable/init_intrinsic.h"
 #include "intrinsic/stats/opencensus.h"
 
@@ -31,10 +32,13 @@ ABSL_FLAG(int32_t, geometry_cas_cache_size, 1000,
 ABSL_FLAG(absl::Duration, shutdown_grace_period, absl::Seconds(10),
           "The maximum time to wait for the server to shutdown.");
 
+using ::intrinsic::geo::RegisterCasStorageMetrics;
+
 int main(int argc, char** argv) {
   InitIntrinsic(argv[0], argc, argv);
   const intrinsic::OpenCensusPlugin open_census(
       /*service_name=*/"geometry_service");
+  RegisterCasStorageMetrics();
 
   absl::Notification handlers_registered;
   const intrinsic::geo::GeometryServerOptions options = {
