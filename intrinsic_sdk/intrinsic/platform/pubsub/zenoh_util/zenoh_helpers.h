@@ -26,28 +26,30 @@ bool RunningUnderTest();
 
 bool RunningInKubernetes();
 
-// Returns true if the given keyexpr is follows the zenoh keyexpr format
+// Returns OkStatus if the given keyexpr follows the Zenoh keyexpr format
 // listed at https://zenoh.io/docs/manual/abstractions/.
 //
-// In short a keyexpr is a string of UTF-8 characters joined by `/`.
-// *, $, ?, # are not allowed. *, $*, and ** carry special meaning.
+// In short, a keyexpr is a non-empty valid UTF-8 string of `/`-delimited
+// non-empty segments without NUL bytes, `?`, or `#`. Wildcards are only valid
+// as complete `*` or `**` segments, or `$*` subsegment wildcards (bare `*` and
+// `$` not forming `$*` are rejected).
 //
-// * can be used in between two namespaces like /a/*/b to match all keys
-// starting with /a/ and ending with /b.
+// * can be used in between two namespaces like a/*/b to match all keys
+// starting with a/ and ending with /b.
 //
-// $* can be used to within a namespace like /a/b$*/c to match all keys
+// $* can be used within a namespace like a/b$*/c to match all keys
 // starting with a/b and ending with /c.
 //
-// ** can be used to match all keys like a/**/d matches all keys starting with
-// a/ and ending with /c including /a/b/c/d or a/b/e/d.
-absl::Status ValidZenohKeyexpr(absl::string_view);
+// ** can be used to match all keys like a/**/d matching a/d, a/b/c/d, or
+// a/b/e/d.
+absl::Status ValidZenohKeyexpr(absl::string_view keyexpr);
 
-// Returns true if the given key is follows the zenoh key format
+// Returns OkStatus if the given key follows the Zenoh key format
 // listed at https://zenoh.io/docs/manual/abstractions/.
 //
-// In short a key is a string of UTF-8 characters joined by `/` and
-// excluding *, $, ?, #.
-absl::Status ValidZenohKey(absl::string_view);
+// In short, a key is a non-empty valid UTF-8 string of `/`-delimited non-empty
+// segments excluding NUL bytes, `*`, `$`, `?`, and `#`.
+absl::Status ValidZenohKey(absl::string_view key);
 
 }  // namespace intrinsic
 

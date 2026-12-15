@@ -19,10 +19,11 @@ package kvstore
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"path"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"intrinsic/platform/pubsub/golang/pubsubinterface"
 
@@ -32,12 +33,143 @@ import (
 )
 
 // MakeKey creates a key from an arbitrary number of strings, removing leading and
-// trailing slashes, and joining them with a slash delimiter.
+// trailing slashes from each part and joining non-empty parts with a slash
+// delimiter (matching C++ KeyValueStore::MakeKey without POSIX path cleaning).
 func MakeKey(parts ...string) string {
-	// path.Join correctly removes leading and trailing slashes from all parts,
-	// except the leading slash in the first part. TrimPrefix removes that
-	// leading slash.
-	return strings.TrimPrefix(path.Join(parts...), "/")
+	totalLen := 0
+	nonEmpty := 0
+	for _, part := range parts {
+		trimmed := strings.Trim(part, "/")
+		if trimmed == "" {
+			continue
+		}
+		totalLen += len(trimmed)
+		nonEmpty++
+	}
+	if nonEmpty == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(totalLen + nonEmpty - 1)
+	for _, part := range parts {
+		trimmed := strings.Trim(part, "/")
+		if trimmed == "" {
+			continue
+		}
+		if b.Len() > 0 {
+			b.WriteByte('/')
+		}
+		b.WriteString(trimmed)
+	}
+	return b.String()
+}
+
+// ValidZenohKey returns an error if key does not satisfy the Zenoh key format
+// (non-empty valid UTF-8, no leading/trailing '/', no empty segments, and no
+// NUL, '*', '$', '?', or '#' bytes).
+func ValidZenohKey(key string) error {
+	return validateZenohKey(key, false)
+}
+
+// ValidZenohKeyexpr returns an error if keyexpr does not satisfy the Zenoh
+// key expression format (non-empty valid UTF-8, no leading/trailing '/', no
+// empty segments, no NUL, '?' or '#', and wildcards restricted to full '*' or
+// '**' segments or '$*' subsegment wildcards).
+func ValidZenohKeyexpr(keyexpr string) error {
+	return validateZenohKey(keyexpr, true)
+}
+
+func validateKeyexprWildcards(part string) error {
+	for i := 0; i < len(part); i++ {
+		if part[i] == '$' {
+			if i+1 >= len(part) || part[i+1] != '*' {
+				return errors.New("Keyexpr may only use $ as part of $*")
+			}
+			i++ // Consume '*' in "$*".
+			continue
+		}
+		if part[i] == '*' {
+			return errors.New("Keyexpr may only use * as a full * or ** segment, or as $*")
+		}
+	}
+	return nil
+}
+
+type segmentScanFlags struct {
+	hasNonASCII bool
+	hasWildcard bool
+}
+
+func validateSegmentBytes(part string, allowWildcards bool) (segmentScanFlags, error) {
+	var flags segmentScanFlags
+	for i := 0; i < len(part); i++ {
+		c := part[i]
+		if c == 0 {
+			return flags, errors.New("Keyexpr must not contain NUL bytes")
+		}
+		if c == '?' || c == '#' {
+			return flags, errors.New("Keyexpr must not contain ? or #")
+		}
+		if c == '*' || c == '$' {
+			if !allowWildcards {
+				return flags, errors.New("Key must not contain *, $, ?, or #")
+			}
+			flags.hasWildcard = true
+		}
+		if c >= utf8.RuneSelf {
+			flags.hasNonASCII = true
+		}
+	}
+	return flags, nil
+}
+
+func validateZenohSegment(part string, allowWildcards bool) error {
+	if len(part) == 0 {
+		return errors.New("Keyexpr must not contain empty parts")
+	}
+	if allowWildcards && (part == "*" || part == "**") {
+		return nil
+	}
+	flags, err := validateSegmentBytes(part, allowWildcards)
+	if err != nil {
+		return err
+	}
+	if flags.hasWildcard {
+		if err := validateKeyexprWildcards(part); err != nil {
+			return err
+		}
+	}
+	if flags.hasNonASCII && !utf8.ValidString(part) {
+		return errors.New("Keyexpr must be valid UTF-8")
+	}
+	return nil
+}
+
+func validateZenohKey(input string, allowWildcards bool) error {
+	if len(input) == 0 {
+		return errors.New("Keyexpr must not be empty")
+	}
+	if input[0] == '/' {
+		return errors.New("Keyexpr must not start with /")
+	}
+	if input[len(input)-1] == '/' {
+		return errors.New("Keyexpr must not end with /")
+	}
+	for start := 0; start <= len(input); {
+		slash := strings.IndexByte(input[start:], '/')
+		end := len(input)
+		if slash >= 0 {
+			end = start + slash
+		}
+		if err := validateZenohSegment(input[start:end], allowWildcards); err != nil {
+			return err
+		}
+		if slash < 0 {
+			break
+		}
+		start = end + 1
+	}
+	return nil
 }
 
 // VerificationMode defines the verification strategy for SetWithVerification.
@@ -74,9 +206,9 @@ type KVStore interface {
 	// Set sets the value for the given key. The value is wrapped into anypb.Any
 	// before it's written to the KV store.
 	//
-	// A key can't include any of the
-	// following characters: /, *, ?, #, [ and ]. It will be namespaced according
-	// to the settings provided in the NamespaceConfig.
+	// A key must be a valid non-empty UTF-8 Zenoh key without leading/trailing '/',
+	// empty segments, NUL bytes, or any of *, $, ?, #. It will be namespaced
+	// according to the settings provided in the NamespaceConfig.
 	//
 	// Passing highConsistency is deprecated: use SetWithVerification for verified writes,
 	// or call Set with two arguments for unverified writes.
@@ -98,9 +230,9 @@ type KVStore interface {
 	// SetAny sets the value for the given key. The value is expected to be Any proto,
 	// and it's written to the KV store as is.
 	//
-	// A key can't include any of the
-	// following characters: /, *, ?, #, [ and ]. It will be namespaced according
-	// to the settings provided in the NamespaceConfig.
+	// A key must be a valid non-empty UTF-8 Zenoh key without leading/trailing '/',
+	// empty segments, NUL bytes, or any of *, $, ?, #. It will be namespaced
+	// according to the settings provided in the NamespaceConfig.
 	//
 	// Passing highConsistency is deprecated: use SetAnyWithVerification for verified writes,
 	// or call SetAny with two arguments for unverified writes.

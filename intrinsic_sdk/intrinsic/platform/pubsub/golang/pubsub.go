@@ -217,22 +217,7 @@ func errorFromImwRet(imwRet C.int) error {
 }
 
 func validZenohKey(key string) error {
-	if len(key) == 0 {
-		return fmt.Errorf("Keyexpr must not be empty")
-	}
-	if strings.HasPrefix(key, "/") {
-		return fmt.Errorf("Keyexpr must not start with /")
-	}
-	if strings.HasSuffix(key, "/") {
-		return fmt.Errorf("Keyexpr must not end with /")
-	}
-	parts := strings.Split(key, "/")
-	for _, part := range parts {
-		if len(part) == 0 {
-			return fmt.Errorf("Keyexpr must not contain empty parts")
-		}
-	}
-	return nil
+	return kvstore.ValidZenohKey(key)
 }
 
 // Handle represents an instance of a Fast DDS pubsub adapter, as exposed via
@@ -1042,8 +1027,8 @@ func (ps *Handle) CreateQueryable(keyexpr string, callback func(string, []byte, 
 }
 
 func (kv *kvStoreHandle) GetAll(key string, valueCallback func(*anypb.Any), ondoneCallback func(string)) (kvstore.KVQuery, error) {
-	if key == "" {
-		return nil, fmt.Errorf("Keyexpr must not be empty")
+	if err := kvstore.ValidZenohKeyexpr(key); err != nil {
+		return nil, err
 	}
 	queryCallback := func(keyexpr string, bytes []byte, _ imwEncoding) {
 		val := &anypb.Any{}
@@ -1059,8 +1044,8 @@ func (kv *kvStoreHandle) GetAll(key string, valueCallback func(*anypb.Any), ondo
 }
 
 func (kv *kvStoreHandle) ListAllKeys(key string, keyCallback func(string), ondoneCallback func(string)) (kvstore.KVQuery, error) {
-	if key == "" {
-		return nil, fmt.Errorf("Keyexpr must not be empty")
+	if err := kvstore.ValidZenohKeyexpr(key); err != nil {
+		return nil, err
 	}
 	queryCallback := func(keyexpr string, _ []byte, _ imwEncoding) {
 		if keyCallback != nil {
@@ -1104,8 +1089,8 @@ func (kv *kvStoreHandle) queryMessages(rawKey string, onMessage func(keyexpr str
 }
 
 func (kv *kvStoreHandle) Get(key string, timeout *time.Duration) (*anypb.Any, error) {
-	if key == "" {
-		return nil, fmt.Errorf("Keyexpr must not be empty")
+	if err := kvstore.ValidZenohKey(key); err != nil {
+		return nil, err
 	}
 	prefixedKey := kv.addKeyPrefix(key)
 	log.Infof("KVStore Get for key: %s", prefixedKey)
@@ -1246,8 +1231,8 @@ func (kv *kvStoreHandle) getEncodedMessage(ctx context.Context, rawKey string, t
 }
 
 func (kv *kvStoreHandle) Delete(key string) error {
-	if key == "" {
-		return fmt.Errorf("Keyexpr must not be empty")
+	if err := kvstore.ValidZenohKeyexpr(key); err != nil {
+		return err
 	}
 	prefixedKey := kv.addKeyPrefix(key)
 	log.Infof("KVStore Delete for key: %s", prefixedKey)
@@ -1305,8 +1290,8 @@ func (kv *kvStoreHandle) Subscribe(
 	deletionCallback func(string),
 	errCallback func(string, *anypb.Any, error),
 ) (pubsubinterface.Subscription, error) {
-	if keyExpression == "" {
-		return nil, fmt.Errorf("Keyexpr must not be empty")
+	if err := kvstore.ValidZenohKeyexpr(keyExpression); err != nil {
+		return nil, err
 	}
 	typeCheckingCallback := func(key string, any *anypb.Any) {
 		msg := exemplar.ProtoReflect().New().Interface()
@@ -1334,8 +1319,8 @@ func (kv *kvStoreHandle) SubscribeToRawValues(
 	msgCallback func(string, *anypb.Any),
 	deletionCallback func(string),
 ) (pubsubinterface.Subscription, error) {
-	if keyExpression == "" {
-		return nil, fmt.Errorf("Keyexpr must not be empty")
+	if err := kvstore.ValidZenohKeyexpr(keyExpression); err != nil {
+		return nil, err
 	}
 	return kv.ps.NewKVStoreSubscription(
 		kv.addKeyPrefix(keyExpression),

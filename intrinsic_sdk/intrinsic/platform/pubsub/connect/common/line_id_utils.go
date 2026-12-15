@@ -32,7 +32,7 @@ const (
 
 var (
 	validLineIDPattern = regexp.MustCompile(`^[a-z][a-z0-9-]*[a-z0-9]$`)
-	lineNamePattern    = regexp.MustCompile(fmt.Sprintf(`%v/([a-z0-9-]+)`, lineNamePrefix))
+	lineNamePattern    = regexp.MustCompile(fmt.Sprintf(`^(?:organizations/[a-zA-Z0-9_-]+/)?%s/([a-z0-9-]+)$`, lineNamePrefix))
 )
 
 func Validate(lineID string) error {

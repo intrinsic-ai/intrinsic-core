@@ -176,11 +176,15 @@ absl::StatusOr<std::string> ZenohHandle::add_key_prefix(
 
 absl::StatusOr<std::string> ZenohHandle::remove_topic_prefix(
     absl::string_view topic) {
-  if (topic.length() < 3) {
-    return absl::InvalidArgumentError("Topic string too short");
+  if (absl::StartsWith(topic, "in/")) {
+    topic.remove_prefix(2);
+    return std::string(topic);
   }
-  topic.remove_prefix(2);
-  return std::string(topic);
+  if (absl::StartsWith(topic, "interipc_ps/")) {
+    return std::string(topic);
+  }
+  return absl::InvalidArgumentError(
+      "Topic string must start with \"in/\" or \"interipc_ps/\"");
 }
 
 const ZenohHandle& Zenoh() {

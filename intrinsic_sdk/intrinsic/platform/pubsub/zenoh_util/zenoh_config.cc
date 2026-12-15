@@ -93,7 +93,7 @@ std::string ZenohConfig::GenerateJsonString() const {
   j["plugins"] = nlohmann::json::object();
   j["transport"]["shared_memory"]["enabled"] = false;
 
-  return j.dump(2);
+  return j.dump(2, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
 // GetZenohPeerConfig is a global function for compatibility with existing

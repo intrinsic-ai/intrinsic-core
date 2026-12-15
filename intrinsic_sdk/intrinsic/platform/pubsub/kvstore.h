@@ -143,8 +143,9 @@ class KeyValueStore {
   virtual ~KeyValueStore() = default;
 
   // Sets the value for the given key without waiting for verification
-  // (fire-and-forget). A key can't include any of the following characters: /,
-  // *, ?, #, [ and ].
+  // (fire-and-forget). A key must be non-empty valid UTF-8 with no leading,
+  // trailing, or empty `/` segments and cannot include `*`, `?`, `#`, `$`, or
+  // NUL bytes.
   //
   // NOTE:
   // Returning absl::OkStatus() indicates that the write was successfully
@@ -200,8 +201,9 @@ class KeyValueStore {
 
   // Sets the value for the given key and blocks until verification completes
   // according to the specified `options` (see `SetWithVerificationOptions` for
-  // available verification modes and their tradeoffs). A key can't include any
-  // of the following characters: /, *, ?, #, [ and ].
+  // available verification modes and their tradeoffs). A key must be non-empty
+  // valid UTF-8 with no leading, trailing, or empty `/` segments and cannot
+  // include `*`, `?`, `#`, `$`, or NUL bytes.
   //
   // Returns absl::InvalidArgumentError if `options.timeout` is not positive.
   //
@@ -239,9 +241,9 @@ class KeyValueStore {
   //   write directly into a `MutableBuffer`.
   //
   // Returns `absl::StatusCode::kInvalidArgument` if `value.valid()` is false or
-  // `key` fails pre-transport key validation (empty or invalid `/` segments),
-  // or `absl::StatusCode::kInternal` on transport dispatch failure (including
-  // Zenoh-rejected key characters such as `?`).
+  // `key` fails pre-transport key validation (`ValidZenohKey`: empty or invalid
+  // `/` segments, invalid UTF-8, or forbidden characters `*`, `?`, `#`, `$`, or
+  // NUL), or `absl::StatusCode::kInternal` on transport dispatch failure.
   virtual absl::Status SetRaw(absl::string_view key, ImmutableBuffer value);
   // Validates `value.valid()` and pre-transport `key` (`ValidZenohKey` and
   // prefixing) before freezing `value` and delegating to
