@@ -79,15 +79,10 @@ cc_library(
     name = "compute_coacd",
     srcs = ["compute_coacd.cc"],
     hdrs = ["compute_coacd.h"],
-    copts = ["-fexceptions"] + select({
-        "@platforms//cpu:x86_32": ["-frounding-math"],
-        "@platforms//cpu:x86_64": ["-frounding-math"],
-        "//conditions:default": [],
-    }),
+    copts = ["-fexceptions"],
     visibility = ["//intrinsic_runtime/intrinsic/geometry/processing/processors:__pkg__"],
     deps = [
-        "//intrinsic_runtime/intrinsic/geometry/internal/conversion_utils:mesh_conversion",
-        "//intrinsic_runtime/intrinsic/geometry/internal/indexed_triangle_set_3",
+        "//intrinsic_runtime/intrinsic/geometry/internal/coacd:coacd_mesh_conversion",
         "//intrinsic_sdk/intrinsic/geometry/api:exact_geometry",
         "//intrinsic_sdk/intrinsic/geometry/api:geometry",
         "//intrinsic_sdk/intrinsic/geometry/internal/mesh",
@@ -101,7 +96,6 @@ cc_library(
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:str_format",
-        "@cgal",
         "@coacd",
     ],
 )

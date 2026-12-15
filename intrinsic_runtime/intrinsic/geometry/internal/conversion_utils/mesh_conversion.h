@@ -15,10 +15,7 @@
 #ifndef INTRINSIC_GEOMETRY_INTERNAL_CONVERSION_UTILS_MESH_CONVERSION_H_
 #define INTRINSIC_GEOMETRY_INTERNAL_CONVERSION_UTILS_MESH_CONVERSION_H_
 
-#include <vector>
-
 #include "absl/status/statusor.h"
-#include "coacd.h"
 #include "intrinsic/geometry/internal/indexed_triangle_set_3/indexed_triangle_set_3.h"
 #include "intrinsic/geometry/internal/mesh/mesh.h"
 #include "intrinsic/geometry/internal/surface_mesh_3/surface_mesh_3d.h"
@@ -145,15 +142,6 @@ absl::Status CleanMesh(EpicIndexedTriangleSet3& indexed_triangle_set);
 absl::StatusOr<EpicSurfaceMesh3> ToEpicSurfaceMesh3WithCleaning(
     const Mesh& mesh,
     const CleanMeshOptions& options = CleanMeshOptions::Strict());
-
-// Converts an EpicIndexedTriangleSet3 to a clean coacd::Mesh.
-absl::StatusOr<coacd::Mesh> ToCoacdMesh(
-    EpicIndexedTriangleSet3 indexed_triangle_set);
-
-// Converts a vector of decomposed coacd::Mesh elements to a vector of
-// EpicIndexedTriangleSet3 elements.
-std::vector<EpicIndexedTriangleSet3> FromCoacdMeshes(
-    const std::vector<coacd::Mesh>& decomposed_meshes);
 
 }  // namespace intrinsic::geo
 #endif  // INTRINSIC_GEOMETRY_INTERNAL_CONVERSION_UTILS_MESH_CONVERSION_H_

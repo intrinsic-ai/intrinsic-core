@@ -26,8 +26,7 @@
 #include "coacd.h"
 #include "intrinsic/geometry/api/exact_geometry.h"
 #include "intrinsic/geometry/api/geometry.h"
-#include "intrinsic/geometry/internal/conversion_utils/mesh_conversion.h"
-#include "intrinsic/geometry/internal/indexed_triangle_set_3/indexed_triangle_set_3.h"
+#include "intrinsic/geometry/internal/coacd/coacd_mesh_conversion.h"
 #include "intrinsic/geometry/internal/mesh/mesh.h"
 #include "intrinsic/util/demangle.h"
 #include "intrinsic/util/object_store/memoize.h"
@@ -122,15 +121,11 @@ class ComputeCoacdFunctor {
           if (geo.Value().empty()) {
             return std::vector<ObjectRef<Mesh>>();
           }
-          // Convert the mesh to a clean coacd::Mesh using ToCoacdMesh(), which
-          // deduplicates coincident vertices, removes isolated points, and
-          // cleans polygon soup before feeding to CoACD.
-
-          EpicIndexedTriangleSet3 indexed_triangle_set =
-              ToEpicIndexedTriangleSet3(geo.Value());
-
           INTR_ASSIGN_OR_RETURN(coacd::Mesh coacd_input_mesh,
-                                ToCoacdMesh(std::move(indexed_triangle_set)));
+                                CleanAndConvertToCoacdMesh(geo.Value()));
+          if (coacd_input_mesh.indices.empty()) {
+            return std::vector<ObjectRef<Mesh>>();
+          }
 
           CoacdOptions options{
               .threshold = threshold,
@@ -139,12 +134,9 @@ class ComputeCoacdFunctor {
           INTR_ASSIGN_OR_RETURN(std::vector<coacd::Mesh> decomposed_meshes,
                                 RunCoACDSafely(coacd_input_mesh, options));
 
-          std::vector<EpicIndexedTriangleSet3> output_hulls =
-              FromCoacdMeshes(decomposed_meshes);
-
           std::vector<ObjectRef<Mesh>> hull_refs;
-          hull_refs.reserve(output_hulls.size());
-          for (const auto& hull : output_hulls) {
+          hull_refs.reserve(decomposed_meshes.size());
+          for (const coacd::Mesh& hull : decomposed_meshes) {
             // DeDuplicate puts each generated convex hull Mesh into the central
             // Global Object Store (the shared deduplication cache for
             // geometry). Since convex decomposition often yields
@@ -152,7 +144,8 @@ class ComputeCoacdFunctor {
             // planning, this maps them in-memory to the same immutable pointer
             // references (ObjectRef), vastly reducing the overall RAM footprint
             // and serialization runtime overhead.
-            hull_refs.push_back(DeDuplicate(ToMesh(hull)));
+            INTR_ASSIGN_OR_RETURN(Mesh hull_mesh, FromCoacdMesh(hull));
+            hull_refs.push_back(DeDuplicate(std::move(hull_mesh)));
           }
           return hull_refs;
         },

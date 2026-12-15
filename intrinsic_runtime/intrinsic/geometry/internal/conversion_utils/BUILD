@@ -58,7 +58,6 @@ cc_library(
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "@cgal",
-        "@coacd",
     ],
 )
 

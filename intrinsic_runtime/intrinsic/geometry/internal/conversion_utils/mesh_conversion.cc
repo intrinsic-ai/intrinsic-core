@@ -14,7 +14,6 @@
 
 #include "intrinsic/geometry/internal/conversion_utils/mesh_conversion.h"
 
-#include <algorithm>
 #include <cstddef>
 #include <utility>
 #include <vector>
@@ -23,7 +22,6 @@
 #include "CGAL/Polygon_mesh_processing/polygon_soup_to_polygon_mesh.h"
 #include "CGAL/Polygon_mesh_processing/repair_polygon_soup.h"
 #include "CGAL/Surface_mesh/Surface_mesh.h"
-#include "CGAL/number_utils.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/log/check.h"
 #include "absl/status/status.h"
@@ -60,19 +58,6 @@ void PruneDegenerateFaces(const std::vector<EpicPoint3>& points,
     return EpicTriangle3(points[t[0]], points[t[1]], points[t[2]])
         .is_degenerate();
   });
-}
-
-// Converts a CGAL EpicPoint3 to a standard double array of size 3.
-std::array<double, 3> ToStdArray3(const EpicPoint3& point) {
-  return {CGAL::to_double(point.x()), CGAL::to_double(point.y()),
-          CGAL::to_double(point.z())};
-}
-
-// Converts a dynamically-sized index triple vector to a fixed-size int array.
-std::array<int, 3> ToStdArray3(const std::vector<std::size_t>& triple) {
-  CHECK_EQ(triple.size(), 3);
-  return {static_cast<int>(triple[0]), static_cast<int>(triple[1]),
-          static_cast<int>(triple[2])};
 }
 }  // namespace
 
@@ -249,46 +234,6 @@ Mesh ToMesh(const EpicIndexedTriangleSet3& set) {
     faces.emplace_back(triple[0], triple[1], triple[2]);
   }
   return Mesh(std::move(vertices), std::move(faces));
-}
-
-absl::StatusOr<coacd::Mesh> ToCoacdMesh(
-    EpicIndexedTriangleSet3 indexed_triangle_set) {
-  INTR_RETURN_IF_ERROR(
-      CleanMesh(indexed_triangle_set, CleanMeshOptions::BestEffort()));
-
-  coacd::Mesh coacd_mesh;
-  coacd_mesh.vertices.resize(indexed_triangle_set.points().size());
-  std::transform(indexed_triangle_set.points().begin(),
-                 indexed_triangle_set.points().end(),
-                 coacd_mesh.vertices.begin(),
-                 [](const auto& p) { return ToStdArray3(p); });
-
-  coacd_mesh.indices.resize(indexed_triangle_set.triples().size());
-  std::transform(indexed_triangle_set.triples().begin(),
-                 indexed_triangle_set.triples().end(),
-                 coacd_mesh.indices.begin(),
-                 [](const auto& t) { return ToStdArray3(t); });
-  return coacd_mesh;
-}
-
-std::vector<EpicIndexedTriangleSet3> FromCoacdMeshes(
-    const std::vector<coacd::Mesh>& decomposed_meshes) {
-  std::vector<EpicIndexedTriangleSet3> output;
-  output.reserve(decomposed_meshes.size());
-  for (const auto& coacd_mesh : decomposed_meshes) {
-    EpicIndexedTriangleSet3 hull_indexed_triangle_set;
-    hull_indexed_triangle_set.points().reserve(coacd_mesh.vertices.size());
-    for (const auto& vertex : coacd_mesh.vertices) {
-      hull_indexed_triangle_set.AddPoint(
-          EpicPoint3(vertex[0], vertex[1], vertex[2]));
-    }
-    hull_indexed_triangle_set.triples().reserve(coacd_mesh.indices.size());
-    for (const auto& triple : coacd_mesh.indices) {
-      hull_indexed_triangle_set.AddTriple(triple[0], triple[1], triple[2]);
-    }
-    output.push_back(std::move(hull_indexed_triangle_set));
-  }
-  return output;
 }
 
 }  // namespace intrinsic::geo

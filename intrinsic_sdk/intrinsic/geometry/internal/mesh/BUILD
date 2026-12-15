@@ -22,6 +22,21 @@ package(default_visibility = [
 ])
 
 cc_library(
+    name = "clean_mesh",
+    srcs = ["clean_mesh.cc"],
+    hdrs = ["clean_mesh.h"],
+    deps = [
+        ":mesh",
+        "//intrinsic_sdk/intrinsic/eigenmath",
+        "@abseil-cpp//absl/container:flat_hash_map",
+        "@abseil-cpp//absl/container:flat_hash_set",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings:str_format",
+    ],
+)
+
+cc_library(
     name = "concatenate_meshes",
     srcs = ["concatenate_meshes.cc"],
     hdrs = ["concatenate_meshes.h"],
