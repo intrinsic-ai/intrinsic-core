@@ -391,9 +391,7 @@ cc_library(
     name = "simplify_mesh_strict_memoize",
     srcs = ["simplify_mesh_strict_memoize.cc"],
     hdrs = ["simplify_mesh_strict_memoize.h"],
-    visibility = [
-        "//intrinsic_runtime/intrinsic/geometry:__subpackages__",
-    ],
+    visibility = ["//intrinsic_runtime/intrinsic/geometry:__subpackages__"],
     deps = [
         ":exact_geometry",
         ":geometry",
