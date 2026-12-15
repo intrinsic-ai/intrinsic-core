@@ -66,7 +66,11 @@ __pdoc__ = {}
 __pdoc__["Session.__init__"] = None
 
 _DEFAULT_INSECURE = True
-_DEFAULT_RPC_TIMEOUT_INFINITE = None
+# Default timeout in seconds for unary ICON client gRPC requests, matching
+# `kClientDefaultTimeout` in `cc_client/client.h`.
+# LINT.IfChange(default_rpc_timeout)
+_DEFAULT_RPC_TIMEOUT_SECONDS = 20
+# LINT.ThenChange(//intrinsic_control/intrinsic/icon/cc_client/client.h:default_rpc_timeout)
 _DEFAULT_CONNECT_TIMEOUT_SECONDS = 20
 
 
@@ -121,12 +125,12 @@ class Client:
 
   # Explicitly avoid errors around dynamically-populated action enums.
   _HAS_DYNAMIC_ATTRIBUTES = True
-  _rpc_timeout_seconds: Optional[int] = None
+  _rpc_timeout_seconds: Optional[float] = _DEFAULT_RPC_TIMEOUT_SECONDS
 
   def __init__(
       self,
       stub: service_pb2_grpc.IconApiStub,
-      rpc_timeout: Optional[int] = _DEFAULT_RPC_TIMEOUT_INFINITE,
+      rpc_timeout: Optional[float] = _DEFAULT_RPC_TIMEOUT_SECONDS,
   ):
     # Ensure the timeout is set before calling any methods that do RPCs, like
     # self._generate_action_types. By setting it before self._stub we should be
@@ -175,7 +179,7 @@ class Client:
       grpc_port: int = 8128,
       insecure: bool = _DEFAULT_INSECURE,
       connect_timeout: int = _DEFAULT_CONNECT_TIMEOUT_SECONDS,
-      rpc_timeout: Optional[int] = _DEFAULT_RPC_TIMEOUT_INFINITE,
+      rpc_timeout: Optional[float] = _DEFAULT_RPC_TIMEOUT_SECONDS,
   ) -> Client:
     """Connects to the ICON gRPC service.
 
@@ -188,7 +192,8 @@ class Client:
       insecure: Whether to use insecure channel credentials.
       connect_timeout: Time in seconds to wait for the ICON gRPC server to be
         ready.
-      rpc_timeout: Time in seconds to wait for RPCs to complete.
+      rpc_timeout: Time in seconds to wait for unary RPCs to complete. Pass None
+        to disable the timeout.
 
     Returns:
       An instance of the ICON Client.
@@ -206,7 +211,7 @@ class Client:
       connection_params: connection.ConnectionParams,
       insecure: bool = _DEFAULT_INSECURE,
       connect_timeout: int = _DEFAULT_CONNECT_TIMEOUT_SECONDS,
-      rpc_timeout: Optional[int] = _DEFAULT_RPC_TIMEOUT_INFINITE,
+      rpc_timeout: Optional[float] = _DEFAULT_RPC_TIMEOUT_SECONDS,
   ) -> Client:
     """Connects to the ICON gRPC service.
 
@@ -219,7 +224,8 @@ class Client:
       insecure: Whether to use insecure channel credentials.
       connect_timeout: Time in seconds to wait for the ICON gRPC server to be
         ready.
-      rpc_timeout: Time in seconds to wait for RPCs to complete.
+      rpc_timeout: Time in seconds to wait for unary RPCs to complete. Pass None
+        to disable the timeout.
 
     Returns:
       An instance of the ICON Client.
@@ -239,15 +245,27 @@ class Client:
       solution: deployments.Solution,
       instance_name: Optional[str] = None,
       header: str = "x-resource-instance-name",
+      rpc_timeout: Optional[float] = _DEFAULT_RPC_TIMEOUT_SECONDS,
   ) -> Client:
-    """Connects to the ICON gRPC service for a given solution."""
+    """Connects to the ICON gRPC service for a given solution.
+
+    Args:
+      solution: The deployed solution to connect to.
+      instance_name: Optional ICON resource instance name for routing headers.
+      header: Header key used when `instance_name` is set.
+      rpc_timeout: Time in seconds to wait for unary RPCs to complete. Pass None
+        to disable the timeout.
+
+    Returns:
+      An instance of the ICON Client.
+    """
     channel = solution.grpc_channel
     if instance_name:
       channel = grpc.intercept_channel(
           channel,
           interceptor.HeaderAdderInterceptor(lambda: [(header, instance_name)]),
       )
-    return cls(service_pb2_grpc.IconApiStub(channel))
+    return cls(service_pb2_grpc.IconApiStub(channel), rpc_timeout=rpc_timeout)
 
   def get_action_signature_by_name(
       self, action_type_name: str
@@ -283,7 +301,8 @@ class Client:
     )
 
   def get_status(self) -> service_pb2.GetStatusResponse:
-    """Gets a snapshot of the server-side status, including part-specific status.
+    """Gets a snapshot of the server-side status, including part-specific
+    status.
 
     Returns:
       GetStatusResponse.
@@ -294,7 +313,8 @@ class Client:
     )
 
   def is_action_compatible(self, action_type_name: str, part: str) -> bool:
-    """Reports whether actions of type `action_type_name` are compatible with `part`.
+    """Reports whether actions of type `action_type_name` are compatible with
+    `part`.
 
     Args:
       action_type_name: The action type to check.

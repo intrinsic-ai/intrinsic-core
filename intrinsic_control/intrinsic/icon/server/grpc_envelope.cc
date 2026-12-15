@@ -652,7 +652,8 @@ GrpcEnvelope::~GrpcEnvelope() {
     stop_error_status_thread_.Notify();
   }
   if (server_) {
-    server_->Shutdown();
+    server_->Shutdown(
+        absl::ToChronoTime(absl::Now() + config_.server_shutdown_timeout));
   }
   // `icon_impl_` gets destroyed implicitly after this destructor
   // returns.
