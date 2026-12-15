@@ -530,7 +530,7 @@ cc_library(
     deps = [
         "//intrinsic_motion_planning/intrinsic/motion_planning/proto/v1:motion_planner_service_cc_grpc_proto",
         "//intrinsic_motion_planning/intrinsic/motion_planning/proto/v1:motion_planner_service_cc_proto",
-        "//intrinsic_sdk/intrinsic/assets/dependencies:utils_cc",
+        "//intrinsic_sdk/intrinsic/assets/dependencies:channel_factory_cc",
         "//intrinsic_sdk/intrinsic/connect/cc/grpc:channel",
         "//intrinsic_sdk/intrinsic/motion_planning:motion_planner_client",
         "//intrinsic_sdk/intrinsic/util/grpc:channel",

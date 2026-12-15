@@ -23,7 +23,7 @@
 #include "absl/strings/string_view.h"
 #include "grpcpp/channel.h"
 #include "grpcpp/client_context.h"
-#include "intrinsic/assets/dependencies/utils.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/assets/proto/installed_assets.grpc.pb.h"
 #include "intrinsic/assets/proto/v1/resolved_dependency.pb.h"
 #include "intrinsic/connect/cc/grpc/channel.h"
@@ -36,19 +36,33 @@
 
 namespace intrinsic {
 
+std::unique_ptr<assets::dependencies::ChannelFactory>
+DefaultMotionPlannerChannelFactory() {
+  return std::make_unique<assets::dependencies::DefaultChannelFactory>(
+      connect::UnlimitedMessageSizeGrpcChannelArgs());
+}
+
 absl::StatusOr<std::unique_ptr<motion_planning::MotionPlannerClient>>
 GetMotionPlannerServiceAssetClient(
     std::string_view world_id,
     const intrinsic_proto::assets::v1::ResolvedDependency& mps_dependency) {
+  return GetMotionPlannerServiceAssetClient(
+      world_id, mps_dependency, *DefaultMotionPlannerChannelFactory());
+}
+
+absl::StatusOr<std::unique_ptr<motion_planning::MotionPlannerClient>>
+GetMotionPlannerServiceAssetClient(
+    std::string_view world_id,
+    const intrinsic_proto::assets::v1::ResolvedDependency& mps_dependency,
+    const assets::dependencies::ChannelFactory& channel_factory) {
   if (mps_dependency.interfaces().empty()) {
     // TODO(b/524634328): Remove the fallback logic from the Skills.
     return nullptr;
   }
   // Try to connect to the `MotionPlannerService` (MPS) Asset.
-  INTR_ASSIGN_OR_RETURN(std::shared_ptr<grpc::Channel> channel,
-                        assets::dependencies::Connect(
-                            mps_dependency, kMotionPlannerServiceInterface,
-                            connect::UnlimitedMessageSizeGrpcChannelArgs()));
+  INTR_ASSIGN_OR_RETURN(
+      std::shared_ptr<grpc::Channel> channel,
+      channel_factory.Connect(mps_dependency, kMotionPlannerServiceInterface));
   INTR_RETURN_IF_ERROR(intrinsic::connect::WaitForChannelReady(channel));
 
   LOG(INFO) << "MotionPlannerService Asset was successfully retrieved... "
