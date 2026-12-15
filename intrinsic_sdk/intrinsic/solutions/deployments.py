@@ -75,7 +75,7 @@ _CSS_FAILURE_STYLE = (
     "padding-left: var(--jp-code-padding);"
 )
 
-logger = logging.getLogger("intrinsic.solutions." + __name__)
+logger = logging.getLogger(__name__)
 
 
 class Solution:
@@ -196,7 +196,7 @@ class Solution:
       A fully initialized Workcell instance.
     """
 
-    logger.debug("Connecting to deployed solution...")
+    print("Connecting to deployed solution...")
 
     solution_service = solution_service_pb2_grpc.SolutionServiceStub(
         grpc_channel
@@ -253,11 +253,10 @@ class Solution:
     proto_builder = proto_building.ProtoBuilder.connect(grpc_channel)
     code_execution_info = code_execution_client.InfoClient.connect(grpc_channel)
 
-    logger.info(
-        "Connected successfully to %s (%s) at %s.",
-        solution_status.display_name,
-        solution_status.platform_version,
-        solution_status.cluster_name,
+    print(
+        f"Connected successfully to {solution_status.display_name}"
+        f" ({solution_status.platform_version}) at"
+        f" {solution_status.cluster_name}."
     )
     return cls(
         grpc_channel,

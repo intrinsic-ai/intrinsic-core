@@ -62,6 +62,8 @@ from intrinsic.logging.proto import logger_service_pb2
 from intrinsic.logging.proto import logger_service_pb2_grpc
 from intrinsic.util.grpc import error_handling
 
+logger = logging.getLogger(__name__)
+
 # Used to transform arbitrary event source strings into valid Python names.
 _REGEX_INVALID_PYTHON_VAR_CHARS = r'\W|^(?=\d)'
 
@@ -642,7 +644,7 @@ class EventSourceReader:
       self._data.append(item)
 
     if len(self._data) >= max_num_items:
-      logging.warning(
+      logger.warning(
           'max_num_items exceedeed. Use a bigger value to get all logs.'
       )
 
@@ -866,7 +868,7 @@ class StructuredLogs:
         event_source_reader.peek()
         return event_source_reader
       except grpc.RpcError as exc:
-        logging.warning(
+        logger.warning(
             'Failed to read from event source %s: %s, refreshing event source'
             ' cache',
             source,
@@ -1055,7 +1057,7 @@ class StructuredLogs:
       get_request.get_query.filter_labels.update(filter_labels)
     get_response = self._stub.GetLogItems(get_request)
     if get_response.HasField('truncation_cause'):
-      logging.warning(get_response.truncation_cause)
+      logger.warning(get_response.truncation_cause)
     return get_response.log_items
 
   @error_handling.retry_on_grpc_transient_errors
@@ -1095,7 +1097,7 @@ class StructuredLogs:
       options.sampling_interval_time.FromMilliseconds(sampling_period_ms)
     get_response = self._stub.GetLogItems(get_request)
     if get_response.HasField('truncation_cause'):
-      logging.warning(get_response.truncation_cause)
+      logger.warning(get_response.truncation_cause)
     return get_response.log_items
 
   @error_handling.retry_on_grpc_transient_errors
