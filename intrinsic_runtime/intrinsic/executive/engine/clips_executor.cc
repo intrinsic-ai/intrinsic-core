@@ -744,8 +744,6 @@ absl::Status ClipsExecutor::InitExecutor()
   INTR_RETURN_IF_ERROR(clips_->AddDefaultLogCallback());
 
   INTR_RETURN_IF_ERROR(InitClipsTracing());
-  INTR_RETURN_IF_ERROR(clips_->Watch(clips::Environment::WatchItem::kRules));
-  INTR_RETURN_IF_ERROR(clips_->Watch(clips::Environment::WatchItem::kFacts));
   INTR_RETURN_IF_ERROR(clips_->SetRedefineDuringLoadIsError());
   INTR_RETURN_IF_ERROR(InitInternalLogger());
   INTR_RETURN_IF_ERROR(AddFunctions());
