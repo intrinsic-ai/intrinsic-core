@@ -27,6 +27,7 @@ import (
 	log "github.com/golang/glog"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/dynamicpb"
 
 	fieldmetadatapb "intrinsic/assets/proto/field_metadata_go_proto"
 	grpcconnectionpb "intrinsic/assets/proto/v1/grpc_connection_go_proto"
@@ -197,7 +198,7 @@ func (r *Resolver) resolveDependencies(config *anypb.Any, fds *descriptorpb.File
 				continue
 			}
 
-			if msgDesc.Name() != resolvedDependencyDescriptor.Name() {
+			if msgDesc.FullName() != resolvedDependencyDescriptor.FullName() {
 				continue
 			}
 
@@ -231,6 +232,24 @@ func (r *Resolver) resolveDependencies(config *anypb.Any, fds *descriptorpb.File
 	return deterministicAnyNew(resolvedMsg)
 }
 
+func toFieldMessage(val proto.Message, targetDesc protoreflect.MessageDescriptor) (protoreflect.Message, error) {
+	if val.ProtoReflect().Descriptor() == targetDesc {
+		return val.ProtoReflect(), nil
+	}
+	if val.ProtoReflect().Descriptor().FullName() != targetDesc.FullName() {
+		return nil, fmt.Errorf("cannot assign message %q to field of type %q", val.ProtoReflect().Descriptor().FullName(), targetDesc.FullName())
+	}
+	data, err := proto.Marshal(val)
+	if err != nil {
+		return nil, err
+	}
+	dyn := dynamicpb.NewMessage(targetDesc)
+	if err := proto.Unmarshal(data, dyn); err != nil {
+		return nil, err
+	}
+	return dyn, nil
+}
+
 // processField processes a field of a proto message with a given processing function.
 //
 // If the field is a list or map, the function is called for each element.
@@ -238,6 +257,7 @@ func (r *Resolver) resolveDependencies(config *anypb.Any, fds *descriptorpb.File
 func processField(field protoreflect.FieldDescriptor, parentMsg proto.Message, f messageProcessor) error {
 	if field.IsList() {
 		list := parentMsg.ProtoReflect().Get(field).List()
+		targetDesc := field.Message()
 		for i := 0; i < list.Len(); i++ {
 			if list.Get(i).Message().Interface() != nil {
 				val, err := f(list.Get(i).Message().Interface())
@@ -245,12 +265,17 @@ func processField(field protoreflect.FieldDescriptor, parentMsg proto.Message, f
 					return err
 				}
 				if val != nil {
-					list.Set(i, protoreflect.ValueOfMessage(val.ProtoReflect()))
+					mv, err := toFieldMessage(val, targetDesc)
+					if err != nil {
+						return err
+					}
+					list.Set(i, protoreflect.ValueOfMessage(mv))
 				}
 			}
 		}
 	} else if field.IsMap() {
 		m := parentMsg.ProtoReflect().Get(field).Map()
+		targetDesc := field.MapValue().Message()
 		var processErr error
 		m.Range(func(key protoreflect.MapKey, value protoreflect.Value) bool {
 			if value.Message().Interface() != nil {
@@ -260,7 +285,12 @@ func processField(field protoreflect.FieldDescriptor, parentMsg proto.Message, f
 					return false
 				}
 				if val != nil {
-					m.Set(key, protoreflect.ValueOfMessage(val.ProtoReflect()))
+					mv, err := toFieldMessage(val, targetDesc)
+					if err != nil {
+						processErr = err
+						return false
+					}
+					m.Set(key, protoreflect.ValueOfMessage(mv))
 				}
 			}
 			return true
@@ -276,7 +306,11 @@ func processField(field protoreflect.FieldDescriptor, parentMsg proto.Message, f
 				return err
 			}
 			if val != nil {
-				parentMsg.ProtoReflect().Set(field, protoreflect.ValueOfMessage(val.ProtoReflect()))
+				mv, err := toFieldMessage(val, field.Message())
+				if err != nil {
+					return err
+				}
+				parentMsg.ProtoReflect().Set(field, protoreflect.ValueOfMessage(mv))
 			}
 		}
 	}
