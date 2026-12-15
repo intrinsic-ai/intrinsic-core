@@ -920,6 +920,16 @@ absl::Status Environment::Unwatch(WatchItem item) {
   return absl::OkStatus();
 }
 
+absl::StatusOr<bool> Environment::IsWatched(WatchItem item) const {
+  std::string item_name = WatchItemToString(item);
+  int watch_state = EnvGetWatchItem(c_env_, item_name.c_str());
+  if (watch_state < 0) {
+    return absl::InvalidArgumentError(
+        absl::StrFormat("Failed to get watch state for item '%s'", item_name));
+  }
+  return watch_state != 0;
+}
+
 absl::Status Environment::Watch(WatchItem item, absl::string_view item_name) {
   std::string item_str = WatchItemToString(item);
   return Evaluate(absl::StrFormat("(watch %s %s)", item_str, item_name))

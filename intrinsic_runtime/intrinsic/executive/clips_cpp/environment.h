@@ -214,6 +214,11 @@ class Environment {
   };
   absl::Status Watch(WatchItem item) ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
   absl::Status Unwatch(WatchItem item) ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
+  // Returns whether the given watch item is currently enabled.
+  // WatchItem::kAll is not a single watch item in CLIPS and returns
+  // InvalidArgumentError.
+  absl::StatusOr<bool> IsWatched(WatchItem item) const
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
 
   // This enables to watch or unwatch more specifically. For example:
   // environment->Watch(Environment::WatchItem::kFacts);
