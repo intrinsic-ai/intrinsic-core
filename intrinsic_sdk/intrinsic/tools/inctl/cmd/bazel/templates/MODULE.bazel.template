@@ -109,16 +109,3 @@ single_version_override(
         "sed -i 's|@system_python//:python_headers|@rules_python//python/cc:current_py_cc_headers|g' python/build_targets.bzl python/py_extension.bzl",
     ],
 )
-
-# Rust toolchain (required by transitive SDK dependencies such as zenoh-c)
-bazel_dep(name = "rules_rs", version = "0.0.109")
-
-rules_rs_toolchains = use_extension("@rules_rs//rs/toolchains:module_extension.bzl", "toolchains")
-rules_rs_toolchains.toolchain(
-    name = "rust_1_89_toolchains",
-    edition = "2021",
-    version = "1.89.0",
-)
-use_repo(rules_rs_toolchains, "rust_1_89_toolchains")
-
-register_toolchains("@rust_1_89_toolchains//...")

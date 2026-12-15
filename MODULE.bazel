@@ -451,22 +451,6 @@ use_repo(
 
 
 
-########
-# Rust #
-########
-
-bazel_dep(name = "rules_rs", version = "0.1.3")
-
-rules_rs_toolchains = use_extension("@rules_rs//rs/toolchains:module_extension.bzl", "toolchains")
-rules_rs_toolchains.toolchain(
-    name = "rust_1_89_toolchains",
-    edition = "2021",
-    version = "1.89.0",
-)
-use_repo(rules_rs_toolchains, "default_rust_toolchains", "rust_1_89_toolchains")
-
-register_toolchains("@rust_1_89_toolchains//...")
-
 #########
 # JS/TS #
 #########
@@ -682,7 +666,7 @@ bazel_dep(name = "websocketpp", version = "0.8.2.bcr.6")  # bumping transitive d
 bazel_dep(name = "wsg32", version = "0.0.0-20250117-f73c045")  
 bazel_dep(name = "xacro", version = "2.0.12")  
 bazel_dep(name = "yaml-cpp", version = "0.9.0.bcr.1")  
-bazel_dep(name = "zenoh-c", version = "1.8.0.bcr.2")
+bazel_dep(name = "zenoh-c", version = "1.8.0.bcr.3")
 bazel_dep(name = "zlib", version = "1.3.2.bcr.3")  
 
 # gawk@5.3.2.bcr.7+ includes gawk's own regex.h, so it is not shadowed by the
@@ -1157,7 +1141,7 @@ single_version_override(
     patches = [
         "//intrinsic_sdk/third_party/zenoh_c:zenoh_shm_path.patch",
     ],
-    version = "1.8.0.bcr.2",
+    version = "1.8.0.bcr.3",
 )
 
 

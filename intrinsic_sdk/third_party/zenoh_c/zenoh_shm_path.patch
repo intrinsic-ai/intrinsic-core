@@ -1,7 +1,7 @@
 diff --git a/BUILD.bazel b/BUILD.bazel
 --- a/BUILD.bazel
 +++ b/BUILD.bazel
-@@ -20,6 +20,8 @@
+@@ -22,6 +22,8 @@
  load("//:features.bzl", "zenoh_c_crate_features")
  load("//cbindgen:cbindgen.bzl", "rust_cbindgen_library")
  
@@ -13,7 +13,7 @@ diff --git a/BUILD.bazel b/BUILD.bazel
 diff --git a/MODULE.bazel b/MODULE.bazel
 --- a/MODULE.bazel
 +++ b/MODULE.bazel
-@@ -84,7 +84,12 @@
+@@ -85,7 +85,12 @@
          "shared-memory",
      ],
  )
