@@ -14,6 +14,10 @@
 
 #include "intrinsic/simulation/gazebo/simulator_control_service.h"
 
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
+
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -159,6 +163,12 @@ SimulatorControlService::~SimulatorControlService() = default;
   // Create and run a new simulation server. But need to delete the current
   // one first to clean up shared resources properly.
   gazebo_runner_.reset();
+#ifdef __GLIBC__
+  // Force glibc to return freed arena pages to the OS after tearing down
+  // Gazebo; otherwise repeated resets on new threads accumulate hundreds of
+  // MiB of unreturned freed memory in glibc thread arenas (b/596903853).
+  malloc_trim(0);
+#endif
 
   if (sim_step_profiler_ != nullptr) {
     // Reset the profiler before starting a new simulation server.

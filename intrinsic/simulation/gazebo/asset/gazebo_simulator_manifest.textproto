@@ -108,6 +108,12 @@ service_def {
           name: "NVIDIA_DRIVER_CAPABILITIES"
           value: "graphics,utility,compute"
         }
+        # Cap glibc per-thread arena proliferation across simulation resets
+        # (b/596903853).
+        env_vars {
+          name: "MALLOC_ARENA_MAX"
+          value: "4"
+        }
         resource_requirements {
           requests { key: "nvidia.com/gpu" value: "0" }
           limits { key: "nvidia.com/gpu" value: "1" }
