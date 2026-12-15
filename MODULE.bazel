@@ -802,29 +802,29 @@ oci.pull(
 # are not required.
 oci.pull(
     name = "tritonserver-cpu",
-    digest = "sha256:e24bc1f53155c2e37212f00053fdf382b91033b4fc20e779b3468a76f3b90667",
+    digest = "sha256:42359389643b1525464ccbcc350ef92af3443be811cfbd86f35b4a9cd6498965",
     image = "gcr.io/giza-workcells/tritonserver-base",
     platforms = ["linux/amd64"],
-    tag = "25.06-py3-cpu-v3",
+    tag = "25.06-py3-cpu-v4",
 )
 
 # Minimal Triton image with TF support for presubmits, validation and testing with legacy TF models.
 oci.pull(
     name = "tritonserver-cpu-tf",
-    digest = "sha256:e67bf3ea4667deb7f57e21c83b358d8629db96d59d4372ed904749b119856dd0",
+    digest = "sha256:f1c53792feb2872abb13606754c7788f01395e4dfd9007a7cdd6306fdd87fddc",
     image = "gcr.io/giza-workcells/tritonserver-base",
     platforms = ["linux/amd64"],
-    tag = "25.06-py3-cpu-tf",
+    tag = "25.06-py3-cpu-tf-v2",
 )
 
 # IVM-specific tritonserver image used in cloud deployments.
 oci.pull(
     name = "tritonserver-ivm",
-    digest = "sha256:e151ea418a2ae576a5c5ea810d9e87fe925cc2d86d90d24a46a96f2eb74aaf2e",
+    digest = "sha256:97ac77c59b1fa2a8a2f55c46d2bbfb3aa1b3e0293ea8191b692593ca50d2888c",
     image = "gcr.io/giza-workcells/tritonserver-ivm",
     platforms = ["linux/amd64"],
     # LINT.IfChange(tritonserver_ivm_tag)
-    tag = "25.06-py3-v3",
+    tag = "25.06-py3-v4",
     # LINT.ThenChange(//incode/ml/services/BUILD:tritonserver_ivm_tag)
 )
 
