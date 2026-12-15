@@ -2231,11 +2231,10 @@ absl::Status ClipsExecutor::DeleteOperation(std::string_view operation_name)
   // Call this even if operation-delete failed. Whatever errors that might have
   // caused will be caught be the next Run, i.e., this one.
   clips_->RefreshAgenda();
-  absl::StatusOr<clips::Trace> run_status =
-      clips_->RunWithTracing(config_.clips_run_limit());
-  // TODO(b/325616328) The next block catches any unexpected errors present
-  // after operation-delete to catch spurious bugs when they are caused here.
-  if (!delete_status.ok() || !run_status.ok() ||
+  const int64_t invocations = clips_->Run(config_.clips_run_limit());
+  // The next block catches any unexpected errors present after operation-delete
+  // to catch spurious bugs when they are caused here.
+  if (!delete_status.ok() ||
       !clips_
            ->QueryFacts("error",
                         {{"trigger-full-report", clips::Symbol::True()}})
@@ -2244,18 +2243,13 @@ absl::Status ClipsExecutor::DeleteOperation(std::string_view operation_name)
         intrinsic::StatusBuilder(absl::InternalError(
             "Failed to delete the operation. This might indicate an internal "
             "error. Please report this error, and if the problem persists "
-            "restart "
-            "the application. "));
+            "restart the application. "));
 
     intrinsic_proto::status::ExtendedStatus delete_fail_es =
         CreateExtendedStatus(12010, "");
     if (!delete_status.ok()) {
       delete_fail_es.mutable_user_report()->set_message(
           delete_status.message());
-    }
-    if (!run_status.ok()) {
-      delete_fail_es.mutable_user_report()->mutable_message()->append(
-          run_status.status().message());
     }
     absl::StatusOr<intrinsic_proto::status::ExtendedStatus> operation_es =
         GetOperationExtendedStatus(clips_.get(), proto_mgr_.get(),
@@ -2280,7 +2274,6 @@ absl::Status ClipsExecutor::DeleteOperation(std::string_view operation_name)
     return ret_status;
   }
 
-  const int64_t invocations = run_status->CountRulesFired();
   RuleInvocationsMeasure().Record(
       invocations, opentelemetry::context::RuntimeContext::GetCurrent());
 
