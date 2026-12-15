@@ -20,7 +20,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math/rand"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -53,18 +52,28 @@ const (
 // TODO: For now this is mostly copy of skill logs, but there is an idea here for future. b/335768409
 
 const (
-	localhostURL = "localhost:17080"
+	localhostURL                 = "localhost:17080"
+	defaultResponseHeaderTimeout = 15 * time.Second
 )
 
 var (
 	verboseDebug           = false
 	verboseOut   io.Writer = os.Stderr
-	httpClient             = &http.Client{
-		Timeout:   15 * time.Second,
-		Transport: http.DefaultTransport,
-	}
-	stdoutMutex = &sync.Mutex{}
+	httpClient             = newHTTPClient(defaultResponseHeaderTimeout)
+	stdoutMutex            = &sync.Mutex{}
 )
+
+// newHTTPClient returns an HTTP client that bounds response-header latency
+// without terminating long-lived follow log streams after a fixed body timeout.
+func newHTTPClient(headerTimeout time.Duration) *http.Client {
+	transport, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return &http.Client{}
+	}
+	cloned := transport.Clone()
+	cloned.ResponseHeaderTimeout = headerTimeout
+	return &http.Client{Transport: cloned}
+}
 
 type endpoint struct {
 	url           *url.URL
@@ -159,7 +168,9 @@ func createEndpoint(ctx context.Context, params *cmdParams) (*endpoint, error) {
 		url:       logsURL,
 		authToken: authToken,
 		xsrfTokenFunc: func(ctx context.Context, params *cmdParams) (string, error) {
-			return callEndpoint(ctx, http.MethodGet, xsrfTokenURL, authToken, nil, nil,
+			tokenCtx, cancel := context.WithTimeout(ctx, defaultResponseHeaderTimeout)
+			defer cancel()
+			return callEndpoint(tokenCtx, http.MethodGet, xsrfTokenURL, authToken, nil, nil,
 				func(_ context.Context, body io.Reader) (string, error) {
 					token, err := io.ReadAll(body)
 					return string(token), err
@@ -218,13 +229,34 @@ func buildPrefix(params *cmdParams) string {
 	return fmt.Sprintf("[%s] ", strings.Join(parts, ": "))
 }
 
-func readLogsFromSolution(ctx context.Context, params *cmdParams, w io.Writer) error {
-	endpoint, err := createEndpoint(ctx, params)
-	if err != nil {
+const healthyStreamResetThreshold = 5 * time.Second
+
+func newLogBackOff() *backoff.ExponentialBackOff {
+	b := backoff.NewExponentialBackOff()
+	// Give up if consecutive failed reconnect attempts exceed 10 minutes.
+	b.MaxElapsedTime = 10 * time.Minute
+	return b
+}
+
+// classifyErr translates stream and setup errors once the parent context ends.
+// Cancellation (Ctrl-C or a failed sibling target in errgroup) returns nil so
+// interactive shutdown exits cleanly without masking a sibling's error; parent
+// deadlines (and any other context error) propagate to runLogsCmd.
+func classifyErr(ctx context.Context, msg string, err error) error {
+	if ctxErr := ctx.Err(); ctxErr != nil {
+		if errors.Is(ctxErr, context.Canceled) {
+			return nil
+		}
+		return ctxErr
+	}
+	if msg == "" {
 		return err
 	}
+	return fmt.Errorf("%s: %w", msg, err)
+}
 
-	consoleLogsURL := endpoint.url
+func buildConsoleLogsURL(base *url.URL, params *cmdParams) (*url.URL, error) {
+	consoleLogsURL := *base
 	consoleLogsURL.Path = path.Join(consoleLogsURL.EscapedPath(), "consoleLogs")
 	consoleLogsQuery := setResourceID(params.resourceType, params.resourceID)
 	if params.follow {
@@ -242,80 +274,153 @@ func readLogsFromSolution(ctx context.Context, params *cmdParams, w io.Writer) e
 		sinceSeconds := fmt.Sprintf("%d", int64(d.Truncate(time.Second).Seconds()))
 		consoleLogsQuery.Set(paramSinceSec, sinceSeconds)
 	} else if err != nil {
-		return fmt.Errorf("cannot parse parameter --%s: %w", keySinceSec, err)
+		return nil, fmt.Errorf("cannot parse parameter --%s: %w", keySinceSec, err)
 	}
 
 	consoleLogsURL.RawQuery = consoleLogsQuery.Encode()
-	notify := clientNotify(w)
-	backOff := backoff.NewExponentialBackOff()
-	backOff.MaxElapsedTime = 10 * time.Minute // if we were not able to obtain response in 10 minutes, we should give up.
+	return &consoleLogsURL, nil
+}
+
+type logStreamer struct {
+	ep               *endpoint
+	consoleLogsURL   *url.URL
+	params           *cmdParams
+	w                io.Writer
+	notify           backoff.Notify
+	reconnectBackOff *backoff.ExponentialBackOff
+}
+
+func (s *logStreamer) fetchXSRFToken(ctx context.Context) (string, error) {
 	var xsrfToken string
-	for reconnectCount := 0; ctx.Err() == nil && reconnectCount < maxConnectionRetries; reconnectCount++ {
-		err = backoff.RetryNotify(func() error {
-			xsrfToken, err = endpoint.xsrfTokenFunc(ctx, params)
-			if err != nil && shouldTerminate(err) {
+	xsrfBackOff := backoff.WithContext(newLogBackOff(), ctx)
+	err := backoff.RetryNotify(func() error {
+		token, err := s.ep.xsrfTokenFunc(ctx, s.params)
+		if err != nil {
+			if shouldTerminate(ctx, err) {
 				return backoff.Permanent(err)
 			}
-			if rat, ok := err.(*tooManyRequestsErr); ok {
-				// we are going to forcibly wait to ensure we do not hammer server unnecessarily
-				// this will stack with next backoff, but we don't have good way to skip next backoff
+			var tmr *tooManyRequestsErr
+			if errors.As(err, &tmr) {
+				// Forcibly honor Retry-After before exponential backoff resumes.
+				timer := time.NewTimer(tmr.retryAfter)
+				defer timer.Stop()
 				select {
 				case <-ctx.Done():
 					return backoff.Permanent(ctx.Err())
-				case <-time.After(rat.retryAfter):
-					return rat
+				case <-timer.C:
+					return tmr
 				}
 			}
 			return err
-		}, backOff, notify)
+		}
+		xsrfToken = token
+		return nil
+	}, xsrfBackOff, s.notify)
+	if err != nil {
+		return "", err
+	}
+	return xsrfToken, nil
+}
+
+func (s *logStreamer) streamOnce(ctx context.Context, xsrfToken string) error {
+	xsrfHeader := make(http.Header)
+	xsrfHeader.Set("X-XSRF-TOKEN", xsrfToken)
+	var connectedAt time.Time
+	_, err := callEndpoint(ctx, http.MethodGet, s.consoleLogsURL, s.ep.authToken, xsrfHeader, nil,
+		func(_ context.Context, body io.Reader) (string, error) {
+			connectedAt = time.Now()
+			prefix := buildPrefix(s.params)
+			scanner := bufio.NewScanner(body)
+			scanner.Buffer(make([]byte, 0, 64<<10), 16<<20)
+			for scanner.Scan() {
+				s.reconnectBackOff.Reset() // successfully read a line, reset exponential backoff
+				stdoutMutex.Lock()
+				fmt.Fprintf(s.w, "%s%s\n", prefix, scanner.Text())
+				stdoutMutex.Unlock()
+			}
+			return "", scanner.Err()
+		})
+	// A healthy silent follow stream that stayed connected before dropping gets
+	// a fresh reconnect budget rather than exhausting the 10-minute backoff.
+	if !connectedAt.IsZero() && time.Since(connectedAt) >= healthyStreamResetThreshold {
+		s.reconnectBackOff.Reset()
+	}
+	return err
+}
+
+func (s *logStreamer) waitForRetry(ctx context.Context, err error) error {
+	nextWait := s.reconnectBackOff.NextBackOff()
+	if nextWait == backoff.Stop {
+		return fmt.Errorf("retry backoff exhausted for target %q: %w", s.params.resourceID, err)
+	}
+	var tmr *tooManyRequestsErr
+	if errors.As(err, &tmr) && tmr.retryAfter > nextWait {
+		nextWait = tmr.retryAfter
+	}
+	s.notify(err, nextWait)
+	timer := time.NewTimer(nextWait)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func readLogsFromSolution(ctx context.Context, params *cmdParams, w io.Writer) error {
+	ep, err := createEndpoint(ctx, params)
+	if err != nil {
+		return classifyErr(ctx, "", err)
+	}
+	consoleLogsURL, err := buildConsoleLogsURL(ep.url, params)
+	if err != nil {
+		return err
+	}
+
+	streamer := &logStreamer{
+		ep:               ep,
+		consoleLogsURL:   consoleLogsURL,
+		params:           params,
+		w:                w,
+		notify:           clientNotify(w),
+		reconnectBackOff: newLogBackOff(),
+	}
+	var lastErr error
+	for reconnectCount := 0; ctx.Err() == nil && reconnectCount < maxConnectionRetries; reconnectCount++ {
+		xsrfToken, err := streamer.fetchXSRFToken(ctx)
 		if err != nil {
-			return fmt.Errorf("cannot obtain XSRF token: %w", err)
+			return classifyErr(ctx, "cannot obtain XSRF token", err)
+		}
+		if reconnectCount == 0 {
+			streamer.reconnectBackOff.Reset()
 		}
 
-		xsrfHeader := http.Header{"X-XSRF-TOKEN": []string{xsrfToken}}
-
-		_, err = callEndpoint(ctx, http.MethodGet, consoleLogsURL, endpoint.authToken, xsrfHeader, nil,
-			func(_ context.Context, body io.Reader) (string, error) {
-				prefix := buildPrefix(params)
-				scanner := bufio.NewScanner(body)
-				for scanner.Scan() {
-					backOff.Reset() // successfully read a line, reset exponential backoff
-					stdoutMutex.Lock()
-					fmt.Fprintf(w, "%s%s\n", prefix, scanner.Text())
-					stdoutMutex.Unlock()
-				}
-				if err := scanner.Err(); err != nil {
-					return "", err
-				}
-				return "", nil
-			})
-
+		err = streamer.streamOnce(ctx, xsrfToken)
 		if err == nil {
 			return nil // We are done here, we received EOF from server.
 		}
-
-		if shouldTerminate(err) {
-			return fmt.Errorf("terminal error for target '%s': %w", params.resourceID, err)
+		lastErr = err
+		if shouldTerminate(ctx, err) {
+			return classifyErr(ctx, fmt.Sprintf("terminal error for target %q", params.resourceID), err)
 		}
-
-		// adding arbitrary wait of up to a second to ensure we don't stomp the server
-		arbitraryWait := time.Duration(500+rand.Int63n(501)) * time.Millisecond
-		notify(err, arbitraryWait)
-		select {
-		case <-time.After(arbitraryWait):
-			continue
-		case <-ctx.Done():
-			return nil
+		if waitErr := streamer.waitForRetry(ctx, err); waitErr != nil {
+			return classifyErr(ctx, "", waitErr)
 		}
 	}
-	return nil
+	return classifyErr(ctx, fmt.Sprintf("max connection retries exceeded for target %q", params.resourceID), lastErr)
 }
 
-func shouldTerminate(err error) bool {
-	if _, ok := err.(*tooManyRequestsErr); ok {
+func shouldTerminate(ctx context.Context, err error) bool {
+	if ctx.Err() != nil {
+		return true
+	}
+	var tmr *tooManyRequestsErr
+	if errors.As(err, &tmr) {
 		return false
 	}
-	if se, ok := err.(*statusErr); ok {
+	var se *statusErr
+	if errors.As(err, &se) {
 		// we are going to terminate if we get status below 500.
 		// Status 500+ indicates that we could have some issue in relay, thus we retry
 		return se.httpCode < 500 || se.httpCode == http.StatusNotImplemented
@@ -325,8 +430,10 @@ func shouldTerminate(err error) bool {
 		return true
 	}
 
-	if unwrapErr := errors.Unwrap(err); unwrapErr != nil {
-		err = unwrapErr
+	// Only treat DeadlineExceeded as terminal when the parent command context
+	// expired; per-attempt timeouts (e.g. XSRF fetch) remain retryable.
+	if errors.Is(err, context.DeadlineExceeded) {
+		return false
 	}
 
 	if err != nil {
@@ -337,16 +444,6 @@ func shouldTerminate(err error) bool {
 		// Check if the error is a "resource not found" error.
 		if strings.Contains(err.Error(), "resource not found") {
 			return true
-		}
-
-		// Explicitly check for context deadline exceeded.
-		if errors.Is(err, context.DeadlineExceeded) {
-			return true
-		}
-
-		// Check if we have some sort of net/url error.
-		if tErr, ok := err.(timeout); ok {
-			return !tErr.Timeout()
 		}
 	}
 
@@ -375,11 +472,11 @@ func callEndpoint(ctx context.Context, method string, endpoint *url.URL, authTok
 	}
 
 	req, err := http.NewRequestWithContext(ctx, method, endpoint.String(), payload)
-	if len(headers) > 0 {
-		req.Header = headers
-	}
 	if err != nil {
 		return "", fmt.Errorf("could not create request: %w", err)
+	}
+	if len(headers) > 0 {
+		req.Header = headers.Clone()
 	}
 
 	if authToken != nil {
