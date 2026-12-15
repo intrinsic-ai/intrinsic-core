@@ -108,12 +108,39 @@ struct MotionPlannerServiceConfig {
 
 };
 
-// Assigns the configuration fields of C++ `MotionPlannerServiceConfig` from
-// proto `MotionPlannerServiceConfig`.
+// Selectively updates the fields of C++ `MotionPlannerServiceConfig` from proto
+// `MotionPlannerServiceConfig`. Only fields that are explicitly set (present)
+// in `proto_config` are overwritten, leaving all unset fields in `config`
+// untouched.
 void FromProto(
     const intrinsic_proto::motion_planning::v1::MotionPlannerServiceConfig&
         proto_config,
     MotionPlannerServiceConfig& config);
+
+// Effective runtime configuration for the assetized `MotionPlannerService`
+// binary, combining `MotionPlannerServiceConfig` with startup-only cache and
+// geometry-storage parameters. Construct via `ResolveAssetRuntimeConfig()` to
+// apply production defaults matching
+// `motion_planner_service_prod_config.textproto`.
+struct MotionPlannerServiceAssetRuntimeConfig {
+  MotionPlannerServiceConfig service_config = {};
+  bool enable_motion_planner_service_caching = false;
+  int cache_size = 0;
+  double joint_tolerance_in_rad = 0.0;
+  double pose_linear_tolerance_in_m = 0.0;
+  double pose_angular_tolerance_in_rad = 0.0;
+  bool enable_motion_planner_service_nonvolatile_cache = false;
+  int geometry_service_cache_size = 0;
+};
+
+// Resolves the effective assetized `MotionPlannerService` runtime configuration
+// by overlaying explicitly set fields of `proto_config` on top of production
+// defaults matching `motion_planner_service_prod_config.textproto`. Unset
+// fields retain production defaults, and non-positive
+// `geometry_service_cache_size` falls back to the production default.
+MotionPlannerServiceAssetRuntimeConfig ResolveAssetRuntimeConfig(
+    const intrinsic_proto::motion_planning::v1::MotionPlannerServiceConfig&
+        proto_config);
 
 struct WorldAndProto {
   World world;

@@ -99,6 +99,39 @@ int MainImpl() {
           intrinsic_proto::motion_planning::v1::MotionPlannerServiceConfig>(
           context.config()));
 
+  MotionPlannerServiceAssetRuntimeConfig runtime_config =
+      ResolveAssetRuntimeConfig(proto_config);
+  runtime_config.service_config.workcell_name =
+      absl::GetFlag(FLAGS_workcell_name);
+  runtime_config.service_config.organization_id =
+      absl::GetFlag(FLAGS_organization_id);
+  if (!proto_config.has_pin_to_performance_cores()) {
+    runtime_config.service_config.pin_to_performance_cores =
+        absl::GetFlag(FLAGS_pin_to_performance_cores);
+  }
+  LOG(INFO) << "Resolved MotionPlannerService runtime config: "
+            << "caching="
+            << runtime_config.enable_motion_planner_service_caching
+            << ", fuzzy_check="
+            << runtime_config.service_config
+                   .enable_motion_planner_service_caching_fuzzy_check
+            << ", nonvolatile_cache="
+            << runtime_config.enable_motion_planner_service_nonvolatile_cache
+            << ", cache_size=" << runtime_config.cache_size
+            << ", joint_tolerance_in_rad="
+            << runtime_config.joint_tolerance_in_rad
+            << ", pose_linear_tolerance_in_m="
+            << runtime_config.pose_linear_tolerance_in_m
+            << ", geometry_service_cache_size="
+            << runtime_config.geometry_service_cache_size << ", swept_volumes="
+            << runtime_config.service_config
+                   .enable_motion_planner_service_swept_volumes
+            << ", pin_to_performance_cores="
+            << runtime_config.service_config.pin_to_performance_cores
+            << ", flags={"
+            << ToProto(runtime_config.service_config.flags).ShortDebugString()
+            << "}";
+
   // Initialize sub-services.
   ASSIGN_OR_DIE(
       auto runtime_channels,
@@ -121,7 +154,6 @@ int MainImpl() {
           intrinsic_proto::world::ObjectWorldService::NewStub(
               object_world_channel);
 
-  constexpr int kDefaultGeometryCacheSize = 1000;
   constexpr absl::Duration kKvStoreTimeout = absl::Seconds(5);
 
   // `cas_service_stub`, `pubsub`, `kv_store`, and `geo_cache` are declared
@@ -138,10 +170,8 @@ int MainImpl() {
   const std::shared_ptr<KeyValueStore> kv_store =
       std::make_shared<KeyValueStore>(std::move(kv_store_value));
 
-  const int configured_cache_size = proto_config.geometry_service_cache_size();
-  geo::GeometryFingerprintCache geo_cache(configured_cache_size > 0
-                                              ? configured_cache_size
-                                              : kDefaultGeometryCacheSize);
+  geo::GeometryFingerprintCache geo_cache(
+      runtime_config.geometry_service_cache_size);
 
   ASSIGN_OR_DIE(std::unique_ptr<GeometryLibrary> geo_lib,
                 geo::CreateCasAndKvStoreGeometryLibrary(
@@ -184,40 +214,32 @@ int MainImpl() {
         << "from the logger context.";
   }
 
-  MotionPlannerServiceConfig mps_config{
-      .workcell_name = absl::GetFlag(FLAGS_workcell_name),
-      .organization_id = absl::GetFlag(FLAGS_organization_id),
-      .pin_to_performance_cores = absl::GetFlag(FLAGS_pin_to_performance_cores),
-  };
-
-  FromProto(proto_config, mps_config);
-
   std::unique_ptr<PlanTrajectoryCache> cache = nullptr;
-  if (proto_config.enable_motion_planner_service_caching()) {
+  if (runtime_config.enable_motion_planner_service_caching) {
     MotionPlanningRequestCacheKeyDistance::IsValidForCacheHitOptions
         distance_options{
             .diff_in_m_for_all_related_frame_poses_threshold =
-                proto_config.pose_linear_tolerance_in_m(),
+                runtime_config.pose_linear_tolerance_in_m,
             .diff_in_m_for_all_object_poses_threshold =
-                proto_config.pose_linear_tolerance_in_m(),
+                runtime_config.pose_linear_tolerance_in_m,
             .max_diff_in_rad_for_starting_robot_configuration_threshold =
-                proto_config.joint_tolerance_in_rad(),
+                runtime_config.joint_tolerance_in_rad,
         };
     // Initialize the cache. Set `max_num_of_entries_per_group` to 5 for
     // now. We can expose it through ABSL_FLAG later if needed.
     ASSIGN_OR_DIE(cache, PlanTrajectoryCache::Create(
-                             proto_config.cache_size(),
+                             runtime_config.cache_size,
                              /*max_num_of_entries_per_group=*/10,
                              /*distance_options=*/distance_options));
   }
 
   std::unique_ptr<MotionPlannerNonvolatileCache>
       plan_trajectory_nonvolatile_cache = nullptr;
-  if (proto_config.enable_motion_planner_service_nonvolatile_cache()) {
+  if (runtime_config.enable_motion_planner_service_nonvolatile_cache) {
     ASSIGN_OR_DIE(
         plan_trajectory_nonvolatile_cache,
         MotionPlannerNonvolatileCache::CreateWithContentAddressableStorage(
-            proto_config.cache_size(),
+            runtime_config.cache_size,
             absl::GetFlag(FLAGS_cas_grpc_service_address)));
   }
 
@@ -237,8 +259,8 @@ int MainImpl() {
       MotionPlannerService::Create(
           object_world_service.get(), geo_lib.get(),
           /*mps_asset_id_name=*/kMotionPlannerServiceName, std::move(cache),
-          std::move(plan_trajectory_nonvolatile_cache), mps_config,
-          installed_mps_asset_version,
+          std::move(plan_trajectory_nonvolatile_cache),
+          runtime_config.service_config, installed_mps_asset_version,
           logger_client.get()
           ));
 

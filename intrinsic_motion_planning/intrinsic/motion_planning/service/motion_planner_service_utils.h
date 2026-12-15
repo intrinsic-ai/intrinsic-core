@@ -46,6 +46,12 @@ void FromProto(
 intrinsic_proto::motion_planning::v1::MotionPlannerFlags ToProto(
     const MotionPlannerFlags& flags);
 
+// Returns the production default `MotionPlannerFlags` matching
+// `motion_planner_service_prod_config.textproto`. All fields are initialized
+// explicitly so production defaults do not silently drift if
+// `MotionPlannerFlags` member defaults change.
+MotionPlannerFlags DefaultProdMotionPlannerFlags();
+
 absl::StatusOr<JointTrajectoryPVA> PlanTrajectoryImpl(
     const World& initial_world,
     const intrinsic_proto::motion_planning::v1::MotionPlanningRequest& request,

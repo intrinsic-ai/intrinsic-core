@@ -21,10 +21,12 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <fstream>
 #include <initializer_list>
 #include <limits>
 #include <memory>
 #include <optional>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -45,6 +47,7 @@
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
 #include "absl/types/span.h"
+#include "google/protobuf/any.pb.h"
 #include "google/protobuf/empty.pb.h"
 #include "grpcpp/client_context.h"
 #include "grpcpp/server_builder.h"
@@ -92,10 +95,12 @@
 #include "intrinsic/storage/content_addressable_storage/cpp/client_helpers.h"
 #include "intrinsic/storage/content_addressable_storage/testing/in_memory_cas_service.h"
 #include "intrinsic/util/eigen.h"
+#include "intrinsic/util/proto/any.h"
 #include "intrinsic/util/proto/parse_text_proto.h"
 #include "intrinsic/util/proto/type_url.h"
 #include "intrinsic/util/status/status_conversion_grpc.h"
 #include "intrinsic/util/status/status_macros.h"
+#include "intrinsic/util/testing/runfiles.h"
 #include "intrinsic/util/thread/thread.h"
 #include "intrinsic/world/collision/collision_checker.h"
 #include "intrinsic/world/collision/util/make_collision_settings.h"
@@ -184,6 +189,170 @@ TEST(MotionPlannerServiceConfigProtoTest,
   FromProto(proto_config, config);
 
   EXPECT_TRUE(config.pin_to_performance_cores);
+}
+
+TEST(MotionPlannerServiceConfigProtoTest,
+     FromProtoPreservesPreExistingFieldsWhenUnset) {
+  const intrinsic_proto::motion_planning::v1::MotionPlannerServiceConfig
+      proto_config;
+  MotionPlannerServiceConfig config;
+  config.flags.enable_concurrent_collision_checking = true;
+  config.flags.enable_path_refinement_validation_step = true;
+  config.enable_motion_planner_service_caching_fuzzy_check = true;
+  config.enable_motion_planner_service_swept_volumes = true;
+  config.max_diff_in_rad_for_starting_robot_configuration_threshold = 0.015;
+  config.pin_to_performance_cores = false;
+  FromProto(proto_config, config);
+
+  EXPECT_TRUE(config.flags.enable_concurrent_collision_checking);
+  EXPECT_TRUE(config.flags.enable_path_refinement_validation_step);
+  EXPECT_TRUE(config.enable_motion_planner_service_caching_fuzzy_check);
+  EXPECT_TRUE(config.enable_motion_planner_service_swept_volumes);
+  EXPECT_DOUBLE_EQ(
+      config.max_diff_in_rad_for_starting_robot_configuration_threshold, 0.015);
+  EXPECT_FALSE(config.pin_to_performance_cores);
+}
+
+TEST(MotionPlannerServiceConfigProtoTest,
+     ResolveAssetRuntimeConfigMatchesProdConfigWhenEmpty) {
+  ASSERT_OK_AND_ASSIGN(
+      const std::string prod_config_path,
+      intrinsic::testing::ResolveRlocation(
+          BAZEL_CURRENT_REPOSITORY,
+          "intrinsic-core/intrinsic_motion_planning/intrinsic/motion_planning/"
+          "service/motion_planner_service_prod_config.textproto"));
+  std::ifstream input_stream(prod_config_path);
+  ASSERT_TRUE(input_stream.is_open()) << "Failed to open " << prod_config_path;
+  std::ostringstream buffer;
+  buffer << input_stream.rdbuf();
+
+  ASSERT_OK_AND_ASSIGN(const google::protobuf::Any prod_config_any,
+                       ParseTextProto<google::protobuf::Any>(buffer.str()));
+  ASSERT_OK_AND_ASSIGN(
+      const intrinsic_proto::motion_planning::v1::MotionPlannerServiceConfig
+          prod_proto_config,
+      UnpackAny<
+          intrinsic_proto::motion_planning::v1::MotionPlannerServiceConfig>(
+          prod_config_any));
+
+  const intrinsic_proto::motion_planning::v1::MotionPlannerServiceConfig
+      empty_proto_config;
+  const MotionPlannerServiceAssetRuntimeConfig from_empty =
+      ResolveAssetRuntimeConfig(empty_proto_config);
+  const MotionPlannerServiceAssetRuntimeConfig from_prod =
+      ResolveAssetRuntimeConfig(prod_proto_config);
+
+  EXPECT_THAT(ToProto(from_empty.service_config.flags),
+              EqualsProto(ToProto(from_prod.service_config.flags)));
+  EXPECT_EQ(from_empty.enable_motion_planner_service_caching,
+            from_prod.enable_motion_planner_service_caching);
+  EXPECT_EQ(from_empty.service_config
+                .enable_motion_planner_service_caching_fuzzy_check,
+            from_prod.service_config
+                .enable_motion_planner_service_caching_fuzzy_check);
+  EXPECT_EQ(from_empty.cache_size, from_prod.cache_size);
+  EXPECT_DOUBLE_EQ(from_empty.joint_tolerance_in_rad,
+                   from_prod.joint_tolerance_in_rad);
+  EXPECT_DOUBLE_EQ(
+      from_empty.service_config
+          .max_diff_in_rad_for_starting_robot_configuration_threshold,
+      from_prod.service_config
+          .max_diff_in_rad_for_starting_robot_configuration_threshold);
+  EXPECT_DOUBLE_EQ(from_empty.pose_linear_tolerance_in_m,
+                   from_prod.pose_linear_tolerance_in_m);
+  EXPECT_DOUBLE_EQ(from_empty.pose_angular_tolerance_in_rad,
+                   from_prod.pose_angular_tolerance_in_rad);
+  EXPECT_EQ(from_empty.enable_motion_planner_service_nonvolatile_cache,
+            from_prod.enable_motion_planner_service_nonvolatile_cache);
+  EXPECT_EQ(from_empty.geometry_service_cache_size,
+            from_prod.geometry_service_cache_size);
+  EXPECT_EQ(
+      from_empty.service_config.enable_motion_planner_service_swept_volumes,
+      from_prod.service_config.enable_motion_planner_service_swept_volumes);
+  EXPECT_EQ(from_empty.service_config.pin_to_performance_cores,
+            from_prod.service_config.pin_to_performance_cores);
+  // Sanity-check critical production defaults so an empty config never
+  // silently disables caching, concurrency, or validation.
+  EXPECT_TRUE(from_empty.enable_motion_planner_service_caching);
+  EXPECT_TRUE(from_empty.service_config
+                  .enable_motion_planner_service_caching_fuzzy_check);
+  EXPECT_TRUE(from_empty.enable_motion_planner_service_nonvolatile_cache);
+  EXPECT_EQ(from_empty.cache_size, 200);
+  EXPECT_EQ(from_empty.geometry_service_cache_size, 1000);
+  EXPECT_TRUE(
+      from_empty.service_config.flags.enable_concurrent_collision_checking);
+  EXPECT_TRUE(
+      from_empty.service_config.flags.enable_path_refinement_validation_step);
+  EXPECT_DOUBLE_EQ(from_empty.service_config.flags
+                       .path_refinement_validation_margin_relative_factor,
+                   0.9);
+  EXPECT_TRUE(from_empty.service_config.flags.enable_fallback_trajectory);
+}
+
+TEST(MotionPlannerServiceConfigProtoTest,
+     ResolveAssetRuntimeConfigAllowsExplicitFalseAndCustomOverrides) {
+  intrinsic_proto::motion_planning::v1::MotionPlannerServiceConfig proto_config;
+  proto_config.mutable_flags()->set_enable_path_refinement_validation_step(
+      false);
+  proto_config.set_enable_motion_planner_service_caching(false);
+  proto_config.set_enable_motion_planner_service_caching_fuzzy_check(false);
+  proto_config.set_enable_motion_planner_service_nonvolatile_cache(false);
+  proto_config.set_cache_size(50);
+  proto_config.set_joint_tolerance_in_rad(0.005);
+  proto_config.set_pose_linear_tolerance_in_m(0.002);
+  proto_config.set_pose_angular_tolerance_in_rad(0.003);
+  proto_config.set_geometry_service_cache_size(250);
+  proto_config.set_enable_motion_planner_service_swept_volumes(true);
+  proto_config.set_pin_to_performance_cores(false);
+  const MotionPlannerServiceAssetRuntimeConfig resolved =
+      ResolveAssetRuntimeConfig(proto_config);
+
+  EXPECT_FALSE(
+      resolved.service_config.flags.enable_path_refinement_validation_step);
+  // Unset flags retain production defaults.
+  EXPECT_TRUE(
+      resolved.service_config.flags.enable_concurrent_collision_checking);
+  EXPECT_TRUE(resolved.service_config.flags.enable_fallback_trajectory);
+  EXPECT_DOUBLE_EQ(resolved.service_config.flags
+                       .path_refinement_validation_margin_relative_factor,
+                   0.9);
+
+  EXPECT_FALSE(resolved.enable_motion_planner_service_caching);
+  EXPECT_FALSE(resolved.service_config
+                   .enable_motion_planner_service_caching_fuzzy_check);
+  EXPECT_FALSE(resolved.enable_motion_planner_service_nonvolatile_cache);
+  EXPECT_EQ(resolved.cache_size, 50);
+  EXPECT_DOUBLE_EQ(resolved.joint_tolerance_in_rad, 0.005);
+  EXPECT_DOUBLE_EQ(
+      resolved.service_config
+          .max_diff_in_rad_for_starting_robot_configuration_threshold,
+      0.005);
+  EXPECT_DOUBLE_EQ(resolved.pose_linear_tolerance_in_m, 0.002);
+  EXPECT_DOUBLE_EQ(resolved.pose_angular_tolerance_in_rad, 0.003);
+  EXPECT_EQ(resolved.geometry_service_cache_size, 250);
+  EXPECT_TRUE(
+      resolved.service_config.enable_motion_planner_service_swept_volumes);
+  EXPECT_FALSE(resolved.service_config.pin_to_performance_cores);
+}
+
+TEST(MotionPlannerServiceConfigProtoTest,
+     ResolveAssetRuntimeConfigFallsBackOnNonPositiveGeometryCacheSize) {
+  {
+    intrinsic_proto::motion_planning::v1::MotionPlannerServiceConfig
+        proto_config;
+    proto_config.set_geometry_service_cache_size(0);
+    const MotionPlannerServiceAssetRuntimeConfig resolved =
+        ResolveAssetRuntimeConfig(proto_config);
+    EXPECT_EQ(resolved.geometry_service_cache_size, 1000);
+  }
+  {
+    intrinsic_proto::motion_planning::v1::MotionPlannerServiceConfig
+        proto_config;
+    proto_config.set_geometry_service_cache_size(-10);
+    const MotionPlannerServiceAssetRuntimeConfig resolved =
+        ResolveAssetRuntimeConfig(proto_config);
+    EXPECT_EQ(resolved.geometry_service_cache_size, 1000);
+  }
 }
 
 class MotionPlannerServiceWithSweptVolumesDisabledTest

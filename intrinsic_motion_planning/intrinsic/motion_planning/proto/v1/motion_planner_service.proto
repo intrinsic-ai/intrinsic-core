@@ -121,23 +121,37 @@ message MotionPlannerServiceConfig {
 
   MotionPlannerFlags flags = 2;
 
-  bool enable_motion_planner_service_caching = 3;
-  bool enable_motion_planner_service_caching_fuzzy_check = 4;
-  int32 cache_size = 5;
-  double joint_tolerance_in_rad = 6;
-  double pose_linear_tolerance_in_m = 7;
-  double pose_angular_tolerance_in_rad = 8;
-  bool enable_motion_planner_service_nonvolatile_cache = 9;
-  int32 geometry_service_cache_size = 10;
+  // If true (or unset), enables in-memory caching for `PlanTrajectory` results.
+  optional bool enable_motion_planner_service_caching = 3;
+  // If true (or unset), enables fuzzy cache checking for `PlanTrajectory`
+  // results.
+  optional bool enable_motion_planner_service_caching_fuzzy_check = 4;
+  // Maximum number of distinct cached plans for the in-memory and nonvolatile
+  // caches. Defaults to 200 when unset.
+  optional int32 cache_size = 5;
+  // Threshold (in radians) used to consider two starting robot joint
+  // configurations equal when checking caches. Defaults to 0.001 when unset.
+  optional double joint_tolerance_in_rad = 6;
+  // Threshold (in meters) used to consider two object/frame pose translations
+  // equal when checking caches. Defaults to 0.001 when unset.
+  optional double pose_linear_tolerance_in_m = 7;
+  // Threshold (in radians) used to consider two object/frame pose rotations
+  // equal when checking caches. Defaults to 0.001 when unset.
+  optional double pose_angular_tolerance_in_rad = 8;
+  // If true (or unset), enables nonvolatile caching for locked trajectories.
+  optional bool enable_motion_planner_service_nonvolatile_cache = 9;
+  // Maximum number of geometries cached from geometry storage. Defaults to
+  // 1000 when unset or non-positive.
+  optional int32 geometry_service_cache_size = 10;
   // If true, creates a recording for all motion planning calls, including
   // successful calls and routine failures (e.g. unreachable or in-collision IK
   // targets), instead of only unexpected failures. Deprecated and ignored if
   // `recording_trigger_policy` is set.
   optional bool log_all_recordings = 13 [deprecated = true];
   // Whether MotionPlannerService accepts requests with `compute_swept_volume`
-  // set. If false, such `PlanTrajectory`/`PlanPath` requests fail with
-  // FAILED_PRECONDITION.
-  bool enable_motion_planner_service_swept_volumes = 15;
+  // set. If false (or unset), such `PlanTrajectory`/`PlanPath` requests fail
+  // with FAILED_PRECONDITION.
+  optional bool enable_motion_planner_service_swept_volumes = 15;
   // If true (or unset), the compute-heavy gRPC handler threads (and their child
   // worker threads) get pinned to performance cores on hybrid CPUs.
   optional bool pin_to_performance_cores = 18;

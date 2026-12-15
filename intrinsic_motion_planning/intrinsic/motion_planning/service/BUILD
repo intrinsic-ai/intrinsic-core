@@ -356,6 +356,7 @@ cc_test(
     size = "large",
     srcs = ["motion_planner_service_test.cc"],
     data = [
+        ":motion_planner_service_prod_config.textproto",
         "//intrinsic_runtime/intrinsic/world/test_data:4_robots_cube_object_world",
     ],
     shard_count = 10,
@@ -414,10 +415,12 @@ cc_test(
         "//intrinsic_sdk/intrinsic/math:proto_conversion",
         "//intrinsic_sdk/intrinsic/scene/gzfile",
         "//intrinsic_sdk/intrinsic/util:eigen",
+        "//intrinsic_sdk/intrinsic/util/proto:any",
         "//intrinsic_sdk/intrinsic/util/proto:parse_text_proto",
         "//intrinsic_sdk/intrinsic/util/proto:type_url",
         "//intrinsic_sdk/intrinsic/util/status:status_conversion_grpc",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "//intrinsic_sdk/intrinsic/util/testing:runfiles",
         "//intrinsic_sdk/intrinsic/util/thread",
         "//intrinsic_sdk/intrinsic/world:entity_id",
         "//intrinsic_sdk/intrinsic/world:geometry_types",
@@ -452,6 +455,7 @@ cc_test(
         "@intrinsic_apis//intrinsic/motion_planning/proto/v1:geometric_constraints_cc_proto",
         "@intrinsic_apis//intrinsic/motion_planning/proto/v1:motion_planner_config_cc_proto",
         "@intrinsic_apis//intrinsic/world/proto:geometry_component_cc_proto",
+        "@rules_cc//cc/runfiles",
     ] + [],
 )
 

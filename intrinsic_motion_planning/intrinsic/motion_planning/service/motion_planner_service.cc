@@ -502,6 +502,32 @@ void ExecuteBatchCollisionQueries(
         proxy, robot, default_collision_check_spacing, query);
   }
 }
+// LINT.IfChange(mps_asset_prod_defaults)
+// Returns the production default asset runtime configuration matching
+// `motion_planner_service_prod_config.textproto`. Returned from a function
+// rather than stored as a namespace-scope constant because
+// `MotionPlannerServiceConfig` has a non-trivial destructor.
+MotionPlannerServiceAssetRuntimeConfig DefaultProdAssetRuntimeConfig() {
+  return MotionPlannerServiceAssetRuntimeConfig{
+      .service_config =
+          MotionPlannerServiceConfig{
+              .enable_motion_planner_service_caching_fuzzy_check = true,
+              .enable_motion_planner_service_swept_volumes = false,
+              .max_diff_in_rad_for_starting_robot_configuration_threshold =
+                  0.001,
+              .flags = DefaultProdMotionPlannerFlags(),
+          },
+      .enable_motion_planner_service_caching = true,
+      .cache_size = 200,
+      .joint_tolerance_in_rad = 0.001,
+      .pose_linear_tolerance_in_m = 0.001,
+      .pose_angular_tolerance_in_rad = 0.001,
+      .enable_motion_planner_service_nonvolatile_cache = true,
+      .geometry_service_cache_size = 1000,
+  };
+}
+// LINT.ThenChange(//intrinsic_motion_planning/intrinsic/motion_planning/service/motion_planner_service_prod_config.textproto:mps_asset_prod_feature_flags)
+
 }  // namespace
 
 void FromProto(
@@ -511,15 +537,66 @@ void FromProto(
   if (proto_config.has_flags()) {
     FromProto(proto_config.flags(), config.flags);
   }
-  config.enable_motion_planner_service_caching_fuzzy_check =
-      proto_config.enable_motion_planner_service_caching_fuzzy_check();
-  config.enable_motion_planner_service_swept_volumes =
-      proto_config.enable_motion_planner_service_swept_volumes();
-  config.max_diff_in_rad_for_starting_robot_configuration_threshold =
-      proto_config.joint_tolerance_in_rad();
+  if (proto_config.has_enable_motion_planner_service_caching_fuzzy_check()) {
+    config.enable_motion_planner_service_caching_fuzzy_check =
+        proto_config.enable_motion_planner_service_caching_fuzzy_check();
+  }
+  if (proto_config.has_enable_motion_planner_service_swept_volumes()) {
+    config.enable_motion_planner_service_swept_volumes =
+        proto_config.enable_motion_planner_service_swept_volumes();
+  }
+  if (proto_config.has_joint_tolerance_in_rad()) {
+    config.max_diff_in_rad_for_starting_robot_configuration_threshold =
+        proto_config.joint_tolerance_in_rad();
+  }
   if (proto_config.has_pin_to_performance_cores()) {
     config.pin_to_performance_cores = proto_config.pin_to_performance_cores();
   }
+}
+
+MotionPlannerServiceAssetRuntimeConfig ResolveAssetRuntimeConfig(
+    const intrinsic_proto::motion_planning::v1::MotionPlannerServiceConfig&
+        proto_config) {
+  // Start from production defaults; only fields explicitly set in
+  // `proto_config` override them below.
+  MotionPlannerServiceAssetRuntimeConfig resolved =
+      DefaultProdAssetRuntimeConfig();
+
+  FromProto(proto_config, resolved.service_config);
+  if (proto_config.has_enable_motion_planner_service_caching()) {
+    resolved.enable_motion_planner_service_caching =
+        proto_config.enable_motion_planner_service_caching();
+  }
+  if (proto_config.has_cache_size()) {
+    resolved.cache_size = proto_config.cache_size();
+  }
+  if (proto_config.has_joint_tolerance_in_rad()) {
+    resolved.joint_tolerance_in_rad = proto_config.joint_tolerance_in_rad();
+  }
+  if (proto_config.has_pose_linear_tolerance_in_m()) {
+    resolved.pose_linear_tolerance_in_m =
+        proto_config.pose_linear_tolerance_in_m();
+  }
+  if (proto_config.has_pose_angular_tolerance_in_rad()) {
+    resolved.pose_angular_tolerance_in_rad =
+        proto_config.pose_angular_tolerance_in_rad();
+  }
+  if (proto_config.has_enable_motion_planner_service_nonvolatile_cache()) {
+    resolved.enable_motion_planner_service_nonvolatile_cache =
+        proto_config.enable_motion_planner_service_nonvolatile_cache();
+  }
+  if (proto_config.has_geometry_service_cache_size()) {
+    if (proto_config.geometry_service_cache_size() > 0) {
+      resolved.geometry_service_cache_size =
+          proto_config.geometry_service_cache_size();
+    } else {
+      LOG(WARNING) << "Ignoring non-positive geometry_service_cache_size ("
+                   << proto_config.geometry_service_cache_size()
+                   << "); using default "
+                   << resolved.geometry_service_cache_size << ".";
+    }
+  }
+  return resolved;
 }
 
 absl::StatusOr<WorldAndProto>

@@ -280,4 +280,20 @@ intrinsic_proto::motion_planning::v1::MotionPlannerFlags ToProto(
   return proto_flags;
 }
 
+// LINT.IfChange(mps_asset_prod_default_flags)
+MotionPlannerFlags DefaultProdMotionPlannerFlags() {
+  return MotionPlannerFlags{
+      .enable_path_refinement_validation_step = true,
+      .path_refinement_validation_margin_relative_factor = 0.9,
+      .path_refinement_validation_margin_absolute_factor = 0.005,
+      .enable_distance_check_statistics = false,
+      .enable_concurrent_collision_checking = true,
+      .concurrent_collision_checking_thread_count = 4,
+      .enable_fallback_trajectory = true,
+      .enable_fallback_trajectory_local_adjust = true,
+      .default_collision_check_spacing = 0.01,
+  };
+}
+// LINT.ThenChange(//intrinsic_motion_planning/intrinsic/motion_planning/service/motion_planner_service_prod_config.textproto:mps_asset_prod_feature_flags)
+
 }  // namespace intrinsic
