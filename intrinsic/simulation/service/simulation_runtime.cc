@@ -658,6 +658,13 @@ absl::Status SimulationRuntime::RunVisualization(
         "VisualizeWorldUpdatesRequest.");
   }
 
+  INTR_ASSIGN_OR_RETURN(absl::Duration animation_time,
+                        ToAbslDuration(request->duration()));
+  if (animation_time < absl::ZeroDuration()) {
+    return absl::InvalidArgumentError(
+        absl::StrCat("Visualization duration must be non-negative, got ",
+                     absl::FormatDuration(animation_time)));
+  }
   std::string start_world = request->start_world_id();
   if (start_world.empty()) {
     LOG(WARNING) << "Starting world not set for visualization. Defaulting to "
@@ -719,8 +726,6 @@ absl::Status SimulationRuntime::RunVisualization(
     world::ObjectWorldClient object_world_client(target_world_id,
                                                  object_world_service_);
 
-    INTR_ASSIGN_OR_RETURN(absl::Duration animation_time,
-                          ToAbslDuration(request->duration()));
     if (animation_time == absl::ZeroDuration()) {
       INTR_RETURN_IF_ERROR(world_visualizer->Visualize(
           object_world_client, request->world_updates()));

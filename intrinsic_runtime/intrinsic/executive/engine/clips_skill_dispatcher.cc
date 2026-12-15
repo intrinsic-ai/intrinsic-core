@@ -613,7 +613,6 @@ absl::Status VisualizePredictions(
   }
 
   // Visualize the states.
-  absl::Duration elapsed_time = absl::ZeroDuration();
   for (int i = 0; i < prediction.expected_states_size(); ++i) {
     const auto& state = prediction.expected_states(i);
     if (fast_preview) {
@@ -627,9 +626,8 @@ absl::Status VisualizePredictions(
         }
       }
     }
-    INTR_ASSIGN_OR_RETURN(absl::Duration time_until_update,
+    INTR_ASSIGN_OR_RETURN(absl::Duration update_duration,
                           ToAbslDuration(state.time_until_update()));
-    absl::Duration update_duration = time_until_update - elapsed_time;
 
     if (!fast_preview && simulation_service != nullptr) {
       // Visualize interpolated updates in the belief world using the simulation
@@ -670,8 +668,6 @@ absl::Status VisualizePredictions(
                 &ctx, request, &response)));
       }
     }
-
-    elapsed_time = time_until_update;
   }
 
   return absl::OkStatus();
