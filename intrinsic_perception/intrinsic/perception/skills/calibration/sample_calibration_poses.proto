@@ -81,12 +81,11 @@ message SampleCalibrationPosesParams {
   ];
 
   // The `MotionPlannerService` (MPS) Asset specification.
-  intrinsic_proto.assets.v1.ResolvedDependency
-      motion_planner_service = 7 [(intrinsic_proto.assets.field_metadata)
-                                      .dependency = {
-    requires: "grpc://intrinsic_proto.motion_planning.v1.MotionPlannerService",
-    skill_annotations: { always_provide_connection_info: true }
-  }];
+  intrinsic_proto.assets.v1.ResolvedDependency motion_planner_service = 7 [
+    (intrinsic_proto.assets.field_metadata).dependency = {
+      requires: "grpc://intrinsic_proto.motion_planning.v1.MotionPlannerService"
+    }
+  ];
 
   // Camera used for calibration.
   intrinsic_proto.assets.v1.ResolvedDependency camera = 9

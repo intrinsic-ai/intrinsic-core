@@ -28,10 +28,7 @@ message EnableGripperParams {
   intrinsic_proto.assets.v1.ResolvedDependency gripper = 2
       [(intrinsic_proto.assets.field_metadata).dependency = {
         requires: "grpc://intrinsic_proto.services.v1.ServiceState",
-        skill_annotations: {
-          always_provide_connection_info: true
-          fallback_manifest_dependency_key: "gripper"
-        }
+        skill_annotations: { fallback_manifest_dependency_key: "gripper" }
       }];
 
   // bool clear_faults is no longer needed. The gripper service will clear

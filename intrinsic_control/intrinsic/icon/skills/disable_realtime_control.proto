@@ -25,10 +25,7 @@ message DisableRealtimeControlParams {
   intrinsic_proto.assets.v1.ResolvedDependency robot = 2
       [(intrinsic_proto.assets.field_metadata).dependency = {
         requires: "grpc://intrinsic_proto.icon.v1.IconApi",
-        skill_annotations: {
-          always_provide_connection_info: true
-          fallback_manifest_dependency_key: "robot"
-        }
+        skill_annotations: { fallback_manifest_dependency_key: "robot" }
       }];
 
   // If true, cell control hardware remains enabled (if it is enabled), and

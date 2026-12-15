@@ -31,10 +31,7 @@ message PinchGripperCommand {
       [(intrinsic_proto.assets.field_metadata).dependency = {
         requires: "grpc://intrinsic_proto.eoat.PinchGripper"
         requires_object: {}
-        skill_annotations: {
-          always_provide_connection_info: true
-          fallback_manifest_dependency_key: "pinch_gripper"
-        }
+        skill_annotations: { fallback_manifest_dependency_key: "pinch_gripper" }
       }];
 
   // Skill class for ai.intrinsic.control_pinch_gripper skill. This skill allows
