@@ -62,6 +62,7 @@ cc_library(
         "@abseil-cpp//absl/time",
         "@com_github_nlohmann_json//:json",
         "@zenoh-c",
+        "@zenoh-cpp",
     ],
 )
 
