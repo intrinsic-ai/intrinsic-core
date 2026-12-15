@@ -17,7 +17,9 @@ load("//intrinsic/kubernetes:helm_chart.bzl", "helm_chart")
 # TODO(b/326921974): DO NOT ADD NEW SERVICES HERE.
 #
 # This chart is deprecated and should not be used anymore.
-# Instead, make your service an asset or use intrinsic-base.
+# Instead, make your service an optional Service asset. Only add to
+# intrinsic-base if the workload truly must run on every IPC (and prefer
+# adding it to a suitable existing pod over creating a new pod).
 #
 # See go/intrinsic-sunsetting-app-chart-design for more details.
 helm_chart(
@@ -43,6 +45,9 @@ helm_chart(
     values = ":app_values.yaml",
 )
 
+# Avoid adding new pods to intrinsic-base; prefer an optional Service asset or
+# a suitable existing pod. See
+# google3/intrinsic/kubernetes/intrinsic_base/README.md for details.
 helm_chart(
     name = "intrinsic-base",
     # TODO: b/326921974 - Remove once services have been migrated to use this chart directly.
