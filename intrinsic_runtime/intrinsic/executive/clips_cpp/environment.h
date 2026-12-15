@@ -314,7 +314,8 @@ class Environment {
   // Manually flush the trace file log.
   absl::Status FlushTraceFileLog();
 
-  // Close the current trace log, if it exists.
+  // Close the current trace log, if it exists, and restore the watch state
+  // saved by StartTraceFileLog().
   absl::Status CloseTraceFileLog() ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
 
   // Log a message to the configured log callbacks.
@@ -487,6 +488,8 @@ class Environment {
 
   File* clips_trace_file_ = nullptr;
   uint64_t clips_trace_file_position_ = 0;
+  std::optional<TracingWatchState> trace_file_prev_watch_state_
+      ABSL_GUARDED_BY(mutex_);
 };
 
 namespace detail {

@@ -724,12 +724,6 @@ absl::StatusOr<std::string> Environment::StartTraceFileLog(
         absl::StrFormat("Tracing already started."));
   }
 
-  // Enable these watches here to get a complete log of all events that
-  // assert or retract facts and if applicable the rules that caused this.
-  INTR_RETURN_IF_ERROR(Watch(WatchItem::kRules));
-  INTR_RETURN_IF_ERROR(Watch(WatchItem::kFacts));
-  INTR_RETURN_IF_ERROR(Watch(WatchItem::kGlobals));
-
   std::string date_time_str =
       absl::FormatTime("%Y%m%d-%H%M%S", absl::Now(), absl::LocalTimeZone());
 
@@ -778,6 +772,11 @@ absl::StatusOr<std::string> Environment::StartTraceFileLog(
 
   INTR_RETURN_IF_ERROR(AddTraceFileLogLine("TraceLog: Begin"));
   INTR_RETURN_IF_ERROR(FlushTraceFileLog());
+
+  // Save prior watch state and enable watches here to get a complete log of all
+  // events that assert or retract facts and the rules that caused them.
+  INTR_ASSIGN_OR_RETURN(TracingWatchState previous_watch_state,
+                        GetTracingWatchState());
   INTR_RETURN_IF_ERROR(AddLogCallback(
       kTraceFileLogger,
       [this, always_flush](LogLevel level, absl::string_view message) {
@@ -791,6 +790,14 @@ absl::StatusOr<std::string> Environment::StartTraceFileLog(
               .With(ReturnVoid());
         }
       }));
+  if (absl::Status watch_status =
+          SetTracingWatchState({.rules = true, .facts = true, .globals = true});
+      !watch_status.ok()) {
+    SetTracingWatchState(previous_watch_state).IgnoreError();
+    RemoveLogCallback(kTraceFileLogger);
+    return watch_status;
+  }
+  trace_file_prev_watch_state_ = previous_watch_state;
   return logfile_name_processed;
 }
 
@@ -893,12 +900,20 @@ absl::Status Environment::CloseTraceFileLog()
   }
   RemoveLogCallback(kTraceFileLogger);
 
+  absl::Status restore_status = absl::OkStatus();
+  if (trace_file_prev_watch_state_.has_value()) {
+    restore_status = SetTracingWatchState(*trace_file_prev_watch_state_);
+    trace_file_prev_watch_state_.reset();
+  }
+
   AddTraceFileLogLine("TraceLog: End").IgnoreError();
   FlushTraceFileLog().IgnoreError();
-  INTR_RETURN_IF_ERROR(clips_trace_file_->Close(file::Defaults()));
+  absl::Status close_status = clips_trace_file_->Close(file::Defaults());
   clips_trace_file_ = nullptr;
   clips_trace_file_position_ = 0;
-  return absl::OkStatus();
+
+  INTR_RETURN_IF_ERROR(close_status);
+  return restore_status;
 }
 
 void Environment::Reset() { EnvReset(c_env_); }
