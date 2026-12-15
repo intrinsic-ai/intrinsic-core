@@ -14,6 +14,7 @@
 
 #include "intrinsic/simulation/gazebo/gazebo_performance_logger.h"
 
+#include <exception>
 #include <functional>
 #include <memory>
 #include <string>
@@ -51,8 +52,15 @@ GazeboPerformanceLogger::CreateAndStart(
   auto callback_data = std::make_shared<CallbackData>(
       CallbackData{std::move(pub), config.logger_event_source});
 
-  auto logger =
-      absl::WrapUnique(new GazeboPerformanceLogger(config.stats_topic));
+  std::unique_ptr<GazeboPerformanceLogger> logger;
+  try {
+    logger = absl::WrapUnique(new GazeboPerformanceLogger(config.stats_topic));
+  } catch (const std::exception& e) {
+    return absl::UnavailableError(
+        std::string(
+            "Failed to initialize Gazebo performance logger transport: ") +
+        e.what());
+  }
   logger->callback_data_ = callback_data;
 
   return logger;

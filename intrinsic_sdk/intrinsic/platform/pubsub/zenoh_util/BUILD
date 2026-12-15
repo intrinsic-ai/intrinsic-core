@@ -65,6 +65,7 @@ cc_library(
     visibility = [
         "//intrinsic/platform/pubsub:__subpackages__",
         "//intrinsic_sdk/intrinsic/platform/pubsub:__subpackages__",
+        "//intrinsic_sdk/intrinsic/simulation/gazebo:__pkg__",
     ],
     deps = [
         "@abseil-cpp//absl/log",
@@ -81,6 +82,7 @@ cc_library(
     visibility = [
         "//intrinsic/platform/pubsub:__subpackages__",
         "//intrinsic_sdk/intrinsic/platform/pubsub:__subpackages__",
+        "//intrinsic_sdk/intrinsic/simulation/gazebo:__pkg__",
     ],
     deps = [
         ":zenoh_helpers",

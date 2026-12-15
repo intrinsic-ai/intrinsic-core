@@ -75,6 +75,7 @@
 #include "intrinsic/simulation/gazebo/gazebo_runner.h"
 #include "intrinsic/simulation/gazebo/gazebo_service.h"
 #include "intrinsic/simulation/gazebo/gazebo_service_state.h"
+#include "intrinsic/simulation/gazebo/gz_transport_env.h"
 #include "intrinsic/simulation/gazebo/outfeed/outfeed_manager.h"
 #include "intrinsic/simulation/gazebo/plugins/cameras/camera_services.h"
 #include "intrinsic/simulation/gazebo/plugins/gpio/gpio_service.h"
@@ -837,6 +838,9 @@ std::unique_ptr<GazeboService> CreateGazeboServiceFromEnv() {
 
 int RunGazeboSimulationServerWithServices(int argc, char* argv[]) {
   InitIntrinsic(argv[0], argc, argv);
+
+  // Must be called before any Gz Transport node is initialized.
+  InitGzTransportEnvironment();
 
   const absl::StatusOr<intrinsic_proto::config::RuntimeContext>
       runtime_context = GetBinaryProto<intrinsic_proto::config::RuntimeContext>(

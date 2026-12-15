@@ -30,6 +30,9 @@ ABSL_DECLARE_FLAG(std::string, zenoh_router);
 
 namespace intrinsic {
 
+inline constexpr absl::string_view kDefaultZenohRouter =
+    "tcp/zenoh-router.app-intrinsic-base.svc.cluster.local:7447";
+
 // The ZenohConfig object holds the state variables that are potentially
 // adjusted when the config is generated: the "connect" endpoint, which can be
 // used to adjust the IP:port of the Zenoh router that this Zenoh peer tries to
@@ -59,8 +62,7 @@ class ZenohConfig {
   void set_mode(Mode mode) { mode_ = mode; }
 
  private:
-  std::string connect_endpoint_ =
-      "tcp/zenoh-router.app-intrinsic-base.svc.cluster.local:7447";
+  std::string connect_endpoint_{kDefaultZenohRouter};
   std::string listen_endpoint_ = "tcp/0.0.0.0:0";
   Mode mode_ = Mode::kPeer;
 };

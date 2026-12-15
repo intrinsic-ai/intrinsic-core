@@ -64,6 +64,7 @@ cc_library(
         "//intrinsic_sdk/intrinsic/logging/proto:logger_service_cc_grpc",
         "//intrinsic_sdk/intrinsic/platform/pubsub",
         "//intrinsic_sdk/intrinsic/scene/sdf:separators",
+        "//intrinsic_sdk/intrinsic/simulation/gazebo:gz_transport_env",
         "//intrinsic_sdk/intrinsic/util:macros",
         "//intrinsic_sdk/intrinsic/util:proto_time",
         "//intrinsic_sdk/intrinsic/util/grpc:channel",
