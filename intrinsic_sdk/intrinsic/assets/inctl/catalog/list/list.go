@@ -41,7 +41,7 @@ const (
 func listAndPrintAssets(ctx context.Context, client acgrpcpb.AssetCatalogClient, view viewpb.AssetViewType, filter *acpb.ListAssetsRequest_AssetFilter, pageSize int64, prtr printer.CommandPrinter) error {
 	var orderBy spb.OrderBy
 	if filter.GetId() == "" {
-		orderBy = spb.OrderBy_ORDER_BY_ID
+		// orderBy = spb.OrderBy_ORDER_BY_ID
 	}
 	var nextPageToken string
 	for {
