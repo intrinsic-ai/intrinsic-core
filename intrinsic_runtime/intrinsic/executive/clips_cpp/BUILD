@@ -52,6 +52,7 @@ cc_library(
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/base:log_severity",
         "@abseil-cpp//absl/base:no_destructor",
+        "@abseil-cpp//absl/cleanup",
         "@abseil-cpp//absl/container:node_hash_map",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/log:check",

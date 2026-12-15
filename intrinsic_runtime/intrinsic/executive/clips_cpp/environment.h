@@ -384,7 +384,9 @@ class Environment {
   int64_t Run(int64_t run_limit = -1) ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
 
   // Process the agenda and record a trace of firing rules and fact
-  // modifications. The environment must outlive the return Trace.
+  // modifications. Temporarily enables rule/fact/global watches for the
+  // duration of the run and restores their prior state on return.
+  // The environment must outlive the returned Trace.
   absl::StatusOr<Trace> RunWithTracing(int64_t run_limit = -1)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
 
@@ -447,8 +449,20 @@ class Environment {
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
 
  private:
+  struct TracingWatchState {
+    bool rules = false;
+    bool facts = false;
+    bool globals = false;
+  };
+
   void InstallLogRouter() ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
   absl::Status LoadRunfileImpl(absl::string_view filename, bool is_test)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
+  absl::StatusOr<TracingWatchState> GetTracingWatchState() const
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
+  absl::Status SetWatchItem(WatchItem item, bool watched)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
+  absl::Status SetTracingWatchState(const TracingWatchState& state)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
 
   mutable absl::Mutex mutex_;

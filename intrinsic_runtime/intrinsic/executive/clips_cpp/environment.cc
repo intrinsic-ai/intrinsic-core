@@ -28,6 +28,7 @@
 
 #include "absl/algorithm/container.h"
 #include "absl/base/thread_annotations.h"
+#include "absl/cleanup/cleanup.h"
 #include "absl/log/check.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
@@ -930,6 +931,30 @@ absl::StatusOr<bool> Environment::IsWatched(WatchItem item) const {
   return watch_state != 0;
 }
 
+absl::StatusOr<Environment::TracingWatchState>
+Environment::GetTracingWatchState() const {
+  TracingWatchState state;
+  INTR_ASSIGN_OR_RETURN(state.rules, IsWatched(WatchItem::kRules));
+  INTR_ASSIGN_OR_RETURN(state.facts, IsWatched(WatchItem::kFacts));
+  INTR_ASSIGN_OR_RETURN(state.globals, IsWatched(WatchItem::kGlobals));
+  return state;
+}
+
+absl::Status Environment::SetWatchItem(WatchItem item, bool watched) {
+  INTR_ASSIGN_OR_RETURN(bool currently_watched, IsWatched(item));
+  if (currently_watched == watched) {
+    return absl::OkStatus();
+  }
+  return watched ? Watch(item) : Unwatch(item);
+}
+
+absl::Status Environment::SetTracingWatchState(const TracingWatchState& state) {
+  INTR_RETURN_IF_ERROR(SetWatchItem(WatchItem::kRules, state.rules));
+  INTR_RETURN_IF_ERROR(SetWatchItem(WatchItem::kFacts, state.facts));
+  INTR_RETURN_IF_ERROR(SetWatchItem(WatchItem::kGlobals, state.globals));
+  return absl::OkStatus();
+}
+
 absl::Status Environment::Watch(WatchItem item, absl::string_view item_name) {
   std::string item_str = WatchItemToString(item);
   return Evaluate(absl::StrFormat("(watch %s %s)", item_str, item_name))
@@ -958,9 +983,18 @@ int64_t Environment::Run(int64_t run_limit) {
 }
 
 absl::StatusOr<Trace> Environment::RunWithTracing(int64_t run_limit) {
-  INTR_RETURN_IF_ERROR(Watch(WatchItem::kRules));
-  INTR_RETURN_IF_ERROR(Watch(WatchItem::kFacts));
-  INTR_RETURN_IF_ERROR(Watch(WatchItem::kGlobals));
+  INTR_ASSIGN_OR_RETURN(const TracingWatchState previous_watch_state,
+                        GetTracingWatchState());
+
+  absl::Cleanup watch_restorer = [this, previous_watch_state]() {
+    mutex_.AssertHeld();
+    absl::Status restore_status = SetTracingWatchState(previous_watch_state);
+    LOG_IF(WARNING, !restore_status.ok())
+        << "Failed to restore CLIPS watch state: " << restore_status;
+  };
+
+  INTR_RETURN_IF_ERROR(
+      SetTracingWatchState({.rules = true, .facts = true, .globals = true}));
 
   Trace trace(this);
   INTR_RETURN_IF_ERROR(AddLogCallback(
