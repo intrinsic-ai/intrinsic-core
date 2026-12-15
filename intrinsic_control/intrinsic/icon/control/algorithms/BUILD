@@ -25,6 +25,36 @@ package_group(
 )
 
 cc_library(
+    name = "chirp_signal",
+    srcs = ["chirp_signal.cc"],
+    hdrs = [
+        "chirp_signal.h",
+    ],
+    visibility = ["//intrinsic_control/intrinsic/icon:rtcl_users"],
+    deps = [
+        "//intrinsic_control/intrinsic/icon/utils:realtime_status_macro",
+        "//intrinsic_control/intrinsic/icon/utils:realtime_status_or",
+        "//intrinsic_kinematics/intrinsic/kinematics/types:joint_state",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/types:span",
+    ],
+)
+
+cc_test(
+    name = "chirp_signal_test",
+    srcs = ["chirp_signal_test.cc"],
+    deps = [
+        ":chirp_signal",
+        "//intrinsic_control/intrinsic/icon/utils:realtime_status_matchers",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:status_matchers",
+        "@com_google_cel_cpp//internal:testing_no_main",
+        "@com_google_googletest//:gtest_main",
+    ],
+)
+
+cc_library(
     name = "compute_critical_damping",
     srcs = ["compute_critical_damping.cc"],
     hdrs = [
