@@ -509,6 +509,7 @@ struct ApplyInterfaceDataToEcmVisitor {
   gz::sim::EntityComponentManager& ecm;
   absl::string_view interface_name;
   bool use_sim_velocity_control;
+  double command_remaining_seconds;
 
   absl::Status operator()(
       hardware_interface_data::StrictJointPositionCommandData&
@@ -557,24 +558,32 @@ struct ApplyInterfaceDataToEcmVisitor {
                               interface_flatbuffer->position()->end()};
     }
     joint_groups_with_command.insert(strict_jpos_data.joint_group_name);
+    const double sim_dt_seconds =
+        std::chrono::duration<double>(info.dt).count();
+    const double horizon_seconds =
+        std::max(command_remaining_seconds, sim_dt_seconds);
     if (use_sim_velocity_control) {
       INTR_RETURN_IF_ERROR(ApplyJointPositionCommandsToEcmUsingVelocityCommand(
-          /*dt_seconds=*/std::chrono::duration<double>(info.dt).count(),
-          *interface_flatbuffer, joint_group->second, ecm));
+          /*dt_seconds=*/horizon_seconds, *interface_flatbuffer,
+          joint_group->second, ecm));
     } else {
       INTR_RETURN_IF_ERROR(
           ApplyJointPositionCommandsToEcmUsingPositionResetAndVelocityReset(
-              /*dt_seconds=*/std::chrono::duration<double>(info.dt).count(),
+              /*dt_seconds=*/sim_dt_seconds,
               /*previous_position_setpoints*/
               strict_jpos_data.previous_setpoints.value(),
               /*gravity_compensators=*/strict_jpos_data.gravity_compensators,
-              *interface_flatbuffer, joint_group->second, ecm));
+              *interface_flatbuffer, joint_group->second, ecm,
+              /*command_remaining_seconds=*/horizon_seconds));
       joint_groups_with_reset_commands.insert(
           strict_jpos_data.joint_group_name);
     }
+    const double step_fraction = sim_dt_seconds / horizon_seconds;
     for (int i = 0; i < joint_group->second.size(); ++i) {
+      const double prev = strict_jpos_data.previous_setpoints.value()[i];
+      const double target = interface_flatbuffer->position()->Get(i);
       strict_jpos_data.previous_setpoints.value()[i] =
-          interface_flatbuffer->position()->Get(i);
+          prev + (target - prev) * step_fraction;
     }
     return absl::OkStatus();
   }
@@ -624,25 +633,33 @@ struct ApplyInterfaceDataToEcmVisitor {
                               interface_flatbuffer.position()->end()};
     }
     joint_groups_with_command.insert(non_strict_jpos_data.joint_group_name);
+    const double sim_dt_seconds =
+        std::chrono::duration<double>(info.dt).count();
+    const double horizon_seconds =
+        std::max(command_remaining_seconds, sim_dt_seconds);
     if (use_sim_velocity_control) {
       INTR_RETURN_IF_ERROR(ApplyJointPositionCommandsToEcmUsingVelocityCommand(
-          /*dt_seconds=*/std::chrono::duration<double>(info.dt).count(),
-          interface_flatbuffer, joint_group->second, ecm));
+          /*dt_seconds=*/horizon_seconds, interface_flatbuffer,
+          joint_group->second, ecm));
     } else {
       INTR_RETURN_IF_ERROR(
           ApplyJointPositionCommandsToEcmUsingPositionResetAndVelocityReset(
-              /*dt_seconds=*/std::chrono::duration<double>(info.dt).count(),
+              /*dt_seconds=*/sim_dt_seconds,
               /*previous_position_setpoints*/
               non_strict_jpos_data.previous_setpoints.value(),
               /*gravity_compensators=*/
               non_strict_jpos_data.gravity_compensators, interface_flatbuffer,
-              joint_group->second, ecm));
+              joint_group->second, ecm,
+              /*command_remaining_seconds=*/horizon_seconds));
       joint_groups_with_reset_commands.insert(
           non_strict_jpos_data.joint_group_name);
     }
+    const double step_fraction = sim_dt_seconds / horizon_seconds;
     for (int i = 0; i < joint_group->second.size(); ++i) {
+      const double prev = non_strict_jpos_data.previous_setpoints.value()[i];
+      const double target = interface_flatbuffer.position()->Get(i);
       non_strict_jpos_data.previous_setpoints.value()[i] =
-          interface_flatbuffer.position()->Get(i);
+          prev + (target - prev) * step_fraction;
     }
     return absl::OkStatus();
   }
@@ -857,6 +874,7 @@ struct UpdateInterfaceWithEcmDataVisitor {
       rangefinder_data_by_entity;
   absl::string_view interface_name;
   bool use_sim_velocity_control;
+  bool preserve_reset_velocity_state;
 
   absl::Status operator()(
       const hardware_interface_data::StrictJointPositionCommandData&
@@ -958,7 +976,7 @@ struct UpdateInterfaceWithEcmDataVisitor {
             velocity_state_data.joint_group_name)) {
       INTR_RETURN_IF_ERROR(ReadJointVelocitiesFromEcm(ecm, joint_group->second,
                                                       interface_flatbuffer));
-    } else {
+    } else if (!preserve_reset_velocity_state) {
       INTR_RETURN_IF_ERROR(ReadJointVelocityResetFromEcm(
           ecm, joint_group->second, interface_flatbuffer));
     }
@@ -1654,8 +1672,47 @@ void HardwareModuleLauncher::Update(const ::gz::sim::UpdateInfo& info,
   //   `gazebo_hwm_->control_period`. This is also robust against non-integer
   //   factors between ICON and Gazebo: In that case, `gazebo_icon_time_delta_`
   //   is non-zero after exiting the while loop.
-  gazebo_icon_time_delta_ += absl::FromChrono(info.dt);
+  const absl::Duration sim_dt = absl::FromChrono(info.dt);
+  gazebo_icon_time_delta_ += sim_dt;
 
+  // HardwareModuleLauncher::Update() runs *before* Physics::Update() (via
+  // ConfigurePriority). When control_period > sim_dt and joint commands are
+  // interpolated across multiple sub-steps, defer the post-physics sensor
+  // refresh and RequestIconTick() to PostUpdate() so ICON observes the state
+  // after the final sub-step completes (eliminating the extra sim_dt phase lag
+  // in force-control loops).
+  if (gazebo_hwm_->control_period > sim_dt &&
+      gazebo_icon_time_delta_ >= gazebo_hwm_->control_period) {
+    pending_post_update_icon_tick_ = true;
+    return;
+  }
+
+  RequestPendingIconTicks(info);
+}
+
+void HardwareModuleLauncher::PostUpdate(
+    const ::gz::sim::UpdateInfo& info,
+    const ::gz::sim::EntityComponentManager& ecm) {
+  if (!pending_post_update_icon_tick_) {
+    return;
+  }
+  pending_post_update_icon_tick_ = false;
+  if (!gazebo_hwm_.ok() || !gazebo_hwm_->gazebo_hwm_rawptr->IsActive()) {
+    return;
+  }
+  GZ_PROFILE("HardwareModuleLauncher::PostUpdate");
+  {
+    auto& hardware_interfaces =
+        gazebo_hwm_->gazebo_hwm_rawptr->GetHardwareInterfaces();
+    absl::MutexLock l(hardware_interfaces.mutex);
+    UpdateHwmSensorValues(info, ecm, hardware_interfaces,
+                          /*preserve_reset_velocity_state=*/true);
+  }
+  RequestPendingIconTicks(info);
+}
+
+void HardwareModuleLauncher::RequestPendingIconTicks(
+    const ::gz::sim::UpdateInfo& info) {
   intrinsic::Time gazebo_now = intrinsic::Clock::Zero() + info.simTime;
 
   while (gazebo_icon_time_delta_ >= gazebo_hwm_->control_period) {
@@ -1691,6 +1748,20 @@ void HardwareModuleLauncher::HandleHwmCommands(
     absl::flat_hash_set<std::string>& joint_groups_with_reset_commands =
         gazebo_hwm_.value().joint_groups_with_reset_commands;
     joint_groups_with_reset_commands.clear();
+    const absl::Duration sim_dt = absl::FromChrono(info.dt);
+    // Round the remaining time up to the actual number of discrete Gazebo steps
+    // until the next ICON tick so non-integer multiples (e.g. 5 ms control
+    // period with 2 ms sim dt) interpolate at a constant velocity across all
+    // sub-steps without a sudden deceleration on the final sub-step.
+    const int64_t remaining_ns = absl::ToInt64Nanoseconds(
+        gazebo_hwm_->control_period - gazebo_icon_time_delta_);
+    const int64_t sim_dt_ns = absl::ToInt64Nanoseconds(sim_dt);
+    const int64_t remaining_steps =
+        (remaining_ns > 0 && sim_dt_ns > 0)
+            ? (remaining_ns + sim_dt_ns - 1) / sim_dt_ns
+            : 1;
+    const double command_remaining_seconds =
+        absl::ToDoubleSeconds(remaining_steps * sim_dt);
     for (auto& [interface_name, interface_data] :
          gazebo_hwm_->hardware_interface_name_to_gazebo_data) {
       INTR_RETURN_IF_ERROR(
@@ -1706,6 +1777,7 @@ void HardwareModuleLauncher::HandleHwmCommands(
                   .ecm = ecm,
                   .interface_name = interface_name,
                   .use_sim_velocity_control = use_sim_velocity_control_,
+                  .command_remaining_seconds = command_remaining_seconds,
               },
               interface_data))
           .LogError()
@@ -1741,7 +1813,8 @@ void HardwareModuleLauncher::HandleHwmCommands(
 void HardwareModuleLauncher::UpdateHwmSensorValues(
     const ::gz::sim::UpdateInfo& info,
     const ::gz::sim::EntityComponentManager& ecm,
-    GazeboHardwareModule::HardwareInterfaces& interfaces) {
+    GazeboHardwareModule::HardwareInterfaces& interfaces,
+    bool preserve_reset_velocity_state) {
   GZ_PROFILE("HardwareModuleLauncher::UpdateHwmSensorValues");
   intrinsic::Time now = intrinsic::Clock::Zero() + info.simTime;
   if (gazebo_hwm_.ok()) {
@@ -1767,6 +1840,8 @@ void HardwareModuleLauncher::UpdateHwmSensorValues(
                   .rangefinder_data_by_entity = rangefinder_data_by_entity_copy,
                   .interface_name = interface_name,
                   .use_sim_velocity_control = use_sim_velocity_control_,
+                  .preserve_reset_velocity_state =
+                      preserve_reset_velocity_state,
               },
               interface_data))
           .LogError()

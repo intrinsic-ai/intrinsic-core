@@ -89,7 +89,8 @@ class HardwareModuleLauncher final : public ::gz::sim::System,
                                      public ::gz::sim::ISystemConfigure,
                                      public ::gz::sim::ISystemConfigurePriority,
                                      public ::gz::sim::ISystemPreUpdate,
-                                     public ::gz::sim::ISystemUpdate {
+                                     public ::gz::sim::ISystemUpdate,
+                                     public ::gz::sim::ISystemPostUpdate {
  public:
   // Creates a launcher that uses --asset_instances_service_address to connect
   // to the Asset Instances service.
@@ -140,6 +141,8 @@ class HardwareModuleLauncher final : public ::gz::sim::System,
                  ::gz::sim::EntityComponentManager& ecm) override;
   void Update(const ::gz::sim::UpdateInfo& info,
               ::gz::sim::EntityComponentManager& ecm) override;
+  void PostUpdate(const ::gz::sim::UpdateInfo& info,
+                  const ::gz::sim::EntityComponentManager& ecm) override;
 
   struct HardwareModuleRuntimeData {
     intrinsic_proto::icon::HardwareModuleConfig hwm_config;
@@ -181,8 +184,12 @@ class HardwareModuleLauncher final : public ::gz::sim::System,
   void UpdateHwmSensorValues(
       const ::gz::sim::UpdateInfo& info,
       const ::gz::sim::EntityComponentManager& ecm,
-      GazeboHardwareModule::HardwareInterfaces& hardware_interfaces)
+      GazeboHardwareModule::HardwareInterfaces& hardware_interfaces,
+      bool preserve_reset_velocity_state = false)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(hardware_interfaces.mutex);
+
+  // Requests any ICON ticks that are due based on `gazebo_icon_time_delta_`.
+  void RequestPendingIconTicks(const ::gz::sim::UpdateInfo& info);
 
   void OnStop();
 
@@ -218,6 +225,7 @@ class HardwareModuleLauncher final : public ::gz::sim::System,
   // process.
   bool first_preupdate_ = true;
   bool use_sim_velocity_control_ = false;
+  bool pending_post_update_icon_tick_ = false;
   absl::Mutex rangefinder_data_mtx_;
   absl::flat_hash_map<gz::sim::Entity, gz::msgs::LaserScan>
       rangefinder_data_by_entity_ ABSL_GUARDED_BY(rangefinder_data_mtx_);

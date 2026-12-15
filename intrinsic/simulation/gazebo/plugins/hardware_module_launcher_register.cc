@@ -22,7 +22,8 @@ namespace simulation {
 GZ_ADD_STATIC_PLUGIN(HardwareModuleLauncher, ::gz::sim::System,
                      HardwareModuleLauncher::ISystemConfigure,
                      HardwareModuleLauncher::ISystemPreUpdate,
-                     HardwareModuleLauncher::ISystemUpdate)
+                     HardwareModuleLauncher::ISystemUpdate,
+                     HardwareModuleLauncher::ISystemPostUpdate)
 
 GZ_ADD_STATIC_PLUGIN_ALIAS(HardwareModuleLauncher,
                            "intrinsic::simulation::HardwareModuleLauncher")
