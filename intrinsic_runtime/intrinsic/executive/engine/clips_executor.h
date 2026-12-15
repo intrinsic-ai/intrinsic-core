@@ -43,7 +43,6 @@
 #include "intrinsic/executive/clips_cpp/environment.h"
 #include "intrinsic/executive/clips_cpp/fact.h"
 #include "intrinsic/executive/clips_cpp/protobuf.h"
-#include "intrinsic/executive/clips_cpp/trace.h"
 #include "intrinsic/executive/clips_cpp/trace_span_manager.h"
 #include "intrinsic/executive/clips_cpp/value.h"
 #include "intrinsic/executive/engine/blackboard.h"
@@ -428,8 +427,7 @@ class ClipsExecutor {
   absl::Status InternalLoop() ABSL_LOCKS_EXCLUDED(clips_->mutex());
 
   // Record ExtendedStatus when the operation FAILED after running InternalLoop.
-  absl::Status RecordOperationExtendedStatus(absl::string_view operation_name,
-                                             const clips::Trace& trace)
+  absl::Status RecordOperationExtendedStatus(absl::string_view operation_name)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(clips_->mutex());
 
   // Logs the given ExtendedStatus for the operation

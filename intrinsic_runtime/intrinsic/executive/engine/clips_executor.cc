@@ -1032,14 +1032,14 @@ absl::Status ClipsExecutor::InternalLoop()
   INTR_ASSIGN_OR_RETURN(std::vector<std::string> operations,
                         GetOperationNames());
   for (const std::string& op_name : operations) {
-    INTR_RETURN_IF_ERROR(RecordOperationExtendedStatus(op_name, trace));
+    INTR_RETURN_IF_ERROR(RecordOperationExtendedStatus(op_name));
   }
 
   return absl::OkStatus();
 }
 
 absl::Status ClipsExecutor::RecordOperationExtendedStatus(
-    absl::string_view operation_name, const clips::Trace& trace)
+    absl::string_view operation_name)
     ABSL_EXCLUSIVE_LOCKS_REQUIRED(clips_->mutex()) {
   INTR_ASSIGN_OR_RETURN(intrinsic_proto::executive::RunMetadata::State state,
                         GetOperationStateNoLock(operation_name));
@@ -1086,11 +1086,10 @@ absl::Status ClipsExecutor::RecordOperationExtendedStatus(
   if (quit_) {
     return absl::AbortedError(absl::StrFormat(
         "Execution has failed. \n\nFACTS (after "
-        "loop):\n%s\n\nTRACE: %s\n\nExtended Status:\n%s",
+        "loop):\n%s\n\nExtended Status:\n%s",
         absl::StrJoin(clips_->GetFactsAsStrings(/*template_name=*/"",
                                                 /*include_identifier=*/true),
                       "\n"),
-        trace.ToString(),
         absl::StrCat(
             operation_extended_status_with_legacy_errors_[operation_name])));
   }
