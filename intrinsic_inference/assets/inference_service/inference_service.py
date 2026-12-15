@@ -57,6 +57,7 @@ class RuntimeState:
   config: inference_service_config_pb2.InferenceServiceConfig
   inference_runner: inference_runner_lib.InferenceRunner
 
+
 class InferenceServiceServicer(
     triton_pb2_grpc.GRPCInferenceServiceServicer,
     state_grpc.ServiceStateServicer,
@@ -178,6 +179,7 @@ class InferenceServiceServicer(
   def stop(self) -> None:
     """Does a clean shutdown of the inference runner."""
     self.inference_runner.stop()
+
   def _check_if_enabled(self, context: grpc.ServicerContext) -> None:
     # Lock-free read of state code (Hot Path).
     # This is safe because status object replacement is atomic.
