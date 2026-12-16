@@ -1,0 +1,86 @@
+<?xml version="1.0" ?>
+
+<!--
+Copyright 2026 Intrinsic Innovation LLC
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    https://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+<sdf version='1.10' xmlns:xacro='http://www.ros.org/wiki/xacro' xmlns:intrinsic='https://intrinsic.ai/'>
+
+<!-- This macro adds endeffector information to the fr3 robot to allow easy
+     configuration of the endeffector kinematics (pose from flange to
+     endeffector) and endeffector inertial parameters.
+-->
+
+  <xacro:property name="default_fr3_ee_inertial_filename"
+                  value="$(cwd)/intrinsic_control/intrinsic/models/robot_definitions/franka_fr3/default_fr3_ee_inertial.yaml"/>
+
+  <xacro:property name="default_fr3_flange_to_tip_pose_filename"
+                  value="$(cwd)/intrinsic_control/intrinsic/models/robot_definitions/franka_fr3/default_fr3_flange_to_tip_pose.yaml"/>
+
+  <xacro:macro name='add_fr3_endeffector' params='ee_inertial_file:=${default_fr3_ee_inertial_filename} 
+                                                   flange_to_tip_pose_file:=${default_fr3_flange_to_tip_pose_filename}
+                                                   *flange_pose'>
+
+    <joint name='fr3_joint_ee' type='fixed'>
+      <parent>fr3_link7</parent>
+      <child>fr3_link_ee</child>
+      <xacro:insert_block name='flange_pose'/>
+    </joint>
+    <link name='fr3_link_ee'>
+      <pose relative_to='fr3_joint_ee'>0 0 0 0 0 0</pose>
+      <xacro:ee_inertial_from_yaml yaml='${load_yaml(ee_inertial_file)}'/>
+    </link>
+    <frame name='flange' attached_to='fr3_link_ee' intrinsic:create_attachment_entity='true'/>
+    <joint name='fr3_joint_tip' type='fixed'>
+      <xacro:flange_to_tip_pose_from_yaml yaml='${load_yaml(flange_to_tip_pose_file)}'/>
+      <parent>fr3_link_ee</parent>
+      <child>fr3_link_tip</child>
+    </joint>
+    <link name='fr3_link_tip'>
+      <pose relative_to='fr3_joint_tip'>0 0 0 0 0 0</pose>
+      <inertial>
+        <mass>0.001</mass>
+        <inertia>
+          <ixx>0.000001</ixx>
+          <ixy>0</ixy>
+          <ixz>0</ixz>
+          <iyy>0.000001</iyy>
+          <iyz>0</iyz>
+          <izz>0.000001</izz>
+        </inertia>
+      </inertial>
+    </link>
+    <frame name='tip' attached_to='fr3_link_tip' intrinsic:create_entity='true' />
+  </xacro:macro>
+
+  <xacro:macro name="ee_inertial_from_yaml" params="yaml">
+    <inertial>
+      <mass>${yaml['mass']}</mass>
+      <pose>${yaml['pose']['x']} ${yaml['pose']['y']} ${yaml['pose']['z']} ${yaml['pose']['roll']} ${yaml['pose']['pitch']} ${yaml['pose']['yaw']}</pose>
+      <inertia>
+        <ixx>${yaml['inertia']['ixx']}</ixx>
+        <ixy>${yaml['inertia']['ixy']}</ixy>
+        <ixz>${yaml['inertia']['ixz']}</ixz>
+        <iyy>${yaml['inertia']['iyy']}</iyy>
+        <iyz>${yaml['inertia']['iyz']}</iyz>
+        <izz>${yaml['inertia']['izz']}</izz>
+      </inertia>
+    </inertial>
+  </xacro:macro>
+
+  <xacro:macro name="flange_to_tip_pose_from_yaml" params="yaml">
+      <pose relative_to='fr3_link_ee'>${yaml['pose']['x']} ${yaml['pose']['y']} ${yaml['pose']['z']} ${yaml['pose']['roll']} ${yaml['pose']['pitch']} ${yaml['pose']['yaw']}</pose>
+  </xacro:macro>
+
+</sdf>
