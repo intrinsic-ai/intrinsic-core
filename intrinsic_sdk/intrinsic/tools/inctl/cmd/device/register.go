@@ -45,13 +45,16 @@ const (
 )
 
 var (
-	deviceRole    = ""
-	deviceRegion  = ""
-	privateDevice = false
-	replaceDevice = false
-	noWait        = false
-	noUpdate      = false
-	hostname      = ""
+	deviceRole       = ""
+	deviceRegion     = ""
+	privateDevice    = false
+	replaceDevice    = false
+	copyCluster      = ""
+	preserveVersions = false
+	redeploySolution = false
+	noWait           = false
+	noUpdate         = false
+	hostname         = ""
 )
 
 func validHostname(hostname string) (int, bool) {
@@ -195,22 +198,38 @@ func registerControlPlane(ctx context.Context, client authedClient, projectName,
 			PrivateDevice: privateDevice,
 			UpdateMode:    updateMode,
 		},
-		CreatedByTest: os.Getenv("INCTL_CREATED_BY_TEST"),
+		PreserveVersions: preserveVersions,
+		CopyCluster:      copyCluster,
+		RedeploySolution: redeploySolution,
+		CreatedByTest:    os.Getenv("INCTL_CREATED_BY_TEST"),
 	}
 
 	op, err := client.grpcClient.CreateCluster(ctx, req)
 	if err != nil {
-		switch status.Code(err) {
+		st := status.Convert(err)
+		msg := st.Message()
+		switch st.Code() {
 		case codes.AlreadyExists:
 			return fmt.Errorf("cluster %q already exists. Please use a unique value for --hostname if this is a new cluster.\nTo replace the old cluster, call with --%s", hostname, replaceKey)
 		case codes.FailedPrecondition:
+			if msg != "" && !strings.Contains(msg, "registered to another") {
+				return fmt.Errorf("precondition failed: %s", msg)
+			}
 			return fmt.Errorf("cluster %q is still registered to another organization or project.\nDelete it from its previous project before registering it here", hostname)
 		case codes.NotFound:
+			if copyCluster != "" && strings.Contains(msg, copyCluster) {
+				return fmt.Errorf("%s", msg)
+			}
 			return fmt.Errorf("device %q does not exist. Please make sure you have the exact id from the device you are trying to register", deviceID)
 		case codes.Unauthenticated:
 			return fmt.Errorf("your login key has expired or been replaced.\nRun 'inctl auth login' to update it")
 		case codes.PermissionDenied:
+			if msg != "" && !strings.Contains(msg, "cluster_add") {
+				return fmt.Errorf("permission denied: %s", msg)
+			}
 			return fmt.Errorf("you do not have the necessary permissions to add a cluster on organization %q.\nOpen a support request to get the 'clusterProvisioner' role", orgutil.QualifiedOrg(projectName, orgName))
+		case codes.InvalidArgument:
+			return fmt.Errorf("invalid arguments: %s", msg)
 		default:
 			return fmt.Errorf("request failed: %w", err)
 		}
@@ -225,6 +244,9 @@ func registerControlPlane(ctx context.Context, client authedClient, projectName,
 	}
 
 	fmt.Printf("Sent configuration to server. The device will reboot and apply the configuration within a minute.\n")
+	if redeploySolution {
+		fmt.Printf("Solution redeployment will run automatically once cluster setup finishes. Monitor status with 'inctl cluster upgrade --cluster %s'.\n", hostname)
+	}
 	return nil
 }
 
@@ -313,8 +335,14 @@ var registerCmd = &cobra.Command{
 			fmt.Printf("--cluster_name needs to be provided for role %q\n", deviceRole)
 			return fmt.Errorf("invalid arguments")
 		}
+		if deviceRole != "control-plane" && (copyCluster != "" || preserveVersions || redeploySolution) {
+			return fmt.Errorf("--copy_cluster, --preserve_versions, and --redeploy_solution are only supported for role \"control-plane\"")
+		}
 		if deviceRole == "control-plane" && clusterName != "" && clusterName != hostname {
 			return fmt.Errorf("--%s must be empty or equal to --hostname for role %q", keyClusterName, deviceRole)
+		}
+		if redeploySolution && !replaceDevice && copyCluster == "" {
+			return fmt.Errorf("--redeploy_solution requires --copy_cluster or --%s", replaceKey)
 		}
 
 		if offender, ok := validHostname(hostname); !ok {
@@ -355,6 +383,9 @@ func init() {
 	registerCmd.Flags().BoolVarP(&privateDevice, "private", "", false, "If set to 'true', the device will not be visible to other organization members")
 	registerCmd.Flags().StringVarP(&deviceRegion, "region", "", "unspecified", "This can be used for inventory tracking")
 	registerCmd.Flags().BoolVarP(&replaceDevice, replaceKey, "", false, "If set to 'true', an existing cluster with the same name will be replaced.\nThis is equivalent to calling 'inctl cluster delete' first")
+	registerCmd.Flags().StringVarP(&copyCluster, "copy_cluster", "", "", "Name of an existing cluster to copy configuration from when replacing hardware.")
+	registerCmd.Flags().BoolVarP(&preserveVersions, "preserve_versions", "", false, "Preserve the OS and platform versions from the replaced cluster instead of updating to the latest release.")
+	registerCmd.Flags().BoolVarP(&redeploySolution, "redeploy_solution", "", false, "Capture the running solution from the replaced cluster, release it from the old IPC, and automatically redeploy it in simulation mode once setup finishes. Requires --copy_cluster or --replace.")
 	registerCmd.Flags().BoolVarP(&noWait, "no-wait", "", false, "Set to true to avoid waiting for the cluster initialization.")
 	registerCmd.Flags().BoolVarP(&noUpdate, "no-update", "", false, "Do not enroll the cluster into automatic updates.")
 	registerCmd.Flags().StringVarP(&hostname, "hostname", "", "",
