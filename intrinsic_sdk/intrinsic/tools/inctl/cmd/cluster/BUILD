@@ -43,7 +43,6 @@ go_library(
     deps = [
         "//intrinsic_sdk/intrinsic/assets:clientutils",
         "//intrinsic_sdk/intrinsic/cloud/devicemanager/version",
-        "//intrinsic_sdk/intrinsic/frontend/cloud/api/v1:clustermanager_api_go_proto",
         "//intrinsic_sdk/intrinsic/skills/tools/skill/cmd:dialerutil",
         "//intrinsic_sdk/intrinsic/tools/inctl/auth",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd:root",
@@ -58,6 +57,7 @@ go_library(
         "@intrinsic_apis//intrinsic/assets/catalog/proto/v1:asset_catalog_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto:id_go_proto",
         "@intrinsic_apis//intrinsic/frontend/cloud/api/v1:clusterdiscovery_api_go_proto",
+        "@intrinsic_apis//intrinsic/frontend/cloud/api/v1:clustermanager_api_go_proto",
         "@intrinsic_apis//intrinsic/frontend/cloud/api/v1:clustermigration_api_go_proto",
         "@intrinsic_apis//intrinsic/frontend/cloud/api/v1alpha1:clustermanager_api_go_proto",
         "@intrinsic_apis//intrinsic/kubernetes/inversion/v1:inversion_go_proto",

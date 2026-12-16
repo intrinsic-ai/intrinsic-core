@@ -67,9 +67,7 @@ cc_binary(
     srcs = ["compose_world_check.cc"],
     visibility = ["//intrinsic:intrinsic_internal"],
     deps = [
-        "//intrinsic/config/proto:resource_set_cc_proto",
         "//intrinsic/resources/proto:geometric_resource_data_cc_proto",
-        "//intrinsic/resources/proto:resource_instance_cc_proto",
         "//intrinsic/simulation/world:world_to_sdf",
         "//intrinsic/world/util:compose_world_util",
         "//intrinsic_control/intrinsic/icon/release:file_helpers",
@@ -82,5 +80,7 @@ cc_binary(
         "@abseil-cpp//absl/log:flags",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/strings",
+        "@intrinsic_apis//intrinsic/config/proto:resource_set_cc_proto",
+        "@intrinsic_apis//intrinsic/resources/proto:resource_instance_cc_proto",
     ],
 )

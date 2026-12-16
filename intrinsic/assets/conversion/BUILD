@@ -71,11 +71,11 @@ go_library(
     importpath = "intrinsic/assets/conversion/applicationasset",
     visibility = ["//intrinsic:public_api_users"],
     deps = [
-        "//intrinsic/config/proto:application_go_proto",
         "@intrinsic_apis//intrinsic/assets/catalog/proto/v1:asset_catalog_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto/v1:asset_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto/v1:processed_asset_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto/v1:reference_go_proto",
+        "@intrinsic_apis//intrinsic/config/proto:application_go_proto",
     ],
 )
 
@@ -90,9 +90,6 @@ go_library(
         ":applicationasset",
         ":runtime",
         "//intrinsic/assets/instances:instanceconversion",
-        "//intrinsic/config/proto:application_go_proto",
-        "//intrinsic/config/proto:common_go_proto",
-        "//intrinsic/config/proto:process_go_proto",
         "//intrinsic/resources/proto:resource_type_runtime_go_proto",
         "//intrinsic_sdk/intrinsic/assets:idutils",
         "@com_github_golang_glog//:go_default_library",
@@ -100,6 +97,9 @@ go_library(
         "@intrinsic_apis//intrinsic/assets/proto/v1:asset_instances_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto/v1:solution_deployment_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto/v1:solution_go_proto",
+        "@intrinsic_apis//intrinsic/config/proto:application_go_proto",
+        "@intrinsic_apis//intrinsic/config/proto:common_go_proto",
+        "@intrinsic_apis//intrinsic/config/proto:process_go_proto",
     ],
 )
 

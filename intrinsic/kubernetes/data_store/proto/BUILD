@@ -39,7 +39,7 @@ application_visibility = [
 
 application_go_deps = [
     ":filter_spec_go_proto",
-    "//intrinsic/config/proto:application_go_proto",
+    "@intrinsic_apis//intrinsic/config/proto:application_go_proto",
 ]
 
 # cluster

@@ -105,7 +105,6 @@ cc_library(
     srcs = ["compose_world_util.cc"],
     hdrs = ["compose_world_util.h"],
     deps = [
-        "//intrinsic/config/proto:resource_set_cc_proto",
         "//intrinsic/resources/proto:geometric_resource_data_cc_proto",
         "//intrinsic/stats:scoped_span",
         "//intrinsic/util/proto:pb_hash",
@@ -133,6 +132,7 @@ cc_library(
         "@abseil-cpp//absl/synchronization",
         "@abseil-cpp//absl/time",
         "@abseil-cpp//absl/types:span",
+        "@intrinsic_apis//intrinsic/config/proto:resource_set_cc_proto",
         "@intrinsic_apis//intrinsic/geometry/proto:geometry_storage_refs_cc_proto",
         "@intrinsic_apis//intrinsic/geometry/proto/v1:geometry_cc_proto",
         "@intrinsic_apis//intrinsic/geometry/proto/v1:geometry_storage_refs_cc_proto",

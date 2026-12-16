@@ -72,7 +72,7 @@ proto_library(
     name = "resource_set_service_proto",
     srcs = ["resource_set_service.proto"],
     deps = [
-        "//intrinsic/config/proto:resource_set_proto",
+        "@intrinsic_apis//intrinsic/config/proto:resource_set_proto",
     ],
 )
 
@@ -104,7 +104,7 @@ go_proto_library(
         "//intrinsic/resources/service:__pkg__",
         "//intrinsic/storage/hot_shared_state:__subpackages__",
     ],
-    deps = ["//intrinsic/config/proto:resource_set_go_proto"],
+    deps = ["@intrinsic_apis//intrinsic/config/proto:resource_set_go_proto"],
 )
 
 cc_proto_library(

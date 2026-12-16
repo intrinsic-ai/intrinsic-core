@@ -60,9 +60,9 @@ go_library(
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd:__pkg__",
     ],
     deps = [
-        "//intrinsic/config/proto:process_go_proto",
         "//intrinsic/config/proto:process_internal_go_proto",
         "@com_github_pkg_errors//:go_default_library",
+        "@intrinsic_apis//intrinsic/config/proto:process_go_proto",
         "@org_golang_google_protobuf//proto",
     ],
 )
@@ -77,11 +77,11 @@ go_library(
         "//intrinsic/storage/hot_shared_state:__pkg__",
     ],
     deps = [
-        "//intrinsic/config/proto:application_go_proto",
-        "//intrinsic/config/proto:common_go_proto",
-        "//intrinsic/config/proto:process_go_proto",
-        "//intrinsic/config/proto:resource_set_go_proto",
+        "@intrinsic_apis//intrinsic/config/proto:application_go_proto",
+        "@intrinsic_apis//intrinsic/config/proto:common_go_proto",
         "@intrinsic_apis//intrinsic/config/proto:operation_mode_go_proto",
+        "@intrinsic_apis//intrinsic/config/proto:process_go_proto",
+        "@intrinsic_apis//intrinsic/config/proto:resource_set_go_proto",
         "@org_golang_google_protobuf//proto",
     ],
 )

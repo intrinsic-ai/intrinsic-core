@@ -142,7 +142,6 @@ go_binary(
     linkmode = "c-archive",
     deps = [
         "//intrinsic/conductor/proto:wrapper_bridge_go_proto",
-        "//intrinsic/config/proto:resource_set_go_proto",
         "//intrinsic/kubernetes:intrinsic",
         "//intrinsic/resources/proto:geometric_resource_data_go_proto",
         "//intrinsic/resources/proto:runtime_db_go_proto",
@@ -156,6 +155,7 @@ go_binary(
         "@com_github_golang_glog//:go_default_library",
         "@com_github_pkg_errors//:go_default_library",
         "@intrinsic_apis//intrinsic/config/proto:operation_mode_go_proto",
+        "@intrinsic_apis//intrinsic/config/proto:resource_set_go_proto",
         "@org_golang_google_grpc//:go_default_library",
         "@org_golang_google_grpc//credentials/insecure:go_default_library",
         "@org_golang_google_protobuf//proto",
@@ -167,9 +167,9 @@ cc_library(
     name = "resource_reader_interface",
     hdrs = ["resource_reader_interface.h"],
     deps = [
-        "//intrinsic/config/proto:resource_set_cc_proto",
         "//intrinsic/resources/proto:geometric_resource_data_cc_proto",
         "@abseil-cpp//absl/status:statusor",
+        "@intrinsic_apis//intrinsic/config/proto:resource_set_cc_proto",
         "@intrinsic_apis//intrinsic/world/proto:object_world_updates_cc_proto",
     ],
 )

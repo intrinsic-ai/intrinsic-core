@@ -24,11 +24,11 @@ proto_library(
         "//intrinsic_sdk/intrinsic/solution_versions/proto/v1:__pkg__",
     ],
     deps = [
-        "//intrinsic/config/proto:application_proto",
-        "//intrinsic/config/proto:process_proto",
         "//intrinsic/resources/proto:resource_type_runtime_proto",
         "//intrinsic/skills/catalog/proto:skill_deployment_data_proto",
+        "@intrinsic_apis//intrinsic/config/proto:application_proto",
         "@intrinsic_apis//intrinsic/config/proto:data_files_proto",
+        "@intrinsic_apis//intrinsic/config/proto:process_proto",
         "@intrinsic_apis//intrinsic/executive/proto:behavior_tree_proto",
     ],
 )
@@ -55,11 +55,11 @@ go_proto_library(
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd/solution_version:__pkg__",
     ],
     deps = [
-        "//intrinsic/config/proto:application_go_proto",
-        "//intrinsic/config/proto:process_go_proto",
         "//intrinsic/resources/proto:resource_type_runtime_go_proto",
         "//intrinsic/skills/catalog/proto:skill_deployment_data_go_proto",
+        "@intrinsic_apis//intrinsic/config/proto:application_go_proto",
         "@intrinsic_apis//intrinsic/config/proto:data_files_go_proto",
+        "@intrinsic_apis//intrinsic/config/proto:process_go_proto",
         "@intrinsic_apis//intrinsic/executive/proto:behavior_tree_go_proto",
         "@intrinsic_apis//intrinsic/solution_versions/proto/v1:snapshot_go_proto",
     ],

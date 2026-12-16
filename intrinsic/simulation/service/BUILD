@@ -204,7 +204,6 @@ cc_library(
     deps = [
         ":runtime_state_cc_proto",
         ":simulation_runtime",
-        "//intrinsic/config/proto:application_cc_proto",
         "//intrinsic/simulation/service/proto/first_party:simulation_service_cc_proto",
         "//intrinsic/storage/hot_shared_state/proto:application_service_cc_grpc_proto",
         "//intrinsic/storage/hot_shared_state/proto:application_service_cc_proto",
@@ -232,6 +231,7 @@ cc_library(
         "@com_github_grpc_grpc//:grpc++",
         "@com_google_protobuf//:protobuf",
         "@intrinsic_apis//intrinsic/assets/proto/v1:asset_instances_cc_grpc",
+        "@intrinsic_apis//intrinsic/config/proto:application_cc_proto",
         "@intrinsic_apis//intrinsic/config/proto:operation_mode_cc_proto",
         "@intrinsic_apis//intrinsic/simulation/service/proto/v1:simulator_world_sync_cc_proto",
     ],

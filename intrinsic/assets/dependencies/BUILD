@@ -165,7 +165,6 @@ go_library(
         ":graph",
         ":graphutils",
         ":runtimeasset",
-        "//intrinsic/resources/proto:resource_instance_go_proto",
         "//intrinsic/resources/proto:resource_type_runtime_go_proto",
         "//intrinsic_sdk/intrinsic/assets:idutils",
         "//intrinsic_sdk/intrinsic/assets:interfaceutils",
@@ -176,6 +175,7 @@ go_library(
         "@intrinsic_apis//intrinsic/assets/proto:asset_type_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto:installed_assets_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto/v1:asset_instances_go_proto",
+        "@intrinsic_apis//intrinsic/resources/proto:resource_instance_go_proto",
         "@org_golang_google_protobuf//types/known/anypb",
     ],
 )

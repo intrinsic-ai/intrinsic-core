@@ -22,7 +22,6 @@ go_library(
     srcs = ["solution_service.go"],
     importpath = "intrinsic_runtime/solution_service/solutionservice",
     deps = [
-        "//intrinsic/config/proto:process_go_proto",
         "//intrinsic/kubernetes/workcell_spec/proto:solution_internal_go_proto",
         "//intrinsic/storage/hot_shared_state/proto:application_service_go_proto",
         "//intrinsic/util/pagination:pagesize",
@@ -37,6 +36,7 @@ go_library(
         "@intrinsic_apis//intrinsic/assets/proto:installed_assets_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto:view_go_proto",
         "@intrinsic_apis//intrinsic/config/proto:operation_mode_go_proto",
+        "@intrinsic_apis//intrinsic/config/proto:process_go_proto",
         "@intrinsic_apis//intrinsic/executive/proto:behavior_tree_go_proto",
         "@intrinsic_apis//intrinsic/frontend/solution_service/proto:solution_service_go_proto",
         "@intrinsic_apis//intrinsic/frontend/solution_service/proto:status_go_proto",

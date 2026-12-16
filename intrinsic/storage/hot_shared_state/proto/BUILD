@@ -25,7 +25,7 @@ proto_library(
     name = "application_service_proto",
     srcs = ["application_service.proto"],
     deps = [
-        "//intrinsic/config/proto:application_proto",
+        "@intrinsic_apis//intrinsic/config/proto:application_proto",
     ],
 )
 
@@ -87,5 +87,5 @@ go_proto_library(
         "//intrinsic_runtime/solution_service:__pkg__",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd:__pkg__",
     ],
-    deps = ["//intrinsic/config/proto:application_go_proto"],
+    deps = ["@intrinsic_apis//intrinsic/config/proto:application_go_proto"],
 )
