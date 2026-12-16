@@ -39,7 +39,6 @@ cc_library(
         "//intrinsic_motion_planning/intrinsic/motion_planning/motion_planner:robot_specification",
         "//intrinsic_motion_planning/intrinsic/motion_planning/path_planning:path_segment",
         "//intrinsic_motion_planning/intrinsic/motion_planning/proto/v1:motion_planner_service_cc_proto",
-        "//intrinsic_motion_planning/intrinsic/motion_planning/proto/v1:motion_specification_cc_proto",
         "//intrinsic_motion_planning/intrinsic/motion_planning/service/cache:cache_utils",
         "//intrinsic_sdk/intrinsic/connect/cc/grpc:channel",
         "//intrinsic_sdk/intrinsic/eigenmath",
@@ -71,6 +70,7 @@ cc_library(
         "@intrinsic_apis//intrinsic/motion_planning/proto/v1:motion_blending_parameter_cc_proto",
         "@intrinsic_apis//intrinsic/motion_planning/proto/v1:motion_planner_config_cc_proto",
         "@intrinsic_apis//intrinsic/motion_planning/proto/v1:motion_planning_limits_cc_proto",
+        "@intrinsic_apis//intrinsic/motion_planning/proto/v1:motion_specification_cc_proto",
         "@intrinsic_apis//intrinsic/motion_planning/proto/v1:robot_specification_cc_proto",
         "@intrinsic_apis//intrinsic/storage/content_addressable_storage/proto:cas_service_cc_grpc_proto",
         "@intrinsic_apis//intrinsic/world/proto:collision_settings_cc_proto",
@@ -90,7 +90,6 @@ cc_library(
         "//intrinsic_motion_planning/intrinsic/motion_planning/path_planning:path_segment",
         "//intrinsic_motion_planning/intrinsic/motion_planning/path_planning/planners:validation",
         "//intrinsic_motion_planning/intrinsic/motion_planning/proto/v1:motion_planner_service_cc_proto",
-        "//intrinsic_motion_planning/intrinsic/motion_planning/proto/v1:motion_specification_cc_proto",
         "//intrinsic_sdk/intrinsic/util:eigen",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/container:flat_hash_set",
@@ -102,6 +101,7 @@ cc_library(
         "@abseil-cpp//absl/types:span",
         "@intrinsic_apis//intrinsic/motion_planning/proto/v1:geometric_constraints_cc_proto",
         "@intrinsic_apis//intrinsic/motion_planning/proto/v1:motion_planner_config_cc_proto",
+        "@intrinsic_apis//intrinsic/motion_planning/proto/v1:motion_specification_cc_proto",
         "@intrinsic_apis//intrinsic/world/proto:object_world_refs_cc_proto",
     ],
 )
@@ -113,11 +113,11 @@ proto_library(
     strip_import_prefix = "/intrinsic_motion_planning",
     deps = [
         "//intrinsic_motion_planning/intrinsic/motion_planning/path_planning:path_segment_proto",
-        "//intrinsic_motion_planning/intrinsic/motion_planning/proto/v1:motion_specification_proto",
         "@intrinsic_apis//intrinsic/icon/proto:cart_space_proto",
         "@intrinsic_apis//intrinsic/icon/proto:joint_space_proto",
         "@intrinsic_apis//intrinsic/math/proto:pose_proto",
         "@intrinsic_apis//intrinsic/motion_planning/proto/v1:motion_events_proto",
+        "@intrinsic_apis//intrinsic/motion_planning/proto/v1:motion_specification_proto",
         "@intrinsic_apis//intrinsic/motion_planning/proto/v1:robot_specification_proto",
     ],
 )
@@ -133,11 +133,11 @@ go_proto_library(
     proto = ":motion_planner_nonvolatile_cache_proto",
     deps = [
         "//intrinsic_motion_planning/intrinsic/motion_planning/path_planning:path_segment_go_proto",
-        "//intrinsic_motion_planning/intrinsic/motion_planning/proto/v1:motion_specification_go_proto",
         "@intrinsic_apis//intrinsic/icon/proto:cart_space_go_proto",
         "@intrinsic_apis//intrinsic/icon/proto:joint_space_go_proto",
         "@intrinsic_apis//intrinsic/math/proto:pose_go_proto",
         "@intrinsic_apis//intrinsic/motion_planning/proto/v1:motion_events_go_proto",
+        "@intrinsic_apis//intrinsic/motion_planning/proto/v1:motion_specification_go_proto",
         "@intrinsic_apis//intrinsic/motion_planning/proto/v1:robot_specification_go_proto",
     ],
 )
