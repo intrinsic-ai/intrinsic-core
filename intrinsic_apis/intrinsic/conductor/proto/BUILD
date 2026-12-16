@@ -15,20 +15,61 @@
 load("@com_github_grpc_grpc//bazel:cc_grpc_library.bzl", "cc_grpc_library")
 load("@com_github_grpc_grpc//bazel:python_rules.bzl", "py_grpc_library")
 load("@com_google_protobuf//bazel:cc_proto_library.bzl", "cc_proto_library")
+load("@com_google_protobuf//bazel:proto_library.bzl", "proto_library")
 load("@com_google_protobuf//bazel:py_proto_library.bzl", "py_proto_library")
-load("//bazel:protos.bzl", "proto_library")
-load("//intrinsic_sdk/bazel:go_macros.bzl", "go_proto_library")
+load("@io_bazel_rules_go//proto:def.bzl", "go_proto_library")
 
-package(default_visibility = [
-    "//visibility:public",
-])
+package(default_visibility = ["//visibility:public"])
+
+proto_library(
+    name = "execution_context_proto",
+    srcs = ["execution_context.proto"],
+    deps = [
+        "@intrinsic_apis//intrinsic/config/proto:operation_mode_proto",
+        "@intrinsic_apis//intrinsic/util/status:extended_status_proto",
+    ],
+)
+
+go_proto_library(
+    name = "execution_context_go_proto",
+    importpath = "intrinsic/conductor/proto/execution_context_go_proto",
+    protos = [":execution_context_proto"],
+    deps = [
+        "@intrinsic_apis//intrinsic/config/proto:operation_mode_go_proto",
+        "@intrinsic_apis//intrinsic/util/status:extended_status_go_proto",
+    ],
+)
+
+cc_proto_library(
+    name = "execution_context_cc_proto",
+    deps = [":execution_context_proto"],
+)
+
+proto_library(
+    name = "save_status_proto",
+    srcs = ["save_status.proto"],
+    deps = [
+        "@com_google_protobuf//:timestamp_proto",
+    ],
+)
+
+go_proto_library(
+    name = "save_status_go_proto",
+    importpath = "intrinsic/conductor/proto/save_status_go_proto",
+    protos = [":save_status_proto"],
+)
+
+cc_proto_library(
+    name = "save_status_cc_proto",
+    deps = [":save_status_proto"],
+)
 
 proto_library(
     name = "conductor_proto",
     srcs = ["conductor.proto"],
     deps = [
-        "//intrinsic/conductor/proto:execution_context_proto",
-        "//intrinsic/conductor/proto:save_status_proto",
+        ":execution_context_proto",
+        ":save_status_proto",
         "@com_google_googleapis//google/longrunning:operations_proto",
         "@com_google_protobuf//:empty_proto",
         "@intrinsic_apis//intrinsic/assets/proto:id_proto",
@@ -49,8 +90,8 @@ go_proto_library(
     importpath = "intrinsic/conductor/proto/conductor_go_proto",
     protos = [":conductor_proto"],
     deps = [
-        "//intrinsic/conductor/proto:execution_context_go_proto",
-        "//intrinsic/conductor/proto:save_status_go_proto",
+        ":execution_context_go_proto",
+        ":save_status_go_proto",
         "@com_google_cloud_go_longrunning//autogen/longrunningpb",
         "@intrinsic_apis//intrinsic/assets/proto:id_go_proto",
         "@intrinsic_apis//intrinsic/config/proto:operation_mode_go_proto",

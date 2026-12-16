@@ -67,7 +67,6 @@ cc_library(
     deps = [
         ":world",
         "//intrinsic/assets/proto/v1alpha1:asset_info_internal_cc_grpc",
-        "//intrinsic/conductor/proto:save_status_cc_proto",
         "//intrinsic/storage/hot_shared_state/proto/v1:resource_set_service_cc_grpc_proto",
         "//intrinsic_sdk/intrinsic/platform/pubsub",
         "//intrinsic_sdk/intrinsic/util:proto_time",
@@ -81,6 +80,7 @@ cc_library(
         "@abseil-cpp//absl/synchronization",
         "@abseil-cpp//absl/time",
         "@com_github_grpc_grpc//:grpc++",
+        "@intrinsic_apis//intrinsic/conductor/proto:save_status_cc_proto",
     ],
 )
 
@@ -103,7 +103,6 @@ cc_library(
         "//intrinsic_runtime/intrinsic/longrunning/cc:operation_scheduler",
         "//intrinsic_runtime/intrinsic/scene/config:scene_object_config_updater",
         "//intrinsic_runtime/intrinsic/world/service/updater:world_updater_cc_grpc_proto",
-        "//intrinsic_sdk/intrinsic/conductor/proto:conductor_cc_grpc",
         "//intrinsic_sdk/intrinsic/connect/cc/grpc:channel",
         "//intrinsic_sdk/intrinsic/platform/pubsub",
         "//intrinsic_sdk/intrinsic/platform/pubsub:kvstore",
@@ -124,6 +123,7 @@ cc_library(
         "@intrinsic_apis//intrinsic/assets/proto:installed_assets_cc_grpc_proto",
         "@intrinsic_apis//intrinsic/assets/proto/v1:asset_instances_cc_grpc",
         "@intrinsic_apis//intrinsic/assets/scene_objects/proto:scene_object_manifest_cc_proto",
+        "@intrinsic_apis//intrinsic/conductor/proto:conductor_cc_grpc",
     ],
 )
 
@@ -194,10 +194,10 @@ cc_library(
         ":resource_world_wrapper_headers",
         "//intrinsic/conductor/proto:wrapper_bridge_cc_proto",
         "//intrinsic/util/cgo:cpp_types",
-        "//intrinsic_sdk/intrinsic/conductor/proto:conductor_cc_proto",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/time",
         "@com_google_googleapis//google/rpc:status_cc_proto",
+        "@intrinsic_apis//intrinsic/conductor/proto:conductor_cc_proto",
     ],
 )
 
@@ -206,13 +206,13 @@ cc_library(
     srcs = ["execution_context.cc"],
     hdrs = ["execution_context.h"],
     deps = [
-        "//intrinsic/conductor/proto:execution_context_cc_proto",
         "//intrinsic_sdk/intrinsic/platform/pubsub:kvstore",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/time",
+        "@intrinsic_apis//intrinsic/conductor/proto:execution_context_cc_proto",
         "@intrinsic_apis//intrinsic/config/proto:operation_mode_cc_proto",
         "@intrinsic_apis//intrinsic/util/status:extended_status_cc_proto",
     ],

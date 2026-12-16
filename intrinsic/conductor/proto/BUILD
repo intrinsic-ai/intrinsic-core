@@ -21,50 +21,6 @@ package(default_visibility = [
 ])
 
 proto_library(
-    name = "execution_context_proto",
-    srcs = ["execution_context.proto"],
-    deps = [
-        "@intrinsic_apis//intrinsic/config/proto:operation_mode_proto",
-        "@intrinsic_apis//intrinsic/util/status:extended_status_proto",
-    ],
-)
-
-go_proto_library(
-    name = "execution_context_go_proto",
-    importpath = "intrinsic/conductor/proto/execution_context_go_proto",
-    protos = [":execution_context_proto"],
-    deps = [
-        "@intrinsic_apis//intrinsic/config/proto:operation_mode_go_proto",
-        "@intrinsic_apis//intrinsic/util/status:extended_status_go_proto",
-    ],
-)
-
-cc_proto_library(
-    name = "execution_context_cc_proto",
-    deps = [":execution_context_proto"],
-)
-
-proto_library(
-    name = "save_status_proto",
-    srcs = ["save_status.proto"],
-    deps = [
-        "@com_google_protobuf//:timestamp_proto",
-    ],
-)
-
-go_proto_library(
-    name = "save_status_go_proto",
-    importpath = "intrinsic/conductor/proto/save_status_go_proto",
-    protos = [":save_status_proto"],
-)
-
-cc_proto_library(
-    name = "save_status_cc_proto",
-    visibility = ["//visibility:public"],
-    deps = [":save_status_proto"],
-)
-
-proto_library(
     name = "wrapper_bridge_proto",
     srcs = ["wrapper_bridge.proto"],
     deps = [
