@@ -1576,6 +1576,7 @@ cc_test_and_malloc_test(
     deps = [
         ":joint_limit_checker",
         "//intrinsic_control/intrinsic/icon/testing:malloc_test",
+        "//intrinsic_control/intrinsic/icon/utils:log",
         "//intrinsic_control/intrinsic/icon/utils:realtime_status",
         "//intrinsic_control/intrinsic/icon/utils:realtime_status_matchers",
         "//intrinsic_kinematics/intrinsic/kinematics/types:joint_limits",

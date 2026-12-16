@@ -990,7 +990,9 @@ absl::StatusOr<std::vector<int>> ComputeIndicesWhereNumericalJerksViolateLimits(
     INTRINSIC_RT_ASSIGN_OR_RETURN(
         JointStatePVA state,
         InterpolateJointTrajectoryInternalType(trajectory, d));
-    if (!joint_limit_checker.Check(state.position, joint_limits).ok()) {
+    if (!joint_limit_checker
+             .Check(state.position, joint_limits, /*log_violations=*/false)
+             .ok()) {
       time_stamps.push_back(d);
     }
   }
@@ -1103,7 +1105,9 @@ absl::StatusOr<TrajectoryOvershoot> ComputeTrajectoryOvershoot(
     scaled_limits.max_jerk *= tolerance_factor;
 
     const bool check_ok =
-        joint_limit_checker.Check(state.position, scaled_limits).ok();
+        joint_limit_checker
+            .Check(state.position, scaled_limits, /*log_violations=*/false)
+            .ok();
     if (!check_ok) {
       const JointStatePVAJ& last_state = joint_limit_checker.last_state();
 

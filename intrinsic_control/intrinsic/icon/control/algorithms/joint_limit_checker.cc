@@ -40,7 +40,8 @@ JointLimitChecker::JointLimitChecker(absl::Duration cycle_duration,
 }
 
 RealtimeStatus JointLimitChecker::Check(absl::Span<const double> position,
-                                        const JointLimits& joint_limits) {
+                                        const JointLimits& joint_limits,
+                                        const bool log_violations) {
   if (position.size() != joint_limits.size()) {
     return FailedPreconditionError("position has the wrong size.");
   }
@@ -82,12 +83,14 @@ RealtimeStatus JointLimitChecker::Check(absl::Span<const double> position,
                                 IsWithinLimits(state, joint_limits));
   if (!check_result) {
     const auto limit_check_result = ToFixedString(check_result);
-    INTRINSIC_RT_LOG(INFO) << "Checked state is not within limits. "
-                           << limit_check_result << ".\nCurrent state:\n"
-                           << ToFixedString(state) << "\nchecked limits:\n"
-                           << ToFixedString(joint_limits);
+    if (log_violations) {
+      INTRINSIC_RT_LOG(INFO) << "Checked state is not within limits. "
+                             << limit_check_result << ".\nCurrent state:\n"
+                             << ToFixedString(state) << "\nchecked limits:\n"
+                             << ToFixedString(joint_limits);
+    }
     return InternalError(FixedStrCat<RealtimeStatus::kMaxMessageLength>(
-        "Trajectory is not within limits.", ToFixedString(check_result)));
+        "Trajectory is not within limits.", limit_check_result));
   }
 
   return OkStatus();

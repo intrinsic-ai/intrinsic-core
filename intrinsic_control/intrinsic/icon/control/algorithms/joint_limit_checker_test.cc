@@ -18,6 +18,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <memory>
 #include <vector>
 
 #include "absl/status/status.h"
@@ -27,6 +28,7 @@
 #include "intrinsic/eigenmath/matchers.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/icon/testing/malloc_test.h"
+#include "intrinsic/icon/utils/log.h"
 #include "intrinsic/icon/utils/realtime_status.h"
 #include "intrinsic/icon/utils/realtime_status_matchers.h"
 #include "intrinsic/kinematics/types/joint_limits.h"
@@ -403,6 +405,66 @@ TEST(JointLimitCheckerTest, LastStateContainsViolatingStateOnError) {
   EXPECT_THAT(last_state.velocity, IsApprox(expected_vel));
   EXPECT_THAT(last_state.acceleration, IsApprox(expected_acc));
   EXPECT_THAT(last_state.jerk, IsApprox(expected_jerk));
+}
+
+// Zero-allocation log sink for verifying RT logging behavior under malloc
+// tests.
+class CountingLogSink : public LogSinkInterface {
+ public:
+  explicit CountingLogSink(int& count) : count_(count) {}
+  void Log(const LogEntry& /*entry*/) override { ++count_; }
+
+ private:
+  int& count_;
+};
+
+// Counts the RT log entries emitted on this thread while in scope.
+class ScopedLogCounter {
+ public:
+  ScopedLogCounter() {
+    GlobalLogContext::SetThreadLocalLogSink(
+        std::make_unique<CountingLogSink>(count_));
+  }
+
+  // Re-install the real-time log sink rather than clearing it to nullptr so
+  // subsequent tests (including malloc tests under `--gtest_repeat` or
+  // `--gtest_shuffle`) do not fall back to the non-RT sink and allocate.
+  ~ScopedLogCounter() { intrinsic::RtLogInitForThisThread(); }
+
+  ScopedLogCounter(const ScopedLogCounter&) = delete;
+  ScopedLogCounter& operator=(const ScopedLogCounter&) = delete;
+
+  int count() const { return count_; }
+
+ private:
+  int count_ = 0;
+};
+
+TEST(JointLimitCheckerTest, LogsViolationByDefault) {
+  ScopedLogCounter log_counter;
+  const JointLimits joint_limits = DefaultLimits();
+  JointLimitChecker joint_limit_checker(kCycleDuration, kNdof,
+                                        JointStatePVA::Zero(kNdof));
+
+  EXPECT_THAT(joint_limit_checker.Check({0.0, kMaxJerk + 0.001}, joint_limits),
+              RealtimeStatusIs(absl::StatusCode::kInternal, HasSubstr("[j]")));
+  EXPECT_EQ(log_counter.count(), 1);
+}
+
+TEST(JointLimitCheckerTest, DoesNotLogViolationWhenDisabled) {
+  ScopedLogCounter log_counter;
+  const JointLimits joint_limits = DefaultLimits();
+  JointLimitChecker joint_limit_checker(kCycleDuration, kNdof,
+                                        JointStatePVA::Zero(kNdof));
+
+  IF_INTRINSIC_MALLOC_TEST_INIT_COUNTER();
+  const RealtimeStatus status = joint_limit_checker.Check(
+      {0.0, kMaxJerk + 0.001}, joint_limits, /*log_violations=*/false);
+  IF_INTRINSIC_MALLOC_TEST_EXPECT_NO_ALLOCATIONS();
+
+  EXPECT_THAT(status,
+              RealtimeStatusIs(absl::StatusCode::kInternal, HasSubstr("[j]")));
+  EXPECT_EQ(log_counter.count(), 0);
 }
 
 }  // namespace
