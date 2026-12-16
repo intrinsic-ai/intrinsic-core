@@ -29,6 +29,7 @@ go_binary(
         "//intrinsic/util/go:shutdown",
         "//intrinsic_sdk/intrinsic/stats/go:telemetry",
         "@com_github_golang_glog//:go_default_library",
+        "@com_github_grpc_ecosystem_go_grpc_middleware_v2//interceptors/recovery:go_default_library",
         "@intrinsic_apis//intrinsic/skills/internal/proto:behavior_tree_registry_internal_go_proto",
         "@intrinsic_apis//intrinsic/skills/internal/proto:skill_registry_internal_go_proto",
         "@intrinsic_apis//intrinsic/skills/proto:behavior_tree_registry_go_proto",
@@ -37,8 +38,10 @@ go_binary(
         "@io_k8s_client_go//kubernetes:go_default_library",
         "@io_k8s_client_go//rest:go_default_library",
         "@org_golang_google_grpc//:go_default_library",
+        "@org_golang_google_grpc//codes:go_default_library",
         "@org_golang_google_grpc//credentials/insecure:go_default_library",
         "@org_golang_google_grpc//reflection:go_default_library",
+        "@org_golang_google_grpc//status:go_default_library",
     ],
 )
 

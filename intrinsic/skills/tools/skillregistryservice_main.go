@@ -45,6 +45,7 @@ import (
 	"fmt"
 	"math"
 	"net"
+	"runtime/debug"
 	"time"
 
 	"intrinsic/kubernetes/intrinsic"
@@ -56,9 +57,12 @@ import (
 	"intrinsic/util/go/shutdown"
 
 	log "github.com/golang/glog"
+	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/recovery"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/reflection"
+	"google.golang.org/grpc/status"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -112,7 +116,21 @@ func main() {
 	}
 	log.InfoContextf(ctx, "Server is now listening on port: %d", *port)
 
-	server := grpc.NewServer(telemetry.NewOtelGRPCServerOptions()...)
+	recoveryOpts := []recovery.Option{
+		recovery.WithRecoveryHandlerContext(func(ctx context.Context, p any) error {
+			log.ErrorContextf(ctx, "Recovered from panic: %v\n%s", p, debug.Stack())
+			return status.Error(codes.Internal, "internal server error")
+		}),
+	}
+	serverOpts := append(telemetry.NewOtelGRPCServerOptions(),
+		grpc.ChainUnaryInterceptor(
+			recovery.UnaryServerInterceptor(recoveryOpts...),
+		),
+		grpc.ChainStreamInterceptor(
+			recovery.StreamServerInterceptor(recoveryOpts...),
+		),
+	)
+	server := grpc.NewServer(serverOpts...)
 	if err != nil {
 		log.ExitContextf(ctx, "Failed to create new grpcprod server: %v", err)
 	}

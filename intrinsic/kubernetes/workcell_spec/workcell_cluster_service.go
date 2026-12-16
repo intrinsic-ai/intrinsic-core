@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"runtime/debug"
 	"time"
 
 	"intrinsic/assets/artifacts/assetartifactsservice"
@@ -56,13 +57,16 @@ import (
 	log "github.com/golang/glog"
 	apps "github.com/googlecloudrobotics/core/src/go/pkg/apis/apps/v1alpha1"
 	"github.com/googlecloudrobotics/core/src/go/pkg/client/versioned"
+	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/recovery"
 	"github.com/pkg/errors"
 	"go.opencensus.io/trace"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/reflection"
+	"google.golang.org/grpc/status"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
@@ -583,11 +587,24 @@ func main() {
 		}
 		log.InfoContext(ctx, "Group exited successfully.  Stopping.")
 	}()
+	recoveryOpts := []recovery.Option{
+		recovery.WithRecoveryHandlerContext(func(ctx context.Context, p any) error {
+			log.ErrorContextf(ctx, "Recovered from panic: %v\n%s", p, debug.Stack())
+			return status.Error(codes.Internal, "internal server error")
+		}),
+	}
+
 	if lis, err := net.Listen("tcp", fmt.Sprintf("0.0.0.0:%d", *transferServicePort)); err != nil {
 		log.ExitContextf(ctx, "Failed to listen on transfer service port: %v", err)
 	} else {
 		serverOpts := append(telemetry.NewOtelGRPCServerOptions(),
 			grpc.MaxRecvMsgSize(numBytesInGiB),
+			grpc.ChainUnaryInterceptor(
+				recovery.UnaryServerInterceptor(recoveryOpts...),
+			),
+			grpc.ChainStreamInterceptor(
+				recovery.StreamServerInterceptor(recoveryOpts...),
+			),
 		)
 		server := grpc.NewServer(serverOpts...)
 		dasgrpcpb.RegisterDataAssetsServer(server, dataAssets)
@@ -619,6 +636,12 @@ func main() {
 	} else {
 		serverOpts := append(telemetry.NewOtelGRPCServerOptions(),
 			grpc.MaxRecvMsgSize(numBytesInGiB),
+			grpc.ChainUnaryInterceptor(
+				recovery.UnaryServerInterceptor(recoveryOpts...),
+			),
+			grpc.ChainStreamInterceptor(
+				recovery.StreamServerInterceptor(recoveryOpts...),
+			),
 		)
 		server := grpc.NewServer(serverOpts...)
 		assetartifactspb.RegisterAssetArtifactsServer(server, artifactsSvc)
@@ -654,7 +677,13 @@ func main() {
 		})
 		serverOpts := append(telemetry.NewOtelGRPCServerOptions(),
 			grpc.MaxRecvMsgSize(numBytesInGiB),
-			grpc.UnaryInterceptor(stats),
+			grpc.ChainUnaryInterceptor(
+				stats,
+				recovery.UnaryServerInterceptor(recoveryOpts...),
+			),
+			grpc.ChainStreamInterceptor(
+				recovery.StreamServerInterceptor(recoveryOpts...),
+			),
 		)
 		server := grpc.NewServer(serverOpts...)
 		adsgrpcpb.RegisterAssetDeploymentServiceServer(server, ads)
@@ -681,6 +710,12 @@ func main() {
 		serverOpts := append(telemetry.NewOtelGRPCServerOptions(),
 			grpc.MaxSendMsgSize(numBytesInGiB),
 			grpc.MaxRecvMsgSize(numBytesInGiB),
+			grpc.ChainUnaryInterceptor(
+				recovery.UnaryServerInterceptor(recoveryOpts...),
+			),
+			grpc.ChainStreamInterceptor(
+				recovery.StreamServerInterceptor(recoveryOpts...),
+			),
 		)
 		server := grpc.NewServer(serverOpts...)
 		solutiondeploymentgrpcpb.RegisterSolutionDeploymentServiceServer(server, deployService)
@@ -707,6 +742,12 @@ func main() {
 		serverOpts := append(telemetry.NewOtelGRPCServerOptions(),
 			grpc.MaxSendMsgSize(numBytesInGiB),
 			grpc.MaxRecvMsgSize(numBytesInGiB),
+			grpc.ChainUnaryInterceptor(
+				recovery.UnaryServerInterceptor(recoveryOpts...),
+			),
+			grpc.ChainStreamInterceptor(
+				recovery.StreamServerInterceptor(recoveryOpts...),
+			),
 		)
 		server := grpc.NewServer(serverOpts...)
 		assetinstancesgrpcpb.RegisterAssetInstancesServer(server, assetInstances)
