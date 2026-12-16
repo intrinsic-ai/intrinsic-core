@@ -24,6 +24,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/container/flat_hash_map.h"
 #include "absl/log/check.h"
 #include "absl/log/log.h"
 #include "absl/log/scoped_mock_log.h"
@@ -31,7 +32,9 @@
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
+#include "grpcpp/channel.h"
 #include "internal/testing.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/assets/dependencies/fake_channel_factory.h"
 #include "intrinsic/assets/interface_utils.h"
 #include "intrinsic/assets/proto/id.pb.h"
@@ -182,10 +185,14 @@ std::shared_ptr<icon::RtclControllerChannelFake> GetFakeIconChannel(
       .value();
 }
 
+std::string IconApiInterfaceUri() {
+  return absl::StrCat(assets::kGrpcUriPrefix,
+                      intrinsic_proto::icon::v1::IconApi::service_full_name());
+}
+
 intrinsic_proto::assets::v1::ResolvedDependency CreateIconResolvedDependency() {
   return assets::dependencies::MakeFakeGrpcResolvedDependency(
-      {absl::StrCat(assets::kGrpcUriPrefix,
-                    intrinsic_proto::icon::v1::IconApi::service_full_name())});
+      {IconApiInterfaceUri()});
 }
 
 TEST(PreplanMotionTest, CreateSkill) {
@@ -233,6 +240,10 @@ class PreplanMotionFixtureTest
       basic_params_.mutable_motion_planner_service()
           ->mutable_interfaces()
           ->insert({kMotionPlannerServiceInterface, interface});
+      ASSERT_OK_AND_ASSIGN(mps_channel_,
+                           DefaultMotionPlannerChannelFactory()->Connect(
+                               basic_params_.motion_planner_service(),
+                               kMotionPlannerServiceInterface));
     }
 
     std::string world_gzf_filename = PathResolver::ResolveRunfilesPathForTest(
@@ -266,6 +277,20 @@ class PreplanMotionFixtureTest
     return params;
   }
 
+  // Returns a fake factory that serves ICON from `icon_channel` and, if
+  // enabled, the MotionPlannerService from `mps_channel_`.
+  std::shared_ptr<assets::dependencies::FakeChannelFactory>
+  MakeTestChannelFactory(std::shared_ptr<grpc::Channel> icon_channel) const {
+    absl::flat_hash_map<std::string,
+                        absl::StatusOr<std::shared_ptr<grpc::Channel>>>
+        channels = {{IconApiInterfaceUri(), std::move(icon_channel)}};
+    if (mps_channel_ != nullptr) {
+      channels.emplace(kMotionPlannerServiceInterface, mps_channel_);
+    }
+    return std::make_shared<assets::dependencies::FakeChannelFactory>(
+        std::move(channels));
+  }
+
   absl::StatusOr<std::unique_ptr<google::protobuf::Message>>
   ExecutePreplanMotionTest(
       intrinsic_proto::skills::PreplanMotionParams const& params,
@@ -274,8 +299,7 @@ class PreplanMotionFixtureTest
     const auto& active_channel =
         channel_fake != nullptr ? channel_fake : icon_channel_fake_;
     PreplanMotionSkill skill(
-        std::make_unique<assets::dependencies::FakeChannelFactory>(
-            active_channel->GetChannel()));
+        MakeTestChannelFactory(active_channel->GetChannel()));
     ExecuteRequest request = skill_test_factory_.MakeExecuteRequest(params);
     auto context = skill_test_factory_.MakeExecuteContext({
         .world_id = std::string(kWorldId),
@@ -314,8 +338,7 @@ class PreplanMotionFixtureTest
       intrinsic_proto::skills::PreplanMotionParams const& params,
       eigenmath::VectorNd const& initial) {
     PreplanMotionSkill skill(
-        std::make_unique<assets::dependencies::FakeChannelFactory>(
-            icon_channel_fake_->GetChannel()));
+        MakeTestChannelFactory(icon_channel_fake_->GetChannel()));
     PreviewRequest request = skill_test_factory_.MakePreviewRequest(params);
     auto context = skill_test_factory_.MakePreviewContext({
         .world_id = std::string(kWorldId),
@@ -344,6 +367,9 @@ class PreplanMotionFixtureTest
   bool use_motion_planner_service_asset_;
   intrinsic_proto::skills::PreplanMotionParams basic_params_;
   std::unique_ptr<MotionPlannerServiceProxy> motion_planner_service_proxy_;
+  // Channel to `motion_planner_service_proxy_`; null when
+  // `use_motion_planner_service_asset_` is false.
+  std::shared_ptr<grpc::Channel> mps_channel_;
 };
 
 TEST_P(PreplanMotionFixtureTest, ExecuteWorksWithValidMotionSegment) {

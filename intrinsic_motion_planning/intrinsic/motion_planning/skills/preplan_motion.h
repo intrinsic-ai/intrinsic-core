@@ -34,8 +34,7 @@ class PreplanMotionSkill : public SkillInterface {
 
   PreplanMotionSkill();
   explicit PreplanMotionSkill(
-      std::unique_ptr<assets::dependencies::ChannelFactory>
-          icon_channel_factory);
+      std::shared_ptr<assets::dependencies::ChannelFactory> channel_factory);
   ~PreplanMotionSkill() override = default;
 
   // Skill implementation
@@ -50,9 +49,11 @@ class PreplanMotionSkill : public SkillInterface {
       PreviewRequest const& request, PreviewContext& context) override;
 
  private:
-  // Factory used to create gRPC channels to ICON. Injected so tests can pass
-  // `assets::dependencies::FakeChannelFactory` with in-process channels.
-  std::unique_ptr<assets::dependencies::ChannelFactory> icon_channel_factory_;
+  // Factory used to create gRPC channels for resolved dependencies (ICON and
+  // MotionPlannerService). Shared across default-constructed skill instances
+  // (including those created via `CreateSkill()`), and injectable in tests via
+  // `assets::dependencies::FakeChannelFactory`.
+  std::shared_ptr<assets::dependencies::ChannelFactory> channel_factory_;
 };
 
 }  // namespace skills

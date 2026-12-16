@@ -39,7 +39,9 @@
 #include "absl/synchronization/notification.h"
 #include "absl/time/time.h"
 #include "google/protobuf/util/message_differencer.h"
+#include "grpcpp/channel.h"
 #include "internal/testing.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/assets/dependencies/fake_channel_factory.h"
 #include "intrinsic/assets/interface_utils.h"
 #include "intrinsic/assets/proto/id.pb.h"
@@ -209,10 +211,14 @@ std::vector<intrinsic_proto::icon::v1::PartConfig> CreateTestPartConfigs(
   return part_configs;
 }
 
+std::string IconApiInterfaceUri() {
+  return absl::StrCat(assets::kGrpcUriPrefix,
+                      intrinsic_proto::icon::v1::IconApi::service_full_name());
+}
+
 intrinsic_proto::assets::v1::ResolvedDependency CreateIconResolvedDependency() {
   return assets::dependencies::MakeFakeGrpcResolvedDependency(
-      {absl::StrCat(assets::kGrpcUriPrefix,
-                    intrinsic_proto::icon::v1::IconApi::service_full_name())});
+      {IconApiInterfaceUri()});
 }
 
 absl::StatusOr<intrinsic_proto::status::ExtendedStatus> GetExtendedStatus(
@@ -279,24 +285,7 @@ class MoveRobotFixtureTest
         world_service_->GetGeometryLibrary());
     motion_planner_stub_ = motion_planner_service_in_process_->GetStub();
     basic_params_ = intrinsic_proto::skills::MoveRobotParams();
-    if (use_motion_planner_service_asset_) {
-      LOG(INFO) << "Initiating ResolvedDependency on MotionPlannerService for "
-                   "MoveRobotParams ...";
-      std::unique_ptr<intrinsic_proto::motion_planning::v1::
-                          MotionPlannerService::StubInterface>
-          mps_stub_for_mps_proxy =
-              motion_planner_service_in_process_->GetUniqueStub();
-      ASSERT_OK_AND_ASSIGN(motion_planner_service_proxy_,
-                           MotionPlannerServiceProxy::Create(
-                               std::move(mps_stub_for_mps_proxy),
-                               kTestMotionPlannerServiceAssetVersion));
-      intrinsic_proto::assets::v1::ResolvedDependency::Interface interface =
-          skill_test_factory_.RunService(motion_planner_service_proxy_.get(),
-                                         kMotionPlannerServiceName);
-      basic_params_.mutable_motion_planner_service()
-          ->mutable_interfaces()
-          ->insert({kMotionPlannerServiceInterface, interface});
-    }
+    ASSERT_NO_FATAL_FAILURE(SetUpMotionPlannerServiceAsset());
 
     ASSERT_OK_AND_ASSIGN(
         original_world_,
@@ -332,6 +321,32 @@ class MoveRobotFixtureTest
         world_service_->AddWorld(kOriginalWorldId, original_world_.Clone()));
     world_ = world::ObjectWorldClient(kOriginalWorldId,
                                       world_service_->NewObjectStub());
+  }
+
+  void SetUpMotionPlannerServiceAsset() {
+    if (!use_motion_planner_service_asset_) {
+      return;
+    }
+    LOG(INFO) << "Initiating ResolvedDependency on MotionPlannerService for "
+                 "MoveRobotParams ...";
+    std::unique_ptr<intrinsic_proto::motion_planning::v1::MotionPlannerService::
+                        StubInterface>
+        mps_stub_for_mps_proxy =
+            motion_planner_service_in_process_->GetUniqueStub();
+    ASSERT_OK_AND_ASSIGN(motion_planner_service_proxy_,
+                         MotionPlannerServiceProxy::Create(
+                             std::move(mps_stub_for_mps_proxy),
+                             kTestMotionPlannerServiceAssetVersion));
+    intrinsic_proto::assets::v1::ResolvedDependency::Interface interface =
+        skill_test_factory_.RunService(motion_planner_service_proxy_.get(),
+                                       kMotionPlannerServiceName);
+    basic_params_.mutable_motion_planner_service()
+        ->mutable_interfaces()
+        ->insert({kMotionPlannerServiceInterface, interface});
+    ASSERT_OK_AND_ASSIGN(mps_channel_,
+                         DefaultMotionPlannerChannelFactory()->Connect(
+                             basic_params_.motion_planner_service(),
+                             kMotionPlannerServiceInterface));
   }
 
   intrinsic_proto::skills::MoveRobotParams CreateJointTargetParams() {
@@ -530,13 +545,26 @@ class MoveRobotFixtureTest
     INTR_RETURN_IF_ERROR(icon::Client(channel_fake).Enable());
 
     auto skill = std::make_unique<MoveRobot>(
-        std::make_unique<assets::dependencies::FakeChannelFactory>(
-            channel_fake->GetChannel()));
+        MakeTestChannelFactory(channel_fake->GetChannel()));
     return PreparedSkill{
         .channel_fake = std::move(channel_fake),
         .skill = std::move(skill),
         .robot_dependency = CreateIconResolvedDependency(),
     };
+  }
+
+  // Returns a fake factory that serves ICON from `icon_channel` and, if
+  // enabled, the MotionPlannerService from `mps_channel_`.
+  std::shared_ptr<assets::dependencies::FakeChannelFactory>
+  MakeTestChannelFactory(std::shared_ptr<grpc::Channel> icon_channel) const {
+    absl::flat_hash_map<std::string,
+                        absl::StatusOr<std::shared_ptr<grpc::Channel>>>
+        channels = {{IconApiInterfaceUri(), std::move(icon_channel)}};
+    if (mps_channel_ != nullptr) {
+      channels.emplace(kMotionPlannerServiceInterface, mps_channel_);
+    }
+    return std::make_shared<assets::dependencies::FakeChannelFactory>(
+        std::move(channels));
   }
 
   // Do not call twice in the same test with the same world_id. The world is
@@ -751,6 +779,9 @@ class MoveRobotFixtureTest
 
   bool use_motion_planner_service_asset_;
   std::unique_ptr<MotionPlannerServiceProxy> motion_planner_service_proxy_;
+  // Channel to `motion_planner_service_proxy_`; null when
+  // `use_motion_planner_service_asset_` is false.
+  std::shared_ptr<grpc::Channel> mps_channel_;
   intrinsic_proto::skills::MoveRobotParams basic_params_;
   intrinsic_proto::skills::SkillManifest manifest_;
   SkillTestFactory skill_test_factory_;
@@ -1800,8 +1831,7 @@ TEST_P(MoveRobotFixtureTest, FootprintUsesArmObjectFromIconIfParamIsEmpty) {
   *params.mutable_robot() = CreateIconResolvedDependency();
 
   auto skill = std::make_unique<MoveRobot>(
-      std::make_unique<assets::dependencies::FakeChannelFactory>(
-          channel_fake->GetChannel()));
+      MakeTestChannelFactory(channel_fake->GetChannel()));
 
   GetFootprintRequest request =
       skill_test_factory_.MakeGetFootprintRequest(params);
@@ -2318,8 +2348,7 @@ TEST_P(MoveRobotFixtureTest,
   ASSERT_OK(icon::Client(channel_fake).Enable());
   *params.mutable_robot() = CreateIconResolvedDependency();
 
-  MoveRobot skill(std::make_unique<assets::dependencies::FakeChannelFactory>(
-      channel_fake->GetChannel()));
+  MoveRobot skill(MakeTestChannelFactory(channel_fake->GetChannel()));
   GetFootprintRequest request =
       skill_test_factory_.MakeGetFootprintRequest(params);
   auto context = skill_test_factory_.MakeGetFootprintContext({

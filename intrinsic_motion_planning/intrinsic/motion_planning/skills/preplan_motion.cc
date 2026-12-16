@@ -26,6 +26,7 @@
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
 #include "google/protobuf/message.h"
+#include "intrinsic/assets/dependencies/cached_channel_factory.h"
 #include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/icon/equipment/resolved_dependency_utils.h"
@@ -151,12 +152,14 @@ std::unique_ptr<SkillInterface> PreplanMotionSkill::CreateSkill() {
 }
 
 PreplanMotionSkill::PreplanMotionSkill()
-    : PreplanMotionSkill(icon::DefaultIconChannelFactory()) {}
+    : PreplanMotionSkill(
+          assets::dependencies::
+              SharedCachedChannelFactoryWithUnlimitedMessageSize()) {}
 
 PreplanMotionSkill::PreplanMotionSkill(
-    std::unique_ptr<assets::dependencies::ChannelFactory> icon_channel_factory)
-    : icon_channel_factory_(std::move(icon_channel_factory)) {
-  CHECK_NE(icon_channel_factory_, nullptr);
+    std::shared_ptr<assets::dependencies::ChannelFactory> channel_factory)
+    : channel_factory_(std::move(channel_factory)) {
+  CHECK_NE(channel_factory_, nullptr);
 }
 
 absl::StatusOr<intrinsic_proto::skills::Footprint>
@@ -177,11 +180,11 @@ PreplanMotionSkill::Execute(ExecuteRequest const& request,
   INTR_ASSIGN_OR_RETURN(
       auto params,
       request.params<intrinsic_proto::skills::PreplanMotionParams>());
-  INTR_ASSIGN_OR_RETURN(
-      std::unique_ptr<motion_planning::MotionPlannerClient>
-          motion_planner_service_asset_client,
-      GetMotionPlannerServiceAssetClient(world.GetWorldID(),
-                                         params.motion_planner_service()));
+  INTR_ASSIGN_OR_RETURN(std::unique_ptr<motion_planning::MotionPlannerClient>
+                            motion_planner_service_asset_client,
+                        GetMotionPlannerServiceAssetClient(
+                            world.GetWorldID(), params.motion_planner_service(),
+                            *channel_factory_));
   // TODO(b/524634328): Remove the Fallback Logic from the Skills.
   motion_planning::MotionPlannerClient motion_planner =
       (motion_planner_service_asset_client != nullptr)
@@ -190,8 +193,7 @@ PreplanMotionSkill::Execute(ExecuteRequest const& request,
 
   INTR_ASSIGN_OR_RETURN(
       const icon::IconResolvedDependency icon_resolved_dependency,
-      icon::ConnectToIconResolvedDependency(params.robot(),
-                                            *icon_channel_factory_));
+      icon::ConnectToIconResolvedDependency(params.robot(), *channel_factory_));
   INTR_ASSIGN_OR_RETURN(
       const icon::PositionPartWithObject part_with_object,
       icon_resolved_dependency.GetPositionPartAndKinematicObject(
@@ -213,11 +215,11 @@ PreplanMotionSkill::Preview(PreviewRequest const& request,
   INTR_ASSIGN_OR_RETURN(
       auto params,
       request.params<intrinsic_proto::skills::PreplanMotionParams>());
-  INTR_ASSIGN_OR_RETURN(
-      std::unique_ptr<motion_planning::MotionPlannerClient>
-          motion_planner_service_asset_client,
-      GetMotionPlannerServiceAssetClient(world.GetWorldID(),
-                                         params.motion_planner_service()));
+  INTR_ASSIGN_OR_RETURN(std::unique_ptr<motion_planning::MotionPlannerClient>
+                            motion_planner_service_asset_client,
+                        GetMotionPlannerServiceAssetClient(
+                            world.GetWorldID(), params.motion_planner_service(),
+                            *channel_factory_));
   // TODO(b/524634328): Remove the Fallback Logic from the Skills.
   motion_planning::MotionPlannerClient motion_planner =
       (motion_planner_service_asset_client != nullptr)
@@ -227,7 +229,7 @@ PreplanMotionSkill::Preview(PreviewRequest const& request,
   INTR_ASSIGN_OR_RETURN(const world::KinematicObject robot_object,
                         MoveRobot::GetRobotObjectForPlanning(
                             params.robot(), GetEffectiveArmPart(params), world,
-                            *icon_channel_factory_));
+                            *channel_factory_));
 
   INTR_RETURN_IF_ERROR(Preplan(params, world, motion_planner, robot_object));
 

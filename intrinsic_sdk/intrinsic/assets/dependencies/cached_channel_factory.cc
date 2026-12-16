@@ -123,6 +123,9 @@ SharedCachedChannelFactoryWithUnlimitedMessageSize() {
           connect::UnlimitedMessageSizeGrpcChannelArgs()));
   return *factory;
 }
-// LINT.ThenChange(//intrinsic_control/intrinsic/icon/equipment/resolved_dependency_utils.cc:icon_channel_args)
+// LINT.ThenChange(
+//    //intrinsic_control/intrinsic/icon/equipment/resolved_dependency_utils.cc:icon_channel_args,
+//    //intrinsic_motion_planning/intrinsic/motion_planning/service/motion_planner_service_asset_utils.cc:motion_planner_channel_args
+// )
 
 }  // namespace intrinsic::assets::dependencies

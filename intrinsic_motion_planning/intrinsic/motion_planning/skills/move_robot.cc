@@ -34,6 +34,7 @@
 #include "absl/time/time.h"
 #include "google/protobuf/duration.pb.h"
 #include "google/protobuf/message.h"
+#include "intrinsic/assets/dependencies/cached_channel_factory.h"
 #include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/assets/proto/v1/resolved_dependency.pb.h"
 #include "intrinsic/eigenmath/types.h"
@@ -475,25 +476,27 @@ std::unique_ptr<SkillInterface> MoveRobot::CreateSkill() {
   return std::make_unique<MoveRobot>();
 }
 
-MoveRobot::MoveRobot() : MoveRobot(icon::DefaultIconChannelFactory()) {}
+MoveRobot::MoveRobot()
+    : MoveRobot(assets::dependencies::
+                    SharedCachedChannelFactoryWithUnlimitedMessageSize()) {}
 
 MoveRobot::MoveRobot(
-    std::unique_ptr<assets::dependencies::ChannelFactory> icon_channel_factory)
-    : icon_channel_factory_(std::move(icon_channel_factory)) {
-  CHECK_NE(icon_channel_factory_, nullptr);
+    std::shared_ptr<assets::dependencies::ChannelFactory> channel_factory)
+    : channel_factory_(std::move(channel_factory)) {
+  CHECK_NE(channel_factory_, nullptr);
 }
 
 absl::StatusOr<world::KinematicObject> MoveRobot::GetRobotObjectForPlanning(
     const intrinsic_proto::assets::v1::ResolvedDependency& robot,
     const intrinsic_proto::world::ObjectReference& arm_part,
     const world::ObjectWorldClient& world,
-    const assets::dependencies::ChannelFactory& icon_channel_factory) {
+    const assets::dependencies::ChannelFactory& channel_factory) {
   if (!IsEmptyObjectReference(arm_part)) {
     return world.GetKinematicObject(arm_part);
   }
   INTR_ASSIGN_OR_RETURN(
       const icon::IconResolvedDependency icon_resolved_dependency,
-      icon::ConnectToIconResolvedDependency(robot, icon_channel_factory));
+      icon::ConnectToIconResolvedDependency(robot, channel_factory));
   INTR_ASSIGN_OR_RETURN(
       const icon::PositionPartWithObject part_with_object,
       icon_resolved_dependency.GetPositionPartAndKinematicObject(world));
@@ -505,10 +508,10 @@ absl::StatusOr<intrinsic_proto::skills::Footprint> MoveRobot::GetFootprint(
   INTR_ASSIGN_OR_RETURN(
       const intrinsic_proto::skills::MoveRobotParams params,
       request.params<intrinsic_proto::skills::MoveRobotParams>());
-  INTR_ASSIGN_OR_RETURN(const world::KinematicObject robot_object,
-                        GetRobotObjectForPlanning(
-                            params.robot(), params.arm_part(),
-                            context.object_world(), *icon_channel_factory_));
+  INTR_ASSIGN_OR_RETURN(
+      const world::KinematicObject robot_object,
+      GetRobotObjectForPlanning(params.robot(), params.arm_part(),
+                                context.object_world(), *channel_factory_));
   // MoveRobot at least needs to modify the robot.
   intrinsic_proto::skills::Footprint out = CreateObjectReservationFootprint(
       robot_object.Name().value(),
@@ -718,7 +721,8 @@ MoveRobot::ComputePlan(
   INTR_ASSIGN_OR_RETURN(
       std::unique_ptr<MotionPlannerClient> motion_planner_service_asset_client,
       GetMotionPlannerServiceAssetClient(world.GetWorldID(),
-                                         params.motion_planner_service()));
+                                         params.motion_planner_service(),
+                                         *channel_factory_));
   // TODO(b/524634328): Remove the Fallback Logic from the Skills.
   MotionPlannerClient& planner =
       (motion_planner_service_asset_client != nullptr)
@@ -792,7 +796,7 @@ absl::StatusOr<std::unique_ptr<google::protobuf::Message>> MoveRobot::Execute(
   INTR_ASSIGN_OR_RETURN(
       const icon::IconResolvedDependency icon_resolved_dependency,
       icon::ConnectToIconResolvedDependency(parameters.robot(),
-                                            *icon_channel_factory_));
+                                            *channel_factory_));
   const double icon_channel_creation_duration_seconds =
       absl::ToDoubleSeconds(absl::Now() - icon_channel_creation_start_time);
   LOG(INFO) << "ICON Channel creation took "
@@ -889,8 +893,9 @@ absl::StatusOr<std::unique_ptr<google::protobuf::Message>> MoveRobot::Execute(
     INTR_ASSIGN_OR_RETURN(
         std::unique_ptr<MotionPlannerClient>
             motion_planner_service_asset_client,
-        GetMotionPlannerServiceAssetClient(
-            world.GetWorldID(), parameters.motion_planner_service()));
+        GetMotionPlannerServiceAssetClient(world.GetWorldID(),
+                                           parameters.motion_planner_service(),
+                                           *channel_factory_));
     // Plan trajectory and generate prediction result
     // TODO(b/524634328): Remove the Fallback Logic from the Skills.
     MotionPlannerClient& planner =
@@ -987,10 +992,10 @@ absl::StatusOr<std::unique_ptr<::google::protobuf::Message>> MoveRobot::Preview(
       const intrinsic_proto::skills::MoveRobotParams params,
       request.params<intrinsic_proto::skills::MoveRobotParams>());
 
-  INTR_ASSIGN_OR_RETURN(const world::KinematicObject robot_object,
-                        GetRobotObjectForPlanning(
-                            params.robot(), params.arm_part(),
-                            context.object_world(), *icon_channel_factory_));
+  INTR_ASSIGN_OR_RETURN(
+      const world::KinematicObject robot_object,
+      GetRobotObjectForPlanning(params.robot(), params.arm_part(),
+                                context.object_world(), *channel_factory_));
 
   INTR_ASSIGN_OR_RETURN(
       const intrinsic_proto::skills::MoveRobotInternalData internal_data,

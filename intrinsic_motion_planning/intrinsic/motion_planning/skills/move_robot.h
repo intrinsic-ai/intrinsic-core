@@ -46,8 +46,8 @@ class MoveRobot final : public SkillInterface {
   static std::unique_ptr<SkillInterface> CreateSkill();
 
   MoveRobot();
-  explicit MoveRobot(std::unique_ptr<assets::dependencies::ChannelFactory>
-                         icon_channel_factory);
+  explicit MoveRobot(
+      std::shared_ptr<assets::dependencies::ChannelFactory> channel_factory);
 
   MoveRobot(MoveRobot const&) = delete;
   MoveRobot& operator=(MoveRobot const&) = delete;
@@ -127,7 +127,7 @@ class MoveRobot final : public SkillInterface {
       const intrinsic_proto::assets::v1::ResolvedDependency& robot,
       const intrinsic_proto::world::ObjectReference& arm_part,
       const world::ObjectWorldClient& world,
-      const assets::dependencies::ChannelFactory& icon_channel_factory);
+      const assets::dependencies::ChannelFactory& channel_factory);
 
  protected:
   absl::Status ValidateInputParams(
@@ -162,9 +162,11 @@ class MoveRobot final : public SkillInterface {
       CartesianLimits const& icon_cartesian_limits) const;
 
  private:
-  // Factory used to create gRPC channels to ICON. Injected so tests can pass
-  // `assets::dependencies::FakeChannelFactory` with in-process channels.
-  std::unique_ptr<assets::dependencies::ChannelFactory> icon_channel_factory_;
+  // Factory used to create gRPC channels for resolved dependencies (ICON and
+  // MotionPlannerService). Shared across default-constructed skill instances
+  // (including those created via `CreateSkill()`), and injectable in tests via
+  // `assets::dependencies::FakeChannelFactory`.
+  std::shared_ptr<assets::dependencies::ChannelFactory> channel_factory_;
 };
 
 }  // namespace intrinsic::skills

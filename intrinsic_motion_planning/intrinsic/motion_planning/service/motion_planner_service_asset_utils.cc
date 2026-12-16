@@ -36,11 +36,13 @@
 
 namespace intrinsic {
 
+// LINT.IfChange(motion_planner_channel_args)
 std::unique_ptr<assets::dependencies::ChannelFactory>
 DefaultMotionPlannerChannelFactory() {
   return std::make_unique<assets::dependencies::DefaultChannelFactory>(
       connect::UnlimitedMessageSizeGrpcChannelArgs());
 }
+// LINT.ThenChange(//intrinsic_sdk/intrinsic/assets/dependencies/cached_channel_factory.cc:shared_cached_channel_factory_unlimited_message_size)
 
 absl::StatusOr<std::unique_ptr<motion_planning::MotionPlannerClient>>
 GetMotionPlannerServiceAssetClient(
