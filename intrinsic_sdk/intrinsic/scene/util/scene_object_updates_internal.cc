@@ -296,6 +296,39 @@ absl::flat_hash_map<std::string, Entity*> CreateEntityLookupMap(
   return entity_map;
 }
 
+// Premultiplies a joint's `parent_t_inboard` by `new_parent_t_old_parent` so
+// its kinematic pose stays unchanged when its parent changes.
+absl::Status UpdateJointInboardPoseForReparent(
+    Entity& entity, const Pose3d& new_parent_t_old_parent) {
+  if (!entity.has_joint()) {
+    return absl::OkStatus();
+  }
+  const KinematicsComponent& kinematics_component =
+      entity.joint().kinematics_component();
+  const bool update_inboard_pose =
+      kinematics_component.motion_type() !=
+          KinematicsComponent::MOTION_TYPE_FIXED ||
+      !entity.has_parent_t_this() ||
+      kinematics_component.has_parent_t_inboard() ||
+      kinematics_component.has_outboard_t_child();
+  if (!update_inboard_pose) {
+    return absl::OkStatus();
+  }
+
+  Pose3d new_parent_t_inboard = new_parent_t_old_parent;
+  if (kinematics_component.has_parent_t_inboard()) {
+    INTR_ASSIGN_OR_RETURN(
+        const Pose3d old_parent_t_inboard,
+        FromProtoNormalized(kinematics_component.parent_t_inboard()),
+        _ << "Invalid parent_t_inboard on joint '" << entity.name() << "'");
+    new_parent_t_inboard = new_parent_t_old_parent * old_parent_t_inboard;
+  }
+  *entity.mutable_joint()
+       ->mutable_kinematics_component()
+       ->mutable_parent_t_inboard() = ToProto(new_parent_t_inboard);
+  return absl::OkStatus();
+}
+
 // Accumulates parent-to-child transforms up the tree to calculate the
 // transform of the given entity relative to the root entity.
 absl::StatusOr<Pose3d> GetRootTEntity(
@@ -525,6 +558,8 @@ absl::StatusOr<SceneObject> ProcessSceneObjectUpdate(
             FromProtoNormalized(entity_to_delete->parent_t_this()));
 
         for (auto& child : children) {
+          INTR_RETURN_IF_ERROR(UpdateJointInboardPoseForReparent(
+              *child, parent_t_entity_to_delete));
           child->set_parent_name(entity_to_delete->parent_name());
           INTR_ASSIGN_OR_RETURN(const auto entity_to_delete_t_child,
                                 FromProtoNormalized(child->parent_t_this()));
@@ -1281,10 +1316,14 @@ absl::StatusOr<SceneObject> ProcessSceneObjectUpdate(
   if (parent->has_frame() && parent->frame().is_attachment_frame()) {
     new_parent_T_entity = Pose3d::Identity();
   } else {
+    INTR_ASSIGN_OR_RETURN(const Pose3d root_t_old_parent,
+                          GetRootTEntity(entity_map, entity->parent_name()));
     INTR_ASSIGN_OR_RETURN(const Pose3d root_T_entity,
                           GetRootTEntity(entity_map, update.entity_name()));
     INTR_ASSIGN_OR_RETURN(const Pose3d root_T_new_parent,
                           GetRootTEntity(entity_map, new_parent_name));
+    INTR_RETURN_IF_ERROR(UpdateJointInboardPoseForReparent(
+        *entity, root_T_new_parent.inverse() * root_t_old_parent));
     new_parent_T_entity = root_T_new_parent.inverse() * root_T_entity;
   }
 
