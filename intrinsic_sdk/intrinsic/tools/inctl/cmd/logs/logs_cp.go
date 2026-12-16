@@ -30,13 +30,13 @@ import (
 	"sync/atomic"
 	"time"
 
+	"intrinsic/stats/go/telemetry"
 	"intrinsic/tools/inctl/auth/auth"
 	"intrinsic/tools/inctl/util"
 	"intrinsic/tools/inctl/util/color"
 
 	"github.com/pkg/errors"
 	"github.com/spf13/cobra"
-	"go.opencensus.io/plugin/ocgrpc"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -96,11 +96,10 @@ func newConn(ctx context.Context) (*grpc.ClientConn, error) {
 		return nil, err
 	}
 
-	grpcOpts := []grpc.DialOption{
+	grpcOpts := append(telemetry.NewOtelGRPCClientOptions(),
 		grpc.WithPerRPCCredentials(creds),
-		grpc.WithStatsHandler(new(ocgrpc.ClientHandler)),
 		grpc.WithTransportCredentials(credentials.NewTLS(&tls.Config{})),
-	}
+	)
 	conn, err := grpc.NewClient(addr, grpcOpts...)
 	if err != nil {
 		return nil, errors.Wrapf(err, "grpc.Dial(%q)", addr)
@@ -130,7 +129,7 @@ func newBlobHTTPClient() *http.Client {
 	}
 	return &http.Client{
 		Timeout:   defaultBlobDownloadTimeout,
-		Transport: transport,
+		Transport: telemetry.NewOtelHTTPTransport(transport),
 	}
 }
 
