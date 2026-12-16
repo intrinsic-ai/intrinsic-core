@@ -18,6 +18,7 @@
 #include <optional>
 #include <utility>
 
+#include "absl/log/check.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -25,7 +26,9 @@
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
 #include "google/protobuf/message.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/eigenmath/types.h"
+#include "intrinsic/icon/equipment/resolved_dependency_utils.h"
 #include "intrinsic/motion_planning/motion_planner_client.h"
 #include "intrinsic/motion_planning/service/debug/timing_debug_logger.h"
 #include "intrinsic/motion_planning/service/motion_planner_service_asset_utils.h"
@@ -37,7 +40,6 @@
 #include "intrinsic/skills/apps/detach_object.pb.h"
 #include "intrinsic/skills/apps/update_world.pb.h"
 #include "intrinsic/skills/cc/skill_interface.h"
-#include "intrinsic/skills/internal/kinematic_object_for_position_part.h"
 #include "intrinsic/skills/proto/footprint.pb.h"
 #include "intrinsic/skills/proto/skill_service.pb.h"
 #include "intrinsic/stats/scoped_span.h"
@@ -46,31 +48,30 @@
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/world/objects/kinematic_object.h"
 #include "intrinsic/world/objects/object_world_client.h"
+#include "intrinsic/world/proto/object_world_refs.pb.h"
 #include "intrinsic/world/proto/object_world_updates.pb.h"
+#include "intrinsic/world/util/object_reference_utils.h"
 
 namespace intrinsic::skills {
 namespace {
 
-// Returns the robot KinematicObject for planning.
+// Returns the effective `arm_part` reference from `params`.
 //
-// If any sub-skill explicitly specifies an arm_part, uses that object from the
-// world. Otherwise, falls back to the robot object for the skill's equipment
-// slot.
-//
-// (Note: Using fallback_robot_object is technically incorrect, since we need to
-// use the same equipment specified for the Skill call. There are various
-// scenarios here, but as long as there is only one ICON instances, and the user
-// specifies the arm part, we should be ok.
-absl::StatusOr<world::KinematicObject> GetRobotObject(
-    const intrinsic_proto::skills::PreplanMotionParams& params,
-    const world::ObjectWorldClient& world,
-    const world::KinematicObject& fallback_robot_object) {
+// Prefers `params.arm_part()` if non-empty; otherwise falls back to the first
+// `move_robot` sub-skill with a non-empty `arm_part()`. Returns an empty
+// reference if neither specifies one.
+intrinsic_proto::world::ObjectReference GetEffectiveArmPart(
+    const intrinsic_proto::skills::PreplanMotionParams& params) {
+  if (!IsEmptyObjectReference(params.arm_part())) {
+    return params.arm_part();
+  }
   for (const auto& skill : params.skills()) {
-    if (skill.has_move_robot() && skill.move_robot().has_arm_part()) {
-      return world.GetKinematicObject(skill.move_robot().arm_part());
+    if (skill.has_move_robot() &&
+        !IsEmptyObjectReference(skill.move_robot().arm_part())) {
+      return skill.move_robot().arm_part();
     }
   }
-  return fallback_robot_object;
+  return {};
 }
 
 absl::Status Preplan(const intrinsic_proto::skills::PreplanMotionParams& params,
@@ -149,6 +150,15 @@ std::unique_ptr<SkillInterface> PreplanMotionSkill::CreateSkill() {
   return std::make_unique<PreplanMotionSkill>();
 }
 
+PreplanMotionSkill::PreplanMotionSkill()
+    : PreplanMotionSkill(icon::DefaultIconChannelFactory()) {}
+
+PreplanMotionSkill::PreplanMotionSkill(
+    std::unique_ptr<assets::dependencies::ChannelFactory> icon_channel_factory)
+    : icon_channel_factory_(std::move(icon_channel_factory)) {
+  CHECK_NE(icon_channel_factory_, nullptr);
+}
+
 absl::StatusOr<intrinsic_proto::skills::Footprint>
 PreplanMotionSkill::GetFootprint(GetFootprintRequest const& request,
                                  GetFootprintContext& context) const {
@@ -178,13 +188,17 @@ PreplanMotionSkill::Execute(ExecuteRequest const& request,
           ? std::move(*motion_planner_service_asset_client)
           : context.motion_planner().ForWorld(world.GetWorldID());
 
-  INTR_ASSIGN_OR_RETURN(const world::KinematicObject fallback_robot_object,
-                        KinematicObjectForPositionPart(
-                            kEquipmentSlot, context.equipment(), world));
-  INTR_ASSIGN_OR_RETURN(const world::KinematicObject robot_object,
-                        GetRobotObject(params, world, fallback_robot_object));
+  INTR_ASSIGN_OR_RETURN(
+      const icon::IconResolvedDependency icon_resolved_dependency,
+      icon::ConnectToIconResolvedDependency(params.robot(),
+                                            *icon_channel_factory_));
+  INTR_ASSIGN_OR_RETURN(
+      const icon::PositionPartWithObject part_with_object,
+      icon_resolved_dependency.GetPositionPartAndKinematicObject(
+          world, GetEffectiveArmPart(params)));
 
-  INTR_RETURN_IF_ERROR(Preplan(params, world, motion_planner, robot_object));
+  INTR_RETURN_IF_ERROR(Preplan(params, world, motion_planner,
+                               part_with_object.kinematic_object));
 
   return nullptr;
 }
@@ -210,10 +224,10 @@ PreplanMotionSkill::Preview(PreviewRequest const& request,
           ? std::move(*motion_planner_service_asset_client)
           : context.motion_planner().ForWorld(world.GetWorldID());
 
-  INTR_ASSIGN_OR_RETURN(const world::KinematicObject fallback_robot_object,
-                        context.GetKinematicObjectForEquipment(kEquipmentSlot));
   INTR_ASSIGN_OR_RETURN(const world::KinematicObject robot_object,
-                        GetRobotObject(params, world, fallback_robot_object));
+                        MoveRobot::GetRobotObjectForPlanning(
+                            params.robot(), GetEffectiveArmPart(params), world,
+                            *icon_channel_factory_));
 
   INTR_RETURN_IF_ERROR(Preplan(params, world, motion_planner, robot_object));
 

@@ -63,7 +63,7 @@ documentation {
     " time derivatives down to jerk) for an individual segment. If not defined,"
     " we will use the application limits of the robot in the application.\n"
     "\n"
-    "The required `robot` resource is a robot controller. Do not confuse this"
+    "The required `robot` parameter is a robot controller. Do not confuse this"
     " with the robot object in the world.\n"
 }
 extended_documentation {
@@ -91,15 +91,6 @@ options {
   }
   cc_config {
     create_skill: "::intrinsic::skills::MoveRobot::CreateSkill"
-  }
-}
-dependencies {
-  required_equipment {
-    key: "robot"
-    value {
-      capability_names: "intrinsic_proto.icon.v1.IconApi"
-      capability_names: "Icon2PositionPart"
-    }
   }
 }
 parameter {

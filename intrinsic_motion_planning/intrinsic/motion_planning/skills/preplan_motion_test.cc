@@ -22,6 +22,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "absl/log/check.h"
 #include "absl/log/log.h"
@@ -29,15 +30,20 @@
 #include "absl/status/status.h"
 #include "absl/status/status_matchers.h"
 #include "absl/status/statusor.h"
-#include "absl/strings/string_view.h"
+#include "absl/strings/str_cat.h"
 #include "internal/testing.h"
+#include "intrinsic/assets/dependencies/fake_channel_factory.h"
+#include "intrinsic/assets/interface_utils.h"
 #include "intrinsic/assets/proto/id.pb.h"
 #include "intrinsic/assets/proto/v1/resolved_dependency.pb.h"
 #include "intrinsic/eigenmath/matchers.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/icon/cc_client/testing/channel_fake.h"
-#include "intrinsic/icon/equipment/testing/equipment_test_utils.h"
+#include "intrinsic/icon/cc_client/testing/rtcl_controller_channel_fake.h"
+#include "intrinsic/icon/equipment/resolved_dependency_utils.h"
 #include "intrinsic/icon/proto/part_status.pb.h"
+#include "intrinsic/icon/proto/v1/service.grpc.pb.h"
+#include "intrinsic/icon/proto/v1/types.pb.h"
 #include "intrinsic/math/pose3.h"
 #include "intrinsic/math/proto/quaternion.pb.h"
 #include "intrinsic/motion_planning/service/motion_planner_service.h"
@@ -50,9 +56,7 @@
 #include "intrinsic/skills/apps/attach_object_to_robot.pb.h"
 #include "intrinsic/skills/apps/detach_object.pb.h"
 #include "intrinsic/skills/apps/update_world.pb.h"
-#include "intrinsic/skills/cc/equipment_pack.h"
 #include "intrinsic/skills/cc/skill_interface.h"
-#include "intrinsic/skills/proto/equipment.pb.h"
 #include "intrinsic/skills/proto/skill_manifest.pb.h"
 #include "intrinsic/skills/proto/skill_service.pb.h"
 #include "intrinsic/skills/testing/skill_test_utils.h"
@@ -75,9 +79,11 @@ using ::absl_testing::StatusIs;
 using ::intrinsic::ParseTextProtoOrDie;
 using ::intrinsic::eigenmath::testing::IsApprox;
 using ::testing::_;
+using ::testing::HasSubstr;
 using ::testing::IsEmpty;
 
-constexpr absl::string_view kRobotLabel = "agilus-04";
+constexpr std::string_view kRobotLabel = "agilus-04";
+constexpr std::string_view kSecondRobotLabel = "agilus-03";
 constexpr char kFrameName[] = "tool_target";
 constexpr char kObjectName[] = "object";
 char const kWorldId[] = "my_world";
@@ -136,15 +142,50 @@ intrinsic_proto::skills::DetachObjectParams CreateDetachObjectParams() {
   return params;
 }
 
-EquipmentPack GetEquipmentPack() {
-  EquipmentPack equipment;
-  CHECK_OK(equipment.Add(
-      PreplanMotionSkill::kEquipmentSlot,
-      icon::Icon2EquipmentHandleBuilder(kRobotLabel, kRobotLabel)
-          .WithPositionControlledPart(icon::test_part_names::kArmName)
-          .WithAdioPart(icon::test_part_names::kADIOName)
-          .Build()));
-  return equipment;
+std::shared_ptr<icon::RtclControllerChannelFake> GetFakeIconChannel(
+    bool multi_arm = false) {
+  std::vector<intrinsic_proto::icon::v1::PartConfig> part_configs =
+      icon::DefaultPartConfigs();
+  for (auto& config : part_configs) {
+    if (config.name() == icon::test_part_names::kArmName) {
+      config.set_part_type_name(icon::kHalArmPartTypeName);
+      config.set_hardware_resource_name(kRobotLabel);
+    } else if (config.name() == icon::test_part_names::kADIOName) {
+      config.set_part_type_name(icon::kHalAdioPartTypeName);
+      config.set_hardware_resource_name(kRobotLabel);
+    } else {
+      if (config.part_type_name().empty()) {
+        config.set_part_type_name("FakePart");
+      }
+      if (config.hardware_resource_name().empty()) {
+        config.set_hardware_resource_name(config.name());
+      }
+    }
+  }
+  if (multi_arm) {
+    intrinsic_proto::icon::v1::PartConfig arm2_config;
+    for (const auto& config : part_configs) {
+      if (config.name() == icon::test_part_names::kArmName) {
+        arm2_config = config;
+        break;
+      }
+    }
+    arm2_config.set_name("arm2");
+    arm2_config.set_part_type_name(icon::kHalArmPartTypeName);
+    arm2_config.set_hardware_resource_name(kSecondRobotLabel);
+    part_configs.push_back(std::move(arm2_config));
+  }
+  return icon::RtclControllerChannelFake::Builder(
+             icon::RtclControllerFakeSession::ValidationMode::kNice,
+             /*control_frequency_hz=*/1000)
+      .Build(part_configs)
+      .value();
+}
+
+intrinsic_proto::assets::v1::ResolvedDependency CreateIconResolvedDependency() {
+  return assets::dependencies::MakeFakeGrpcResolvedDependency(
+      {absl::StrCat(assets::kGrpcUriPrefix,
+                    intrinsic_proto::icon::v1::IconApi::service_full_name())});
 }
 
 TEST(PreplanMotionTest, CreateSkill) {
@@ -172,7 +213,9 @@ class PreplanMotionFixtureTest
         world_service_stub_.get(), object_world_service_stub_.get(),
         world_service_->GetGeometryLibrary());
     motion_planner_stub_ = motion_planner_service_in_process_->GetStub();
+    icon_channel_fake_ = GetFakeIconChannel();
     basic_params_ = intrinsic_proto::skills::PreplanMotionParams();
+    *basic_params_.mutable_robot() = CreateIconResolvedDependency();
     if (use_motion_planner_service_asset_) {
       LOG(INFO) << "Initiating ResolvedDependency on MotionPlannerService for "
                    "PreplanMotionParams ...";
@@ -226,17 +269,21 @@ class PreplanMotionFixtureTest
   absl::StatusOr<std::unique_ptr<google::protobuf::Message>>
   ExecutePreplanMotionTest(
       intrinsic_proto::skills::PreplanMotionParams const& params,
-      eigenmath::VectorNd const& initial) {
-    PreplanMotionSkill skill;
+      eigenmath::VectorNd const& initial, bool expect_success = true,
+      std::shared_ptr<icon::RtclControllerChannelFake> channel_fake = nullptr) {
+    const auto& active_channel =
+        channel_fake != nullptr ? channel_fake : icon_channel_fake_;
+    PreplanMotionSkill skill(
+        std::make_unique<assets::dependencies::FakeChannelFactory>(
+            active_channel->GetChannel()));
     ExecuteRequest request = skill_test_factory_.MakeExecuteRequest(params);
     auto context = skill_test_factory_.MakeExecuteContext({
-        .equipment_pack = GetEquipmentPack(),
         .world_id = std::string(kWorldId),
         .motion_planner_service = motion_planner_stub_,
         .object_world_service = world_service_->NewObjectStub(),
     });
 
-    if (use_motion_planner_service_asset_) {
+    if (use_motion_planner_service_asset_ && expect_success) {
       bool has_move_robot = false;
       for (const auto& skill_call : params.skills()) {
         if (skill_call.has_move_robot()) {
@@ -266,10 +313,11 @@ class PreplanMotionFixtureTest
   PreviewPreplanMotionTest(
       intrinsic_proto::skills::PreplanMotionParams const& params,
       eigenmath::VectorNd const& initial) {
-    PreplanMotionSkill skill;
+    PreplanMotionSkill skill(
+        std::make_unique<assets::dependencies::FakeChannelFactory>(
+            icon_channel_fake_->GetChannel()));
     PreviewRequest request = skill_test_factory_.MakePreviewRequest(params);
     auto context = skill_test_factory_.MakePreviewContext({
-        .equipment_pack = GetEquipmentPack(),
         .world_id = std::string(kWorldId),
         .motion_planner_service = motion_planner_stub_,
         .object_world_service = world_service_->NewObjectStub(),
@@ -290,6 +338,7 @@ class PreplanMotionFixtureTest
   std::shared_ptr<
       intrinsic_proto::motion_planning::v1::MotionPlannerService::Stub>
       motion_planner_stub_;
+  std::shared_ptr<icon::RtclControllerChannelFake> icon_channel_fake_;
   std::optional<world::ObjectWorldClient> world_;
 
   bool use_motion_planner_service_asset_;
@@ -347,7 +396,6 @@ TEST_P(PreplanMotionFixtureTest, GetFootprintDoesNotLockTheUniverse) {
   GetFootprintRequest request =
       skill_test_factory_.MakeGetFootprintRequest(CreatePreplanMotionParams());
   auto context = skill_test_factory_.MakeGetFootprintContext({
-      .equipment_pack = GetEquipmentPack(),
       .world_id = std::string(kWorldId),
       .object_world_service = world_service_->NewObjectStub(),
   });
@@ -357,6 +405,135 @@ TEST_P(PreplanMotionFixtureTest, GetFootprintDoesNotLockTheUniverse) {
   EXPECT_FALSE(default_footprint_result.lock_the_universe());
   EXPECT_THAT(default_footprint_result.object_reservation(), IsEmpty());
   EXPECT_THAT(default_footprint_result.volume(), IsEmpty());
+}
+
+TEST_P(PreplanMotionFixtureTest, ExecuteFailsWhenRobotDependencyIsMissing) {
+  intrinsic_proto::skills::PreplanMotionParams params =
+      CreatePreplanMotionParams();
+  params.clear_robot();
+  eigenmath::VectorNd initial(6);
+  initial << 0, -2, 2, 0, 0, 0;
+
+  EXPECT_THAT(
+      ExecutePreplanMotionTest(params, initial, /*expect_success=*/false),
+      StatusIs(absl::StatusCode::kNotFound,
+               HasSubstr("Interface not found in resolved dependency")));
+}
+
+TEST_P(PreplanMotionFixtureTest,
+       PreviewFailsWhenRobotDependencyIsMissingAndArmPartOmitted) {
+  intrinsic_proto::skills::PreplanMotionParams params =
+      CreatePreplanMotionParams();
+  params.clear_robot();
+  eigenmath::VectorNd initial(6);
+  initial << 0, -2, 2, 0, 0, 0;
+
+  EXPECT_THAT(
+      PreviewPreplanMotionTest(params, initial),
+      StatusIs(absl::StatusCode::kNotFound,
+               HasSubstr("Interface not found in resolved dependency")));
+}
+
+TEST_P(PreplanMotionFixtureTest, ExecuteFailsWithMultiArmWhenArmPartOmitted) {
+  auto multi_arm_channel = GetFakeIconChannel(/*multi_arm=*/true);
+  intrinsic_proto::skills::PreplanMotionParams params =
+      CreatePreplanMotionParams();
+  eigenmath::VectorNd initial(6);
+  initial << 0, -2, 2, 0, 0, 0;
+
+  EXPECT_THAT(ExecutePreplanMotionTest(
+                  params, initial, /*expect_success=*/false, multi_arm_channel),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+}
+
+TEST_P(PreplanMotionFixtureTest,
+       ExecuteSucceedsWithMultiArmWhenArmPartSetOnParams) {
+  auto multi_arm_channel = GetFakeIconChannel(/*multi_arm=*/true);
+  intrinsic_proto::skills::PreplanMotionParams params =
+      CreatePreplanMotionParams();
+  params.mutable_arm_part()->mutable_by_name()->set_object_name(
+      std::string(kRobotLabel));
+  eigenmath::VectorNd initial(6);
+  initial << 0, -2, 2, 0, 0, 0;
+
+  EXPECT_OK(ExecutePreplanMotionTest(params, initial, /*expect_success=*/true,
+                                     multi_arm_channel));
+}
+
+TEST_P(PreplanMotionFixtureTest,
+       ExecuteSucceedsWithMultiArmWhenArmPartSetOnMoveRobotSubSkill) {
+  auto multi_arm_channel = GetFakeIconChannel(/*multi_arm=*/true);
+  intrinsic_proto::skills::PreplanMotionParams params =
+      CreatePreplanMotionParams();
+  for (auto& skill : *params.mutable_skills()) {
+    if (skill.has_move_robot()) {
+      skill.mutable_move_robot()
+          ->mutable_arm_part()
+          ->mutable_by_name()
+          ->set_object_name(std::string(kRobotLabel));
+    }
+  }
+  eigenmath::VectorNd initial(6);
+  initial << 0, -2, 2, 0, 0, 0;
+
+  EXPECT_OK(ExecutePreplanMotionTest(params, initial, /*expect_success=*/true,
+                                     multi_arm_channel));
+}
+
+TEST_P(PreplanMotionFixtureTest, ExecuteFailsWhenArmPartDoesNotBelongToRobot) {
+  intrinsic_proto::skills::PreplanMotionParams params =
+      CreatePreplanMotionParams();
+  params.mutable_arm_part()->mutable_by_name()->set_object_name(
+      std::string(kSecondRobotLabel));
+  eigenmath::VectorNd initial(6);
+  initial << 0, -2, 2, 0, 0, 0;
+
+  EXPECT_THAT(
+      ExecutePreplanMotionTest(params, initial, /*expect_success=*/false),
+      StatusIs(absl::StatusCode::kInvalidArgument));
+}
+
+TEST_P(PreplanMotionFixtureTest,
+       PreviewSucceedsWithExplicitArmPartWithoutRobotDependency) {
+  intrinsic_proto::skills::PreplanMotionParams params =
+      CreatePreplanMotionParams();
+  params.clear_robot();
+  params.mutable_arm_part()->mutable_by_name()->set_object_name(
+      std::string(kRobotLabel));
+  eigenmath::VectorNd initial(6);
+  initial << 0, -2, 2, 0, 0, 0;
+
+  EXPECT_OK(PreviewPreplanMotionTest(params, initial));
+}
+
+TEST_P(PreplanMotionFixtureTest,
+       PreviewSucceedsWithMoveRobotSubSkillArmPartWithoutRobotDependency) {
+  intrinsic_proto::skills::PreplanMotionParams params =
+      CreatePreplanMotionParams();
+  params.clear_robot();
+  for (auto& skill : *params.mutable_skills()) {
+    if (skill.has_move_robot()) {
+      skill.mutable_move_robot()
+          ->mutable_arm_part()
+          ->mutable_by_name()
+          ->set_object_name(std::string(kRobotLabel));
+    }
+  }
+  eigenmath::VectorNd initial(6);
+  initial << 0, -2, 2, 0, 0, 0;
+
+  EXPECT_OK(PreviewPreplanMotionTest(params, initial));
+}
+
+TEST_P(PreplanMotionFixtureTest,
+       PreviewFallsBackToIconWhenArmPartIsEmptyObjectReference) {
+  intrinsic_proto::skills::PreplanMotionParams params =
+      CreatePreplanMotionParams();
+  params.mutable_arm_part();
+  eigenmath::VectorNd initial(6);
+  initial << 0, -2, 2, 0, 0, 0;
+
+  EXPECT_OK(PreviewPreplanMotionTest(params, initial));
 }
 
 INSTANTIATE_TEST_SUITE_P(

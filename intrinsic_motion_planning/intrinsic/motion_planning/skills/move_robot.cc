@@ -23,6 +23,7 @@
 
 #include "absl/base/no_destructor.h"
 #include "absl/cleanup/cleanup.h"
+#include "absl/log/check.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -33,21 +34,17 @@
 #include "absl/time/time.h"
 #include "google/protobuf/duration.pb.h"
 #include "google/protobuf/message.h"
-#include "intrinsic/assets/dependencies/utils.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/assets/proto/v1/resolved_dependency.pb.h"
-#include "intrinsic/connect/cc/grpc/channel.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/icon/cc_client/client.h"
-#include "intrinsic/icon/equipment/channel_factory.h"
-#include "intrinsic/icon/equipment/equipment_utils.h"
-#include "intrinsic/icon/equipment/icon_equipment.pb.h"
+#include "intrinsic/icon/equipment/resolved_dependency_utils.h"
 #include "intrinsic/icon/proto/cart_space_conversion.h"
 #include "intrinsic/icon/proto/generic_part_config.pb.h"
 #include "intrinsic/icon/proto/joint_space.pb.h"
 #include "intrinsic/icon/proto/joint_state_conversion.h"
 #include "intrinsic/icon/proto/part_status.pb.h"
 #include "intrinsic/icon/proto/v1/condition_types.pb.h"
-#include "intrinsic/icon/skills/util/position_part_util.h"
 #include "intrinsic/icon/utils/arm_utils.h"
 #include "intrinsic/icon/utils/realtime_status_or.h"
 #include "intrinsic/kinematics/types/cartesian_limits.h"
@@ -78,17 +75,14 @@
 #include "intrinsic/motion_planning/skills/motion_planning_util.h"
 #include "intrinsic/motion_planning/skills/move_robot.pb.h"
 #include "intrinsic/motion_planning/trajectory_execution_utils.h"
-#include "intrinsic/skills/cc/equipment_pack.h"
 #include "intrinsic/skills/cc/skill_data.h"
 #include "intrinsic/skills/cc/skill_interface.h"
 #include "intrinsic/skills/cc/skill_utils.h"
-#include "intrinsic/skills/proto/equipment.pb.h"
 #include "intrinsic/skills/proto/footprint.pb.h"
 #include "intrinsic/skills/proto/skill_service.pb.h"
 #include "intrinsic/skills/proto/skills.pb.h"
 #include "intrinsic/stats/scoped_span.h"
 #include "intrinsic/util/eigen.h"
-#include "intrinsic/util/grpc/channel_interface.h"
 #include "intrinsic/util/proto_time.h"
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/world/objects/kinematic_object.h"
@@ -96,6 +90,7 @@
 #include "intrinsic/world/proto/collision_settings.pb.h"
 #include "intrinsic/world/proto/object_world_refs.pb.h"
 #include "intrinsic/world/proto/object_world_updates.pb.h"
+#include "intrinsic/world/util/object_reference_utils.h"
 
 namespace intrinsic::skills {
 
@@ -104,8 +99,6 @@ using ::intrinsic::motion_planning::MotionPlannerClient;
 constexpr char kMoveRobotSkillName[] = "move_robot";
 
 namespace {
-
-using ::intrinsic::connect::kGrpcClientConnectDefaultTimeout;
 
 // Time to wait for the robot to settle after the planned move is`done`.
 constexpr double kDefaultSettlingTimeoutSeconds = 2.0;
@@ -120,10 +113,15 @@ struct RobotParameters {
 };
 
 absl::StatusOr<RobotParameters> ReadICONArmParams(
-    const std::string& arm_part_name, icon::Client& icon_client) {
-  INTR_ASSIGN_OR_RETURN(auto robot_config, icon_client.GetConfig());
-  INTR_ASSIGN_OR_RETURN(intrinsic_proto::icon::GenericPartConfig part_config,
-                        robot_config.GetGenericPartConfig(arm_part_name));
+    absl::string_view arm_part_name,
+    const icon::IconResolvedDependency& icon_resolved_dependency) {
+  auto it = icon_resolved_dependency.part_configs.find(arm_part_name);
+  if (it == icon_resolved_dependency.part_configs.end()) {
+    return absl::NotFoundError(absl::StrCat(
+        "Part named \"", arm_part_name, "\" not found in robot part config."));
+  }
+  const intrinsic_proto::icon::GenericPartConfig& part_config =
+      it->second.generic_config();
   if (!part_config.has_joint_limits_config()) {
     return absl::FailedPreconditionError(absl::StrCat(
         "Part '", arm_part_name, "' does not have JointLimits config."));
@@ -474,40 +472,47 @@ MoveRobot::ValidateSolution(
 }
 
 std::unique_ptr<SkillInterface> MoveRobot::CreateSkill() {
-  return std::make_unique<MoveRobot>(
-      std::make_unique<icon::DefaultChannelFactory>());
+  return std::make_unique<MoveRobot>();
 }
 
-MoveRobot::MoveRobot(std::unique_ptr<icon::ChannelFactory> icon_channel_factory)
-    : icon_channel_factory_(std::move(icon_channel_factory)) {}
+MoveRobot::MoveRobot() : MoveRobot(icon::DefaultIconChannelFactory()) {}
+
+MoveRobot::MoveRobot(
+    std::unique_ptr<assets::dependencies::ChannelFactory> icon_channel_factory)
+    : icon_channel_factory_(std::move(icon_channel_factory)) {
+  CHECK_NE(icon_channel_factory_, nullptr);
+}
+
+absl::StatusOr<world::KinematicObject> MoveRobot::GetRobotObjectForPlanning(
+    const intrinsic_proto::assets::v1::ResolvedDependency& robot,
+    const intrinsic_proto::world::ObjectReference& arm_part,
+    const world::ObjectWorldClient& world,
+    const assets::dependencies::ChannelFactory& icon_channel_factory) {
+  if (!IsEmptyObjectReference(arm_part)) {
+    return world.GetKinematicObject(arm_part);
+  }
+  INTR_ASSIGN_OR_RETURN(
+      const icon::IconResolvedDependency icon_resolved_dependency,
+      icon::ConnectToIconResolvedDependency(robot, icon_channel_factory));
+  INTR_ASSIGN_OR_RETURN(
+      const icon::PositionPartWithObject part_with_object,
+      icon_resolved_dependency.GetPositionPartAndKinematicObject(world));
+  return part_with_object.kinematic_object;
+}
 
 absl::StatusOr<intrinsic_proto::skills::Footprint> MoveRobot::GetFootprint(
     const GetFootprintRequest& request, GetFootprintContext& context) const {
   INTR_ASSIGN_OR_RETURN(
       const intrinsic_proto::skills::MoveRobotParams params,
       request.params<intrinsic_proto::skills::MoveRobotParams>());
-  // If there is an arm selected, we will use this one. Otherwise, we will
-  // use the robot from the equipment slot. In execute, it is checked that there
-  // is only one robot in the world in this case.
-  std::optional<world::KinematicObject> robot_object;
+  INTR_ASSIGN_OR_RETURN(const world::KinematicObject robot_object,
+                        GetRobotObjectForPlanning(
+                            params.robot(), params.arm_part(),
+                            context.object_world(), *icon_channel_factory_));
   // MoveRobot at least needs to modify the robot.
-  intrinsic_proto::skills::Footprint out;
-  if (params.has_arm_part()) {
-    out = CreateObjectReservationFootprint(
-        params.arm_part().by_name(),
-        intrinsic_proto::skills::ObjectWorldReservation::WRITE);
-    INTR_ASSIGN_OR_RETURN(
-        robot_object,
-        context.object_world().GetKinematicObject(params.arm_part()));
-  } else {
-    INTR_ASSIGN_OR_RETURN(
-        const world::KinematicObject robot,
-        context.GetKinematicObjectForEquipment(MoveRobot::kEquipmentSlot));
-    out = CreateObjectReservationFootprint(
-        robot.Name().value(),
-        intrinsic_proto::skills::ObjectWorldReservation::WRITE);
-    robot_object = robot;
-  }
+  intrinsic_proto::skills::Footprint out = CreateObjectReservationFootprint(
+      robot_object.Name().value(),
+      intrinsic_proto::skills::ObjectWorldReservation::WRITE);
 
   // Compute and store the motion plan.
   INTR_ASSIGN_OR_RETURN(
@@ -782,43 +787,25 @@ absl::StatusOr<std::unique_ptr<google::protobuf::Message>> MoveRobot::Execute(
       request.params<intrinsic_proto::skills::MoveRobotParams>());
   INTR_RETURN_IF_ERROR(ValidateInputParams(parameters));
 
-  INTR_ASSIGN_OR_RETURN(auto handle,
-                        context.equipment().GetHandle(kEquipmentSlot));
-  INTR_ASSIGN_OR_RETURN(const auto connection_config,
-                        skills::GetConnectionParamsFromHandle(handle));
-
   logger.Start("connect to icon and read params");
   const absl::Time icon_channel_creation_start_time = absl::Now();
   INTR_ASSIGN_OR_RETURN(
-      std::shared_ptr<ChannelInterface> icon_channel,
-      icon_channel_factory_->MakeChannel(connection_config,
-                                         kGrpcClientConnectDefaultTimeout));
-  if (icon_channel == nullptr) {
-    return absl::InternalError("Failed to create ICON channel.");
-  }
+      const icon::IconResolvedDependency icon_resolved_dependency,
+      icon::ConnectToIconResolvedDependency(parameters.robot(),
+                                            *icon_channel_factory_));
   const double icon_channel_creation_duration_seconds =
       absl::ToDoubleSeconds(absl::Now() - icon_channel_creation_start_time);
   LOG(INFO) << "ICON Channel creation took "
             << icon_channel_creation_duration_seconds << " s.";
-  icon::Client icon_client(icon_channel);
+  icon::Client icon_client(icon_resolved_dependency.channel);
 
-  // We look into the resource data to find the parts to control. If multiple
-  // parts are specified, we error unless the user has provided us with a part
-  // name to disambiguate.
-  //
-  // Long term we would replace this with talking to icon directly to reduce the
-  // amount of skill specific information carried by the assets framework.
   INTR_ASSIGN_OR_RETURN(
-      auto position_part,
-      context.equipment().Unpack<intrinsic_proto::icon::Icon2PositionPart>(
-          MoveRobot::kEquipmentSlot, icon::kIcon2PositionPartKey),
-      _ << "Failed to find Icon2PositionPart in equipment data.");
-  INTR_ASSIGN_OR_RETURN(
-      const skills::ArmPartInformation arm_part_info,
-      skills::GetArmPartInformation(
-          position_part, world,
-          parameters.has_arm_part() ? std::make_optional(parameters.arm_part())
-                                    : std::nullopt));
+      const icon::PositionPartWithObject part_with_object,
+      icon_resolved_dependency.GetPositionPartAndKinematicObject(
+          world, parameters.arm_part()));
+  const std::string& arm_part_name = part_with_object.part_name;
+  const world::KinematicObject& kinematic_object =
+      part_with_object.kinematic_object;
 
   std::optional<intrinsic_proto::skills::MoveRobotInternalData>
       internal_data_proto;
@@ -827,15 +814,11 @@ absl::StatusOr<std::unique_ptr<google::protobuf::Message>> MoveRobot::Execute(
       GetSkillData().Get<intrinsic_proto::skills::MoveRobotInternalData>(
           context.context_id(), "plan"));
 
-  // Find the right object in the world.
-  INTR_ASSIGN_OR_RETURN(world::KinematicObject kinematic_object,
-                        world.GetKinematicObject(arm_part_info.object));
-
   // This Cleanup will ensure the joint position of the robot is updated in the
   // world no matter how we exit.
-  absl::Cleanup update_robot_on_exit = [&arm_part_info, &icon_client,
+  absl::Cleanup update_robot_on_exit = [&arm_part_name, &icon_client,
                                         &kinematic_object, &world]() {
-    auto part_status_or = icon_client.GetSinglePartStatus(arm_part_info.name);
+    auto part_status_or = icon_client.GetSinglePartStatus(arm_part_name);
     if (!part_status_or.ok()) {
       LOG(WARNING) << "Failed to get part status upon finishing Execute.";
       return;
@@ -853,7 +836,7 @@ absl::StatusOr<std::unique_ptr<google::protobuf::Message>> MoveRobot::Execute(
   // position from ICON if available, otherwise use the sensed position.
   INTR_ASSIGN_OR_RETURN(const eigenmath::VectorXd starting_configuration,
                         GetPreviouslyCommandedJointPositionFromIconIfAvailable(
-                            icon_client, arm_part_info.name));
+                            icon_client, arm_part_name));
   INTR_RETURN_IF_ERROR(
       world.UpdateJointPositions(kinematic_object, starting_configuration));
 
@@ -863,8 +846,9 @@ absl::StatusOr<std::unique_ptr<google::protobuf::Message>> MoveRobot::Execute(
   std::vector<intrinsic_proto::motion_planning::v1::MotionEvent>
       preplanned_motion_events;
 
-  INTR_ASSIGN_OR_RETURN(RobotParameters icon_arm_params,
-                        ReadICONArmParams(arm_part_info.name, icon_client));
+  INTR_ASSIGN_OR_RETURN(
+      RobotParameters icon_arm_params,
+      ReadICONArmParams(arm_part_name, icon_resolved_dependency));
   if (internal_data_proto.has_value()) {
     INTR_ASSIGN_OR_RETURN(
         preplanned_solution,
@@ -951,7 +935,7 @@ absl::StatusOr<std::unique_ptr<google::protobuf::Message>> MoveRobot::Execute(
         move_until_signal_condition,
         TranslateMoveUntilSignalParametersToCondition(
             parameters.execution_parameters().move_until_signal_parameters(),
-            context.equipment()));
+            icon_resolved_dependency));
   }
 
   // If the move until signal feature is on and if the robot motion is
@@ -971,9 +955,9 @@ absl::StatusOr<std::unique_ptr<google::protobuf::Message>> MoveRobot::Execute(
   const absl::Time execute_joint_trajectory_start_time = absl::Now();
   INTR_RETURN_IF_ERROR(
       motion_planning::ExecuteJointTrajectory(
-          context.logging_context().data_logger_context, icon_channel,
-          arm_part_info.name, preplanned_solution.value(),
-          kDefaultSettlingTimeoutSeconds,
+          context.logging_context().data_logger_context,
+          icon_resolved_dependency.channel, arm_part_name,
+          preplanned_solution.value(), kDefaultSettlingTimeoutSeconds,
           !parameters.execution_parameters().ignore_is_settled_condition(),
           context.canceller(), move_until_signal_condition,
           &stopped_on_signal
@@ -1003,15 +987,10 @@ absl::StatusOr<std::unique_ptr<::google::protobuf::Message>> MoveRobot::Preview(
       const intrinsic_proto::skills::MoveRobotParams params,
       request.params<intrinsic_proto::skills::MoveRobotParams>());
 
-  std::optional<world::KinematicObject> robot_object;
-  if (params.has_arm_part()) {
-    INTR_ASSIGN_OR_RETURN(
-        robot_object,
-        context.object_world().GetKinematicObject(params.arm_part()));
-  } else {
-    INTR_ASSIGN_OR_RETURN(
-        robot_object, context.GetKinematicObjectForEquipment(kEquipmentSlot));
-  }
+  INTR_ASSIGN_OR_RETURN(const world::KinematicObject robot_object,
+                        GetRobotObjectForPlanning(
+                            params.robot(), params.arm_part(),
+                            context.object_world(), *icon_channel_factory_));
 
   INTR_ASSIGN_OR_RETURN(
       const intrinsic_proto::skills::MoveRobotInternalData internal_data,
@@ -1026,7 +1005,7 @@ absl::StatusOr<std::unique_ptr<::google::protobuf::Message>> MoveRobot::Preview(
                           ToAbslDuration(trajectory.time_since_start(i)));
     absl::Duration duration = current_time - previous_time;
     intrinsic_proto::world::ObjectWorldUpdates updates =
-        CreateUpdateForPosition(*robot_object, trajectory.state(i).position());
+        CreateUpdateForPosition(robot_object, trajectory.state(i).position());
     for (const auto& update : updates.updates()) {
       INTR_RETURN_IF_ERROR(
           context.RecordWorldUpdate(update, /*elapsed=*/duration, duration));

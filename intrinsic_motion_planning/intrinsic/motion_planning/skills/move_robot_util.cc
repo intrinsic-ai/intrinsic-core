@@ -14,13 +14,13 @@
 
 #include "intrinsic/motion_planning/skills/move_robot_util.h"
 
+#include <string>
+
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
-#include "absl/strings/string_view.h"
 #include "google/protobuf/any.pb.h"
 #include "intrinsic/icon/cc_client/state_variable_path.h"
-#include "intrinsic/icon/equipment/equipment_utils.h"
-#include "intrinsic/icon/equipment/icon_equipment.pb.h"
+#include "intrinsic/icon/equipment/resolved_dependency_utils.h"
 #include "intrinsic/icon/proto/joint_space.pb.h"
 #include "intrinsic/math/proto/pose.pb.h"
 #include "intrinsic/math/proto/quaternion.pb.h"
@@ -223,7 +223,7 @@ absl::Status ValidateMoveUntilSignal(
 absl::StatusOr<intrinsic_proto::icon::v1::Condition>
 TranslateMoveUntilSignalParametersToCondition(
     const intrinsic_proto::skills::MoveUntilSignalParameters& params,
-    const EquipmentPack& equipment) {
+    const icon::IconResolvedDependency& icon_resolved_dependency) {
   INTR_RETURN_IF_ERROR(ValidateMoveUntilSignal(params));
 
   if (params.has_move_until_signal_condition()) {
@@ -231,36 +231,14 @@ TranslateMoveUntilSignalParametersToCondition(
   }
 
   std::string adio_part_name;
-  if (params.has_adio_part_name()) {
+  if (params.has_adio_part_name() && !params.adio_part_name().empty()) {
     adio_part_name = params.adio_part_name();
   } else {
-    // If the user has not provided an adio part name, pick it from the icon
-    // equipment if it isn't ambiguous and we are not directly specifying an
+    // If the user has not provided an adio part name, pick it from the ICON
+    // instance if it isn't ambiguous and we are not directly specifying an
     // ICON Condition.
-    auto maybe_adio_part =
-        equipment.Unpack<intrinsic_proto::icon::Icon2AdioPart>(
-            "robot", icon::kIcon2AdioPartKey);
-    if (!maybe_adio_part.ok()) {
-      return absl::InvalidArgumentError(
-          absl::StrCat("Failed to find Icon2AdioPart in equipment data and "
-                       "move until signal was requested. Error: ",
-                       maybe_adio_part.status()));
-    }
-    if (maybe_adio_part->icon_parts_size() > 1) {
-      return absl::InvalidArgumentError(
-          "No adio_part_name was given, and the given ICON instance has "
-          "multiple. Please specify 'adio_part_name' to select one part to "
-          "use.");
-    }
-    if (maybe_adio_part->icon_parts().empty()) {
-      // TODO(keegang): Do we have to worry about version mismatch between the
-      // resource registry (which sets the resource data) and the skill? I.e.,
-      // if this skill runs against an old resource registry, the map field
-      // will NOT be set.
-      return absl::InvalidArgumentError(
-          "No adio_part_name was given, and none were provided in the map.");
-    }
-    adio_part_name = maybe_adio_part->icon_parts(0);
+    INTR_ASSIGN_OR_RETURN(adio_part_name,
+                          icon_resolved_dependency.GetAdioPartName());
   }
 
   const bool value_of_signal = params.has_value_of_signal()

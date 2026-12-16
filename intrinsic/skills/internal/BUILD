@@ -115,28 +115,6 @@ cc_library(
 )
 
 cc_library(
-    name = "kinematic_object_for_position_part",
-    srcs = ["kinematic_object_for_position_part.cc"],
-    hdrs = ["kinematic_object_for_position_part.h"],
-    deps = [
-        "//intrinsic_control/intrinsic/icon/equipment:equipment_utils",
-        "//intrinsic_sdk/intrinsic/skills/cc:equipment_pack",
-        "//intrinsic_sdk/intrinsic/util/status:status_macros",
-        "//intrinsic_sdk/intrinsic/world/objects:kinematic_object",
-        "//intrinsic_sdk/intrinsic/world/objects:object_world_client",
-        "//intrinsic_sdk/intrinsic/world/objects:object_world_ids",
-        "@abseil-cpp//absl/log",
-        "@abseil-cpp//absl/status",
-        "@abseil-cpp//absl/status:statusor",
-        "@abseil-cpp//absl/strings",
-        "@abseil-cpp//absl/strings:string_view",
-        "@intrinsic_apis//intrinsic/icon/equipment:icon_equipment_cc_proto",
-        "@intrinsic_apis//intrinsic/logging/proto:context_cc_proto",
-        "@intrinsic_apis//intrinsic/resources/proto:resource_handle_cc_proto",
-    ],
-)
-
-cc_library(
     name = "world_service_utils",
     srcs = ["world_service_utils.cc"],
     hdrs = ["world_service_utils.h"],

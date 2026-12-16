@@ -19,6 +19,7 @@
 
 #include "absl/status/statusor.h"
 #include "google/protobuf/message.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/motion_planning/skills/preplan_motion.pb.h"
 #include "intrinsic/skills/cc/skill_interface.h"
 #include "intrinsic/skills/proto/footprint.pb.h"
@@ -29,9 +30,12 @@ namespace skills {
 
 class PreplanMotionSkill : public SkillInterface {
  public:
-  static constexpr char kEquipmentSlot[] = "robot";
-
   static std::unique_ptr<SkillInterface> CreateSkill();
+
+  PreplanMotionSkill();
+  explicit PreplanMotionSkill(
+      std::unique_ptr<assets::dependencies::ChannelFactory>
+          icon_channel_factory);
   ~PreplanMotionSkill() override = default;
 
   // Skill implementation
@@ -44,6 +48,11 @@ class PreplanMotionSkill : public SkillInterface {
 
   absl::StatusOr<std::unique_ptr<::google::protobuf::Message>> Preview(
       PreviewRequest const& request, PreviewContext& context) override;
+
+ private:
+  // Factory used to create gRPC channels to ICON. Injected so tests can pass
+  // `assets::dependencies::FakeChannelFactory` with in-process channels.
+  std::unique_ptr<assets::dependencies::ChannelFactory> icon_channel_factory_;
 };
 
 }  // namespace skills

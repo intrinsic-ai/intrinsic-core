@@ -17,10 +17,10 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "intrinsic/icon/equipment/resolved_dependency_utils.h"
 #include "intrinsic/icon/proto/v1/condition_types.pb.h"
 #include "intrinsic/motion_planning/proto/v1/motion_specification.pb.h"
 #include "intrinsic/motion_planning/skills/move_robot.pb.h"
-#include "intrinsic/skills/cc/equipment_pack.h"
 
 namespace intrinsic::skills {
 
@@ -31,12 +31,12 @@ absl::Status ValidateMoveUntilSignal(
 // Translates MoveUntilSignalParameters to a core ICON Condition.
 //
 // If the parameters do not specify an adio_part_name, we attempt to deduce it
-// from the equipment registry. If the equipment specifies a single ADIO part,
-// we use it, otherwise we return an error.
+// from `icon_resolved_dependency`. If the ICON instance specifies a single ADIO
+// part, we use it, otherwise we return an error.
 absl::StatusOr<intrinsic_proto::icon::v1::Condition>
 TranslateMoveUntilSignalParametersToCondition(
     const intrinsic_proto::skills::MoveUntilSignalParameters& params,
-    const EquipmentPack& equipment);
+    const icon::IconResolvedDependency& icon_resolved_dependency);
 
 absl::StatusOr<intrinsic_proto::motion_planning::v1::MotionSpecification>
 CreateMotionSpecificationFromMoveRobotSkillParams(

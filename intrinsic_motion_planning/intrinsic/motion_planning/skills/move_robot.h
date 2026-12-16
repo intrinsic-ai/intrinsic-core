@@ -23,8 +23,9 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
 #include "google/protobuf/message.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
+#include "intrinsic/assets/proto/v1/resolved_dependency.pb.h"
 #include "intrinsic/eigenmath/types.h"
-#include "intrinsic/icon/equipment/channel_factory.h"
 #include "intrinsic/kinematics/types/cartesian_limits.h"
 #include "intrinsic/kinematics/types/joint_limits_xd.h"
 #include "intrinsic/motion_planning/motion_planner_client.h"
@@ -35,16 +36,18 @@
 #include "intrinsic/skills/proto/footprint.pb.h"
 #include "intrinsic/skills/proto/skill_service.pb.h"
 #include "intrinsic/world/objects/kinematic_object.h"
+#include "intrinsic/world/objects/object_world_client.h"
+#include "intrinsic/world/proto/object_world_refs.pb.h"
 
 namespace intrinsic::skills {
 
 class MoveRobot final : public SkillInterface {
  public:
-  static constexpr char kEquipmentSlot[] = "robot";
   static std::unique_ptr<SkillInterface> CreateSkill();
 
-  explicit MoveRobot(
-      std::unique_ptr<icon::ChannelFactory> icon_channel_factory);
+  MoveRobot();
+  explicit MoveRobot(std::unique_ptr<assets::dependencies::ChannelFactory>
+                         icon_channel_factory);
 
   MoveRobot(MoveRobot const&) = delete;
   MoveRobot& operator=(MoveRobot const&) = delete;
@@ -115,6 +118,17 @@ class MoveRobot final : public SkillInterface {
       intrinsic_proto::data_logger::Context const& context =
           intrinsic_proto::data_logger::Context());
 
+  // Resolves the robot's kinematic object for `GetFootprint` / `Preview`.
+  // If `arm_part` is explicitly set, looks it up directly in `world` without
+  // connecting to ICON so footprinting and preview work without a running ICON
+  // instance (e.g., in draft simulation). Otherwise, queries ICON to resolve
+  // the single arm part.
+  static absl::StatusOr<world::KinematicObject> GetRobotObjectForPlanning(
+      const intrinsic_proto::assets::v1::ResolvedDependency& robot,
+      const intrinsic_proto::world::ObjectReference& arm_part,
+      const world::ObjectWorldClient& world,
+      const assets::dependencies::ChannelFactory& icon_channel_factory);
+
  protected:
   absl::Status ValidateInputParams(
       intrinsic_proto::skills::MoveRobotParams const& params) const;
@@ -136,10 +150,6 @@ class MoveRobot final : public SkillInterface {
   bool JointLimitsAreApproximate(JointLimitsXd const& robot_limits,
                                  JointLimitsXd const& world_limits) const;
 
-  // Factory used to instantiate the connection to ICON. This is injected so
-  // that tests can use FakeChannelFactory.
-  std::unique_ptr<icon::ChannelFactory> icon_channel_factory_;
-
   // We pass the current_joint_position separately from the robot_object so that
   // we have the joint of using either the sensed value, or the last commanded
   // joint position.
@@ -150,6 +160,11 @@ class MoveRobot final : public SkillInterface {
       intrinsic_proto::skills::MoveRobotExecutionPlan const& execution_plan,
       JointLimitsXd const& icon_application_limits,
       CartesianLimits const& icon_cartesian_limits) const;
+
+ private:
+  // Factory used to create gRPC channels to ICON. Injected so tests can pass
+  // `assets::dependencies::FakeChannelFactory` with in-process channels.
+  std::unique_ptr<assets::dependencies::ChannelFactory> icon_channel_factory_;
 };
 
 }  // namespace intrinsic::skills

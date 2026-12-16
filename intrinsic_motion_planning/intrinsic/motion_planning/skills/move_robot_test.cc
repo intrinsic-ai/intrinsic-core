@@ -21,6 +21,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -39,7 +40,10 @@
 #include "absl/time/time.h"
 #include "google/protobuf/util/message_differencer.h"
 #include "internal/testing.h"
+#include "intrinsic/assets/dependencies/fake_channel_factory.h"
+#include "intrinsic/assets/interface_utils.h"
 #include "intrinsic/assets/proto/id.pb.h"
+#include "intrinsic/assets/proto/v1/resolved_dependency.pb.h"
 #include "intrinsic/assets/testing/id_test_utils.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/icon/actions/adio_info.h"
@@ -52,11 +56,7 @@
 #include "intrinsic/icon/cc_client/testing/rtcl_controller_fake_session.h"
 #include "intrinsic/icon/common/builtins.h"
 #include "intrinsic/icon/common/id_types.h"
-#include "intrinsic/icon/equipment/channel_factory.h"
-#include "intrinsic/icon/equipment/equipment_utils.h"
-#include "intrinsic/icon/equipment/icon_equipment.pb.h"
-#include "intrinsic/icon/equipment/testing/equipment_test_utils.h"
-#include "intrinsic/icon/equipment/testing/fake_channel_factory.h"
+#include "intrinsic/icon/equipment/resolved_dependency_utils.h"
 #include "intrinsic/icon/proto/cart_space_conversion.h"
 #include "intrinsic/icon/proto/generic_part_config.pb.h"
 #include "intrinsic/icon/proto/io_block.pb.h"
@@ -64,7 +64,9 @@
 
 #include "intrinsic/icon/proto/v1/motion_event_types.pb.h"
 
+#include "intrinsic/icon/proto/v1/service.grpc.pb.h"
 #include "intrinsic/icon/proto/v1/service.pb.h"
+#include "intrinsic/icon/proto/v1/types.pb.h"
 #include "intrinsic/icon/skills/update_robot_joint_positions.pb.h"
 #include "intrinsic/kinematics/types/cartesian_limits.h"
 #include "intrinsic/kinematics/types/joint_limits.h"
@@ -82,11 +84,9 @@
 #include "intrinsic/motion_planning/skills/move_robot.pb.h"
 #include "intrinsic/motion_planning/service/motion_planner_service_in_process.h"
 #include "intrinsic/skills/apps/testing/test_world.h"
-#include "intrinsic/skills/cc/equipment_pack.h"
 #include "intrinsic/skills/cc/skill_data.h"
 #include "intrinsic/skills/cc/skill_interface.h"
 #include "intrinsic/skills/internal/skill_service_client.h"
-#include "intrinsic/skills/proto/equipment.pb.h"
 #include "intrinsic/skills/proto/skill_manifest.pb.h"
 #include "intrinsic/skills/proto/skill_service.pb.h"
 #include "intrinsic/skills/testing/skill_test_utils.h"
@@ -156,7 +156,64 @@ struct MoveRobotTestParams {
 
   icon::RtclControllerFakeSession::ValidationMode validation_mode =
       icon::RtclControllerFakeSession::ValidationMode::kNice;
+  bool multi_arm = false;
+  bool multi_adio = false;
 };
+
+std::vector<intrinsic_proto::icon::v1::PartConfig> CreateTestPartConfigs(
+    bool multi_arm = false, bool multi_adio = false) {
+  std::vector<intrinsic_proto::icon::v1::PartConfig> part_configs =
+      icon::DefaultPartConfigs();
+  for (auto& config : part_configs) {
+    if (config.name() == icon::test_part_names::kArmName) {
+      config.set_part_type_name(icon::kHalArmPartTypeName);
+      config.set_hardware_resource_name(kRobotLabel);
+    } else if (config.name() == icon::test_part_names::kADIOName) {
+      config.set_part_type_name(icon::kHalAdioPartTypeName);
+      config.set_hardware_resource_name(kRobotLabel);
+    } else {
+      if (config.part_type_name().empty()) {
+        config.set_part_type_name("FakePart");
+      }
+      if (config.hardware_resource_name().empty()) {
+        config.set_hardware_resource_name(config.name());
+      }
+    }
+  }
+  if (multi_arm) {
+    intrinsic_proto::icon::v1::PartConfig arm2_config;
+    for (const auto& config : part_configs) {
+      if (config.name() == icon::test_part_names::kArmName) {
+        arm2_config = config;
+        break;
+      }
+    }
+    arm2_config.set_name("arm2");
+    arm2_config.set_part_type_name(icon::kHalArmPartTypeName);
+    arm2_config.set_hardware_resource_name("agilus-03");
+    part_configs.push_back(std::move(arm2_config));
+  }
+  if (multi_adio) {
+    intrinsic_proto::icon::v1::PartConfig adio2_config;
+    for (const auto& config : part_configs) {
+      if (config.name() == icon::test_part_names::kADIOName) {
+        adio2_config = config;
+        break;
+      }
+    }
+    adio2_config.set_name("adio2");
+    adio2_config.set_part_type_name(icon::kHalAdioPartTypeName);
+    adio2_config.set_hardware_resource_name("adio2_hw");
+    part_configs.push_back(std::move(adio2_config));
+  }
+  return part_configs;
+}
+
+intrinsic_proto::assets::v1::ResolvedDependency CreateIconResolvedDependency() {
+  return assets::dependencies::MakeFakeGrpcResolvedDependency(
+      {absl::StrCat(assets::kGrpcUriPrefix,
+                    intrinsic_proto::icon::v1::IconApi::service_full_name())});
+}
 
 absl::StatusOr<intrinsic_proto::status::ExtendedStatus> GetExtendedStatus(
     absl::Status status) {
@@ -193,9 +250,7 @@ absl::Status SetCartesianLimitsInWorld(World& world,
       absl::StrCat("Robot ", robot_name, " not found in world."));
 }
 
-TEST(MoveRobotTest, ConstructDestruct) {
-  MoveRobot move_robot(std::make_unique<icon::DefaultChannelFactory>());
-}
+TEST(MoveRobotTest, ConstructDestruct) { MoveRobot move_robot; }
 
 TEST(MoveRobotTest, CreateSkill) {
   std::unique_ptr<SkillInterface> planned_move = MoveRobot::CreateSkill();
@@ -308,76 +363,19 @@ class MoveRobotFixtureTest
     return absl::OkStatus();
   }
 
-  absl::StatusOr<intrinsic_proto::icon::GenericPartConfig> GetIconPartConfig(
-      absl::string_view world_id) {
-    EquipmentPack equipment;
-    INTR_RETURN_IF_ERROR(equipment.Add(
-        MoveRobot::kEquipmentSlot,
-        icon::Icon2EquipmentHandleBuilder(kRobotLabel, kRobotLabel)
-            .WithPositionControlledPart(icon::test_part_names::kArmName)
-            .WithAdioPart(icon::test_part_names::kADIOName)
-            .Build()));
-
-    // Get arm position part from equipment.
-    std::optional<intrinsic_proto::world::ObjectReference> arm_part_object;
-    std::optional<std::string> arm_part_name;
-    INTR_ASSIGN_OR_RETURN(
-        auto position_part,
-        equipment.Unpack<intrinsic_proto::icon::Icon2PositionPart>(
-            MoveRobot::kEquipmentSlot, icon::kIcon2PositionPartKey),
-        _ << "Failed to find Icon2PositionPart in equipment data.");
-
-    if (position_part.object_names().empty()) {
-      return absl::InvalidArgumentError(
-          "No arm_part was given, and none were provided in the map.");
-    }
-
-    arm_part_object.emplace();
-    arm_part_object->mutable_by_name()->set_object_name(
-        position_part.object_names().begin()->second);
-    arm_part_name = position_part.object_names().begin()->first;
-
-    if (!arm_part_object.has_value()) {
-      // This shouldn't happen unless a coding mistake leaves arm_part unset.
-      return absl::InternalError("Failed to deduce arm part name.");
-    }
-
-    INTR_ASSIGN_OR_RETURN(
-        auto world_object,
-        world::ObjectWorldClient(world_id, world_service_->NewObjectStub())
-            .GetObject(*arm_part_object));
-
-    std::string object_name = world_object.Name().value();
-    std::vector<absl::string_view> object_names;
-    object_names.reserve(position_part.object_names().size());
-
-    // Now do a look up against the position parts.
-    for (auto const& [current_part_name, current_object_name] :
-         position_part.object_names()) {
-      object_names.push_back(current_object_name);
-      if (current_object_name == object_name) {
-        arm_part_name = current_part_name;
-        break;
+  absl::StatusOr<intrinsic_proto::icon::GenericPartConfig> GetIconPartConfig() {
+    for (const auto& part_config : CreateTestPartConfigs()) {
+      if (part_config.name() == icon::test_part_names::kArmName) {
+        return part_config.generic_config();
       }
     }
-
-    if (!arm_part_name) {
-      return absl::InvalidArgumentError("No arm_part was provided in the map.");
-    }
-
-    auto session_actions = icon::SessionWill();
-    INTR_ASSIGN_OR_RETURN(auto channel_fake,
-                          icon::RtclControllerChannelFake::Builder()
-                              .OnNextSession(session_actions)
-                              .Build(icon::DefaultPartConfigs()));
-    icon::Client icon_client(channel_fake);
-    INTR_ASSIGN_OR_RETURN(auto robot_config, icon_client.GetConfig());
-    return robot_config.GetGenericPartConfig(arm_part_name.value());
+    return absl::NotFoundError("Arm part config not found.");
   }
 
   struct PreparedSkill {
+    std::shared_ptr<icon::RtclControllerChannelFake> channel_fake;
     std::unique_ptr<MoveRobot> skill;
-    EquipmentPack equipment;
+    intrinsic_proto::assets::v1::ResolvedDependency robot_dependency;
   };
 
   absl::StatusOr<PreparedSkill> PrepareMoveRobotTest(
@@ -385,13 +383,6 @@ class MoveRobotFixtureTest
       MoveRobotTestParams const& test_params) {
     INTR_RETURN_IF_ERROR(
         CreateWorldWithRobotConfig(test_params.world_id, initial));
-    EquipmentPack equipment;
-    INTR_RETURN_IF_ERROR(equipment.Add(
-        MoveRobot::kEquipmentSlot,
-        icon::Icon2EquipmentHandleBuilder(kRobotLabel, kRobotLabel)
-            .WithPositionControlledPart(icon::test_part_names::kArmName)
-            .WithAdioPart(icon::test_part_names::kADIOName)
-            .Build()));
 
     intrinsic_proto::icon::v1::GetStatusResponse initial_status_resp;
     intrinsic_proto::icon::PartStatus part_status;
@@ -400,6 +391,9 @@ class MoveRobotFixtureTest
     }
     initial_status_resp.mutable_part_status()->insert(
         {icon::test_part_names::kArmName, part_status});
+    if (test_params.multi_arm) {
+      initial_status_resp.mutable_part_status()->insert({"arm2", part_status});
+    }
 
     intrinsic_proto::icon::PartStatus adio_part_status;
     intrinsic_proto::icon::DioBlock dio_block;
@@ -527,19 +521,21 @@ class MoveRobotFixtureTest
 
     INTR_ASSIGN_OR_RETURN(
         auto channel_fake,
-        icon::RtclControllerChannelFake::Builder(test_params.validation_mode)
+        icon::RtclControllerChannelFake::Builder(test_params.validation_mode,
+                                                 /*control_frequency_hz=*/1000)
             .OnNextSession(session_actions)
             .WithInitialRobotStatus(initial_status_resp)
-            .Build(icon::DefaultPartConfigs()));
+            .Build(CreateTestPartConfigs(test_params.multi_arm,
+                                         test_params.multi_adio)));
     INTR_RETURN_IF_ERROR(icon::Client(channel_fake).Enable());
 
     auto skill = std::make_unique<MoveRobot>(
-        std::make_unique<icon::FakeChannelPassThroughFactory>(
-            std::move(channel_fake)));
-
+        std::make_unique<assets::dependencies::FakeChannelFactory>(
+            channel_fake->GetChannel()));
     return PreparedSkill{
+        .channel_fake = std::move(channel_fake),
         .skill = std::move(skill),
-        .equipment = std::move(equipment),
+        .robot_dependency = CreateIconResolvedDependency(),
     };
   }
 
@@ -550,14 +546,18 @@ class MoveRobotFixtureTest
       intrinsic_proto::skills::MoveRobotParams const& params,
       eigenmath::VectorNd const& initial,
       MoveRobotTestParams const& test_params = MoveRobotTestParams(),
-      bool expect_success = true) {
-    INTR_ASSIGN_OR_RETURN(auto skill_and_equipment,
+      bool expect_success = true, bool populate_robot_dependency = true) {
+    INTR_ASSIGN_OR_RETURN(auto prepared,
                           PrepareMoveRobotTest(initial, test_params));
 
+    intrinsic_proto::skills::MoveRobotParams run_params = params;
+    if (populate_robot_dependency) {
+      *run_params.mutable_robot() = prepared.robot_dependency;
+    }
+
     const ExecuteRequest execute_request =
-        skill_test_factory_.MakeExecuteRequest(params);
+        skill_test_factory_.MakeExecuteRequest(run_params);
     auto execute_context = skill_test_factory_.MakeExecuteContext({
-        .equipment_pack = skill_and_equipment.equipment,
         .world_id = std::string(test_params.world_id),
         .motion_planner_service = motion_planner_stub_,
         .object_world_service = world_service_->NewObjectStub(),
@@ -578,13 +578,11 @@ class MoveRobotFixtureTest
           .Times(1);
       mps_asset_mock_log.StartCapturingLogs();
 
-      INTR_RETURN_IF_ERROR(ExecuteSkill(*skill_and_equipment.skill,
-                                        execute_request, *execute_context,
-                                        &return_value));
+      INTR_RETURN_IF_ERROR(ExecuteSkill(*prepared.skill, execute_request,
+                                        *execute_context, &return_value));
     } else {
-      INTR_RETURN_IF_ERROR(ExecuteSkill(*skill_and_equipment.skill,
-                                        execute_request, *execute_context,
-                                        &return_value));
+      INTR_RETURN_IF_ERROR(ExecuteSkill(*prepared.skill, execute_request,
+                                        *execute_context, &return_value));
     }
 
     return return_value;
@@ -595,27 +593,31 @@ class MoveRobotFixtureTest
   absl::Status PreviewMoveRobotTest(
       intrinsic_proto::skills::MoveRobotParams const& params,
       eigenmath::VectorNd const& initial,
-      absl::string_view world_id = "preview_test_world") {
+      absl::string_view world_id = "preview_test_world",
+      bool populate_robot_dependency = true) {
     MoveRobotTestParams test_params{
         .world_id = world_id,
         .report_elapsed_stop_time_seconds = 1.0,
         .report_is_settled = false,
         .test_move_to_signal = false,
     };
-    INTR_ASSIGN_OR_RETURN(auto skill_and_equipment,
+    INTR_ASSIGN_OR_RETURN(auto prepared,
                           PrepareMoveRobotTest(initial, test_params));
 
+    intrinsic_proto::skills::MoveRobotParams run_params = params;
+    if (populate_robot_dependency) {
+      *run_params.mutable_robot() = prepared.robot_dependency;
+    }
+
     PreviewRequest preview_request =
-        skill_test_factory_.MakePreviewRequest(params);
+        skill_test_factory_.MakePreviewRequest(run_params);
     auto preview_context = skill_test_factory_.MakePreviewContext({
-        .equipment_pack = skill_and_equipment.equipment,
         .world_id = std::string(world_id),
         .motion_planner_service = motion_planner_stub_,
         .object_world_service = world_service_->NewObjectStub(),
     });
 
-    return PreviewSkill(*skill_and_equipment.skill, preview_request,
-                        *preview_context);
+    return PreviewSkill(*prepared.skill, preview_request, *preview_context);
   }
 
   // Do not call twice in the same test with the same world_id. The world is
@@ -632,11 +634,10 @@ class MoveRobotFixtureTest
         .report_is_settled = false,
         .test_move_to_signal = false,
     };
-    INTR_ASSIGN_OR_RETURN(auto skill_and_equipment,
+    INTR_ASSIGN_OR_RETURN(auto prepared,
                           PrepareMoveRobotTest(initial, test_params));
 
-    auto* move_robot =
-        dynamic_cast<MoveRobot*>(skill_and_equipment.skill.get());
+    auto* move_robot = dynamic_cast<MoveRobot*>(prepared.skill.get());
     CHECK(move_robot != nullptr);
 
     auto world =
@@ -681,12 +682,12 @@ class MoveRobotFixtureTest
         .report_is_settled = false,
         .test_move_to_signal = false,
     };
-    INTR_ASSIGN_OR_RETURN(auto skill_and_equipment,
+    INTR_ASSIGN_OR_RETURN(auto prepared,
                           PrepareMoveRobotTest(initial, test_params));
 
     if (update_limits) {
       // Get the joint limits and cartesian limits from the ICON part config.
-      auto part_config = GetIconPartConfig(world_id);
+      auto part_config = GetIconPartConfig();
       EXPECT_TRUE(part_config->has_joint_limits_config());
       INTR_ASSIGN_OR_RETURN(
           const JointLimits icon_application_limits,
@@ -715,37 +716,36 @@ class MoveRobotFixtureTest
     }
 
     INTR_ASSIGN_OR_RETURN(
-        skill_and_equipment,
+        prepared,
         PrepareMoveRobotTest(initial, /*test_params=*/MoveRobotTestParams()));
 
+    intrinsic_proto::skills::MoveRobotParams run_params = params;
+    *run_params.mutable_robot() = prepared.robot_dependency;
+
     auto execute_context = skill_test_factory_.MakeExecuteContext({
-        .equipment_pack = skill_and_equipment.equipment,
         .world_id = std::string(kExecutionWorldId),
         .motion_planner_service = motion_planner_stub_,
         .object_world_service = world_service_->NewObjectStub(),
     });
 
     GetFootprintRequest footprint_request =
-        skill_test_factory_.MakeGetFootprintRequest(params);
+        skill_test_factory_.MakeGetFootprintRequest(run_params);
     auto footprint_context = skill_test_factory_.MakeGetFootprintContext({
-        .equipment_pack = skill_and_equipment.equipment,
         .world_id = std::string(world_id),
         .motion_planner_service = motion_planner_stub_,
         .object_world_service = world_service_->NewObjectStub(),
         .context_id = std::string(execute_context->context_id()),
     });
     INTR_RETURN_IF_ERROR(
-        skill_and_equipment.skill
-            ->GetFootprint(footprint_request, *footprint_context)
+        prepared.skill->GetFootprint(footprint_request, *footprint_context)
             .status());
 
     ExecuteRequest execute_request =
-        skill_test_factory_.MakeExecuteRequest(params);
+        skill_test_factory_.MakeExecuteRequest(run_params);
 
     intrinsic_proto::skills::MoveRobotReturnValue return_value;
-    INTR_RETURN_IF_ERROR(ExecuteSkill(*skill_and_equipment.skill,
-                                      execute_request, *execute_context,
-                                      &return_value));
+    INTR_RETURN_IF_ERROR(ExecuteSkill(*prepared.skill, execute_request,
+                                      *execute_context, &return_value));
     return return_value;
   }
 
@@ -909,12 +909,13 @@ TEST_P(MoveRobotFixtureTest, ExecutionCanBeCancelled) {
       "execute_cancellation_test_world";
 
   ASSERT_OK_AND_ASSIGN(
-      auto skill_and_equipment,
+      auto prepared,
       PrepareMoveRobotTest(initial, {.world_id = kExecuteCancellationWorldId,
                                      .report_elapsed_stop_time_seconds = 0.0,
                                      .report_is_settled = true,
                                      .test_move_to_signal = false,
                                      .report_tracking_done = false}));
+  *params.mutable_robot() = prepared.robot_dependency;
 
   SkillCancellationManager canceller(absl::Seconds(10));
 
@@ -927,15 +928,13 @@ TEST_P(MoveRobotFixtureTest, ExecutionCanBeCancelled) {
       skill_test_factory_.MakeExecuteRequest(params);
   auto execute_context = skill_test_factory_.MakeExecuteContext({
       .canceller = &canceller,
-      .equipment_pack = skill_and_equipment.equipment,
       .world_id = kExecuteCancellationWorldId,
       .motion_planner_service = motion_planner_stub_,
       .object_world_service = world_service_->NewObjectStub(),
   });
 
-  EXPECT_THAT(
-      skill_and_equipment.skill->Execute(execute_request, *execute_context),
-      StatusIs(absl::StatusCode::kCancelled));
+  EXPECT_THAT(prepared.skill->Execute(execute_request, *execute_context),
+              StatusIs(absl::StatusCode::kCancelled));
 
   cancel_thread.join();
 }
@@ -1760,31 +1759,17 @@ TEST_P(MoveRobotFixtureTest, PreviewFailsForInvalidQuaternion) {
 
 TEST_P(MoveRobotFixtureTest, FootprintChoosesArmPartFromParams) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
-
-  EquipmentPack equipment;
-  ASSERT_OK(equipment.Add(
-      MoveRobot::kEquipmentSlot,
-      icon::Icon2EquipmentHandleBuilder(kRobotLabel, kRobotLabel)
-          .WithPositionControlledPart(icon::test_part_names::kArmName)
-          .Build()));
   absl::string_view chosen_arm_object = "agilus-03";
-
+  // `robot` is intentionally omitted: `GetFootprint` should resolve `arm_part`
+  // directly from the world without connecting to ICON.
   *params.mutable_arm_part()->mutable_by_name()->mutable_object_name() =
       chosen_arm_object;
 
-  ASSERT_OK_AND_ASSIGN(auto channel_fake,
-                       icon::RtclControllerChannelFake::Builder().Build(
-                           icon::DefaultPartConfigs()));
-  ASSERT_OK(icon::Client(channel_fake).Enable());
-
-  auto skill = std::make_unique<MoveRobot>(
-      std::make_unique<icon::FakeChannelPassThroughFactory>(
-          std::move(channel_fake)));
+  auto skill = std::make_unique<MoveRobot>();
 
   GetFootprintRequest request =
       skill_test_factory_.MakeGetFootprintRequest(params);
   auto context = skill_test_factory_.MakeGetFootprintContext({
-      .equipment_pack = equipment,
       .world_id = std::string(kOriginalWorldId),
       .motion_planner_service = motion_planner_stub_,
       .object_world_service = world_service_->NewObjectStub(),
@@ -1802,30 +1787,25 @@ TEST_P(MoveRobotFixtureTest, FootprintChoosesArmPartFromParams) {
   EXPECT_TRUE(cached_plan.has_value());
 }
 
-TEST_P(MoveRobotFixtureTest,
-       FootprintUsesArmObjectFromEquipmentIfParamIsEmpty) {
+TEST_P(MoveRobotFixtureTest, FootprintUsesArmObjectFromIconIfParamIsEmpty) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
 
-  EquipmentPack equipment;
-  ASSERT_OK(equipment.Add(
-      MoveRobot::kEquipmentSlot,
-      icon::Icon2EquipmentHandleBuilder(kRobotLabel, kRobotLabel)
-          .WithPositionControlledPart(icon::test_part_names::kArmName)
-          .Build()));
-
-  ASSERT_OK_AND_ASSIGN(auto channel_fake,
-                       icon::RtclControllerChannelFake::Builder().Build(
-                           icon::DefaultPartConfigs()));
+  ASSERT_OK_AND_ASSIGN(
+      auto channel_fake,
+      icon::RtclControllerChannelFake::Builder(
+          icon::RtclControllerFakeSession::ValidationMode::kNice,
+          /*control_frequency_hz=*/1000)
+          .Build(CreateTestPartConfigs()));
   ASSERT_OK(icon::Client(channel_fake).Enable());
+  *params.mutable_robot() = CreateIconResolvedDependency();
 
   auto skill = std::make_unique<MoveRobot>(
-      std::make_unique<icon::FakeChannelPassThroughFactory>(
-          std::move(channel_fake)));
+      std::make_unique<assets::dependencies::FakeChannelFactory>(
+          channel_fake->GetChannel()));
 
   GetFootprintRequest request =
       skill_test_factory_.MakeGetFootprintRequest(params);
   auto context2 = skill_test_factory_.MakeGetFootprintContext({
-      .equipment_pack = equipment,
       .world_id = std::string(kOriginalWorldId),
       .motion_planner_service = motion_planner_stub_,
       .object_world_service = world_service_->NewObjectStub(),
@@ -1853,21 +1833,21 @@ TEST_P(MoveRobotFixtureTest, FootprintCachesPlanInSkillData) {
   MoveRobotTestParams test_params;
   test_params.world_id = "footprint_precompute_world";
 
-  ASSERT_OK_AND_ASSIGN(auto skill_and_equipment,
+  ASSERT_OK_AND_ASSIGN(auto prepared,
                        PrepareMoveRobotTest(initial, test_params));
+  *params.mutable_robot() = prepared.robot_dependency;
 
   GetFootprintRequest footprint_request =
       skill_test_factory_.MakeGetFootprintRequest(params);
   auto footprint_context = skill_test_factory_.MakeGetFootprintContext({
-      .equipment_pack = skill_and_equipment.equipment,
       .world_id = std::string(test_params.world_id),
       .motion_planner_service = motion_planner_stub_,
       .object_world_service = world_service_->NewObjectStub(),
       .context_id = std::string(kContextId),
   });
 
-  ASSERT_OK(skill_and_equipment.skill->GetFootprint(footprint_request,
-                                                    *footprint_context));
+  ASSERT_OK(
+      prepared.skill->GetFootprint(footprint_request, *footprint_context));
 
   // Verify the plan is in SkillData before Execute.
   ASSERT_OK_AND_ASSIGN(
@@ -1880,7 +1860,6 @@ TEST_P(MoveRobotFixtureTest, FootprintCachesPlanInSkillData) {
   ExecuteRequest execute_request =
       skill_test_factory_.MakeExecuteRequest(params);
   auto execute_context = skill_test_factory_.MakeExecuteContext({
-      .equipment_pack = skill_and_equipment.equipment,
       .world_id = std::string(test_params.world_id),
       .motion_planner_service = motion_planner_stub_,
       .object_world_service = world_service_->NewObjectStub(),
@@ -1888,8 +1867,8 @@ TEST_P(MoveRobotFixtureTest, FootprintCachesPlanInSkillData) {
   });
 
   intrinsic_proto::skills::MoveRobotReturnValue return_value;
-  EXPECT_OK(ExecuteSkill(*skill_and_equipment.skill, execute_request,
-                         *execute_context, &return_value));
+  EXPECT_OK(ExecuteSkill(*prepared.skill, execute_request, *execute_context,
+                         &return_value));
 }
 
 TEST_P(MoveRobotFixtureTest,
@@ -1905,21 +1884,22 @@ TEST_P(MoveRobotFixtureTest,
   const MoveRobotTestParams test_params_1{
       .world_id = "reprojection_world_1",
   };
-  ASSERT_OK_AND_ASSIGN(auto skill_and_equipment_1,
+  ASSERT_OK_AND_ASSIGN(auto prepared_1,
                        PrepareMoveRobotTest(start_a, test_params_1));
+  intrinsic_proto::skills::MoveRobotParams params_1 = params;
+  *params_1.mutable_robot() = prepared_1.robot_dependency;
 
-  const GetFootprintRequest footprint_request =
-      skill_test_factory_.MakeGetFootprintRequest(params);
+  const GetFootprintRequest footprint_request_1 =
+      skill_test_factory_.MakeGetFootprintRequest(params_1);
   const auto footprint_context_1 = skill_test_factory_.MakeGetFootprintContext({
-      .equipment_pack = skill_and_equipment_1.equipment,
       .world_id = std::string(test_params_1.world_id),
       .motion_planner_service = motion_planner_stub_,
       .object_world_service = world_service_->NewObjectStub(),
       .context_id = std::string(kContextId),
   });
 
-  ASSERT_OK(skill_and_equipment_1.skill->GetFootprint(footprint_request,
-                                                      *footprint_context_1));
+  ASSERT_OK(prepared_1.skill->GetFootprint(footprint_request_1,
+                                           *footprint_context_1));
 
   ASSERT_OK_AND_ASSIGN(
       const std::optional<intrinsic_proto::skills::MoveRobotInternalData>
@@ -1944,19 +1924,22 @@ TEST_P(MoveRobotFixtureTest,
   const MoveRobotTestParams test_params_2{
       .world_id = "reprojection_world_2",
   };
-  ASSERT_OK_AND_ASSIGN(auto skill_and_equipment_2,
+  ASSERT_OK_AND_ASSIGN(auto prepared_2,
                        PrepareMoveRobotTest(start_b, test_params_2));
+  intrinsic_proto::skills::MoveRobotParams params_2 = params;
+  *params_2.mutable_robot() = prepared_2.robot_dependency;
 
+  const GetFootprintRequest footprint_request_2 =
+      skill_test_factory_.MakeGetFootprintRequest(params_2);
   const auto footprint_context_2 = skill_test_factory_.MakeGetFootprintContext({
-      .equipment_pack = skill_and_equipment_2.equipment,
       .world_id = std::string(test_params_2.world_id),
       .motion_planner_service = motion_planner_stub_,
       .object_world_service = world_service_->NewObjectStub(),
       .context_id = std::string(kContextId),
   });
 
-  ASSERT_OK(skill_and_equipment_2.skill->GetFootprint(footprint_request,
-                                                      *footprint_context_2));
+  ASSERT_OK(prepared_2.skill->GetFootprint(footprint_request_2,
+                                           *footprint_context_2));
 
   ASSERT_OK_AND_ASSIGN(
       const std::optional<intrinsic_proto::skills::MoveRobotInternalData>
@@ -1987,21 +1970,22 @@ TEST_P(MoveRobotFixtureTest, GetFootprintFailureClearsPreviouslyStoredPlan) {
   const MoveRobotTestParams test_params_1{
       .world_id = "reprojection_failure_world_1",
   };
-  ASSERT_OK_AND_ASSIGN(auto skill_and_equipment_1,
+  ASSERT_OK_AND_ASSIGN(auto prepared_1,
                        PrepareMoveRobotTest(initial, test_params_1));
+  intrinsic_proto::skills::MoveRobotParams params_1 = params;
+  *params_1.mutable_robot() = prepared_1.robot_dependency;
 
   const GetFootprintRequest footprint_request =
-      skill_test_factory_.MakeGetFootprintRequest(params);
+      skill_test_factory_.MakeGetFootprintRequest(params_1);
   const auto footprint_context_1 = skill_test_factory_.MakeGetFootprintContext({
-      .equipment_pack = skill_and_equipment_1.equipment,
       .world_id = std::string(test_params_1.world_id),
       .motion_planner_service = motion_planner_stub_,
       .object_world_service = world_service_->NewObjectStub(),
       .context_id = std::string(kContextId),
   });
 
-  ASSERT_OK(skill_and_equipment_1.skill->GetFootprint(footprint_request,
-                                                      *footprint_context_1));
+  ASSERT_OK(
+      prepared_1.skill->GetFootprint(footprint_request, *footprint_context_1));
 
   ASSERT_OK_AND_ASSIGN(
       const std::optional<intrinsic_proto::skills::MoveRobotInternalData>
@@ -2016,21 +2000,21 @@ TEST_P(MoveRobotFixtureTest, GetFootprintFailureClearsPreviouslyStoredPlan) {
   const MoveRobotTestParams test_params_2{
       .world_id = "reprojection_failure_world_2",
   };
-  ASSERT_OK_AND_ASSIGN(auto skill_and_equipment_2,
+  ASSERT_OK_AND_ASSIGN(auto prepared_2,
                        PrepareMoveRobotTest(initial, test_params_2));
+  *invalid_params.mutable_robot() = prepared_2.robot_dependency;
 
   const GetFootprintRequest invalid_footprint_request =
       skill_test_factory_.MakeGetFootprintRequest(invalid_params);
   const auto footprint_context_2 = skill_test_factory_.MakeGetFootprintContext({
-      .equipment_pack = skill_and_equipment_2.equipment,
       .world_id = std::string(test_params_2.world_id),
       .motion_planner_service = motion_planner_stub_,
       .object_world_service = world_service_->NewObjectStub(),
       .context_id = std::string(kContextId),
   });
 
-  EXPECT_THAT(skill_and_equipment_2.skill->GetFootprint(
-                  invalid_footprint_request, *footprint_context_2),
+  EXPECT_THAT(prepared_2.skill->GetFootprint(invalid_footprint_request,
+                                             *footprint_context_2),
               StatusIs(absl::StatusCode::kInvalidArgument));
 
   ASSERT_OK_AND_ASSIGN(
@@ -2042,8 +2026,7 @@ TEST_P(MoveRobotFixtureTest, GetFootprintFailureClearsPreviouslyStoredPlan) {
 }
 
 TEST_P(MoveRobotFixtureTest, PreviewReusesPlanCachedByGetFootprint) {
-  const intrinsic_proto::skills::MoveRobotParams params =
-      CreateJointTargetParams();
+  intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
   constexpr absl::string_view kContextId = "preview_reuses_cached_plan_ctx";
 
   eigenmath::VectorNd initial(6);
@@ -2052,21 +2035,21 @@ TEST_P(MoveRobotFixtureTest, PreviewReusesPlanCachedByGetFootprint) {
   const MoveRobotTestParams test_params{
       .world_id = "preview_cached_plan_world",
   };
-  ASSERT_OK_AND_ASSIGN(const PreparedSkill skill_and_equipment,
+  ASSERT_OK_AND_ASSIGN(const PreparedSkill prepared,
                        PrepareMoveRobotTest(initial, test_params));
+  *params.mutable_robot() = prepared.robot_dependency;
 
   const GetFootprintRequest footprint_request =
       skill_test_factory_.MakeGetFootprintRequest(params);
   const auto footprint_context = skill_test_factory_.MakeGetFootprintContext({
-      .equipment_pack = skill_and_equipment.equipment,
       .world_id = std::string(test_params.world_id),
       .motion_planner_service = motion_planner_stub_,
       .object_world_service = world_service_->NewObjectStub(),
       .context_id = std::string(kContextId),
   });
 
-  ASSERT_OK(skill_and_equipment.skill->GetFootprint(footprint_request,
-                                                    *footprint_context));
+  ASSERT_OK(
+      prepared.skill->GetFootprint(footprint_request, *footprint_context));
 
   // Verify the plan is stored in `SkillData` before `Preview()` is called.
   ASSERT_OK_AND_ASSIGN(
@@ -2080,7 +2063,6 @@ TEST_P(MoveRobotFixtureTest, PreviewReusesPlanCachedByGetFootprint) {
   const PreviewRequest preview_request =
       skill_test_factory_.MakePreviewRequest(params);
   const auto preview_context = skill_test_factory_.MakePreviewContext({
-      .equipment_pack = skill_and_equipment.equipment,
       .world_id = std::string(test_params.world_id),
       .motion_planner_service = motion_planner_stub_,
       .object_world_service = world_service_->NewObjectStub(),
@@ -2089,7 +2071,7 @@ TEST_P(MoveRobotFixtureTest, PreviewReusesPlanCachedByGetFootprint) {
 
   ASSERT_OK_AND_ASSIGN(
       const std::unique_ptr<::google::protobuf::Message> preview_message,
-      skill_and_equipment.skill->Preview(preview_request, *preview_context));
+      prepared.skill->Preview(preview_request, *preview_context));
   const auto* preview_return_value =
       dynamic_cast<const intrinsic_proto::skills::MoveRobotReturnValue*>(
           preview_message.get());
@@ -2204,7 +2186,7 @@ TEST_P(MoveRobotFixtureTest, ExecuteUpdateJointLimits) {
   ASSERT_OK(ExecuteMoveRobotTest(params, initial));
 
   // Get the joint limits from the icon part config.
-  auto part_config = GetIconPartConfig(kExecutionWorldId);
+  auto part_config = GetIconPartConfig();
   ASSERT_TRUE(part_config->has_joint_limits_config());
   ASSERT_OK_AND_ASSIGN(
       const JointLimits icon_application_limits,
@@ -2226,6 +2208,162 @@ TEST_P(MoveRobotFixtureTest, ExecuteUpdateJointLimits) {
                                                WorldObjectName(kRobotLabel)));
   EXPECT_THAT(JointLimitsXd::Create(icon_application_limits),
               JointLimitXdIsApprox(updated_robot.JointApplicationLimits()));
+}
+
+TEST_P(MoveRobotFixtureTest, ExecuteFailsWhenRobotDependencyIsMissing) {
+  intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
+  eigenmath::VectorNd initial(6);
+  initial << -0.10, 0.48, -1.36, -0.77, 0.83, -1.0;
+
+  EXPECT_THAT(
+      ExecuteMoveRobotTest(params, initial, MoveRobotTestParams(),
+                           /*expect_success=*/false,
+                           /*populate_robot_dependency=*/false),
+      StatusIs(absl::StatusCode::kNotFound,
+               HasSubstr("Interface not found in resolved dependency")));
+}
+
+TEST_P(MoveRobotFixtureTest,
+       GetFootprintFailsWhenRobotDependencyIsMissingAndArmPartOmitted) {
+  intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
+
+  MoveRobot skill;
+  GetFootprintRequest request =
+      skill_test_factory_.MakeGetFootprintRequest(params);
+  auto context = skill_test_factory_.MakeGetFootprintContext({
+      .world_id = std::string(kOriginalWorldId),
+      .motion_planner_service = motion_planner_stub_,
+      .object_world_service = world_service_->NewObjectStub(),
+  });
+
+  EXPECT_THAT(
+      skill.GetFootprint(request, *context),
+      StatusIs(absl::StatusCode::kNotFound,
+               HasSubstr("Interface not found in resolved dependency")));
+}
+
+TEST_P(MoveRobotFixtureTest,
+       PreviewFailsWhenRobotDependencyIsMissingAndArmPartOmitted) {
+  intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
+  eigenmath::VectorNd initial(6);
+  initial << -0.10, 0.48, -1.36, -0.77, 0.83, -1.0;
+
+  EXPECT_THAT(
+      PreviewMoveRobotTest(params, initial, "preview_missing_robot_world",
+                           /*populate_robot_dependency=*/false),
+      StatusIs(absl::StatusCode::kNotFound,
+               HasSubstr("Interface not found in resolved dependency")));
+}
+
+TEST_P(MoveRobotFixtureTest, ExecuteFailsWithMultiArmWhenArmPartOmitted) {
+  intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
+  eigenmath::VectorNd initial(6);
+  initial << -0.10, 0.48, -1.36, -0.77, 0.83, -1.0;
+
+  EXPECT_THAT(ExecuteMoveRobotTest(
+                  params, initial,
+                  {.world_id = "multi_arm_omitted_world", .multi_arm = true},
+                  /*expect_success=*/false),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+}
+
+TEST_P(MoveRobotFixtureTest, ExecuteSucceedsWithMultiArmWhenArmPartSpecified) {
+  intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
+  params.mutable_arm_part()->mutable_by_name()->set_object_name(
+      std::string(kRobotLabel));
+  eigenmath::VectorNd initial(6);
+  initial << -0.10, 0.48, -1.36, -0.77, 0.83, -1.0;
+
+  EXPECT_OK(ExecuteMoveRobotTest(
+      params, initial,
+      {.world_id = "multi_arm_specified_world", .multi_arm = true}));
+}
+
+TEST_P(MoveRobotFixtureTest, ExecuteFailsWhenArmPartDoesNotBelongToRobot) {
+  intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
+  params.mutable_arm_part()->mutable_by_name()->set_object_name("agilus-03");
+  eigenmath::VectorNd initial(6);
+  initial << -0.10, 0.48, -1.36, -0.77, 0.83, -1.0;
+
+  EXPECT_THAT(ExecuteMoveRobotTest(params, initial,
+                                   {.world_id = "arm_part_mismatch_world"},
+                                   /*expect_success=*/false),
+              StatusIs(absl::StatusCode::kInvalidArgument));
+}
+
+TEST_P(MoveRobotFixtureTest,
+       PreviewSucceedsWithExplicitArmPartWithoutRobotDependency) {
+  intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
+  params.mutable_arm_part()->mutable_by_name()->set_object_name(
+      std::string(kRobotLabel));
+  eigenmath::VectorNd initial(6);
+  initial << -0.10, 0.48, -1.36, -0.77, 0.83, -1.0;
+
+  EXPECT_OK(PreviewMoveRobotTest(params, initial,
+                                 "preview_explicit_arm_part_world",
+                                 /*populate_robot_dependency=*/false));
+}
+
+TEST_P(MoveRobotFixtureTest,
+       GetFootprintFallsBackToIconWhenArmPartIsEmptyObjectReference) {
+  intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
+  params.mutable_arm_part();
+
+  ASSERT_OK_AND_ASSIGN(
+      auto channel_fake,
+      icon::RtclControllerChannelFake::Builder(
+          icon::RtclControllerFakeSession::ValidationMode::kNice,
+          /*control_frequency_hz=*/1000)
+          .Build(CreateTestPartConfigs()));
+  ASSERT_OK(icon::Client(channel_fake).Enable());
+  *params.mutable_robot() = CreateIconResolvedDependency();
+
+  MoveRobot skill(std::make_unique<assets::dependencies::FakeChannelFactory>(
+      channel_fake->GetChannel()));
+  GetFootprintRequest request =
+      skill_test_factory_.MakeGetFootprintRequest(params);
+  auto context = skill_test_factory_.MakeGetFootprintContext({
+      .world_id = std::string(kOriginalWorldId),
+      .motion_planner_service = motion_planner_stub_,
+      .object_world_service = world_service_->NewObjectStub(),
+  });
+
+  ASSERT_OK_AND_ASSIGN(auto footprint, skill.GetFootprint(request, *context));
+  EXPECT_EQ(footprint.object_reservation_size(), 1);
+  EXPECT_EQ(footprint.object_reservation(0).object().object_name(),
+            kRobotLabel);
+}
+
+TEST_P(MoveRobotFixtureTest,
+       PreviewFallsBackToIconWhenArmPartIsEmptyObjectReference) {
+  intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
+  params.mutable_arm_part();
+  eigenmath::VectorNd initial(6);
+  initial << -0.10, 0.48, -1.36, -0.77, 0.83, -1.0;
+
+  EXPECT_OK(
+      PreviewMoveRobotTest(params, initial, "preview_empty_arm_part_world"));
+}
+
+TEST_P(MoveRobotFixtureTest,
+       ExecuteStopsOnSignalFailsWithMultipleAdioPartsWhenAdioPartNameOmitted) {
+  intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
+  eigenmath::VectorNd initial(6);
+  initial << -0.10, 0.48, -1.36, -0.77, 0.83, -1.0;
+
+  params.mutable_execution_parameters()
+      ->mutable_move_until_signal_parameters()
+      ->set_dio_block(kDioBlock);
+  params.mutable_execution_parameters()
+      ->mutable_move_until_signal_parameters()
+      ->set_signal_index(kSignalIndex);
+
+  EXPECT_THAT(ExecuteMoveRobotTest(params, initial,
+                                   {.world_id = "multi_adio_omitted_world",
+                                    .test_move_to_signal = true,
+                                    .multi_adio = true},
+                                   /*expect_success=*/false),
+              StatusIs(absl::StatusCode::kInvalidArgument));
 }
 
 INSTANTIATE_TEST_SUITE_P(
