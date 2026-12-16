@@ -32,7 +32,6 @@ _LISTS = {
     # to the new model where dependencies are declared in the skill's parameter.
     "skill_manifest_deps": [
         # keep-sorted start
-        "//intrinsic_sdk/intrinsic/skills/examples:adder_skill_manifest",
         # keep-sorted end
     ],
 }
