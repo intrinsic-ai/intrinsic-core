@@ -60,7 +60,6 @@ go_proto_library(
     deps = [
         "@intrinsic_apis//intrinsic/config/proto:data_files_go_proto",
         "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_config_go_proto",
-        "@intrinsic_apis//intrinsic/skills/proto:equipment_go_proto",
     ],
 )
 

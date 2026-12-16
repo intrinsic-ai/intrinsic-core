@@ -72,11 +72,9 @@ proto_library(
         ":save_status_proto",
         "@com_google_googleapis//google/longrunning:operations_proto",
         "@com_google_protobuf//:empty_proto",
-        "@intrinsic_apis//intrinsic/assets/proto:id_proto",
         "@intrinsic_apis//intrinsic/config/proto:operation_mode_proto",
         "@intrinsic_apis//intrinsic/executive/proto:run_metadata_proto",
         "@intrinsic_apis//intrinsic/kubernetes/generator/proto:auth_options_proto",
-        "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_proto",
         "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_updates_proto",
     ],
 )
@@ -93,11 +91,9 @@ go_proto_library(
         ":execution_context_go_proto",
         ":save_status_go_proto",
         "@com_google_cloud_go_longrunning//autogen/longrunningpb",
-        "@intrinsic_apis//intrinsic/assets/proto:id_go_proto",
         "@intrinsic_apis//intrinsic/config/proto:operation_mode_go_proto",
         "@intrinsic_apis//intrinsic/executive/proto:run_metadata_go_proto",
         "@intrinsic_apis//intrinsic/kubernetes/generator/proto:auth_options_go_proto",
-        "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_go_proto",
         "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_updates_go_proto",
     ],
 )
