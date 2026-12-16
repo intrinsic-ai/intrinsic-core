@@ -34,6 +34,7 @@
 #include "intrinsic/platform/pubsub/publisher.h"
 #include "intrinsic/platform/pubsub/pubsub.h"
 #include "intrinsic/platform/pubsub/subscription.h"
+#include "intrinsic/util/cyclic_runner.h"
 
 namespace intrinsic::gripper {
 
@@ -81,6 +82,12 @@ class RobotiqGripper : public PinchGripperInterface {
       std::unique_ptr<hardware::ModbusTcp> comm_interface,
       const intrinsic_proto::gripper::PinchGripperAdditionalConfig&
           additional_config);
+
+  // Requests the cyclic keep-alive routine to stop. Callers running
+  // RunCyclicKeepAliveRoutine() on another thread must still call
+  // StopCyclicKeepAliveRoutine() and join that thread before destroying this
+  // object.
+  ~RobotiqGripper() override;
 
   static absl::StatusOr<std::unique_ptr<hardware::ModbusTcp>>
   CreateCommunicationInterface(
@@ -152,6 +159,10 @@ class RobotiqGripper : public PinchGripperInterface {
   absl::Status RunCyclicKeepAliveRoutine()
       ABSL_LOCKS_EXCLUDED(command_mutex_) override;
 
+  // Requests a running RunCyclicKeepAliveRoutine() to exit after the current
+  // cycle (or immediately if waiting between cycles). Thread-safe.
+  void StopCyclicKeepAliveRoutine();
+
  protected:
   static const int kCommandDataLength = 3;
   static const int kStatusDataLength = 3;
@@ -218,8 +229,9 @@ class RobotiqGripper : public PinchGripperInterface {
   absl::Mutex status_mutex_;
   std::unique_ptr<hardware::ModbusTcp> comm_interface_
       ABSL_GUARDED_BY(channel_mutex_);
-  double cyclic_routine_frequency_hz_;
-  std::string status_topic_;
+  const double cyclic_routine_frequency_hz_;
+  const std::string status_topic_;
+  intrinsic::CyclicRunner cyclic_publisher_;
   bool cyclic_keep_alive_routine_running_;
   // Although has_been_reset_ and reset_signal_sent_ below sound similar, they
   // are behaviorally different:
@@ -238,7 +250,7 @@ class RobotiqGripper : public PinchGripperInterface {
   bool has_been_reset_;
   bool reset_signal_sent_;
   bool received_first_user_command_;
-  bool user_command_executed_ ABSL_GUARDED_BY(command_mutex_);
+  bool user_command_executed_ ABSL_GUARDED_BY(command_mutex_) = false;
   // If true, then a caller has triggered ExecuteCommand with
   // waiting_motion_stopped == true. This will block non-blocking calls to
   // ExecuteCommand.

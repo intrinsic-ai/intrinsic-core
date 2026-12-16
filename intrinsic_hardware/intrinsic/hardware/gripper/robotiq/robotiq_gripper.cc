@@ -125,6 +125,8 @@ RobotiqGripper::RobotiqGripper(
   }
 }
 
+RobotiqGripper::~RobotiqGripper() { StopCyclicKeepAliveRoutine(); }
+
 absl::StatusOr<std::unique_ptr<ModbusTcp>>
 RobotiqGripper::CreateCommunicationInterface(
     const GenericPinchGripperCommunicationConfig& config) {
@@ -325,14 +327,13 @@ absl::Status RobotiqGripper::RunCyclicKeepAliveRoutine() {
 
   // Query and publish the gripper status at `rate` Hz.
   absl::Status receive_status;
-  intrinsic::CyclicRunner cyclic_publisher;
   LOG(INFO) << "Publishing status to topic: " << status_topic_;
   LOG(INFO) << "Starting the CyclicRunner for periodically sending a command "
                "to the gripper at cyclic_routine_frequency_hz="
             << cyclic_routine_frequency_hz_ << " Hz.";
   cyclic_keep_alive_routine_running_ = true;
-  if (auto status = cyclic_publisher.Start(
-          [=, this, &receive_status, &gripper_status, &last_gripper_status]() {
+  if (auto status = cyclic_publisher_.Start(
+          [this, &receive_status, &gripper_status, &last_gripper_status]() {
             // Get gripper status message.
             auto temp_status_or = GetStatus();
             if (!temp_status_or.ok()) {
@@ -377,6 +378,8 @@ absl::Status RobotiqGripper::RunCyclicKeepAliveRoutine() {
   }
   return receive_status;
 }
+
+void RobotiqGripper::StopCyclicKeepAliveRoutine() { cyclic_publisher_.Quit(); }
 
 absl::StatusOr<PinchGripperStatus> RobotiqGripper::GetStatus() {
   PinchGripperStatus status;
