@@ -227,27 +227,6 @@ py_grpc_library(
 )
 
 proto_library(
-    name = "clips_snapshot_proto",
-    srcs = ["clips_snapshot.proto"],
-)
-
-cc_proto_library(
-    name = "clips_snapshot_cc_proto",
-    deps = [":clips_snapshot_proto"],
-)
-
-go_proto_library(
-    name = "clips_snapshot_go_proto",
-    importpath = "intrinsic/executive/proto/clips_snapshot_go_proto",
-    protos = [":clips_snapshot_proto"],
-)
-
-py_proto_library(
-    name = "clips_snapshot_py_pb2",
-    deps = [":clips_snapshot_proto"],
-)
-
-proto_library(
     name = "code_execution_info_service_proto",
     srcs = ["code_execution_info_service.proto"],
     deps = [
