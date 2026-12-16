@@ -30,7 +30,7 @@ import (
 )
 
 func init() {
-	joinCmd.Flags().StringVar(&flagInvitationToken, "token", "", "The token of the invitation to accept.")
+	joinCmd.Flags().StringVar(&flagJoinToken, "token", "", "The token of the invitation to accept.")
 	organizationCmd.AddCommand(joinCmd)
 }
 
@@ -44,12 +44,14 @@ Example:
 `
 
 var joinCmd = &cobra.Command{
-	Use:   "join [token]",
-	Short: "Accept an invitation to join an organization.",
-	Long:  joinCmdHelp,
-	Args:  cobra.MaximumNArgs(1),
+	Use:        "join [token]",
+	Short:      "Accept an invitation to join an organization.",
+	Long:       joinCmdHelp,
+	Hidden:     true,
+	Deprecated: "accept invitations using the link sent via email instead.",
+	Args:       cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		token, err := resolveInvitationTokenArgOrFlag(args)
+		token, err := resolveJoinToken(args)
 		if err != nil {
 			return err
 		}
@@ -95,4 +97,14 @@ var joinCmd = &cobra.Command{
 		fmt.Printf("Successfully joined organization.\n")
 		return nil
 	},
+}
+
+func resolveJoinToken(args []string) (string, error) {
+	if len(args) > 0 && args[0] != "" {
+		return args[0], nil
+	}
+	if flagJoinToken != "" {
+		return flagJoinToken, nil
+	}
+	return "", fmt.Errorf("invitation token is required via positional argument or --token flag")
 }

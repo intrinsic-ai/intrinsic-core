@@ -17,6 +17,7 @@ package organization
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"slices"
 	"strings"
@@ -31,7 +32,10 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-var vipr = viper.New()
+var (
+	vipr               = viper.New()
+	protoOut io.Writer = os.Stdout
+)
 
 // organizationCmd is the `inctl organization` command.
 var organizationCmd = cobrautil.ParentOfNestedSubcommands("organization", "Manage your Flowstate organizations.")
@@ -40,7 +44,9 @@ var (
 	flagDebugRequests   bool
 	flagName            string
 	flagEmail           string
+	flagInvitationName  string
 	flagInvitationToken string
+	flagJoinToken       string
 	flagRoleCSV         string
 	flagRole            string
 	flagParent          string
@@ -127,5 +133,5 @@ func resolveOrgArgOrFlag(args []string) (string, error) {
 }
 
 func protoPrint(p proto.Message) {
-	accounts.PrintProto(os.Stdout, p)
+	accounts.PrintProto(protoOut, p)
 }
