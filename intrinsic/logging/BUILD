@@ -37,7 +37,6 @@ cc_library(
         "@abseil-cpp//absl/strings",
         "@com_google_googleapis//google/longrunning:longrunning_cc_proto",
         "@com_google_protobuf//:protobuf",
-        "@intrinsic_apis//intrinsic/executive/proto:clips_snapshot_cc_proto",
         "@intrinsic_apis//intrinsic/executive/proto:log_items_cc_proto",
         "@intrinsic_apis//intrinsic/icon/proto:cart_space_cc_proto",
         "@intrinsic_apis//intrinsic/icon/proto:joint_space_cc_proto",
