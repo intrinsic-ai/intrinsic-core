@@ -76,31 +76,6 @@ cc_library(
 )
 
 cc_library(
-    name = "compute_coacd",
-    srcs = ["compute_coacd.cc"],
-    hdrs = ["compute_coacd.h"],
-    copts = ["-fexceptions"],
-    visibility = ["//intrinsic_runtime/intrinsic/geometry/processing/processors:__pkg__"],
-    deps = [
-        "//intrinsic_runtime/intrinsic/geometry/internal/coacd:coacd_mesh_conversion",
-        "//intrinsic_sdk/intrinsic/geometry/api:exact_geometry",
-        "//intrinsic_sdk/intrinsic/geometry/api:geometry",
-        "//intrinsic_sdk/intrinsic/geometry/internal/mesh",
-        "//intrinsic_sdk/intrinsic/util:demangle",
-        "//intrinsic_sdk/intrinsic/util/object_store",
-        "//intrinsic_sdk/intrinsic/util/object_store:memoize",
-        "//intrinsic_sdk/intrinsic/util/object_store:object_ref",
-        "//intrinsic_sdk/intrinsic/util/status:status_macros",
-        "@abseil-cpp//absl/log",
-        "@abseil-cpp//absl/status",
-        "@abseil-cpp//absl/status:statusor",
-        "@abseil-cpp//absl/strings",
-        "@abseil-cpp//absl/strings:str_format",
-        "@coacd",
-    ],
-)
-
-cc_library(
     name = "construct_alpha_hull",
     srcs = ["construct_alpha_hull.cc"],
     hdrs = ["construct_alpha_hull.h"],

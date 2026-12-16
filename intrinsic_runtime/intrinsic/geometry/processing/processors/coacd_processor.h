@@ -19,8 +19,8 @@
 #include <vector>
 
 #include "absl/status/statusor.h"
-#include "intrinsic/geometry/api/compute_coacd.h"
 #include "intrinsic/geometry/api/geometry.h"
+#include "intrinsic/geometry/convex/compute_coacd.h"
 #include "intrinsic/geometry/processing/pipeline_config.pb.h"
 #include "intrinsic/geometry/processing/processor.h"
 #include "intrinsic/longrunning/cc/operation_context.h"

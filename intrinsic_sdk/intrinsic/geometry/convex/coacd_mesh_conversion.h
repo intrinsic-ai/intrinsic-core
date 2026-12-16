@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef INTRINSIC_GEOMETRY_INTERNAL_COACD_COACD_MESH_CONVERSION_H_
-#define INTRINSIC_GEOMETRY_INTERNAL_COACD_COACD_MESH_CONVERSION_H_
+#ifndef INTRINSIC_GEOMETRY_CONVEX_COACD_MESH_CONVERSION_H_
+#define INTRINSIC_GEOMETRY_CONVEX_COACD_MESH_CONVERSION_H_
 
 #include "absl/status/statusor.h"
 #include "coacd.h"
@@ -33,4 +33,4 @@ absl::StatusOr<Mesh> FromCoacdMesh(const coacd::Mesh& coacd_mesh);
 
 }  // namespace intrinsic::geo
 
-#endif  // INTRINSIC_GEOMETRY_INTERNAL_COACD_COACD_MESH_CONVERSION_H_
+#endif  // INTRINSIC_GEOMETRY_CONVEX_COACD_MESH_CONVERSION_H_

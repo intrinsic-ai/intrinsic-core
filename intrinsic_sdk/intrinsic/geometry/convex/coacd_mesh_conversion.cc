@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "intrinsic/geometry/internal/coacd/coacd_mesh_conversion.h"
+#include "intrinsic/geometry/convex/coacd_mesh_conversion.h"
 
 #include <array>
 #include <cstddef>

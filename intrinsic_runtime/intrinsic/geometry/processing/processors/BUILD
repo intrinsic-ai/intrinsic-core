@@ -124,10 +124,10 @@ cc_library(
         "//conditions:default": [],
     }),
     deps = [
-        "//intrinsic_runtime/intrinsic/geometry/api:compute_coacd",
         "//intrinsic_runtime/intrinsic/geometry/processing:processor",
         "//intrinsic_runtime/intrinsic/longrunning/cc:operation_context",
         "//intrinsic_sdk/intrinsic/geometry/api:geometry",
+        "//intrinsic_sdk/intrinsic/geometry/convex:compute_coacd",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/memory",
         "@abseil-cpp//absl/status",

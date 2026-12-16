@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "intrinsic/geometry/api/compute_coacd.h"
+#include "intrinsic/geometry/convex/compute_coacd.h"
 
 #include <memory>
 #include <utility>
@@ -26,7 +26,7 @@
 #include "coacd.h"
 #include "intrinsic/geometry/api/exact_geometry.h"
 #include "intrinsic/geometry/api/geometry.h"
-#include "intrinsic/geometry/internal/coacd/coacd_mesh_conversion.h"
+#include "intrinsic/geometry/convex/coacd_mesh_conversion.h"
 #include "intrinsic/geometry/internal/mesh/mesh.h"
 #include "intrinsic/util/demangle.h"
 #include "intrinsic/util/object_store/memoize.h"

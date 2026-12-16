@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef INTRINSIC_GEOMETRY_API_COMPUTE_COACD_H_
-#define INTRINSIC_GEOMETRY_API_COMPUTE_COACD_H_
+#ifndef INTRINSIC_GEOMETRY_CONVEX_COMPUTE_COACD_H_
+#define INTRINSIC_GEOMETRY_CONVEX_COMPUTE_COACD_H_
 
 #include <vector>
 
@@ -32,4 +32,4 @@ absl::StatusOr<std::vector<Geometry>> ComputeCoacd(
     const Geometry& geo, const CoacdOptions& options = {});
 
 }  // namespace intrinsic::geo
-#endif  // INTRINSIC_GEOMETRY_API_COMPUTE_COACD_H_
+#endif  // INTRINSIC_GEOMETRY_CONVEX_COMPUTE_COACD_H_
