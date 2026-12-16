@@ -25,7 +25,7 @@
 #include "intrinsic/geometry/api/geometry.h"
 #include "intrinsic/geometry/api/remesh_mesh.h"
 #include "intrinsic/geometry/api/remesh_mesh_memoize.h"
-#include "intrinsic/geometry/internal/mesh/mesh.h"
+#include "intrinsic/geometry/mesh/mesh.h"
 #include "intrinsic/geometry/processing/pipeline_config.pb.h"
 #include "intrinsic/longrunning/cc/operation_context.h"
 #include "intrinsic/util/object_store/object_ref.h"

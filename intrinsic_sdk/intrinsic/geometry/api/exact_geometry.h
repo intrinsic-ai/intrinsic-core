@@ -30,7 +30,7 @@
 #include "absl/status/statusor.h"
 #include "intrinsic/geometry/api/affine_transform_of.h"
 #include "intrinsic/geometry/api/geometry_options.h"
-#include "intrinsic/geometry/internal/mesh/mesh.h"
+#include "intrinsic/geometry/mesh/mesh.h"
 #include "intrinsic/geometry/shapes/box.h"
 #include "intrinsic/geometry/shapes/capsule.h"
 #include "intrinsic/geometry/shapes/cylinder.h"

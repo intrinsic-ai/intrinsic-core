@@ -147,7 +147,7 @@ cc_library(
         "//intrinsic_runtime/intrinsic/geometry/processing:processor",
         "//intrinsic_runtime/intrinsic/longrunning/cc:operation_context",
         "//intrinsic_sdk/intrinsic/geometry/api:geometry",
-        "//intrinsic_sdk/intrinsic/geometry/internal/mesh",
+        "//intrinsic_sdk/intrinsic/geometry/mesh",
         "//intrinsic_sdk/intrinsic/util/object_store:object_ref",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/memory",

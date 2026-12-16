@@ -12,11 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef INTRINSIC_GEOMETRY_INTERNAL_MESH_CLEAN_MESH_H_
-#define INTRINSIC_GEOMETRY_INTERNAL_MESH_CLEAN_MESH_H_
+#ifndef INTRINSIC_GEOMETRY_MESH_CLEAN_MESH_H_
+#define INTRINSIC_GEOMETRY_MESH_CLEAN_MESH_H_
 
 #include "absl/status/statusor.h"
-#include "intrinsic/geometry/internal/mesh/mesh.h"
+#include "intrinsic/geometry/mesh/mesh.h"
 
 namespace intrinsic::geo {
 
@@ -53,4 +53,4 @@ absl::StatusOr<Mesh> CleanMesh(const Mesh& mesh,
 
 }  // namespace intrinsic::geo
 
-#endif  // INTRINSIC_GEOMETRY_INTERNAL_MESH_CLEAN_MESH_H_
+#endif  // INTRINSIC_GEOMETRY_MESH_CLEAN_MESH_H_

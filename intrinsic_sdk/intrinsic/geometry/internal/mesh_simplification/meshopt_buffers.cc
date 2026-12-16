@@ -22,7 +22,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_format.h"
-#include "intrinsic/geometry/internal/mesh/mesh.h"
+#include "intrinsic/geometry/mesh/mesh.h"
 
 namespace intrinsic::geo {
 

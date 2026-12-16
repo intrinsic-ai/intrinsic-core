@@ -22,8 +22,8 @@
 #include <vector>
 
 #include "absl/log/check.h"
-#include "intrinsic/geometry/internal/mesh/mesh.h"
 #include "intrinsic/geometry/internal/mesh/remove_duplicate_vertices_from_mesh.h"
+#include "intrinsic/geometry/mesh/mesh.h"
 
 namespace intrinsic::geo {
 

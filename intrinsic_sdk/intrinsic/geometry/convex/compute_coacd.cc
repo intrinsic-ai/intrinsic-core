@@ -27,7 +27,7 @@
 #include "intrinsic/geometry/api/exact_geometry.h"
 #include "intrinsic/geometry/api/geometry.h"
 #include "intrinsic/geometry/convex/coacd_mesh_conversion.h"
-#include "intrinsic/geometry/internal/mesh/mesh.h"
+#include "intrinsic/geometry/mesh/mesh.h"
 #include "intrinsic/util/demangle.h"
 #include "intrinsic/util/object_store/memoize.h"
 #include "intrinsic/util/object_store/object_ref.h"

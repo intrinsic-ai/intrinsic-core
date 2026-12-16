@@ -26,7 +26,7 @@
 #include "absl/container/flat_hash_map.h"
 #include "absl/meta/type_traits.h"
 #include "intrinsic/eigenmath/eigen_matrix_hash.h"
-#include "intrinsic/geometry/internal/mesh/mesh.h"
+#include "intrinsic/geometry/mesh/mesh.h"
 
 namespace intrinsic::geo {
 

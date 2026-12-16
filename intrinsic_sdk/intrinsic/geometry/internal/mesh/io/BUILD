@@ -26,8 +26,8 @@ cc_library(
     srcs = ["ai_scene_to_mesh.cc"],
     hdrs = ["ai_scene_to_mesh.h"],
     deps = [
-        "//intrinsic_sdk/intrinsic/geometry/internal/mesh",
         "//intrinsic_sdk/intrinsic/geometry/internal/mesh:concatenate_meshes",
+        "//intrinsic_sdk/intrinsic/geometry/mesh",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/types:span",
@@ -112,7 +112,7 @@ cc_library(
         ":ai_scene_to_mesh",
         ":load_ai_scene_from_file",
         "//intrinsic_sdk/intrinsic/eigenmath",
-        "//intrinsic_sdk/intrinsic/geometry/internal/mesh",
+        "//intrinsic_sdk/intrinsic/geometry/mesh",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/log:check",
@@ -127,7 +127,7 @@ cc_library(
     hdrs = ["mesh_to_ai_scene.h"],
     deps = [
         "//intrinsic_sdk/intrinsic/geometry/api:material",
-        "//intrinsic_sdk/intrinsic/geometry/internal/mesh",
+        "//intrinsic_sdk/intrinsic/geometry/mesh",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/types:span",
@@ -145,7 +145,7 @@ cc_library(
         "//intrinsic_runtime/intrinsic/scene/sdf:__pkg__",
     ],
     deps = [
-        "//intrinsic_sdk/intrinsic/geometry/internal/mesh",
+        "//intrinsic_sdk/intrinsic/geometry/mesh",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/status",

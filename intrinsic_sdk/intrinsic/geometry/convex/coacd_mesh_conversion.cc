@@ -24,8 +24,8 @@
 #include "absl/strings/str_format.h"
 #include "coacd.h"
 #include "intrinsic/eigenmath/types.h"
-#include "intrinsic/geometry/internal/mesh/clean_mesh.h"
-#include "intrinsic/geometry/internal/mesh/mesh.h"
+#include "intrinsic/geometry/mesh/clean_mesh.h"
+#include "intrinsic/geometry/mesh/mesh.h"
 #include "intrinsic/util/status/status_macros.h"
 
 namespace intrinsic::geo {

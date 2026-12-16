@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef INTRINSIC_GEOMETRY_INTERNAL_LEGACY_MESH_MESH_H_
-#define INTRINSIC_GEOMETRY_INTERNAL_LEGACY_MESH_MESH_H_
+#ifndef INTRINSIC_GEOMETRY_MESH_MESH_H_
+#define INTRINSIC_GEOMETRY_MESH_MESH_H_
 
 #include <cstddef>
 #include <iterator>
@@ -185,4 +185,4 @@ using ::intrinsic::geo::FromProto;
 using ::intrinsic::geo::Mesh;
 using ::intrinsic::geo::ToProto;
 }  // namespace intrinsic
-#endif  // INTRINSIC_GEOMETRY_INTERNAL_LEGACY_MESH_MESH_H_
+#endif  // INTRINSIC_GEOMETRY_MESH_MESH_H_

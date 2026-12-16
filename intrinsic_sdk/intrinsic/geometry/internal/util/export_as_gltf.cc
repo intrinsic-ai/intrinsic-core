@@ -33,8 +33,8 @@
 #include "intrinsic/geometry/api/exact_geometry.h"
 #include "intrinsic/geometry/api/material.h"
 #include "intrinsic/geometry/internal/mesh/io/mesh_to_ai_scene.h"
-#include "intrinsic/geometry/internal/mesh/mesh.h"
 #include "intrinsic/geometry/internal/point_cloud/pts_to_ai_scene.h"
+#include "intrinsic/geometry/mesh/mesh.h"
 #include "intrinsic/util/object_store/object_ref.h"
 #include "intrinsic/util/status/status_macros.h"
 

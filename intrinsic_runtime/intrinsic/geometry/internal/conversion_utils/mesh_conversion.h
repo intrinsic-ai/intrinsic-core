@@ -17,8 +17,8 @@
 
 #include "absl/status/statusor.h"
 #include "intrinsic/geometry/internal/indexed_triangle_set_3/indexed_triangle_set_3.h"
-#include "intrinsic/geometry/internal/mesh/mesh.h"
 #include "intrinsic/geometry/internal/surface_mesh_3/surface_mesh_3d.h"
+#include "intrinsic/geometry/mesh/mesh.h"
 
 namespace intrinsic::geo {
 inline const EpicSurfaceMesh3& ToEpicSurfaceMesh3(

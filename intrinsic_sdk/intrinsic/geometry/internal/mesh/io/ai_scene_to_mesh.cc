@@ -25,7 +25,7 @@
 #include "assimp/scene.h"
 #include "assimp/vector3.h"
 #include "intrinsic/geometry/internal/mesh/concatenate_meshes.h"
-#include "intrinsic/geometry/internal/mesh/mesh.h"
+#include "intrinsic/geometry/mesh/mesh.h"
 
 namespace intrinsic::geo {
 

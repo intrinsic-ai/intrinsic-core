@@ -22,8 +22,8 @@
 #include "CGAL/Surface_mesh/Surface_mesh.h"
 #include "intrinsic/geometry/internal/indexed_triangle_set_3/indexed_triangle_set_3.h"
 #include "intrinsic/geometry/internal/kernel_3/exact_predicates_inexact_constructions_kernel.h"
-#include "intrinsic/geometry/internal/mesh/mesh.h"
 #include "intrinsic/geometry/internal/surface_mesh_3/surface_mesh_3d.h"
+#include "intrinsic/geometry/mesh/mesh.h"
 
 namespace intrinsic::geo {
 template <class OutputIterator>

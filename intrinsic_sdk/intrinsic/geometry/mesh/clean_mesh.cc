@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "intrinsic/geometry/internal/mesh/clean_mesh.h"
+#include "intrinsic/geometry/mesh/clean_mesh.h"
 
 #include <algorithm>
 #include <array>
@@ -28,7 +28,7 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/str_format.h"
 #include "intrinsic/eigenmath/types.h"
-#include "intrinsic/geometry/internal/mesh/mesh.h"
+#include "intrinsic/geometry/mesh/mesh.h"
 
 namespace intrinsic::geo {
 namespace {

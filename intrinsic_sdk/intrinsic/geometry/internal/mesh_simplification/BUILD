@@ -30,7 +30,7 @@ cc_library(
         "@abseil-cpp//absl/strings:str_format",
     ],
     deps = [
-        "//intrinsic_sdk/intrinsic/geometry/internal/mesh",
+        "//intrinsic_sdk/intrinsic/geometry/mesh",
         "@abseil-cpp//absl/status:statusor",
     ],
 )

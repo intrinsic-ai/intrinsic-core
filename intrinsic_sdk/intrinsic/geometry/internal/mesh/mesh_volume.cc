@@ -24,8 +24,8 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "intrinsic/eigenmath/types.h"
-#include "intrinsic/geometry/internal/mesh/mesh.h"
 #include "intrinsic/geometry/internal/mesh/remove_duplicate_vertices_from_mesh.h"
+#include "intrinsic/geometry/mesh/mesh.h"
 #include "intrinsic/util/status/status_macros.h"
 
 namespace intrinsic::geo {

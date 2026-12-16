@@ -22,7 +22,7 @@
 #include "intrinsic/geometry/api/apply_material_properties.h"
 #include "intrinsic/geometry/api/exact_geometry.h"
 #include "intrinsic/geometry/compatibility/io.h"
-#include "intrinsic/geometry/internal/mesh/mesh.h"
+#include "intrinsic/geometry/mesh/mesh.h"
 #include "intrinsic/geometry/proto/v1/exact_geometry.pb.h"
 #include "intrinsic/geometry/proto/v1/transformed_geometry.pb.h"
 #include "intrinsic/math/proto/matrix.pb.h"

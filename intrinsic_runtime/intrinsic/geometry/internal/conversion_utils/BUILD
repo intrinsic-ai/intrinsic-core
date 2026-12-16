@@ -33,7 +33,7 @@ cc_library(
         "//intrinsic_runtime/intrinsic/geometry/internal/indexed_triangle_set_3",
         "//intrinsic_runtime/intrinsic/geometry/internal/kernel_3:exact_predicates_inexact_constructions_kernel",
         "//intrinsic_runtime/intrinsic/geometry/internal/surface_mesh_3:surface_mesh_3d",
-        "//intrinsic_sdk/intrinsic/geometry/internal/mesh",
+        "//intrinsic_sdk/intrinsic/geometry/mesh",
         "@cgal",
     ],
 )
@@ -51,7 +51,7 @@ cc_library(
         ":to_epic",
         "//intrinsic_runtime/intrinsic/geometry/internal/indexed_triangle_set_3",
         "//intrinsic_runtime/intrinsic/geometry/internal/surface_mesh_3:surface_mesh_3d",
-        "//intrinsic_sdk/intrinsic/geometry/internal/mesh",
+        "//intrinsic_sdk/intrinsic/geometry/mesh",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/container:flat_hash_map",
         "@abseil-cpp//absl/log:check",

@@ -26,7 +26,7 @@
 #include "intrinsic/geometry/api/geometry.h"
 #include "intrinsic/geometry/api/geometry_options.h"
 #include "intrinsic/geometry/internal/mesh/concatenate_meshes.h"
-#include "intrinsic/geometry/internal/mesh/mesh.h"
+#include "intrinsic/geometry/mesh/mesh.h"
 #include "intrinsic/geometry/shapes/shape_ptrs.h"
 #include "intrinsic/util/object_store/object_ref.h"
 #include "intrinsic/util/object_store/object_store.h"

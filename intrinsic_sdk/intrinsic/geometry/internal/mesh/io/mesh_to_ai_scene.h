@@ -22,7 +22,7 @@
 #include "absl/types/span.h"
 #include "assimp/scene.h"
 #include "intrinsic/geometry/api/material.h"
-#include "intrinsic/geometry/internal/mesh/mesh.h"
+#include "intrinsic/geometry/mesh/mesh.h"
 
 namespace intrinsic::geo {
 

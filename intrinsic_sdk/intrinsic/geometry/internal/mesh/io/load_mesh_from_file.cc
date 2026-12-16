@@ -23,7 +23,7 @@
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/geometry/internal/mesh/io/ai_scene_to_mesh.h"
 #include "intrinsic/geometry/internal/mesh/io/load_ai_scene_from_file.h"
-#include "intrinsic/geometry/internal/mesh/mesh.h"
+#include "intrinsic/geometry/mesh/mesh.h"
 #include "intrinsic/util/status/status_macros.h"
 
 namespace intrinsic::geo {

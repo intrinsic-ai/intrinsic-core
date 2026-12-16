@@ -21,7 +21,7 @@
 #include "absl/strings/string_view.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/geometry/internal/mesh/io/load_mesh_from_file.h"
-#include "intrinsic/geometry/internal/mesh/mesh.h"
+#include "intrinsic/geometry/mesh/mesh.h"
 #include "intrinsic/scene/sdf/sdf_path_resolver.h"
 #include "intrinsic/util/status/status_macros.h"
 

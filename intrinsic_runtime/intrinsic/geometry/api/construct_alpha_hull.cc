@@ -25,7 +25,7 @@
 #include "intrinsic/geometry/api/geometry_options.h"
 #include "intrinsic/geometry/internal/alpha_hull_3/alpha_hull_3.h"
 #include "intrinsic/geometry/internal/conversion_utils/mesh_conversion.h"
-#include "intrinsic/geometry/internal/mesh/mesh.h"
+#include "intrinsic/geometry/mesh/mesh.h"
 #include "intrinsic/util/object_store/memoize.h"
 #include "intrinsic/util/object_store/object_ref.h"
 #include "intrinsic/util/status/status_macros.h"

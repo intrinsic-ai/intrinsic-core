@@ -18,7 +18,7 @@
 #include <utility>
 #include <vector>
 
-#include "intrinsic/geometry/internal/mesh/mesh.h"
+#include "intrinsic/geometry/mesh/mesh.h"
 #include "intrinsic/geometry/shapes/triangle_mesh.h"
 
 namespace intrinsic::geo {
