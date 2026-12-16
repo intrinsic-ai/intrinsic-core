@@ -16,13 +16,21 @@ syntax = "proto3";
 
 package intrinsic_proto.skills;
 
-option go_package = "intrinsic/skills/examples/adder_skill_go_proto";
+import "intrinsic/assets/proto/field_metadata.proto";
+import "intrinsic/assets/proto/v1/resolved_dependency.proto";
+import "intrinsic/assets/services/examples/calcserver/calc_server.proto";
 
-message AdderParams {
-  int64 x = 1;
-  int64 y = 2;
+message CalculateParams {
+  intrinsic_proto.assets.v1.ResolvedDependency calculator = 1
+      [(intrinsic_proto.assets.field_metadata).dependency = {
+        requires: "grpc://intrinsic_proto.services.Calculator"
+      }];
+
+  intrinsic_proto.services.CalculatorOperation operation = 2;
+  int64 x = 3;
+  int64 y = 4;
 }
 
-message AdderResult {
-  int64 sum = 1;
+message CalculateResult {
+  int64 result = 1;
 }

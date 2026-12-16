@@ -12,26 +12,24 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "intrinsic/skills/examples/adder_skill.h"
+#include "intrinsic/skills/examples/calculate_skill.h"
 
-#include <cstdint>
 #include <memory>
 #include <string>
 
 #include "absl/log/log.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
 #include "google/protobuf/message.h"
 #include "grpcpp/channel.h"
 #include "grpcpp/client_context.h"
-#include "grpcpp/create_channel.h"
-#include "grpcpp/security/credentials.h"
+#include "intrinsic/assets/dependencies/utils.h"
+#include "intrinsic/assets/interface_utils.h"
+#include "intrinsic/assets/proto/v1/resolved_dependency.pb.h"
 #include "intrinsic/assets/services/examples/calcserver/calc_server.grpc.pb.h"
 #include "intrinsic/assets/services/examples/calcserver/calc_server.pb.h"
-#include "intrinsic/resources/proto/resource_handle.pb.h"
-#include "intrinsic/skills/cc/equipment_pack.h"
 #include "intrinsic/skills/cc/skill_interface.h"
-#include "intrinsic/skills/examples/adder_skill.pb.h"
-#include "intrinsic/skills/proto/equipment.pb.h"
+#include "intrinsic/skills/examples/calculate_skill.pb.h"
 #include "intrinsic/skills/proto/skill_service.pb.h"
 #include "intrinsic/util/status/status_conversion_grpc.h"
 #include "intrinsic/util/status/status_macros.h"
@@ -39,48 +37,51 @@
 namespace intrinsic {
 namespace skills {
 
-absl::StatusOr<std::unique_ptr<google::protobuf::Message>> AdderSkill::Execute(
-    const ExecuteRequest& request, ExecuteContext& context) {
-  // Get the skill's parameters.
-  INTR_ASSIGN_OR_RETURN(auto params,
-                        request.params<intrinsic_proto::skills::AdderParams>());
+namespace {
 
-  LOG(INFO) << "Adding " << params.x() << " and " << params.y();
+std::string CalculatorInterfaceUri() {
+  return absl::StrCat(
+      ::intrinsic::assets::kGrpcUriPrefix,
+      intrinsic_proto::services::Calculator::service_full_name());
+}
 
-  // Get the equipment.
-  INTR_ASSIGN_OR_RETURN(intrinsic_proto::resources::ResourceHandle calc_handle,
-                        context.equipment().GetHandle(kCalculatorSlot));
-  const std::string& address = calc_handle.connection_info().grpc().address();
-  const std::string& instance =
-      calc_handle.connection_info().grpc().server_instance();
+}  // namespace
+
+absl::StatusOr<std::unique_ptr<google::protobuf::Message>>
+CalculateSkill::Execute(const ExecuteRequest& request,
+                        ExecuteContext& context) {
+  // Get the Skill's parameters.
+  INTR_ASSIGN_OR_RETURN(
+      auto params, request.params<intrinsic_proto::skills::CalculateParams>());
+
+  LOG(INFO) << "Calculating " << params.operation() << " with x: " << params.x()
+            << " and y: " << params.y();
 
   // Connect to the Calculator service.
-  std::shared_ptr<grpc::Channel> channel = ::grpc::CreateChannel(
-      address, grpc::InsecureChannelCredentials());  // NOLINT(insecure)
+  INTR_ASSIGN_OR_RETURN(std::shared_ptr<grpc::Channel> channel,
+                        assets::dependencies::Connect(
+                            params.calculator(), CalculatorInterfaceUri()));
   auto stub = intrinsic_proto::services::Calculator::NewStub(channel);
 
   // Create the request.
   intrinsic_proto::services::CalculatorRequest calculator_request;
-  calculator_request.set_operation(
-      intrinsic_proto::services::CalculatorOperation::CALCULATOR_OPERATION_ADD);
+  calculator_request.set_operation(params.operation());
   calculator_request.set_x(params.x());
   calculator_request.set_y(params.y());
 
+  // Call the Calculator service.
   LOG(INFO) << "Calling the Calculator service";
-
-  // We need to add the server_instance name to the header so that the ingress
-  // can properly route the request.
   ::grpc::ClientContext ctx;
-  ctx.AddMetadata("x-resource-instance-name", instance);
   intrinsic_proto::services::CalculatorResponse response;
   INTR_RETURN_IF_ERROR(
       ToAbslStatus(stub->Calculate(&ctx, calculator_request, &response)));
+  LOG(INFO) << "Result: " << response.result();
 
-  const int64_t sum = response.result();
-  LOG(INFO) << "and the answer is " << sum;
+  // Construct the return value.
+  auto return_value =
+      std::make_unique<intrinsic_proto::skills::CalculateResult>();
+  return_value->set_result(response.result());
 
-  auto return_value = std::make_unique<intrinsic_proto::skills::AdderResult>();
-  return_value->set_sum(sum);
   return return_value;
 }
 

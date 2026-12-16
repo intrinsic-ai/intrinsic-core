@@ -18,36 +18,28 @@
 
 id {
   package: "ai.intrinsic"
-  name: "adder"
+  name: "calculate"
 }
-display_name: "Adder"
+display_name: "Calculate"
 vendor {
   display_name: "Intrinsic"
 }
 documentation {
-  description: "Adds two numbers together and logs the answer."
+  description: "Calculates a given operation with two numbers using a Calculator service."
 }
 options {
   supports_cancellation: false
   cc_config {
-    create_skill: "::intrinsic::skills::AdderSkill::CreateSkill"
-  }
-}
-dependencies {
-  required_equipment {
-    key: "calculator"
-    value {
-      capability_names: "intrinsic_proto.services.Calculator"
-    }
+    create_skill: "::intrinsic::skills::CalculateSkill::CreateSkill"
   }
 }
 parameter {
-  message_full_name: "intrinsic_proto.skills.AdderParams"
+  message_full_name: "intrinsic_proto.skills.CalculateParams"
   default_value {
-    [type.googleapis.com/intrinsic_proto.skills.AdderParams] {
+    [type.googleapis.com/intrinsic_proto.skills.CalculateParams] {
     }
   }
 }
 return_type {
-  message_full_name: "intrinsic_proto.skills.AdderResult"
+  message_full_name: "intrinsic_proto.skills.CalculateResult"
 }
