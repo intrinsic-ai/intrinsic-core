@@ -66,6 +66,14 @@ def _installed_assets_interface_uri() -> str:
   )
 
 
+def _pose_estimator_type_name(pose_estimator_type: int) -> str:
+  """Returns the enum name for `pose_estimator_type`, or a fallback label."""
+  try:
+    return train_service_pb2.PoseEstimatorType.Name(pose_estimator_type)
+  except ValueError:
+    return f"UNKNOWN({pose_estimator_type})"
+
+
 def _compute_root_t_entity(
     entity: entity_pb2.Entity,
     entities_by_name: dict[str, entity_pb2.Entity],
@@ -209,9 +217,7 @@ class IocTrainService(train_service_pb2_grpc.TrainServiceServicer):
         train_service_pb2.POSE_ESTIMATOR_TYPE_UNSPECIFIED,
         train_service_pb2.POSE_ESTIMATOR_TYPE_ONE_SHOT,
     }:
-      type_name = train_service_pb2.PoseEstimatorType.Name(
-          request.pose_estimator_type
-      )
+      type_name = _pose_estimator_type_name(request.pose_estimator_type)
       raise ValueError(
           f"Unsupported pose estimator type: {type_name}. IocTrainService only"
           " supports custom IOC pose estimators"
@@ -281,7 +287,7 @@ class IocTrainService(train_service_pb2_grpc.TrainServiceServicer):
     logging.info(
         "CreateTrainingJob called for asset: %s (type: %s)",
         asset_name,
-        train_service_pb2.PoseEstimatorType.Name(request.pose_estimator_type),
+        _pose_estimator_type_name(request.pose_estimator_type),
     )
     self._validate_request(request)
 
