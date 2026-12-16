@@ -141,6 +141,40 @@ filegroup(
         urls = ["https://github.com/UniversalRobots/Universal_Robots_ROS2_Driver/archive/refs/tags/4.1.0.tar.gz"],
     )
 
+    franka_description_commit = "7aeeddc449edf8d62b594f9e36a81da53e7796f9"
+    http_archive(
+        name = "franka_description",
+        build_file_content = """load("@rules_license//rules:license.bzl", "license")
+
+package(
+    default_applicable_licenses = [":license"],
+    default_visibility = ["//visibility:public"],
+)
+
+license(
+    name = "license",
+    license_kinds = [
+        "@rules_license//licenses/spdx:Apache-2.0",
+    ],
+    license_text = "LICENSE",
+    package_name = "franka_description",
+)
+
+filegroup(
+    name = "fr3_resources",
+    srcs = [
+        "LICENSE",
+    ] + glob([
+        "meshes/robots/fr3/collision/*.stl",
+        "meshes/robots/fr3/visual/*.dae",
+    ]),
+)
+""",
+        sha256 = "cf625af64ea29a03358d6adc049accc60e622d02a6f6434f33beeb703cf308c2",
+        strip_prefix = "franka_description-" + franka_description_commit,
+        urls = ["https://github.com/frankarobotics/franka_description/archive/" + franka_description_commit + ".tar.gz"],
+    )
+
     # TODO build kubectl from source (go package "k8s.io/kubernetes/cmd/kubectl")
     # - https://github.com/bazel-contrib/bazel-gazelle/issues/1392#issuecomment-2642983316
     http_archive(

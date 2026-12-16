@@ -591,6 +591,7 @@ bazel_dep(name = "intrinsic-clips", version = "0.1.0")
 bazel_dep(name = "jq.bzl", version = "0.8.0")  
 bazel_dep(name = "jwt-cpp", version = "0.7.0.bcr.1", repo_name = "jwt-cpp")  
 bazel_dep(name = "libarchive", version = "3.8.1.bcr.3", repo_name = "com_github_libarchive")  
+bazel_dep(name = "libfranka", version = "0.20.5")  
 bazel_dep(name = "libmodbus", version = "3.1.12")  
 bazel_dep(name = "libxml2-go", version = "0.0.0-20250331-c934e3f.bcr.2")
 bazel_dep(name = "libxml2", version = "2.15.4")
@@ -689,6 +690,7 @@ use_repo(
     "foundationpose_refine_onnx",  
     "foundationpose_score_onnx",  
     "foundationstereo_onnx",  
+    "franka_description",
     "kubebuilder_test_tools",
     "kubernetes_json_schema",
     "nvidia_pose_estimator_models",  # TODO(b/572956581): Remove NVIDIA Pose Estimator out of insrc
