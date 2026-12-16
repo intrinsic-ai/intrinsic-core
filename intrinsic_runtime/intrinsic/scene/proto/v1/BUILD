@@ -84,7 +84,6 @@ proto_library(
     srcs = ["scene_object_internal.proto"],
     deps = [
         "//intrinsic_runtime/intrinsic/scene/proto/v1:imported_scene_proto",
-        "//intrinsic_sdk/intrinsic/scene/proto/v1:scene_object_import_proto",
         "@com_google_googleapis//google/longrunning:operations_proto",
         "@com_google_protobuf//:any_proto",
         "@com_google_protobuf//:timestamp_proto",
@@ -97,6 +96,7 @@ proto_library(
         "@intrinsic_apis//intrinsic/scene/proto/v1:export_proto",
         "@intrinsic_apis//intrinsic/scene/proto/v1:geometry_stats_proto",
         "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_config_proto",
+        "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_import_proto",
     ],
 )
 
@@ -110,7 +110,6 @@ go_proto_library(
     proto = ":scene_object_internal_proto",
     deps = [
         ":imported_scene_go_proto",
-        "//intrinsic_sdk/intrinsic/scene/proto/v1:scene_object_import_go_proto",
         "@com_google_cloud_go_longrunning//autogen/longrunningpb",
         "@intrinsic_apis//intrinsic/assets/proto:asset_deployment_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto:id_go_proto",
@@ -121,6 +120,7 @@ go_proto_library(
         "@intrinsic_apis//intrinsic/scene/proto/v1:export_go_proto",
         "@intrinsic_apis//intrinsic/scene/proto/v1:geometry_stats_go_proto",
         "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_config_go_proto",
+        "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_import_go_proto",
     ],
 )
 

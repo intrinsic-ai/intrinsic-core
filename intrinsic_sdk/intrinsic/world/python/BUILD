@@ -50,8 +50,6 @@ py_library(
     deps = [
         ":object_world_ids",
         ":object_world_resources",
-        "//intrinsic_sdk/intrinsic/geometry/proto:geometry_service_py_pb2",
-        "//intrinsic_sdk/intrinsic/geometry/proto:geometry_service_py_pb2_grpc",
         "//intrinsic_sdk/intrinsic/math/python:data_types",
         "//intrinsic_sdk/intrinsic/math/python:proto_conversion",
         "//intrinsic_sdk/intrinsic/util/grpc:error_handling",
@@ -60,6 +58,8 @@ py_library(
         "//intrinsic_sdk/intrinsic/world/robot_payload/python:robot_payload",
         "@com_github_grpc_grpc//src/python/grpcio/grpc:grpcio",
         "@com_google_protobuf//:protobuf_python",
+        "@intrinsic_apis//intrinsic/geometry/proto:geometry_service_py_pb2",
+        "@intrinsic_apis//intrinsic/geometry/proto:geometry_service_py_pb2_grpc",
         "@intrinsic_apis//intrinsic/geometry/proto:geometry_storage_refs_py_pb2",
         "@intrinsic_apis//intrinsic/geometry/proto/v1:geometry_storage_refs_py_pb2",
         "@intrinsic_apis//intrinsic/icon/equipment:icon_equipment_py_pb2",

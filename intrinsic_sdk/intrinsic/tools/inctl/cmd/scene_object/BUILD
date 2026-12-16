@@ -27,7 +27,6 @@ go_library(
     deps = [
         "//intrinsic_sdk/intrinsic/assets:clientutils",
         "//intrinsic_sdk/intrinsic/assets:cmdutils",
-        "//intrinsic_sdk/intrinsic/scene/proto/v1:scene_object_import_go_proto",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd:root",
         "//intrinsic_sdk/intrinsic/tools/inctl/util:cobrautil",
         "//intrinsic_sdk/intrinsic/util/grpc:lroutil",
@@ -36,6 +35,7 @@ go_library(
         "@intrinsic_apis//intrinsic/scene/proto/v1:export_go_proto",
         "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_export_go_proto",
         "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_go_proto",
+        "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_import_go_proto",
         "@org_golang_google_grpc//:go_default_library",
         "@org_golang_google_protobuf//encoding/protojson:go_default_library",
         "@org_golang_google_protobuf//encoding/prototext:go_default_library",

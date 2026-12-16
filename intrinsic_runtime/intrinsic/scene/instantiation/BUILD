@@ -39,7 +39,6 @@ cc_library(
         "//intrinsic_runtime/intrinsic/scene/proto/v1:imported_scene_updates_cc_proto",
         "//intrinsic_runtime/intrinsic/scene/proto/v1:scene_object_internal_cc_proto",
         "//intrinsic_sdk/intrinsic/assets:id_utils",
-        "//intrinsic_sdk/intrinsic/scene/proto/v1:scene_object_import_cc_proto",
         "//intrinsic_sdk/intrinsic/util/proto:descriptors",
         "//intrinsic_sdk/intrinsic/util/status:ret_check",
         "//intrinsic_sdk/intrinsic/util/status:status_builder",
@@ -67,5 +66,6 @@ cc_library(
         "@intrinsic_apis//intrinsic/assets/scene_objects/proto:scene_object_manifest_cc_proto",
         "@intrinsic_apis//intrinsic/scene/proto/v1:entity_cc_proto",
         "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_cc_proto",
+        "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_import_cc_proto",
     ],
 )
