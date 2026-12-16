@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "intrinsic/geometry/internal/mesh_simplification/meshopt_simplification_helpers.h"
+#include "intrinsic/geometry/mesh_simplification/meshopt_simplification_helpers.h"
 
 #include <algorithm>
 #include <cmath>

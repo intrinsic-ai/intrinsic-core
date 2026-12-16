@@ -12,13 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef INTRINSIC_GEOMETRY_INTERNAL_MESH_SIMPLIFICATION_MESHOPT_LOCALITY_SIMPLIFIER_H_
-#define INTRINSIC_GEOMETRY_INTERNAL_MESH_SIMPLIFICATION_MESHOPT_LOCALITY_SIMPLIFIER_H_
+#ifndef INTRINSIC_GEOMETRY_MESH_SIMPLIFICATION_MESHOPT_LOCALITY_SIMPLIFIER_H_
+#define INTRINSIC_GEOMETRY_MESH_SIMPLIFICATION_MESHOPT_LOCALITY_SIMPLIFIER_H_
 
 #include "absl/functional/function_ref.h"
 #include "absl/status/statusor.h"
-#include "intrinsic/geometry/internal/mesh_simplification/meshopt_buffers.h"
 #include "intrinsic/geometry/internal/util/timeout_predicate.h"
+#include "intrinsic/geometry/mesh_simplification/meshopt_buffers.h"
 #include "intrinsic/util/thread/stop_token.h"
 
 namespace intrinsic::geo {
@@ -59,4 +59,4 @@ absl::StatusOr<MeshoptLocalityResult> SimplifyWithLocalityBound(
 
 }  // namespace intrinsic::geo
 
-#endif  // INTRINSIC_GEOMETRY_INTERNAL_MESH_SIMPLIFICATION_MESHOPT_LOCALITY_SIMPLIFIER_H_
+#endif  // INTRINSIC_GEOMETRY_MESH_SIMPLIFICATION_MESHOPT_LOCALITY_SIMPLIFIER_H_

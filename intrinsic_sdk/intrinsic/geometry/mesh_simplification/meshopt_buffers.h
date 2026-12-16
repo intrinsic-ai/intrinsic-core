@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef INTRINSIC_GEOMETRY_INTERNAL_MESH_SIMPLIFICATION_MESHOPT_BUFFERS_H_
-#define INTRINSIC_GEOMETRY_INTERNAL_MESH_SIMPLIFICATION_MESHOPT_BUFFERS_H_
+#ifndef INTRINSIC_GEOMETRY_MESH_SIMPLIFICATION_MESHOPT_BUFFERS_H_
+#define INTRINSIC_GEOMETRY_MESH_SIMPLIFICATION_MESHOPT_BUFFERS_H_
 
 #include <cstdint>
 #include <vector>
@@ -45,4 +45,4 @@ Mesh FromMeshoptBuffers(const MeshoptBuffers& buffers);
 
 }  // namespace intrinsic::geo
 
-#endif  // INTRINSIC_GEOMETRY_INTERNAL_MESH_SIMPLIFICATION_MESHOPT_BUFFERS_H_
+#endif  // INTRINSIC_GEOMETRY_MESH_SIMPLIFICATION_MESHOPT_BUFFERS_H_

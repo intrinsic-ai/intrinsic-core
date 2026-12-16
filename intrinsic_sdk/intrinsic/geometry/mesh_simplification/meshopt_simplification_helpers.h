@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef INTRINSIC_GEOMETRY_INTERNAL_MESH_SIMPLIFICATION_MESHOPT_SIMPLIFICATION_HELPERS_H_
-#define INTRINSIC_GEOMETRY_INTERNAL_MESH_SIMPLIFICATION_MESHOPT_SIMPLIFICATION_HELPERS_H_
+#ifndef INTRINSIC_GEOMETRY_MESH_SIMPLIFICATION_MESHOPT_SIMPLIFICATION_HELPERS_H_
+#define INTRINSIC_GEOMETRY_MESH_SIMPLIFICATION_MESHOPT_SIMPLIFICATION_HELPERS_H_
 
 #include <cstddef>
 #include <optional>
@@ -21,7 +21,7 @@
 
 #include "absl/types/span.h"
 #include "intrinsic/eigenmath/types.h"
-#include "intrinsic/geometry/internal/mesh_simplification/meshopt_buffers.h"
+#include "intrinsic/geometry/mesh_simplification/meshopt_buffers.h"
 
 namespace intrinsic::geo::meshopt {
 
@@ -70,4 +70,4 @@ std::optional<RingCoverage> ComputeRingCoverage(
 
 }  // namespace intrinsic::geo::meshopt
 
-#endif  // INTRINSIC_GEOMETRY_INTERNAL_MESH_SIMPLIFICATION_MESHOPT_SIMPLIFICATION_HELPERS_H_
+#endif  // INTRINSIC_GEOMETRY_MESH_SIMPLIFICATION_MESHOPT_SIMPLIFICATION_HELPERS_H_

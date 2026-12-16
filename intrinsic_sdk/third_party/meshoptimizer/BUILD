@@ -24,7 +24,7 @@ cc_library(
     hdrs = ["simplifier.h"],
     # Temporary fork until upstream ships the collapse callback (see README.md),
     # so it isn't public.
-    visibility = ["//intrinsic_sdk/intrinsic/geometry/internal/mesh_simplification:__pkg__"],
+    visibility = ["//intrinsic_sdk/intrinsic/geometry/mesh_simplification:__pkg__"],
     deps = [
         "@meshoptimizer",
     ],

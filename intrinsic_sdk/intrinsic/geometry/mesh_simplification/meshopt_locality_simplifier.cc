@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "intrinsic/geometry/internal/mesh_simplification/meshopt_locality_simplifier.h"
+#include "intrinsic/geometry/mesh_simplification/meshopt_locality_simplifier.h"
 
 #include <algorithm>
 #include <cstddef>
@@ -27,9 +27,9 @@
 #include "absl/status/statusor.h"
 #include "absl/types/span.h"
 #include "intrinsic/eigenmath/types.h"
-#include "intrinsic/geometry/internal/mesh_simplification/meshopt_buffers.h"
-#include "intrinsic/geometry/internal/mesh_simplification/meshopt_simplification_helpers.h"
 #include "intrinsic/geometry/internal/util/timeout_predicate.h"
+#include "intrinsic/geometry/mesh_simplification/meshopt_buffers.h"
+#include "intrinsic/geometry/mesh_simplification/meshopt_simplification_helpers.h"
 #include "intrinsic/util/thread/stop_token.h"
 #include "meshoptimizer.h"
 #include "third_party/meshoptimizer/simplifier.h"

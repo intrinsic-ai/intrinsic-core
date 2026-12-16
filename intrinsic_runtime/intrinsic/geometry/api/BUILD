@@ -133,8 +133,8 @@ cc_library(
     deps = [
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/geometry/api:axis_aligned_bounding_box_3d",
-        "//intrinsic_sdk/intrinsic/geometry/internal/mesh_simplification:meshopt_buffers",
         "//intrinsic_sdk/intrinsic/geometry/mesh",
+        "//intrinsic_sdk/intrinsic/geometry/mesh_simplification:meshopt_buffers",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
