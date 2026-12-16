@@ -147,10 +147,10 @@ absl::StatusOr<IconResolvedDependency> ConnectToIconResolvedDependency(
     const intrinsic_proto::assets::v1::ResolvedDependency& resolved_dependency,
     absl::Duration timeout = connect::kGrpcClientConnectDefaultTimeout);
 
-// Same as above, but connects via `channel_factory`. Production callers should
-// use `DefaultIconChannelFactory()`. Custom factories should configure their
-// channels with `connect::UnlimitedMessageSizeGrpcChannelArgs()` so that long
-// trajectories are not rejected.
+// Same as above, but connects via `channel_factory`. Custom factories should
+// configure their channels with
+// `connect::UnlimitedMessageSizeGrpcChannelArgs()` so that long trajectories
+// are not rejected.
 absl::StatusOr<IconResolvedDependency> ConnectToIconResolvedDependency(
     const intrinsic_proto::assets::v1::ResolvedDependency& resolved_dependency,
     const assets::dependencies::ChannelFactory& channel_factory,

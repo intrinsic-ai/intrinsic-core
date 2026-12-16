@@ -20,10 +20,13 @@
 #include <utility>
 #include <vector>
 
+#include "absl/log/check.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "google/protobuf/message.h"
+#include "intrinsic/assets/dependencies/cached_channel_factory.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/icon/skills/aio_set_output.pb.h"
 #include "intrinsic/icon/skills/util/analog_digital_io.h"
 #include "intrinsic/icon/skills/util/analog_digital_io_factory.h"
@@ -34,6 +37,16 @@ namespace intrinsic::skills {
 
 std::unique_ptr<SkillInterface> AioSetOutput::CreateSkill() {
   return std::make_unique<AioSetOutput>();
+}
+
+AioSetOutput::AioSetOutput()
+    : AioSetOutput(assets::dependencies::
+                       SharedCachedChannelFactoryWithUnlimitedMessageSize()) {}
+
+AioSetOutput::AioSetOutput(
+    std::shared_ptr<assets::dependencies::ChannelFactory> channel_factory)
+    : channel_factory_(std::move(channel_factory)) {
+  CHECK_NE(channel_factory_, nullptr);
 }
 
 absl::StatusOr<intrinsic_proto::skills::Footprint> AioSetOutput::GetFootprint(
@@ -80,7 +93,8 @@ AioSetOutput::Execute(const ExecuteRequest& request, ExecuteContext& context) {
   }
 
   INTR_ASSIGN_OR_RETURN(std::unique_ptr<AnalogDigitalIOInterface> analog_io,
-                        CreateAnalogDigitalIO(params.adio()), _.LogError());
+                        CreateAnalogDigitalIO(params.adio(), *channel_factory_),
+                        _.LogError());
   INTR_RETURN_IF_ERROR(analog_io->SetAnalogOutputs(output_blocks)).LogError();
 
   return nullptr;

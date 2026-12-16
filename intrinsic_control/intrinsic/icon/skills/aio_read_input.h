@@ -19,6 +19,7 @@
 
 #include "absl/status/statusor.h"
 #include "google/protobuf/message.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/skills/cc/skill_interface.h"
 
 namespace intrinsic::skills {
@@ -29,7 +30,9 @@ class AioReadInput final : public SkillInterface {
 
   static std::unique_ptr<SkillInterface> CreateSkill();
 
-  AioReadInput() = default;
+  AioReadInput();
+  explicit AioReadInput(
+      std::shared_ptr<assets::dependencies::ChannelFactory> channel_factory);
   ~AioReadInput() override = default;
 
   absl::StatusOr<intrinsic_proto::skills::Footprint> GetFootprint(
@@ -38,6 +41,13 @@ class AioReadInput final : public SkillInterface {
 
   absl::StatusOr<std::unique_ptr<google::protobuf::Message>> Execute(
       const ExecuteRequest& request, ExecuteContext& context) override;
+
+ private:
+  // Factory used to create gRPC channels for resolved dependencies (ICON).
+  // Shared across default-constructed skill instances (including those created
+  // via `CreateSkill()`), and injectable in tests via
+  // `assets::dependencies::FakeChannelFactory`.
+  std::shared_ptr<assets::dependencies::ChannelFactory> channel_factory_;
 };
 
 }  // namespace intrinsic::skills

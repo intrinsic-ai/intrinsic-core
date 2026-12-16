@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "absl/container/flat_hash_map.h"
+#include "absl/log/check.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -28,6 +29,8 @@
 #include "absl/strings/str_format.h"
 #include "absl/time/time.h"
 #include "google/protobuf/message.h"
+#include "intrinsic/assets/dependencies/cached_channel_factory.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/connect/cc/grpc/channel.h"
 #include "intrinsic/icon/cc_client/client.h"
 #include "intrinsic/icon/equipment/resolved_dependency_utils.h"
@@ -66,6 +69,16 @@ std::unique_ptr<SkillInterface> DioReadInput::CreateSkill() {
   return std::make_unique<DioReadInput>();
 }
 
+DioReadInput::DioReadInput()
+    : DioReadInput(assets::dependencies::
+                       SharedCachedChannelFactoryWithUnlimitedMessageSize()) {}
+
+DioReadInput::DioReadInput(
+    std::shared_ptr<assets::dependencies::ChannelFactory> channel_factory)
+    : channel_factory_(std::move(channel_factory)) {
+  CHECK_NE(channel_factory_, nullptr);
+}
+
 absl::StatusOr<intrinsic_proto::skills::Footprint> DioReadInput::GetFootprint(
     const GetFootprintRequest& request, GetFootprintContext& context) const {
   intrinsic_proto::skills::Footprint result;
@@ -92,9 +105,9 @@ DioReadInput::Execute(const ExecuteRequest& request, ExecuteContext& context) {
     INTR_ASSIGN_OR_RETURN(timeout, ToAbslDuration(params.timeout()));
   }
 
-  INTR_ASSIGN_OR_RETURN(
-      icon::IconResolvedDependency adio_resolved_dependency,
-      icon::ConnectToIconResolvedDependency(params.adio(), timeout));
+  INTR_ASSIGN_OR_RETURN(icon::IconResolvedDependency adio_resolved_dependency,
+                        icon::ConnectToIconResolvedDependency(
+                            params.adio(), *channel_factory_, timeout));
   INTR_ASSIGN_OR_RETURN(std::vector<std::string> adio_part_names,
                         adio_resolved_dependency.GetAdioPartNames());
   icon::Client icon_client(adio_resolved_dependency.channel);

@@ -19,6 +19,7 @@
 
 #include "absl/status/statusor.h"
 #include "google/protobuf/message.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/skills/cc/skill_interface.h"
 #include "intrinsic/skills/proto/footprint.pb.h"
 
@@ -30,7 +31,9 @@ class DioWaitForInput final : public SkillInterface {
 
   static std::unique_ptr<SkillInterface> CreateSkill();
 
-  DioWaitForInput() = default;
+  DioWaitForInput();
+  explicit DioWaitForInput(
+      std::shared_ptr<assets::dependencies::ChannelFactory> channel_factory);
   ~DioWaitForInput() override = default;
 
   absl::StatusOr<intrinsic_proto::skills::Footprint> GetFootprint(
@@ -42,6 +45,13 @@ class DioWaitForInput final : public SkillInterface {
 
   absl::StatusOr<std::unique_ptr<google::protobuf::Message>> Preview(
       const PreviewRequest& request, PreviewContext& context) override;
+
+ private:
+  // Factory used to create gRPC channels for resolved dependencies (ICON).
+  // Shared across default-constructed skill instances (including those created
+  // via `CreateSkill()`), and injectable in tests via
+  // `assets::dependencies::FakeChannelFactory`.
+  std::shared_ptr<assets::dependencies::ChannelFactory> channel_factory_;
 };
 
 }  // namespace intrinsic::skills

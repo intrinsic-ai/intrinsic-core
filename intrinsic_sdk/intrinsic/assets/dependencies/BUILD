@@ -79,6 +79,29 @@ cc_library(
 )
 
 cc_library(
+    name = "cached_channel_factory_cc",
+    srcs = ["cached_channel_factory.cc"],
+    hdrs = ["cached_channel_factory.h"],
+    visibility = ["//intrinsic:public_api_users"],
+    deps = [
+        ":channel_factory_cc",
+        ":utils_cc",
+        "//intrinsic_sdk/intrinsic/assets/instances/connect:connect_cc",
+        "//intrinsic_sdk/intrinsic/connect/cc/grpc:channel",
+        "//intrinsic_sdk/intrinsic/util/grpc:generic_channel_cache",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "@abseil-cpp//absl/base:no_destructor",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/time",
+        "@abseil-cpp//absl/types:span",
+        "@com_github_grpc_grpc//:grpc++",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:grpc_connection_cc_proto",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:resolved_dependency_cc_proto",
+    ],
+)
+
+cc_library(
     name = "utils_cc",
     srcs = ["utils.cc"],
     hdrs = ["utils.h"],

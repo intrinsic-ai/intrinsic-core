@@ -20,6 +20,7 @@
 #include <optional>
 #include <utility>
 
+#include "absl/log/check.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -27,6 +28,8 @@
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
 #include "google/protobuf/message.h"
+#include "intrinsic/assets/dependencies/cached_channel_factory.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/icon/skills/dio_wait_for_input.pb.h"
 #include "intrinsic/icon/skills/util/analog_digital_io.h"
 #include "intrinsic/icon/skills/util/analog_digital_io_factory.h"
@@ -41,6 +44,17 @@ using ::intrinsic_proto::skills::DigitalInputBlock;
 
 std::unique_ptr<SkillInterface> DioWaitForInput::CreateSkill() {
   return std::make_unique<DioWaitForInput>();
+}
+
+DioWaitForInput::DioWaitForInput()
+    : DioWaitForInput(
+          assets::dependencies::
+              SharedCachedChannelFactoryWithUnlimitedMessageSize()) {}
+
+DioWaitForInput::DioWaitForInput(
+    std::shared_ptr<assets::dependencies::ChannelFactory> channel_factory)
+    : channel_factory_(std::move(channel_factory)) {
+  CHECK_NE(channel_factory_, nullptr);
 }
 
 absl::StatusOr<intrinsic_proto::skills::Footprint>
@@ -121,7 +135,8 @@ DioWaitForInput::Execute(const ExecuteRequest& request,
     values.set(dio_index, dio_value);
   }
 
-  INTR_ASSIGN_OR_RETURN(auto digital_io, CreateAnalogDigitalIO(params.adio()),
+  INTR_ASSIGN_OR_RETURN(auto digital_io,
+                        CreateAnalogDigitalIO(params.adio(), *channel_factory_),
                         _.LogError());
 
   const absl::Time deadline = absl::Now() + timeout;

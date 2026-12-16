@@ -135,12 +135,14 @@ absl::StatusOr<IconResolvedDependency::PartName> GetSinglePartNameByType(
 
 }  // namespace
 
+// LINT.IfChange(icon_channel_args)
 std::unique_ptr<assets::dependencies::ChannelFactory>
 DefaultIconChannelFactory() {
   // ICON returns long trajectories, so use unlimited message size.
   return std::make_unique<assets::dependencies::DefaultChannelFactory>(
       connect::UnlimitedMessageSizeGrpcChannelArgs());
 }
+// LINT.ThenChange(//intrinsic_sdk/intrinsic/assets/dependencies/cached_channel_factory.cc:shared_cached_channel_factory_unlimited_message_size)
 
 absl::StatusOr<IconResolvedDependency> ConnectToIconResolvedDependency(
     const intrinsic_proto::assets::v1::ResolvedDependency& resolved_dependency,
