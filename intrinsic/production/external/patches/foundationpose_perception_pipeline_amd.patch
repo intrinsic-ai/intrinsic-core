@@ -45,7 +45,7 @@ index 0000000..9fe6c3a
 +    def __new__(cls, *args, **kwargs):
 +        return _engine_class()(*args, **kwargs)
 diff --git a/src/foundationpose_perception_pipeline/inference/models.py b/src/foundationpose_perception_pipeline/inference/models.py
-index 65215bc..d5f0572 100644
+index 17fe1a2..780dc62 100644
 --- a/src/foundationpose_perception_pipeline/inference/models.py
 +++ b/src/foundationpose_perception_pipeline/inference/models.py
 @@ -11,6 +11,8 @@ from pathlib import Path
@@ -57,10 +57,10 @@ index 65215bc..d5f0572 100644
  SAM3_MODELS = {
      "vision": "sam3_vision_encoder",
      "text": "sam3_text_encoder",
-@@ -67,4 +69,6 @@ class ModelPaths:
-         cached = sorted(self.engine_cache.glob(f"{name}__*.plan"))
-         if len(cached) == 1:
-             return cached[0]
+@@ -53,4 +55,6 @@ class ModelPaths:
+         engine = self.engine(name)
+         if engine.is_file():
+             return engine
 +        if name == STEREO_MODEL and (self.root / STEREO_CHECKPOINT).is_file():
 +            return self.root / STEREO_CHECKPOINT
          return self.onnx(name)
@@ -323,7 +323,7 @@ index 0000000..89418c8
 +    def __del__(self) -> None:
 +        self.release()
 diff --git a/src/foundationpose_perception_pipeline/inference/sam3/trt_processor.py b/src/foundationpose_perception_pipeline/inference/sam3/trt_processor.py
-index 063f726..60662de 100644
+index cee25e9..1f2f8a2 100644
 --- a/src/foundationpose_perception_pipeline/inference/sam3/trt_processor.py
 +++ b/src/foundationpose_perception_pipeline/inference/sam3/trt_processor.py
 @@ -19,7 +19,7 @@ from foundationpose_perception_pipeline.inference.sam3.tokenizer import (
