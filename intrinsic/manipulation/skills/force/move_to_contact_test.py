@@ -55,7 +55,6 @@ from intrinsic.manipulation.skills.force import move_to_contact_pb2
 from intrinsic.math.proto import vector3_pb2
 from intrinsic.math.python import data_types
 from intrinsic.math.python import proto_conversion
-from intrinsic.motion_planning import motion_planner_client
 from intrinsic.platform.pubsub.python import pubsub
 from intrinsic.skills.proto import footprint_pb2
 from intrinsic.skills.python import skill_canceller
@@ -441,7 +440,6 @@ class MoveToContactExecuteTest(parameterized.TestCase):
             )
         )
     )
-    self._motion_planner_stub = mock.MagicMock()
     self._create_initial_world()
     self._world = object_world_client.ObjectWorldClient(
         _WORLD_ID, self._object_world_stub
@@ -484,9 +482,6 @@ class MoveToContactExecuteTest(parameterized.TestCase):
             skill_test_utils.make_test_skill_logging_context_from_manifest(
                 self._manifest
             )
-        ),
-        motion_planner=motion_planner_client.MotionPlannerClient(
-            world_id=_WORLD_ID, stub=self._motion_planner_stub
         ),
     )
 
@@ -1099,9 +1094,6 @@ class MoveToContactExecuteTest(parameterized.TestCase):
         request=skill_test_utils.make_test_preview_request(params=params),
         context=skill_test_utils.make_test_preview_context(
             object_world=object_world,
-            motion_planner=motion_planner_client.MotionPlannerClient(
-                world_id=_WORLD_ID, stub=self._motion_planner_stub
-            ),
         ),
     )
 

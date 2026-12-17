@@ -222,15 +222,9 @@ CollectCalibrationData::Execute(const ExecuteRequest& request,
   }
 
   INTR_ASSIGN_OR_RETURN(
-      std::unique_ptr<motion_planning::MotionPlannerClient>
-          motion_planner_service_asset_client,
+      motion_planning::MotionPlannerClient planner,
       GetMotionPlannerServiceAssetClient(world.GetWorldID(),
                                          params.motion_planner_service()));
-  // TODO(b/524634328): Remove the Fallback Logic from the Skills.
-  motion_planning::MotionPlannerClient& motion_planner =
-      (motion_planner_service_asset_client != nullptr)
-          ? *motion_planner_service_asset_client
-          : context.motion_planner();
 
   // Should not be here if simulation level is kinematics sim but
   // use_camera_rendering_in_draft_mode_sim is false.
@@ -251,7 +245,7 @@ CollectCalibrationData::Execute(const ExecuteRequest& request,
                       .object = robot.ObjectReference(),
                   },
               .icon_channel = icon_resolved_dependency.channel,
-              .motion_planner = motion_planner,
+              .motion_planner = planner,
           },
   };
 

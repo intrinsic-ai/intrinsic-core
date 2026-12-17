@@ -846,7 +846,7 @@ def get_motion_planner_service_asset_client(
     world_id: str,
     mps_dependency: resolved_dependency_pb2.ResolvedDependency,
     grpc_options: Optional[Sequence[tuple[str, Any]]] = None,
-) -> Optional[MotionPlannerClient]:
+) -> MotionPlannerClient:
   """Returns a MotionPlannerClient connected to the MotionPlannerService Asset.
 
   Args:
@@ -855,10 +855,14 @@ def get_motion_planner_service_asset_client(
     grpc_options: Optional gRPC options.
 
   Returns:
-    A MotionPlannerClient or None if mps_dependency has no interfaces.
+    A MotionPlannerClient connected to the resolved dependency.
+
+  Raises:
+    ValueError: If mps_dependency has no interfaces or no MotionPlannerService
+      interface is found.
   """
   if not mps_dependency.interfaces:
-    return None
+    raise ValueError("Could not find a motion planner service asset!")
 
   # Dynamically find the MotionPlannerService interface key.
   iface = None

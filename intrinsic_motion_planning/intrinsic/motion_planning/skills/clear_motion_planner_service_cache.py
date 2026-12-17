@@ -56,20 +56,12 @@ class ClearMotionPlannerServiceCache(skl.Skill):
     skill_params: ClearMotionPlannerServiceCacheParams = request.params
     world = context.object_world
 
-    motion_planner = None
-    if skill_params.HasField("motion_planner_service"):
-      motion_planner = (
-          motion_planner_client.get_motion_planner_service_asset_client(
-              world.world_id, skill_params.motion_planner_service
-          )
-      )
+    motion_planner = (
+        motion_planner_client.get_motion_planner_service_asset_client(
+            world.world_id, skill_params.motion_planner_service
+        )
+    )
 
-    if motion_planner is not None:
-      logging.info("Using Motion Planner Client from asset definition.")
-    else:
-      # TODO(b/524634328): Remove the Fallback Logic from the Skills.
-      logging.info("Using Motion Planner Client from context.")
-      motion_planner = context.motion_planner
     logging.info("Clearing all MPS caches.")
     motion_planner.clear_cache()
 

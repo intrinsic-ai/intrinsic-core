@@ -262,28 +262,19 @@ TEST(MoveRobotTest, CreateSkill) {
   std::unique_ptr<SkillInterface> planned_move = MoveRobot::CreateSkill();
 }
 
-struct MoveRobotTestParameter {
-  std::string test_name;
-  bool use_motion_planner_service_asset;
-};
-
-class MoveRobotFixtureTest
-    : public ::testing::TestWithParam<MoveRobotTestParameter> {
+class MoveRobotFixtureTest : public ::testing::Test {
  protected:
   MoveRobotFixtureTest()
       : manifest_(GetManifestOrDie(kEchoManifestPath)),
         original_world_(World::CreateEmptyWorld()) {}
 
   void SetUp() override {
-    use_motion_planner_service_asset_ =
-        GetParam().use_motion_planner_service_asset;
     ASSERT_OK_AND_ASSIGN(world_service_, FakeWorldService::Create());
     world_service_stub_ = world_service_->NewStub();
     object_world_service_stub_ = world_service_->NewObjectStub();
     motion_planner_service_in_process_ = MotionPlannerServiceInProcess::Create(
         world_service_stub_.get(), object_world_service_stub_.get(),
         world_service_->GetGeometryLibrary());
-    motion_planner_stub_ = motion_planner_service_in_process_->GetStub();
     basic_params_ = intrinsic_proto::skills::MoveRobotParams();
     ASSERT_NO_FATAL_FAILURE(SetUpMotionPlannerServiceAsset());
 
@@ -324,9 +315,6 @@ class MoveRobotFixtureTest
   }
 
   void SetUpMotionPlannerServiceAsset() {
-    if (!use_motion_planner_service_asset_) {
-      return;
-    }
     LOG(INFO) << "Initiating ResolvedDependency on MotionPlannerService for "
                  "MoveRobotParams ...";
     std::unique_ptr<intrinsic_proto::motion_planning::v1::MotionPlannerService::
@@ -587,12 +575,11 @@ class MoveRobotFixtureTest
         skill_test_factory_.MakeExecuteRequest(run_params);
     auto execute_context = skill_test_factory_.MakeExecuteContext({
         .world_id = std::string(test_params.world_id),
-        .motion_planner_service = motion_planner_stub_,
         .object_world_service = world_service_->NewObjectStub(),
     });
 
     intrinsic_proto::skills::MoveRobotReturnValue return_value;
-    if (use_motion_planner_service_asset_ && expect_success) {
+    if (expect_success) {
       absl::ScopedMockLog mps_asset_mock_log;
       EXPECT_CALL(mps_asset_mock_log,
                   Log(absl::LogSeverity::kInfo, _,
@@ -641,7 +628,6 @@ class MoveRobotFixtureTest
         skill_test_factory_.MakePreviewRequest(run_params);
     auto preview_context = skill_test_factory_.MakePreviewContext({
         .world_id = std::string(world_id),
-        .motion_planner_service = motion_planner_stub_,
         .object_world_service = world_service_->NewObjectStub(),
     });
 
@@ -673,9 +659,7 @@ class MoveRobotFixtureTest
     INTR_ASSIGN_OR_RETURN(
         auto robot, world.GetKinematicObject(WorldObjectName(kRobotLabel)));
 
-    motion_planning::MotionPlannerClient planner(world_id,
-                                                 motion_planner_stub_);
-    if (use_motion_planner_service_asset_ && expect_success) {
+    if (expect_success) {
       absl::ScopedMockLog mps_asset_mock_log;
       EXPECT_CALL(mps_asset_mock_log,
                   Log(absl::LogSeverity::kInfo, _,
@@ -688,10 +672,10 @@ class MoveRobotFixtureTest
                                    kTestMotionPlannerServiceAssetVersion)))
           .Times(1);
       mps_asset_mock_log.StartCapturingLogs();
-      return move_robot->ComputePlan(params, world, planner, robot);
+      return move_robot->ComputePlan(params, world, robot);
     }
 
-    return move_robot->ComputePlan(params, world, planner, robot);
+    return move_robot->ComputePlan(params, world, robot);
   }
 
   // Do not call twice in the same test with the same world_id. The world is
@@ -752,7 +736,6 @@ class MoveRobotFixtureTest
 
     auto execute_context = skill_test_factory_.MakeExecuteContext({
         .world_id = std::string(kExecutionWorldId),
-        .motion_planner_service = motion_planner_stub_,
         .object_world_service = world_service_->NewObjectStub(),
     });
 
@@ -760,7 +743,6 @@ class MoveRobotFixtureTest
         skill_test_factory_.MakeGetFootprintRequest(run_params);
     auto footprint_context = skill_test_factory_.MakeGetFootprintContext({
         .world_id = std::string(world_id),
-        .motion_planner_service = motion_planner_stub_,
         .object_world_service = world_service_->NewObjectStub(),
         .context_id = std::string(execute_context->context_id()),
     });
@@ -777,10 +759,8 @@ class MoveRobotFixtureTest
     return return_value;
   }
 
-  bool use_motion_planner_service_asset_;
   std::unique_ptr<MotionPlannerServiceProxy> motion_planner_service_proxy_;
-  // Channel to `motion_planner_service_proxy_`; null when
-  // `use_motion_planner_service_asset_` is false.
+  // Channel to `motion_planner_service_proxy_`.
   std::shared_ptr<grpc::Channel> mps_channel_;
   intrinsic_proto::skills::MoveRobotParams basic_params_;
   intrinsic_proto::skills::SkillManifest manifest_;
@@ -792,24 +772,18 @@ class MoveRobotFixtureTest
       object_world_service_stub_;
   std::unique_ptr<MotionPlannerServiceInProcess>
       motion_planner_service_in_process_;
-  std::shared_ptr<
-      intrinsic_proto::motion_planning::v1::MotionPlannerService::Stub>
-      motion_planner_stub_;
   std::optional<world::ObjectWorldClient> world_;
   World original_world_;
 };
 
-TEST_P(MoveRobotFixtureTest, ExecuteWorksWithValidMotionSegment) {
+TEST_F(MoveRobotFixtureTest, ExecuteWorksWithValidMotionSegment) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
   eigenmath::VectorNd initial(6);
   initial << -0.10, 0.48, -1.36, -0.77, 0.83, -1.0;
   ASSERT_OK(ExecuteMoveRobotTest(params, initial));
 }
 
-TEST_P(MoveRobotFixtureTest, ExecuteFailsWhenAssetIsNotSetCorrectly) {
-  if (use_motion_planner_service_asset_) {
-    GTEST_SKIP() << "Skipping test when MotionPlannerService Asset is defined.";
-  }
+TEST_F(MoveRobotFixtureTest, ExecuteFailsWhenAssetIsNotSetCorrectly) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
   eigenmath::VectorNd initial(6);
   initial << -0.10, 0.48, -1.36, -0.77, 0.83, -1.0;
@@ -826,6 +800,7 @@ TEST_P(MoveRobotFixtureTest, ExecuteFailsWhenAssetIsNotSetCorrectly) {
   intrinsic_proto::assets::v1::ResolvedDependency::Interface interface =
       skill_test_factory_.RunService(motion_planner_service_proxy_.get(),
                                      kMotionPlannerServiceName);
+  params.mutable_motion_planner_service()->mutable_interfaces()->clear();
   params.mutable_motion_planner_service()->mutable_interfaces()->insert(
       {"Erroneous MotionPlannerService Interface", interface});
 
@@ -837,11 +812,7 @@ TEST_P(MoveRobotFixtureTest, ExecuteFailsWhenAssetIsNotSetCorrectly) {
                HasSubstr("Interface not found in resolved dependency")));
 }
 
-TEST_P(MoveRobotFixtureTest,
-       ExecuteWorksOnBackwardCompatibilityWhenAssetInterfaceIsEmpty) {
-  if (use_motion_planner_service_asset_) {
-    GTEST_SKIP() << "Skipping test when MotionPlannerService Asset is defined.";
-  }
+TEST_F(MoveRobotFixtureTest, ExecuteFailsWhenAssetInterfaceIsEmpty) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
   eigenmath::VectorNd initial(6);
   initial << -0.10, 0.48, -1.36, -0.77, 0.83, -1.0;
@@ -849,10 +820,15 @@ TEST_P(MoveRobotFixtureTest,
   // Intentionally setting the MotionPlannerService Asset interfaces to empty.
   params.mutable_motion_planner_service()->mutable_interfaces()->clear();
 
-  ASSERT_OK(ExecuteMoveRobotTest(params, initial));
+  EXPECT_THAT(
+      ExecuteMoveRobotTest(params, initial,
+                           /*test_params=*/MoveRobotTestParams(),
+                           /*expect_success=*/false),
+      StatusIs(absl::StatusCode::kFailedPrecondition,
+               HasSubstr("Could not find a motion planner service asset!")));
 }
 
-TEST_P(MoveRobotFixtureTest, ExecuteWorksWithInvalidMotionSegment) {
+TEST_F(MoveRobotFixtureTest, ExecuteWorksWithInvalidMotionSegment) {
   intrinsic_proto::skills::MoveRobotParams params = basic_params_;
   eigenmath::VectorNd initial(6);
   initial << -0.10, 0.48, -1.36, -0.77, 0.83, -1.0;
@@ -869,7 +845,7 @@ TEST_P(MoveRobotFixtureTest, ExecuteWorksWithInvalidMotionSegment) {
 // parameter and produces the expected results. Motion termination condition
 // expects the robot to settle and testing helper reports the motion has
 // settled.
-TEST_P(MoveRobotFixtureTest, MotionShouldSettledAndRobotReportsItSettles) {
+TEST_F(MoveRobotFixtureTest, MotionShouldSettledAndRobotReportsItSettles) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
   eigenmath::VectorNd initial(6);
   initial << -0.10, 0.48, -1.36, -0.77, 0.83, -1.0;
@@ -884,7 +860,7 @@ TEST_P(MoveRobotFixtureTest, MotionShouldSettledAndRobotReportsItSettles) {
 // parameter and produces the expected results. Motion termination condition
 // does not wait for the robot to settle and testing helper reports the motion
 // has not settled.
-TEST_P(MoveRobotFixtureTest,
+TEST_F(MoveRobotFixtureTest,
        MotionShouldTerminateWhenDoneNotSettledAndRobotReportsNotSettled) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
   eigenmath::VectorNd initial(6);
@@ -901,7 +877,7 @@ TEST_P(MoveRobotFixtureTest,
 // does not wait for the robot to settle and testing helper reports the motion
 // has settled. This test is less constraining than the previous one and should
 // succeed if the previous one does, but is maintained here for completeness.
-TEST_P(MoveRobotFixtureTest,
+TEST_F(MoveRobotFixtureTest,
        MotionShouldTerminateWhenDoneNotSettledAndRobotReportsSettled) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
   eigenmath::VectorNd initial(6);
@@ -917,7 +893,7 @@ TEST_P(MoveRobotFixtureTest,
 // parameter and produces the expected results. Motion termination condition
 // expects the robot to settle, but testing helper does not report the motion
 // has settled.
-TEST_P(MoveRobotFixtureTest,
+TEST_F(MoveRobotFixtureTest,
        MotionShouldTerminateWhenSettledButRobotReportsNotSettled) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
   eigenmath::VectorNd initial(6);
@@ -930,7 +906,7 @@ TEST_P(MoveRobotFixtureTest,
               StatusIs(absl::StatusCode::kDeadlineExceeded));
 }
 
-TEST_P(MoveRobotFixtureTest, ExecutionCanBeCancelled) {
+TEST_F(MoveRobotFixtureTest, ExecutionCanBeCancelled) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
 
   eigenmath::VectorNd initial(6);
@@ -960,7 +936,6 @@ TEST_P(MoveRobotFixtureTest, ExecutionCanBeCancelled) {
   auto execute_context = skill_test_factory_.MakeExecuteContext({
       .canceller = &canceller,
       .world_id = kExecuteCancellationWorldId,
-      .motion_planner_service = motion_planner_stub_,
       .object_world_service = world_service_->NewObjectStub(),
   });
 
@@ -970,7 +945,7 @@ TEST_P(MoveRobotFixtureTest, ExecutionCanBeCancelled) {
   cancel_thread.join();
 }
 
-TEST_P(MoveRobotFixtureTest, ExecuteStopsOnSignal) {
+TEST_F(MoveRobotFixtureTest, ExecuteStopsOnSignal) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
   eigenmath::VectorNd initial(6);
   initial << -0.10, 0.48, -1.36, -0.77, 0.83, -1.0;
@@ -995,7 +970,7 @@ TEST_P(MoveRobotFixtureTest, ExecuteStopsOnSignal) {
   EXPECT_EQ(return_value.stopped_on_signal(), true);
 }
 
-TEST_P(MoveRobotFixtureTest, ExecuteStopsOnSignalCondition) {
+TEST_F(MoveRobotFixtureTest, ExecuteStopsOnSignalCondition) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
   eigenmath::VectorNd initial(6);
   initial << -0.10, 0.48, -1.36, -0.77, 0.83, -1.0;
@@ -1027,7 +1002,7 @@ TEST_P(MoveRobotFixtureTest, ExecuteStopsOnSignalCondition) {
   EXPECT_EQ(return_value.stopped_on_signal(), true);
 }
 
-TEST_P(MoveRobotFixtureTest, ExecuteStopsNotOnSignal) {
+TEST_F(MoveRobotFixtureTest, ExecuteStopsNotOnSignal) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
   eigenmath::VectorNd initial(6);
   initial << -0.10, 0.48, -1.36, -0.77, 0.83, -1.0;
@@ -1053,7 +1028,7 @@ TEST_P(MoveRobotFixtureTest, ExecuteStopsNotOnSignal) {
 }
 
 
-TEST_P(MoveRobotFixtureTest, ExecuteCanTriggerTimeBasedMotionEventAdio) {
+TEST_F(MoveRobotFixtureTest, ExecuteCanTriggerTimeBasedMotionEventAdio) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
 
   icon::ADIOActionInfo::FixedParams expected_adio_event_fixed_params =
@@ -1162,7 +1137,7 @@ TEST_P(MoveRobotFixtureTest, ExecuteCanTriggerTimeBasedMotionEventAdio) {
   EXPECT_EQ(return_value.stopped_on_signal(), false);
 }
 
-TEST_P(MoveRobotFixtureTest,
+TEST_F(MoveRobotFixtureTest,
        ExecuteCanTriggerTimeBasedMotionEventAdioRelativeToTarget) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
 
@@ -1282,7 +1257,7 @@ TEST_P(MoveRobotFixtureTest,
   EXPECT_EQ(return_value.stopped_on_signal(), false);
 }
 
-TEST_P(MoveRobotFixtureTest, ExecuteCanTriggerArclengthBasedMotionEventAdio) {
+TEST_F(MoveRobotFixtureTest, ExecuteCanTriggerArclengthBasedMotionEventAdio) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
 
   icon::ADIOActionInfo::FixedParams expected_adio_event_fixed_params =
@@ -1390,7 +1365,7 @@ TEST_P(MoveRobotFixtureTest, ExecuteCanTriggerArclengthBasedMotionEventAdio) {
   EXPECT_EQ(return_value.stopped_on_signal(), false);
 }
 
-TEST_P(MoveRobotFixtureTest,
+TEST_F(MoveRobotFixtureTest,
        ExecuteCanTriggerArclengthBasedMotionEventAdioRelativeToTarget) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
 
@@ -1511,7 +1486,7 @@ TEST_P(MoveRobotFixtureTest,
 }
 
 
-TEST_P(MoveRobotFixtureTest, ExecuteLockMotionId) {
+TEST_F(MoveRobotFixtureTest, ExecuteLockMotionId) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
   params.mutable_planning_parameters()
       ->mutable_lock_motion_configuration()
@@ -1530,7 +1505,7 @@ TEST_P(MoveRobotFixtureTest, ExecuteLockMotionId) {
                         "plan_trajectory_nonvolatile_cache is null"));
 }
 
-TEST_P(MoveRobotFixtureTest, ExecuteSkipFuzzyCacheCheckWorks) {
+TEST_F(MoveRobotFixtureTest, ExecuteSkipFuzzyCacheCheckWorks) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
 
   eigenmath::VectorNd initial(6);
@@ -1539,7 +1514,7 @@ TEST_P(MoveRobotFixtureTest, ExecuteSkipFuzzyCacheCheckWorks) {
   EXPECT_OK(ExecuteMoveRobotTest(params, initial));
 }
 
-TEST_P(MoveRobotFixtureTest, PlannedMoveExceedsDeadlineForLowTimeOut) {
+TEST_F(MoveRobotFixtureTest, PlannedMoveExceedsDeadlineForLowTimeOut) {
   eigenmath::VectorNd target_configuration(6);
   target_configuration << -0.900000, 0.4, -0.1194, -0.705302, 0.673298,
       -1.554707;
@@ -1569,7 +1544,7 @@ TEST_P(MoveRobotFixtureTest, PlannedMoveExceedsDeadlineForLowTimeOut) {
           "Planner could not find a path in the given time of ", kTimeOut)));
 }
 
-TEST_P(MoveRobotFixtureTest, PlannedMoveFailsForWrongStepSize) {
+TEST_F(MoveRobotFixtureTest, PlannedMoveFailsForWrongStepSize) {
   eigenmath::VectorNd target_configuration(6);
   target_configuration << -0.900000, 0.4, -0.1194, -0.705302, 0.673298,
       -1.554707;
@@ -1596,7 +1571,7 @@ TEST_P(MoveRobotFixtureTest, PlannedMoveFailsForWrongStepSize) {
                         "zero or negative."));
 }
 
-TEST_P(MoveRobotFixtureTest, PlannedMoveWorksForValidStepSize) {
+TEST_F(MoveRobotFixtureTest, PlannedMoveWorksForValidStepSize) {
   eigenmath::VectorNd target_configuration(6);
   target_configuration << -0.900000, 0.4, -0.1194, -0.705302, 0.673298,
       -1.554707;
@@ -1614,7 +1589,7 @@ TEST_P(MoveRobotFixtureTest, PlannedMoveWorksForValidStepSize) {
   EXPECT_OK(ExecuteMoveRobotTest(params, initial));
 }
 
-TEST_P(MoveRobotFixtureTest, ComputePlanWorksWithValidMotionSegment) {
+TEST_F(MoveRobotFixtureTest, ComputePlanWorksWithValidMotionSegment) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
   eigenmath::VectorNd initial(6);
   initial << -0.10, 0.48, -1.36, -0.77, 0.83, -1.0;
@@ -1623,14 +1598,14 @@ TEST_P(MoveRobotFixtureTest, ComputePlanWorksWithValidMotionSegment) {
   EXPECT_TRUE(internal_data_proto.has_execution_plan());
 }
 
-TEST_P(MoveRobotFixtureTest, PreviewWorksWithValidMotionSegment) {
+TEST_F(MoveRobotFixtureTest, PreviewWorksWithValidMotionSegment) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
   eigenmath::VectorNd initial(6);
   initial << -0.10, 0.48, -1.36, -0.77, 0.83, -1.0;
   ASSERT_OK(PreviewMoveRobotTest(params, initial));
 }
 
-TEST_P(MoveRobotFixtureTest, ComputePlanWorksWithNormalizedQuaternionRounded) {
+TEST_F(MoveRobotFixtureTest, ComputePlanWorksWithNormalizedQuaternionRounded) {
   intrinsic_proto::skills::MoveRobotParams params = basic_params_;
   auto* motion_segment = params.add_motion_segments();
   // The following motion target contains a quaternion that is approximately
@@ -1665,7 +1640,7 @@ TEST_P(MoveRobotFixtureTest, ComputePlanWorksWithNormalizedQuaternionRounded) {
   EXPECT_OK(ComputePlanMoveRobotTest(params, initial));
 }
 
-TEST_P(MoveRobotFixtureTest, PreviewWorksWithNormalizedQuaternionRounded) {
+TEST_F(MoveRobotFixtureTest, PreviewWorksWithNormalizedQuaternionRounded) {
   intrinsic_proto::skills::MoveRobotParams params = basic_params_;
   auto* motion_segment = params.add_motion_segments();
   // The following motion target contains a quaternion that is approximately
@@ -1700,7 +1675,7 @@ TEST_P(MoveRobotFixtureTest, PreviewWorksWithNormalizedQuaternionRounded) {
   EXPECT_OK(PreviewMoveRobotTest(params, initial));
 }
 
-TEST_P(MoveRobotFixtureTest, ComputePlanWorksWithLockMotion) {
+TEST_F(MoveRobotFixtureTest, ComputePlanWorksWithLockMotion) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
   params.mutable_planning_parameters()
       ->mutable_lock_motion_configuration()
@@ -1719,7 +1694,7 @@ TEST_P(MoveRobotFixtureTest, ComputePlanWorksWithLockMotion) {
                         "plan_trajectory_nonvolatile_cache is null"));
 }
 
-TEST_P(MoveRobotFixtureTest, ComputePlanFailsForInvalidQuaternion) {
+TEST_F(MoveRobotFixtureTest, ComputePlanFailsForInvalidQuaternion) {
   intrinsic_proto::skills::MoveRobotParams params = basic_params_;
   auto* motion_segment = params.add_motion_segments();
   // The following motion target contains a quaternion that is not normalized
@@ -1754,7 +1729,7 @@ TEST_P(MoveRobotFixtureTest, ComputePlanFailsForInvalidQuaternion) {
               HasSubstr("non-unit quaternion with norm"));
 }
 
-TEST_P(MoveRobotFixtureTest, PreviewFailsForInvalidQuaternion) {
+TEST_F(MoveRobotFixtureTest, PreviewFailsForInvalidQuaternion) {
   intrinsic_proto::skills::MoveRobotParams params = basic_params_;
   auto* motion_segment = params.add_motion_segments();
   // The following motion target contains a quaternion that is not normalized
@@ -1788,7 +1763,7 @@ TEST_P(MoveRobotFixtureTest, PreviewFailsForInvalidQuaternion) {
               HasSubstr("non-unit quaternion with norm"));
 }
 
-TEST_P(MoveRobotFixtureTest, FootprintChoosesArmPartFromParams) {
+TEST_F(MoveRobotFixtureTest, FootprintChoosesArmPartFromParams) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
   absl::string_view chosen_arm_object = "agilus-03";
   // `robot` is intentionally omitted: `GetFootprint` should resolve `arm_part`
@@ -1802,7 +1777,6 @@ TEST_P(MoveRobotFixtureTest, FootprintChoosesArmPartFromParams) {
       skill_test_factory_.MakeGetFootprintRequest(params);
   auto context = skill_test_factory_.MakeGetFootprintContext({
       .world_id = std::string(kOriginalWorldId),
-      .motion_planner_service = motion_planner_stub_,
       .object_world_service = world_service_->NewObjectStub(),
   });
 
@@ -1818,7 +1792,7 @@ TEST_P(MoveRobotFixtureTest, FootprintChoosesArmPartFromParams) {
   EXPECT_TRUE(cached_plan.has_value());
 }
 
-TEST_P(MoveRobotFixtureTest, FootprintUsesArmObjectFromIconIfParamIsEmpty) {
+TEST_F(MoveRobotFixtureTest, FootprintUsesArmObjectFromIconIfParamIsEmpty) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
 
   ASSERT_OK_AND_ASSIGN(
@@ -1837,7 +1811,6 @@ TEST_P(MoveRobotFixtureTest, FootprintUsesArmObjectFromIconIfParamIsEmpty) {
       skill_test_factory_.MakeGetFootprintRequest(params);
   auto context2 = skill_test_factory_.MakeGetFootprintContext({
       .world_id = std::string(kOriginalWorldId),
-      .motion_planner_service = motion_planner_stub_,
       .object_world_service = world_service_->NewObjectStub(),
   });
 
@@ -1853,7 +1826,7 @@ TEST_P(MoveRobotFixtureTest, FootprintUsesArmObjectFromIconIfParamIsEmpty) {
   EXPECT_TRUE(cached_plan.has_value());
 }
 
-TEST_P(MoveRobotFixtureTest, FootprintCachesPlanInSkillData) {
+TEST_F(MoveRobotFixtureTest, FootprintCachesPlanInSkillData) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
   constexpr absl::string_view kContextId = "test_shared_context_id";
 
@@ -1871,7 +1844,6 @@ TEST_P(MoveRobotFixtureTest, FootprintCachesPlanInSkillData) {
       skill_test_factory_.MakeGetFootprintRequest(params);
   auto footprint_context = skill_test_factory_.MakeGetFootprintContext({
       .world_id = std::string(test_params.world_id),
-      .motion_planner_service = motion_planner_stub_,
       .object_world_service = world_service_->NewObjectStub(),
       .context_id = std::string(kContextId),
   });
@@ -1891,7 +1863,6 @@ TEST_P(MoveRobotFixtureTest, FootprintCachesPlanInSkillData) {
       skill_test_factory_.MakeExecuteRequest(params);
   auto execute_context = skill_test_factory_.MakeExecuteContext({
       .world_id = std::string(test_params.world_id),
-      .motion_planner_service = motion_planner_stub_,
       .object_world_service = world_service_->NewObjectStub(),
       .context_id = std::string(kContextId),
   });
@@ -1901,7 +1872,7 @@ TEST_P(MoveRobotFixtureTest, FootprintCachesPlanInSkillData) {
                          &return_value));
 }
 
-TEST_P(MoveRobotFixtureTest,
+TEST_F(MoveRobotFixtureTest,
        GetFootprintRecomputesPlanOnReprojectionWithSameContextId) {
   const intrinsic_proto::skills::MoveRobotParams params =
       CreateJointTargetParams();
@@ -1923,7 +1894,6 @@ TEST_P(MoveRobotFixtureTest,
       skill_test_factory_.MakeGetFootprintRequest(params_1);
   const auto footprint_context_1 = skill_test_factory_.MakeGetFootprintContext({
       .world_id = std::string(test_params_1.world_id),
-      .motion_planner_service = motion_planner_stub_,
       .object_world_service = world_service_->NewObjectStub(),
       .context_id = std::string(kContextId),
   });
@@ -1963,7 +1933,6 @@ TEST_P(MoveRobotFixtureTest,
       skill_test_factory_.MakeGetFootprintRequest(params_2);
   const auto footprint_context_2 = skill_test_factory_.MakeGetFootprintContext({
       .world_id = std::string(test_params_2.world_id),
-      .motion_planner_service = motion_planner_stub_,
       .object_world_service = world_service_->NewObjectStub(),
       .context_id = std::string(kContextId),
   });
@@ -1989,7 +1958,7 @@ TEST_P(MoveRobotFixtureTest,
   }
 }
 
-TEST_P(MoveRobotFixtureTest, GetFootprintFailureClearsPreviouslyStoredPlan) {
+TEST_F(MoveRobotFixtureTest, GetFootprintFailureClearsPreviouslyStoredPlan) {
   const intrinsic_proto::skills::MoveRobotParams params =
       CreateJointTargetParams();
   constexpr absl::string_view kContextId = "reprojection_failure_ctx";
@@ -2009,7 +1978,6 @@ TEST_P(MoveRobotFixtureTest, GetFootprintFailureClearsPreviouslyStoredPlan) {
       skill_test_factory_.MakeGetFootprintRequest(params_1);
   const auto footprint_context_1 = skill_test_factory_.MakeGetFootprintContext({
       .world_id = std::string(test_params_1.world_id),
-      .motion_planner_service = motion_planner_stub_,
       .object_world_service = world_service_->NewObjectStub(),
       .context_id = std::string(kContextId),
   });
@@ -2038,7 +2006,6 @@ TEST_P(MoveRobotFixtureTest, GetFootprintFailureClearsPreviouslyStoredPlan) {
       skill_test_factory_.MakeGetFootprintRequest(invalid_params);
   const auto footprint_context_2 = skill_test_factory_.MakeGetFootprintContext({
       .world_id = std::string(test_params_2.world_id),
-      .motion_planner_service = motion_planner_stub_,
       .object_world_service = world_service_->NewObjectStub(),
       .context_id = std::string(kContextId),
   });
@@ -2055,7 +2022,7 @@ TEST_P(MoveRobotFixtureTest, GetFootprintFailureClearsPreviouslyStoredPlan) {
   EXPECT_FALSE(cleared_plan.has_value());
 }
 
-TEST_P(MoveRobotFixtureTest, PreviewReusesPlanCachedByGetFootprint) {
+TEST_F(MoveRobotFixtureTest, PreviewReusesPlanCachedByGetFootprint) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
   constexpr absl::string_view kContextId = "preview_reuses_cached_plan_ctx";
 
@@ -2073,7 +2040,6 @@ TEST_P(MoveRobotFixtureTest, PreviewReusesPlanCachedByGetFootprint) {
       skill_test_factory_.MakeGetFootprintRequest(params);
   const auto footprint_context = skill_test_factory_.MakeGetFootprintContext({
       .world_id = std::string(test_params.world_id),
-      .motion_planner_service = motion_planner_stub_,
       .object_world_service = world_service_->NewObjectStub(),
       .context_id = std::string(kContextId),
   });
@@ -2094,7 +2060,6 @@ TEST_P(MoveRobotFixtureTest, PreviewReusesPlanCachedByGetFootprint) {
       skill_test_factory_.MakePreviewRequest(params);
   const auto preview_context = skill_test_factory_.MakePreviewContext({
       .world_id = std::string(test_params.world_id),
-      .motion_planner_service = motion_planner_stub_,
       .object_world_service = world_service_->NewObjectStub(),
       .context_id = std::string(kContextId),
   });
@@ -2118,7 +2083,7 @@ TEST_P(MoveRobotFixtureTest, PreviewReusesPlanCachedByGetFootprint) {
             cached_plan_after->SerializeAsString());
 }
 
-TEST_P(MoveRobotFixtureTest, ExecuteClearsStaleLockMotionIdOnReplan) {
+TEST_F(MoveRobotFixtureTest, ExecuteClearsStaleLockMotionIdOnReplan) {
   const intrinsic_proto::skills::MoveRobotParams params =
       CreateJointTargetParams();
   eigenmath::VectorNd initial(6);
@@ -2145,7 +2110,7 @@ TEST_P(MoveRobotFixtureTest, ExecuteClearsStaleLockMotionIdOnReplan) {
       ExecuteMoveRobotTest(params, initial));
   EXPECT_FALSE(return_value.has_lock_motion_id());
 }
-TEST_P(MoveRobotFixtureTest, ComputePlanWorksWithSmallJointLimitViolation) {
+TEST_F(MoveRobotFixtureTest, ComputePlanWorksWithSmallJointLimitViolation) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
   eigenmath::VectorNd initial(6);
   initial << -0.10, 0.48, -1.36, -0.77, 0.83, -1.0;
@@ -2160,7 +2125,7 @@ TEST_P(MoveRobotFixtureTest, ComputePlanWorksWithSmallJointLimitViolation) {
   EXPECT_TRUE(internal_data_proto.has_execution_plan());
 }
 
-TEST_P(MoveRobotFixtureTest, ComputePlanFailsWithLargeJointLimitViolation) {
+TEST_F(MoveRobotFixtureTest, ComputePlanFailsWithLargeJointLimitViolation) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
   eigenmath::VectorNd initial(6);
   initial << -0.10, 0.48, -1.36, -0.77, 0.83, -1.0;
@@ -2181,7 +2146,7 @@ TEST_P(MoveRobotFixtureTest, ComputePlanFailsWithLargeJointLimitViolation) {
                         "the robot to a valid configuration."));
 }
 
-TEST_P(MoveRobotFixtureTest, ComputePlanFailsForInvalidCartesianLimits) {
+TEST_F(MoveRobotFixtureTest, ComputePlanFailsForInvalidCartesianLimits) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
   eigenmath::VectorNd initial(6);
   initial << -0.10, 0.48, -1.36, -0.77, 0.83, -1.0;
@@ -2206,7 +2171,7 @@ TEST_P(MoveRobotFixtureTest, ComputePlanFailsForInvalidCartesianLimits) {
           "limits to the robot defined within the world service."));
 }
 
-TEST_P(MoveRobotFixtureTest, ExecuteUpdateJointLimits) {
+TEST_F(MoveRobotFixtureTest, ExecuteUpdateJointLimits) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
   eigenmath::VectorNd initial(6);
   initial << -0.10, 0.48, -1.36, -0.77, 0.83, -1.0;
@@ -2240,7 +2205,7 @@ TEST_P(MoveRobotFixtureTest, ExecuteUpdateJointLimits) {
               JointLimitXdIsApprox(updated_robot.JointApplicationLimits()));
 }
 
-TEST_P(MoveRobotFixtureTest, ExecuteFailsWhenRobotDependencyIsMissing) {
+TEST_F(MoveRobotFixtureTest, ExecuteFailsWhenRobotDependencyIsMissing) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
   eigenmath::VectorNd initial(6);
   initial << -0.10, 0.48, -1.36, -0.77, 0.83, -1.0;
@@ -2253,7 +2218,7 @@ TEST_P(MoveRobotFixtureTest, ExecuteFailsWhenRobotDependencyIsMissing) {
                HasSubstr("Interface not found in resolved dependency")));
 }
 
-TEST_P(MoveRobotFixtureTest,
+TEST_F(MoveRobotFixtureTest,
        GetFootprintFailsWhenRobotDependencyIsMissingAndArmPartOmitted) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
 
@@ -2262,7 +2227,6 @@ TEST_P(MoveRobotFixtureTest,
       skill_test_factory_.MakeGetFootprintRequest(params);
   auto context = skill_test_factory_.MakeGetFootprintContext({
       .world_id = std::string(kOriginalWorldId),
-      .motion_planner_service = motion_planner_stub_,
       .object_world_service = world_service_->NewObjectStub(),
   });
 
@@ -2272,7 +2236,7 @@ TEST_P(MoveRobotFixtureTest,
                HasSubstr("Interface not found in resolved dependency")));
 }
 
-TEST_P(MoveRobotFixtureTest,
+TEST_F(MoveRobotFixtureTest,
        PreviewFailsWhenRobotDependencyIsMissingAndArmPartOmitted) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
   eigenmath::VectorNd initial(6);
@@ -2285,7 +2249,7 @@ TEST_P(MoveRobotFixtureTest,
                HasSubstr("Interface not found in resolved dependency")));
 }
 
-TEST_P(MoveRobotFixtureTest, ExecuteFailsWithMultiArmWhenArmPartOmitted) {
+TEST_F(MoveRobotFixtureTest, ExecuteFailsWithMultiArmWhenArmPartOmitted) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
   eigenmath::VectorNd initial(6);
   initial << -0.10, 0.48, -1.36, -0.77, 0.83, -1.0;
@@ -2297,7 +2261,7 @@ TEST_P(MoveRobotFixtureTest, ExecuteFailsWithMultiArmWhenArmPartOmitted) {
               StatusIs(absl::StatusCode::kInvalidArgument));
 }
 
-TEST_P(MoveRobotFixtureTest, ExecuteSucceedsWithMultiArmWhenArmPartSpecified) {
+TEST_F(MoveRobotFixtureTest, ExecuteSucceedsWithMultiArmWhenArmPartSpecified) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
   params.mutable_arm_part()->mutable_by_name()->set_object_name(
       std::string(kRobotLabel));
@@ -2309,7 +2273,7 @@ TEST_P(MoveRobotFixtureTest, ExecuteSucceedsWithMultiArmWhenArmPartSpecified) {
       {.world_id = "multi_arm_specified_world", .multi_arm = true}));
 }
 
-TEST_P(MoveRobotFixtureTest, ExecuteFailsWhenArmPartDoesNotBelongToRobot) {
+TEST_F(MoveRobotFixtureTest, ExecuteFailsWhenArmPartDoesNotBelongToRobot) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
   params.mutable_arm_part()->mutable_by_name()->set_object_name("agilus-03");
   eigenmath::VectorNd initial(6);
@@ -2321,7 +2285,7 @@ TEST_P(MoveRobotFixtureTest, ExecuteFailsWhenArmPartDoesNotBelongToRobot) {
               StatusIs(absl::StatusCode::kInvalidArgument));
 }
 
-TEST_P(MoveRobotFixtureTest,
+TEST_F(MoveRobotFixtureTest,
        PreviewSucceedsWithExplicitArmPartWithoutRobotDependency) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
   params.mutable_arm_part()->mutable_by_name()->set_object_name(
@@ -2334,7 +2298,7 @@ TEST_P(MoveRobotFixtureTest,
                                  /*populate_robot_dependency=*/false));
 }
 
-TEST_P(MoveRobotFixtureTest,
+TEST_F(MoveRobotFixtureTest,
        GetFootprintFallsBackToIconWhenArmPartIsEmptyObjectReference) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
   params.mutable_arm_part();
@@ -2353,7 +2317,6 @@ TEST_P(MoveRobotFixtureTest,
       skill_test_factory_.MakeGetFootprintRequest(params);
   auto context = skill_test_factory_.MakeGetFootprintContext({
       .world_id = std::string(kOriginalWorldId),
-      .motion_planner_service = motion_planner_stub_,
       .object_world_service = world_service_->NewObjectStub(),
   });
 
@@ -2363,7 +2326,7 @@ TEST_P(MoveRobotFixtureTest,
             kRobotLabel);
 }
 
-TEST_P(MoveRobotFixtureTest,
+TEST_F(MoveRobotFixtureTest,
        PreviewFallsBackToIconWhenArmPartIsEmptyObjectReference) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
   params.mutable_arm_part();
@@ -2374,7 +2337,7 @@ TEST_P(MoveRobotFixtureTest,
       PreviewMoveRobotTest(params, initial, "preview_empty_arm_part_world"));
 }
 
-TEST_P(MoveRobotFixtureTest,
+TEST_F(MoveRobotFixtureTest,
        ExecuteStopsOnSignalFailsWithMultipleAdioPartsWhenAdioPartNameOmitted) {
   intrinsic_proto::skills::MoveRobotParams params = CreateJointTargetParams();
   eigenmath::VectorNd initial(6);
@@ -2395,17 +2358,6 @@ TEST_P(MoveRobotFixtureTest,
               StatusIs(absl::StatusCode::kInvalidArgument));
 }
 
-INSTANTIATE_TEST_SUITE_P(
-    MoveRobotFixtureTests, MoveRobotFixtureTest,
-    ::testing::ValuesIn<MoveRobotTestParameter>({
-        {.test_name = "WithMotionPlannerServiceAsset",
-         .use_motion_planner_service_asset = true},
-        {.test_name = "BackwardCompatibilityWithoutMotionPlannerServiceAsset",
-         .use_motion_planner_service_asset = false},
-    }),
-    [](const ::testing::TestParamInfo<MoveRobotFixtureTest::ParamType>& info) {
-      return info.param.test_name;
-    });
 }  // namespace
 }  // namespace skills
 }  // namespace intrinsic

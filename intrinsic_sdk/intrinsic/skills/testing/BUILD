@@ -29,9 +29,7 @@ py_library(
     ],
     deps = [
         "//intrinsic_control/intrinsic/icon/release:file_helpers_py",
-        "//intrinsic_motion_planning/intrinsic/motion_planning/proto/v1:motion_planner_service_py_pb2_grpc",
         "//intrinsic_sdk/intrinsic/assets:id_utils_py",
-        "//intrinsic_sdk/intrinsic/motion_planning:motion_planner_client_py",
         "//intrinsic_sdk/intrinsic/skills/internal:execute_context_impl_py",
         "//intrinsic_sdk/intrinsic/skills/internal:get_footprint_context_impl_py",
         "//intrinsic_sdk/intrinsic/skills/internal:preview_context_impl_py",
@@ -62,10 +60,8 @@ cc_library(
     ],
     deps = [
         "//intrinsic/util:file_helpers",
-        "//intrinsic_motion_planning/intrinsic/motion_planning/proto/v1:motion_planner_service_cc_grpc_proto",
         "//intrinsic_sdk/intrinsic/geometry/storage:geometry_library",
         "//intrinsic_sdk/intrinsic/geometry/storage:in_memory_storage",
-        "//intrinsic_sdk/intrinsic/motion_planning:motion_planner_client",
         "//intrinsic_sdk/intrinsic/skills/cc:equipment_pack",
         "//intrinsic_sdk/intrinsic/skills/cc:execute_request",
         "//intrinsic_sdk/intrinsic/skills/cc:skill_canceller",

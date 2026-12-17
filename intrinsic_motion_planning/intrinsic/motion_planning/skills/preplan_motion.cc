@@ -180,16 +180,10 @@ PreplanMotionSkill::Execute(ExecuteRequest const& request,
   INTR_ASSIGN_OR_RETURN(
       auto params,
       request.params<intrinsic_proto::skills::PreplanMotionParams>());
-  INTR_ASSIGN_OR_RETURN(std::unique_ptr<motion_planning::MotionPlannerClient>
-                            motion_planner_service_asset_client,
+  INTR_ASSIGN_OR_RETURN(motion_planning::MotionPlannerClient planner,
                         GetMotionPlannerServiceAssetClient(
                             world.GetWorldID(), params.motion_planner_service(),
                             *channel_factory_));
-  // TODO(b/524634328): Remove the Fallback Logic from the Skills.
-  motion_planning::MotionPlannerClient motion_planner =
-      (motion_planner_service_asset_client != nullptr)
-          ? std::move(*motion_planner_service_asset_client)
-          : context.motion_planner().ForWorld(world.GetWorldID());
 
   INTR_ASSIGN_OR_RETURN(
       const icon::IconResolvedDependency icon_resolved_dependency,
@@ -199,8 +193,8 @@ PreplanMotionSkill::Execute(ExecuteRequest const& request,
       icon_resolved_dependency.GetPositionPartAndKinematicObject(
           world, GetEffectiveArmPart(params)));
 
-  INTR_RETURN_IF_ERROR(Preplan(params, world, motion_planner,
-                               part_with_object.kinematic_object));
+  INTR_RETURN_IF_ERROR(
+      Preplan(params, world, planner, part_with_object.kinematic_object));
 
   return nullptr;
 }
@@ -215,23 +209,17 @@ PreplanMotionSkill::Preview(PreviewRequest const& request,
   INTR_ASSIGN_OR_RETURN(
       auto params,
       request.params<intrinsic_proto::skills::PreplanMotionParams>());
-  INTR_ASSIGN_OR_RETURN(std::unique_ptr<motion_planning::MotionPlannerClient>
-                            motion_planner_service_asset_client,
+  INTR_ASSIGN_OR_RETURN(motion_planning::MotionPlannerClient planner,
                         GetMotionPlannerServiceAssetClient(
                             world.GetWorldID(), params.motion_planner_service(),
                             *channel_factory_));
-  // TODO(b/524634328): Remove the Fallback Logic from the Skills.
-  motion_planning::MotionPlannerClient motion_planner =
-      (motion_planner_service_asset_client != nullptr)
-          ? std::move(*motion_planner_service_asset_client)
-          : context.motion_planner().ForWorld(world.GetWorldID());
 
   INTR_ASSIGN_OR_RETURN(const world::KinematicObject robot_object,
                         MoveRobot::GetRobotObjectForPlanning(
                             params.robot(), GetEffectiveArmPart(params), world,
                             *channel_factory_));
 
-  INTR_RETURN_IF_ERROR(Preplan(params, world, motion_planner, robot_object));
+  INTR_RETURN_IF_ERROR(Preplan(params, world, planner, robot_object));
 
   return nullptr;
 }

@@ -200,51 +200,40 @@ TEST(PreplanMotionTest, CreateSkill) {
       PreplanMotionSkill::CreateSkill();
 }
 
-struct PreplanMotionTestParameter {
-  std::string test_name;
-  bool use_motion_planner_service_asset;
-};
-
-class PreplanMotionFixtureTest
-    : public ::testing::TestWithParam<PreplanMotionTestParameter> {
+class PreplanMotionFixtureTest : public ::testing::Test {
  protected:
   PreplanMotionFixtureTest() : manifest_(GetManifestOrDie(kManifestPath)) {}
 
   void SetUp() override {
-    use_motion_planner_service_asset_ =
-        GetParam().use_motion_planner_service_asset;
     ASSERT_OK_AND_ASSIGN(world_service_, FakeWorldService::Create());
     world_service_stub_ = world_service_->NewStub();
     object_world_service_stub_ = world_service_->NewObjectStub();
     motion_planner_service_in_process_ = MotionPlannerServiceInProcess::Create(
         world_service_stub_.get(), object_world_service_stub_.get(),
         world_service_->GetGeometryLibrary());
-    motion_planner_stub_ = motion_planner_service_in_process_->GetStub();
     icon_channel_fake_ = GetFakeIconChannel();
     basic_params_ = intrinsic_proto::skills::PreplanMotionParams();
     *basic_params_.mutable_robot() = CreateIconResolvedDependency();
-    if (use_motion_planner_service_asset_) {
-      LOG(INFO) << "Initiating ResolvedDependency on MotionPlannerService for "
-                   "PreplanMotionParams ...";
-      std::unique_ptr<intrinsic_proto::motion_planning::v1::
-                          MotionPlannerService::StubInterface>
-          mps_stub_for_mps_proxy =
-              motion_planner_service_in_process_->GetUniqueStub();
-      ASSERT_OK_AND_ASSIGN(motion_planner_service_proxy_,
-                           MotionPlannerServiceProxy::Create(
-                               std::move(mps_stub_for_mps_proxy),
-                               kTestMotionPlannerServiceAssetVersion));
-      intrinsic_proto::assets::v1::ResolvedDependency::Interface interface =
-          skill_test_factory_.RunService(motion_planner_service_proxy_.get(),
-                                         kMotionPlannerServiceName);
-      basic_params_.mutable_motion_planner_service()
-          ->mutable_interfaces()
-          ->insert({kMotionPlannerServiceInterface, interface});
-      ASSERT_OK_AND_ASSIGN(mps_channel_,
-                           DefaultMotionPlannerChannelFactory()->Connect(
-                               basic_params_.motion_planner_service(),
-                               kMotionPlannerServiceInterface));
-    }
+    LOG(INFO) << "Initiating ResolvedDependency on MotionPlannerService for "
+                 "PreplanMotionParams ...";
+    std::unique_ptr<intrinsic_proto::motion_planning::v1::MotionPlannerService::
+                        StubInterface>
+        mps_stub_for_mps_proxy =
+            motion_planner_service_in_process_->GetUniqueStub();
+    ASSERT_OK_AND_ASSIGN(motion_planner_service_proxy_,
+                         MotionPlannerServiceProxy::Create(
+                             std::move(mps_stub_for_mps_proxy),
+                             kTestMotionPlannerServiceAssetVersion));
+    intrinsic_proto::assets::v1::ResolvedDependency::Interface interface =
+        skill_test_factory_.RunService(motion_planner_service_proxy_.get(),
+                                       kMotionPlannerServiceName);
+    basic_params_.mutable_motion_planner_service()
+        ->mutable_interfaces()
+        ->insert({kMotionPlannerServiceInterface, interface});
+    ASSERT_OK_AND_ASSIGN(mps_channel_,
+                         DefaultMotionPlannerChannelFactory()->Connect(
+                             basic_params_.motion_planner_service(),
+                             kMotionPlannerServiceInterface));
 
     std::string world_gzf_filename = PathResolver::ResolveRunfilesPathForTest(
         "intrinsic/world/test_data/4_robots_cube_world.gzf");
@@ -303,11 +292,10 @@ class PreplanMotionFixtureTest
     ExecuteRequest request = skill_test_factory_.MakeExecuteRequest(params);
     auto context = skill_test_factory_.MakeExecuteContext({
         .world_id = std::string(kWorldId),
-        .motion_planner_service = motion_planner_stub_,
         .object_world_service = world_service_->NewObjectStub(),
     });
 
-    if (use_motion_planner_service_asset_ && expect_success) {
+    if (expect_success) {
       bool has_move_robot = false;
       for (const auto& skill_call : params.skills()) {
         if (skill_call.has_move_robot()) {
@@ -342,7 +330,6 @@ class PreplanMotionFixtureTest
     PreviewRequest request = skill_test_factory_.MakePreviewRequest(params);
     auto context = skill_test_factory_.MakePreviewContext({
         .world_id = std::string(kWorldId),
-        .motion_planner_service = motion_planner_stub_,
         .object_world_service = world_service_->NewObjectStub(),
     });
 
@@ -358,21 +345,16 @@ class PreplanMotionFixtureTest
       object_world_service_stub_;
   std::unique_ptr<MotionPlannerServiceInProcess>
       motion_planner_service_in_process_;
-  std::shared_ptr<
-      intrinsic_proto::motion_planning::v1::MotionPlannerService::Stub>
-      motion_planner_stub_;
   std::shared_ptr<icon::RtclControllerChannelFake> icon_channel_fake_;
   std::optional<world::ObjectWorldClient> world_;
 
-  bool use_motion_planner_service_asset_;
   intrinsic_proto::skills::PreplanMotionParams basic_params_;
   std::unique_ptr<MotionPlannerServiceProxy> motion_planner_service_proxy_;
-  // Channel to `motion_planner_service_proxy_`; null when
-  // `use_motion_planner_service_asset_` is false.
+  // Channel to `motion_planner_service_proxy_`.
   std::shared_ptr<grpc::Channel> mps_channel_;
 };
 
-TEST_P(PreplanMotionFixtureTest, ExecuteWorksWithValidMotionSegment) {
+TEST_F(PreplanMotionFixtureTest, ExecuteWorksWithValidMotionSegment) {
   intrinsic_proto::skills::PreplanMotionParams params =
       CreatePreplanMotionParams();
   eigenmath::VectorNd initial(6);
@@ -406,7 +388,7 @@ TEST_P(PreplanMotionFixtureTest, ExecuteWorksWithValidMotionSegment) {
   EXPECT_EQ(object.ParentName(), RootObjectName());
 }
 
-TEST_P(PreplanMotionFixtureTest, PreviewWorksWithValidMotionSegment) {
+TEST_F(PreplanMotionFixtureTest, PreviewWorksWithValidMotionSegment) {
   intrinsic_proto::skills::PreplanMotionParams params =
       CreatePreplanMotionParams();
   eigenmath::VectorNd initial(6);
@@ -417,7 +399,7 @@ TEST_P(PreplanMotionFixtureTest, PreviewWorksWithValidMotionSegment) {
   EXPECT_EQ(preview_result, nullptr);
 }
 
-TEST_P(PreplanMotionFixtureTest, GetFootprintDoesNotLockTheUniverse) {
+TEST_F(PreplanMotionFixtureTest, GetFootprintDoesNotLockTheUniverse) {
   PreplanMotionSkill skill;
   GetFootprintRequest request =
       skill_test_factory_.MakeGetFootprintRequest(CreatePreplanMotionParams());
@@ -433,7 +415,7 @@ TEST_P(PreplanMotionFixtureTest, GetFootprintDoesNotLockTheUniverse) {
   EXPECT_THAT(default_footprint_result.volume(), IsEmpty());
 }
 
-TEST_P(PreplanMotionFixtureTest, ExecuteFailsWhenRobotDependencyIsMissing) {
+TEST_F(PreplanMotionFixtureTest, ExecuteFailsWhenRobotDependencyIsMissing) {
   intrinsic_proto::skills::PreplanMotionParams params =
       CreatePreplanMotionParams();
   params.clear_robot();
@@ -446,7 +428,7 @@ TEST_P(PreplanMotionFixtureTest, ExecuteFailsWhenRobotDependencyIsMissing) {
                HasSubstr("Interface not found in resolved dependency")));
 }
 
-TEST_P(PreplanMotionFixtureTest,
+TEST_F(PreplanMotionFixtureTest,
        PreviewFailsWhenRobotDependencyIsMissingAndArmPartOmitted) {
   intrinsic_proto::skills::PreplanMotionParams params =
       CreatePreplanMotionParams();
@@ -460,7 +442,7 @@ TEST_P(PreplanMotionFixtureTest,
                HasSubstr("Interface not found in resolved dependency")));
 }
 
-TEST_P(PreplanMotionFixtureTest, ExecuteFailsWithMultiArmWhenArmPartOmitted) {
+TEST_F(PreplanMotionFixtureTest, ExecuteFailsWithMultiArmWhenArmPartOmitted) {
   auto multi_arm_channel = GetFakeIconChannel(/*multi_arm=*/true);
   intrinsic_proto::skills::PreplanMotionParams params =
       CreatePreplanMotionParams();
@@ -472,7 +454,7 @@ TEST_P(PreplanMotionFixtureTest, ExecuteFailsWithMultiArmWhenArmPartOmitted) {
               StatusIs(absl::StatusCode::kInvalidArgument));
 }
 
-TEST_P(PreplanMotionFixtureTest,
+TEST_F(PreplanMotionFixtureTest,
        ExecuteSucceedsWithMultiArmWhenArmPartSetOnParams) {
   auto multi_arm_channel = GetFakeIconChannel(/*multi_arm=*/true);
   intrinsic_proto::skills::PreplanMotionParams params =
@@ -486,7 +468,7 @@ TEST_P(PreplanMotionFixtureTest,
                                      multi_arm_channel));
 }
 
-TEST_P(PreplanMotionFixtureTest,
+TEST_F(PreplanMotionFixtureTest,
        ExecuteSucceedsWithMultiArmWhenArmPartSetOnMoveRobotSubSkill) {
   auto multi_arm_channel = GetFakeIconChannel(/*multi_arm=*/true);
   intrinsic_proto::skills::PreplanMotionParams params =
@@ -506,7 +488,7 @@ TEST_P(PreplanMotionFixtureTest,
                                      multi_arm_channel));
 }
 
-TEST_P(PreplanMotionFixtureTest, ExecuteFailsWhenArmPartDoesNotBelongToRobot) {
+TEST_F(PreplanMotionFixtureTest, ExecuteFailsWhenArmPartDoesNotBelongToRobot) {
   intrinsic_proto::skills::PreplanMotionParams params =
       CreatePreplanMotionParams();
   params.mutable_arm_part()->mutable_by_name()->set_object_name(
@@ -519,7 +501,7 @@ TEST_P(PreplanMotionFixtureTest, ExecuteFailsWhenArmPartDoesNotBelongToRobot) {
       StatusIs(absl::StatusCode::kInvalidArgument));
 }
 
-TEST_P(PreplanMotionFixtureTest,
+TEST_F(PreplanMotionFixtureTest,
        PreviewSucceedsWithExplicitArmPartWithoutRobotDependency) {
   intrinsic_proto::skills::PreplanMotionParams params =
       CreatePreplanMotionParams();
@@ -532,7 +514,7 @@ TEST_P(PreplanMotionFixtureTest,
   EXPECT_OK(PreviewPreplanMotionTest(params, initial));
 }
 
-TEST_P(PreplanMotionFixtureTest,
+TEST_F(PreplanMotionFixtureTest,
        PreviewSucceedsWithMoveRobotSubSkillArmPartWithoutRobotDependency) {
   intrinsic_proto::skills::PreplanMotionParams params =
       CreatePreplanMotionParams();
@@ -551,7 +533,7 @@ TEST_P(PreplanMotionFixtureTest,
   EXPECT_OK(PreviewPreplanMotionTest(params, initial));
 }
 
-TEST_P(PreplanMotionFixtureTest,
+TEST_F(PreplanMotionFixtureTest,
        PreviewFallsBackToIconWhenArmPartIsEmptyObjectReference) {
   intrinsic_proto::skills::PreplanMotionParams params =
       CreatePreplanMotionParams();
@@ -561,17 +543,6 @@ TEST_P(PreplanMotionFixtureTest,
 
   EXPECT_OK(PreviewPreplanMotionTest(params, initial));
 }
-
-INSTANTIATE_TEST_SUITE_P(
-    PreplanMotionFixtureTests, PreplanMotionFixtureTest,
-    ::testing::ValuesIn<PreplanMotionTestParameter>({
-        {.test_name = "WithMotionPlannerServiceAsset",
-         .use_motion_planner_service_asset = true},
-        {.test_name = "BackwardCompatibilityWithoutMotionPlannerServiceAsset",
-         .use_motion_planner_service_asset = false},
-    }),
-    [](const ::testing::TestParamInfo<PreplanMotionFixtureTest::ParamType>&
-           info) { return info.param.test_name; });
 
 }  // namespace
 }  // namespace skills

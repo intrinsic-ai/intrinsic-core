@@ -58,7 +58,7 @@ absl::StatusOr<ExecuteRequest> PreviewToExecuteRequest(
 absl::StatusOr<ExecuteContextView> PreviewToExecuteContext(
     PreviewContext& context, const EquipmentPack& equipment) {
   return ExecuteContextView(context.canceller(), equipment,
-                            context.logging_context(), context.motion_planner(),
+                            context.logging_context(),
                             context.object_world()
 
                             ,

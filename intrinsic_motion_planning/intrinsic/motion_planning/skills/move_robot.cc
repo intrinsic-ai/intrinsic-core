@@ -521,7 +521,7 @@ absl::StatusOr<intrinsic_proto::skills::Footprint> MoveRobot::GetFootprint(
   INTR_ASSIGN_OR_RETURN(
       const intrinsic_proto::skills::MoveRobotInternalData internal_data,
       ComputeAndStorePlan(context.context_id(), params, context.object_world(),
-                          context.motion_planner(), robot_object));
+                          robot_object));
 
   return out;
 }
@@ -638,7 +638,6 @@ absl::StatusOr<intrinsic_proto::skills::MoveRobotInternalData>
 MoveRobot::ComputePlan(
     const intrinsic_proto::skills::MoveRobotParams& params,
     world::ObjectWorldClient& world,
-    motion_planning::MotionPlannerClient& default_planner,
     std::optional<world::KinematicObject> robot_object) const {
   const stats::ScopedSpan span("skills.MoveRobot/ComputePlan");
   TimingDebugLogger logger("MoveRobot::ComputePlan");
@@ -718,16 +717,10 @@ MoveRobot::ComputePlan(
     }
   }
 
-  INTR_ASSIGN_OR_RETURN(
-      std::unique_ptr<MotionPlannerClient> motion_planner_service_asset_client,
-      GetMotionPlannerServiceAssetClient(world.GetWorldID(),
-                                         params.motion_planner_service(),
-                                         *channel_factory_));
-  // TODO(b/524634328): Remove the Fallback Logic from the Skills.
-  MotionPlannerClient& planner =
-      (motion_planner_service_asset_client != nullptr)
-          ? *motion_planner_service_asset_client
-          : default_planner;
+  INTR_ASSIGN_OR_RETURN(MotionPlannerClient planner,
+                        GetMotionPlannerServiceAssetClient(
+                            world.GetWorldID(), params.motion_planner_service(),
+                            *channel_factory_));
 
   // Plan trajectory and generate internal data
   logger.Start("planning");
@@ -741,7 +734,6 @@ MoveRobot::ComputeAndStorePlan(
     absl::string_view context_id,
     const intrinsic_proto::skills::MoveRobotParams& params,
     world::ObjectWorldClient& world,
-    motion_planning::MotionPlannerClient& planner,
     std::optional<world::KinematicObject> robot_object) const {
   // Drop any plan from a previous projection of this action before planning
   // (b/569565855). Re-projection under the same `context_id` means the world
@@ -753,8 +745,7 @@ MoveRobot::ComputeAndStorePlan(
   if (!context_id.empty()) {
     GetSkillData().Delete(context_id);
   }
-  return GetOrComputePlan(context_id, params, world, planner,
-                          std::move(robot_object));
+  return GetOrComputePlan(context_id, params, world, std::move(robot_object));
 }
 
 absl::StatusOr<intrinsic_proto::skills::MoveRobotInternalData>
@@ -762,11 +753,10 @@ MoveRobot::GetOrComputePlan(
     absl::string_view context_id,
     const intrinsic_proto::skills::MoveRobotParams& params,
     world::ObjectWorldClient& world,
-    motion_planning::MotionPlannerClient& planner,
     std::optional<world::KinematicObject> robot_object) const {
   const auto compute_fn =
       [&]() -> absl::StatusOr<intrinsic_proto::skills::MoveRobotInternalData> {
-    return ComputePlan(params, world, planner, robot_object);
+    return ComputePlan(params, world, robot_object);
   };
   return GetSkillData()
       .GetOrCompute<intrinsic_proto::skills::MoveRobotInternalData>(
@@ -891,17 +881,12 @@ absl::StatusOr<std::unique_ptr<google::protobuf::Message>> MoveRobot::Execute(
         kinematic_object, icon_arm_params.default_cartesian_limits));
     // Setting up the robot specifications for the planning problem
     INTR_ASSIGN_OR_RETURN(
-        std::unique_ptr<MotionPlannerClient>
-            motion_planner_service_asset_client,
+        MotionPlannerClient planner,
         GetMotionPlannerServiceAssetClient(world.GetWorldID(),
                                            parameters.motion_planner_service(),
                                            *channel_factory_));
+
     // Plan trajectory and generate prediction result
-    // TODO(b/524634328): Remove the Fallback Logic from the Skills.
-    MotionPlannerClient& planner =
-        (motion_planner_service_asset_client != nullptr)
-            ? *motion_planner_service_asset_client
-            : context.motion_planner();
     const absl::Time planning_start_time = absl::Now();
     INTR_ASSIGN_OR_RETURN(
         const MotionPlannerClient::PlanTrajectoryResult trajectory_result,
@@ -1000,7 +985,7 @@ absl::StatusOr<std::unique_ptr<::google::protobuf::Message>> MoveRobot::Preview(
   INTR_ASSIGN_OR_RETURN(
       const intrinsic_proto::skills::MoveRobotInternalData internal_data,
       GetOrComputePlan(context.context_id(), params, context.object_world(),
-                       context.motion_planner(), robot_object),
+                       robot_object),
       _ << "Failed to obtain or compute motion plan for Preview.");
 
   const auto& trajectory = internal_data.execution_plan().planned_trajectory();

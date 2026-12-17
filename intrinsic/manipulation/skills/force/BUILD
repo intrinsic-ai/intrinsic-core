@@ -271,7 +271,6 @@ py_test(
         "//intrinsic_sdk/intrinsic/logging/proto:log_item_py_pb2",
         "//intrinsic_sdk/intrinsic/math/python:data_types",
         "//intrinsic_sdk/intrinsic/math/python:proto_conversion",
-        "//intrinsic_sdk/intrinsic/motion_planning:motion_planner_client_py",
         "//intrinsic_sdk/intrinsic/skills/python:skill_canceller",
         "//intrinsic_sdk/intrinsic/skills/python:skill_interface",
         "//intrinsic_sdk/intrinsic/skills/testing:skill_test_utils",

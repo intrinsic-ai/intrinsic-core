@@ -109,7 +109,6 @@ cc_library(
     hdrs = ["get_footprint_context_impl.h"],
     deps = [
         "//intrinsic_sdk/intrinsic/geometry/storage:geometry_library",
-        "//intrinsic_sdk/intrinsic/motion_planning:motion_planner_client",
         "//intrinsic_sdk/intrinsic/skills/cc:equipment_pack",
         "//intrinsic_sdk/intrinsic/skills/cc:skill_interface",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
@@ -132,7 +131,6 @@ py_library(
     name = "get_footprint_context_impl_py",
     srcs = ["get_footprint_context_impl.py"],
     deps = [
-        "//intrinsic_sdk/intrinsic/motion_planning:motion_planner_client_py",
         "//intrinsic_sdk/intrinsic/skills/python:get_footprint_context",
         "//intrinsic_sdk/intrinsic/world/python:object_world_client",
         "//intrinsic_sdk/intrinsic/world/python:object_world_ids",
@@ -147,7 +145,6 @@ cc_library(
     hdrs = ["execute_context_impl.h"],
     deps = [
         "//intrinsic_sdk/intrinsic/geometry/storage:geometry_library",
-        "//intrinsic_sdk/intrinsic/motion_planning:motion_planner_client",
         "//intrinsic_sdk/intrinsic/skills/cc:equipment_pack",
         "//intrinsic_sdk/intrinsic/skills/cc:skill_canceller",
         "//intrinsic_sdk/intrinsic/skills/cc:skill_interface",
@@ -162,7 +159,6 @@ py_library(
     name = "execute_context_impl_py",
     srcs = ["execute_context_impl.py"],
     deps = [
-        "//intrinsic_sdk/intrinsic/motion_planning:motion_planner_client_py",
         "//intrinsic_sdk/intrinsic/skills/python:execute_context",
         "//intrinsic_sdk/intrinsic/skills/python:skill_canceller",
         "//intrinsic_sdk/intrinsic/skills/python:skill_logging_context",
@@ -191,7 +187,6 @@ cc_library(
     ],
     deps = [
         "//intrinsic_sdk/intrinsic/geometry/storage:geometry_library",
-        "//intrinsic_sdk/intrinsic/motion_planning:motion_planner_client",
         "//intrinsic_sdk/intrinsic/skills/cc:equipment_pack",
         "//intrinsic_sdk/intrinsic/skills/cc:skill_canceller",
         "//intrinsic_sdk/intrinsic/skills/cc:skill_interface",
@@ -224,7 +219,6 @@ cc_library(
     ],
     deps = [
         "//intrinsic_sdk/intrinsic/geometry/storage:geometry_library",
-        "//intrinsic_sdk/intrinsic/motion_planning:motion_planner_client",
         "//intrinsic_sdk/intrinsic/skills/cc:equipment_pack",
         "//intrinsic_sdk/intrinsic/skills/cc:preview_context",
         "//intrinsic_sdk/intrinsic/skills/cc:skill_canceller",
@@ -254,7 +248,6 @@ py_library(
     name = "preview_context_impl_py",
     srcs = ["preview_context_impl.py"],
     deps = [
-        "//intrinsic_sdk/intrinsic/motion_planning:motion_planner_client_py",
         "//intrinsic_sdk/intrinsic/skills/python:preview_context",
         "//intrinsic_sdk/intrinsic/skills/python:skill_canceller",
         "//intrinsic_sdk/intrinsic/skills/python:skill_logging_context",
@@ -280,9 +273,7 @@ py_library(
         ":preview_context_impl_py",
         ":runtime_data_py",
         ":skill_repository_py",
-        "//intrinsic_motion_planning/intrinsic/motion_planning/proto/v1:motion_planner_service_py_pb2_grpc",
         "//intrinsic_sdk/intrinsic/assets:id_utils_py",
-        "//intrinsic_sdk/intrinsic/motion_planning:motion_planner_client_py",
         "//intrinsic_sdk/intrinsic/skills/python:proto_utils",
         "//intrinsic_sdk/intrinsic/skills/python:skill_canceller",
         "//intrinsic_sdk/intrinsic/skills/python:skill_interface",
@@ -423,7 +414,6 @@ cc_library(
         ":skill_registry_client",
         ":skill_repository",
         ":skill_service_impl",
-        "//intrinsic_motion_planning/intrinsic/motion_planning/proto/v1:motion_planner_service_cc_grpc_proto",
         "//intrinsic_runtime/intrinsic/geometry/storage:geometry_service_storage",
         "//intrinsic_sdk/intrinsic/connect/cc/grpc:channel",
         "//intrinsic_sdk/intrinsic/logging:data_logger_client",
@@ -454,7 +444,6 @@ py_library(
     deps = [
         ":skill_repository_py",
         ":skill_service_impl_py",
-        "//intrinsic_motion_planning/intrinsic/motion_planning/proto/v1:motion_planner_service_py_pb2_grpc",
         "//intrinsic_sdk/intrinsic/platform/pubsub/python:pubsub",
         "//intrinsic_sdk/intrinsic/world/proto:object_world_service_py_pb2_grpc",
         "@com_github_grpc_grpc//src/python/grpcio/grpc:grpcio",
@@ -511,10 +500,8 @@ cc_library(
         ":skill_registry_client_interface",
         ":skill_repository",
         "//intrinsic/stats:scoped_span",
-        "//intrinsic_motion_planning/intrinsic/motion_planning/proto/v1:motion_planner_service_cc_grpc_proto",
         "//intrinsic_sdk/intrinsic/assets:id_utils",
         "//intrinsic_sdk/intrinsic/geometry/storage:geometry_library",
-        "//intrinsic_sdk/intrinsic/motion_planning:motion_planner_client",
         "//intrinsic_sdk/intrinsic/skills/cc:equipment_pack",
         "//intrinsic_sdk/intrinsic/skills/cc:skill_canceller",
         "//intrinsic_sdk/intrinsic/skills/cc:skill_interface",

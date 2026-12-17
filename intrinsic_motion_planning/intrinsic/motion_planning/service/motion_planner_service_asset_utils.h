@@ -52,13 +52,13 @@ DefaultMotionPlannerChannelFactory();
 
 // Returns a `MotionPlannerClient` connected to the `MotionPlannerService` (MPS)
 // Asset resolved via `mps_dependency` and initialized with `world_id`. Returns
-// `nullptr` if `mps_dependency.interfaces()` is empty. Returns an error if
-// connecting to the `MotionPlannerService` Asset interface fails, for example
-// due to incorrect specification of the `mps_dependency`.
+// `FailedPreconditionError` if `mps_dependency.interfaces()` is empty. Returns
+// an error if connecting to the `MotionPlannerService` Asset interface fails,
+// for example due to incorrect specification of the `mps_dependency`.
 //
 // Equivalent to calling the overload below with
 // `channel_factory = *DefaultMotionPlannerChannelFactory()`.
-absl::StatusOr<std::unique_ptr<motion_planning::MotionPlannerClient>>
+absl::StatusOr<motion_planning::MotionPlannerClient>
 GetMotionPlannerServiceAssetClient(
     std::string_view world_id,
     const intrinsic_proto::assets::v1::ResolvedDependency& mps_dependency);
@@ -66,7 +66,7 @@ GetMotionPlannerServiceAssetClient(
 // Same as above, but connects via `channel_factory`. Custom factories should
 // configure their channels with
 // `connect::UnlimitedMessageSizeGrpcChannelArgs()`.
-absl::StatusOr<std::unique_ptr<motion_planning::MotionPlannerClient>>
+absl::StatusOr<motion_planning::MotionPlannerClient>
 GetMotionPlannerServiceAssetClient(
     std::string_view world_id,
     const intrinsic_proto::assets::v1::ResolvedDependency& mps_dependency,

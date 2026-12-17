@@ -91,7 +91,6 @@ cc_library(
     hdrs = ["get_footprint_context.h"],
     deps = [
         "//intrinsic_sdk/intrinsic/geometry/storage:geometry_library",
-        "//intrinsic_sdk/intrinsic/motion_planning:motion_planner_client",
         "//intrinsic_sdk/intrinsic/world/objects:frame",
         "//intrinsic_sdk/intrinsic/world/objects:kinematic_object",
         "//intrinsic_sdk/intrinsic/world/objects:object_world_client",
@@ -123,7 +122,6 @@ cc_library(
         ":skill_canceller",
         ":skill_logging_context",
         "//intrinsic_sdk/intrinsic/geometry/storage:geometry_library",
-        "//intrinsic_sdk/intrinsic/motion_planning:motion_planner_client",
         "//intrinsic_sdk/intrinsic/skills/internal:skill_registry_client_interface",
         "//intrinsic_sdk/intrinsic/world/objects:object_world_client",
         "@abseil-cpp//absl/status",
@@ -154,7 +152,6 @@ cc_library(
         ":skill_canceller",
         ":skill_logging_context",
         "//intrinsic_sdk/intrinsic/geometry/storage:geometry_library",
-        "//intrinsic_sdk/intrinsic/motion_planning:motion_planner_client",
         "//intrinsic_sdk/intrinsic/world/objects:frame",
         "//intrinsic_sdk/intrinsic/world/objects:kinematic_object",
         "//intrinsic_sdk/intrinsic/world/objects:object_world_client",

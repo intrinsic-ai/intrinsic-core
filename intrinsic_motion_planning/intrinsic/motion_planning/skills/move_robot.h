@@ -65,7 +65,6 @@ class MoveRobot final : public SkillInterface {
   absl::StatusOr<intrinsic_proto::skills::MoveRobotInternalData> ComputePlan(
       const intrinsic_proto::skills::MoveRobotParams& params,
       world::ObjectWorldClient& world,
-      motion_planning::MotionPlannerClient& default_planner,
       std::optional<world::KinematicObject> robot_object) const;
 
   static absl::StatusOr<intrinsic_proto::skills::MoveRobotInternalData>
@@ -92,7 +91,6 @@ class MoveRobot final : public SkillInterface {
   ComputeAndStorePlan(absl::string_view context_id,
                       const intrinsic_proto::skills::MoveRobotParams& params,
                       world::ObjectWorldClient& world,
-                      motion_planning::MotionPlannerClient& planner,
                       std::optional<world::KinematicObject> robot_object) const;
 
   // Returns the plan stored in `SkillData` for `context_id` if present, or
@@ -102,7 +100,6 @@ class MoveRobot final : public SkillInterface {
   GetOrComputePlan(absl::string_view context_id,
                    const intrinsic_proto::skills::MoveRobotParams& params,
                    world::ObjectWorldClient& world,
-                   motion_planning::MotionPlannerClient& planner,
                    std::optional<world::KinematicObject> robot_object) const;
 
   // Passing std::nullopt for start_configuration makes planning start from the

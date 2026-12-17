@@ -21,7 +21,6 @@ from absl import logging
 import grpc
 
 from intrinsic.geometry.proto import geometry_service_pb2_grpc
-from intrinsic.motion_planning.proto.v1 import motion_planner_service_pb2_grpc
 from intrinsic.platform.pubsub.python import pubsub
 from intrinsic.skills.internal import skill_repository as skill_repo
 from intrinsic.skills.internal import skill_service_impl
@@ -37,15 +36,6 @@ def _create_object_world_service_stub(
   # Blocks for the duration of the timeout until the channel is ready.
   grpc.channel_ready_future(channel).result(connection_timeout)
   return object_world_service_pb2_grpc.ObjectWorldServiceStub(channel)
-
-
-def _create_motion_planner_service_stub(
-    address: str, connection_timeout: int
-) -> motion_planner_service_pb2_grpc.MotionPlannerServiceStub:
-  channel = grpc.insecure_channel(address)
-  # Blocks for the duration of the timeout until the channel is ready.
-  grpc.channel_ready_future(channel).result(timeout=connection_timeout)
-  return motion_planner_service_pb2_grpc.MotionPlannerServiceStub(channel)
 
 
 def _create_geometry_service_stub(
@@ -67,7 +57,6 @@ def skill_init(
     num_threads: int,
     skill_service_port: int,
     world_service_address: str,
-    motion_planner_service_address: str,
     geometry_service_address: str,
     connection_timeout: int,
 ):
@@ -94,7 +83,6 @@ def skill_init(
     num_threads: The number of thread that the gRPC skill service should use
     skill_service_port: The port that the gRPC service should use
     world_service_address: The address of the world service
-    motion_planner_service_address: The address of the motion planner service
     geometry_service_address: The address of the geometry service
     connection_timeout: The connection timeout
 
@@ -114,9 +102,6 @@ def skill_init(
   object_world_service = _create_object_world_service_stub(
       world_service_address, connection_timeout
   )
-  motion_planner_service = _create_motion_planner_service_stub(
-      motion_planner_service_address, connection_timeout
-  )
   geometry_service = _create_geometry_service_stub(
       geometry_service_address, connection_timeout
   )
@@ -125,7 +110,6 @@ def skill_init(
   projector_servicer = skill_service_impl.SkillProjectorServicer(
       skill_repository=skill_repository,
       object_world_service=object_world_service,
-      motion_planner_service=motion_planner_service,
       geometry_service=geometry_service,
   )
   skill_service_pb2_grpc.add_ProjectorServicer_to_server(
@@ -136,7 +120,6 @@ def skill_init(
   executor_servicer = skill_service_impl.SkillExecutorServicer(
       skill_repository=skill_repository,
       object_world_service=object_world_service,
-      motion_planner_service=motion_planner_service,
       geometry_service=geometry_service,
   )
   skill_service_pb2_grpc.add_ExecutorServicer_to_server(

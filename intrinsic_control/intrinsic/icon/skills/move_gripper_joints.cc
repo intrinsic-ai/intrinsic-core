@@ -254,19 +254,13 @@ MoveGripperJoints::PreviewInternal(const PreviewRequest& request,
   INTR_RETURN_IF_ERROR(ValidateParams(params, gripper_object));
   auto& world = context.object_world();
   INTR_ASSIGN_OR_RETURN(
-      std::unique_ptr<motion_planning::MotionPlannerClient>
-          motion_planner_service_asset_client,
+      motion_planning::MotionPlannerClient planner,
       GetMotionPlannerServiceAssetClient(world.GetWorldID(),
                                          params.motion_planner_service()));
-  // TODO(b/524634328): Remove the Fallback Logic from the Skills.
-  motion_planning::MotionPlannerClient& motion_planner =
-      (motion_planner_service_asset_client != nullptr)
-          ? *motion_planner_service_asset_client
-          : context.motion_planner();
 
   INTR_ASSIGN_OR_RETURN(
       const eigenmath::VectorXd initial_position,
-      CheckForCollisionsAndLimits(params, gripper_object, motion_planner));
+      CheckForCollisionsAndLimits(params, gripper_object, planner));
 
   // Update the world with the goal position.
   INTR_RETURN_IF_ERROR(context.object_world().UpdateJointPositions(
@@ -296,19 +290,13 @@ MoveGripperJoints::ExecuteInternal(const ExecuteRequest& request,
   INTR_RETURN_IF_ERROR(ValidateParams(params, gripper_object));
   auto& world = context.object_world();
   INTR_ASSIGN_OR_RETURN(
-      std::unique_ptr<motion_planning::MotionPlannerClient>
-          motion_planner_service_asset_client,
+      motion_planning::MotionPlannerClient planner,
       GetMotionPlannerServiceAssetClient(world.GetWorldID(),
                                          params.motion_planner_service()));
-  // TODO(b/524634328): Remove the Fallback Logic from the Skills.
-  motion_planning::MotionPlannerClient& motion_planner =
-      (motion_planner_service_asset_client != nullptr)
-          ? *motion_planner_service_asset_client
-          : context.motion_planner();
 
   INTR_ASSIGN_OR_RETURN(
       const eigenmath::VectorXd initial_position,
-      CheckForCollisionsAndLimits(params, gripper_object, motion_planner));
+      CheckForCollisionsAndLimits(params, gripper_object, planner));
 
   // Check if the initial position is close to the goal position.
   const eigenmath::VectorXd goal_position =

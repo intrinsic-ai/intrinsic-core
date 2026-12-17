@@ -52,10 +52,13 @@ _WORLD_SERVICE_ADDRESS = flags.DEFINE_string(
     "gRPC target for the World service"
 )
 
+# Deprecated: gRPC target for the motion planner service.
+# This flag is a no-op and only kept to maintain compatibility with deployment
+# templates that still pass it.
 _MOTION_PLANNER_SERVICE_ADDRESS = flags.DEFINE_string(
     "motion_planner_service_address",
-    "motion-planner-service.app-intrinsic-app-chart.svc.cluster.local:8080",
-    "gRPC target for the MotionPlanner service",
+    "",
+    "gRPC target for the motion planner service (deprecated/no-op)",
 )
 _GEOMETRY_SERVICE_ADDRESS = flags.DEFINE_string(
     "geometry_service_address",
@@ -127,7 +130,6 @@ def main(argv):
       num_threads=_THREADS.value,
       skill_service_port=_PORT.value,
       world_service_address=_WORLD_SERVICE_ADDRESS.value,
-      motion_planner_service_address=_MOTION_PLANNER_SERVICE_ADDRESS.value,
       geometry_service_address=_GEOMETRY_SERVICE_ADDRESS.value,
       connection_timeout=_GRPC_CONNECT_TIMEOUT.value,
   )

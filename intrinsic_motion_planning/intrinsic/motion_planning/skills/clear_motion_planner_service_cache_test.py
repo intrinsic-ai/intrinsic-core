@@ -41,36 +41,12 @@ class ClearMotionPlannerServiceCacheParamsTest(absltest.TestCase):
     self._skill = clear_mps_cache.ClearMotionPlannerServiceCache()
     self._params = clear_mps_cache_pb2.ClearMotionPlannerServiceCacheParams()
 
-    self._motion_planner_service_stub = mock.MagicMock()
-    self._motion_planner = motion_planner_client.MotionPlannerClient(
-        world_id='world',
-        stub=self._motion_planner_service_stub,
-    )
-
   def test_manifest_contains_expected_values(self):
     manifest_path = runfiles.Create().Rlocation(
         'intrinsic-core/intrinsic_motion_planning/intrinsic/motion_planning/skills/clear_motion_planner_service_cache_manifest.pbbin'
     )
     manifest = skill_test_utils.get_skill_manifest(manifest_path)
     self.assertEqual(manifest.id.name, 'clear_motion_planner_service_cache')
-
-  def test_execute_works_fallback(self):
-    request = skill_test_utils.make_test_execute_request(params=self._params)
-    execute_context = skill_test_utils.make_test_execute_context(
-        motion_planner=self._motion_planner,
-    )
-    with self.assertLogs(level='INFO') as l:
-      self._skill.execute(request, execute_context)
-    self.assertTrue(
-        any(
-            'Using Motion Planner Client from context.' in line
-            for line in l.output
-        )
-    )
-    self.assertTrue(
-        any('Clearing all MPS caches.' in line for line in l.output)
-    )
-    self._motion_planner_service_stub.ClearCache.assert_called_once()
 
   @mock.patch.object(
       motion_planner_client, 'get_motion_planner_service_asset_client'
@@ -94,12 +70,6 @@ class ClearMotionPlannerServiceCacheParamsTest(absltest.TestCase):
           context=skill_test_utils.make_test_execute_context(),
       )
 
-    self.assertTrue(
-        any(
-            'Using Motion Planner Client from asset definition.' in line
-            for line in l.output
-        )
-    )
     self.assertTrue(
         any('Clearing all MPS caches.' in line for line in l.output)
     )
@@ -129,9 +99,7 @@ class ClearMotionPlannerServiceCacheParamsTest(absltest.TestCase):
     request = skill_test_utils.make_test_preview_request(params=params)
     context = cast(
         preview_context_impl.PreviewContextImpl,
-        skill_test_utils.make_test_preview_context(
-            motion_planner=self._motion_planner
-        ),
+        skill_test_utils.make_test_preview_context(),
     )
     self._skill.preview(request, context)
     mock_get_motion_planner_service_asset_client.assert_called_once_with(
@@ -139,6 +107,17 @@ class ClearMotionPlannerServiceCacheParamsTest(absltest.TestCase):
         motion_planner_service,
     )
     mock_asset_client.clear_cache.assert_called_once()
+
+  def test_execute_raises_when_motion_planner_service_asset_missing(self):
+    with self.assertRaisesRegex(
+        ValueError, 'Could not find a motion planner service asset!'
+    ):
+      self._skill.execute(
+          request=skill_test_utils.make_test_execute_request(
+              params=self._params
+          ),
+          context=skill_test_utils.make_test_execute_context(),
+      )
 
   def test_footprint_locks_the_universe(self):
     request = skill_test_utils.make_test_get_footprint_request(

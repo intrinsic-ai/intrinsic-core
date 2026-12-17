@@ -461,15 +461,9 @@ SampleCalibrationPoses::ExecuteWithRandomEngine(const ExecuteRequest& request,
   world::ObjectWorldClient& world = context.object_world();
 
   INTR_ASSIGN_OR_RETURN(
-      std::unique_ptr<motion_planning::MotionPlannerClient>
-          motion_planner_service_asset_client,
+      motion_planning::MotionPlannerClient planner,
       GetMotionPlannerServiceAssetClient(world.GetWorldID(),
                                          params.motion_planner_service()));
-  // TODO(b/524634328): Remove the Fallback Logic from the Skills.
-  motion_planning::MotionPlannerClient& planner =
-      (motion_planner_service_asset_client != nullptr)
-          ? *motion_planner_service_asset_client
-          : context.motion_planner();
 
   // Connect to robot's ICON server.
   INTR_ASSIGN_OR_RETURN(icon::IconResolvedDependency icon_resolved_dependency,

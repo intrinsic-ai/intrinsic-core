@@ -32,9 +32,6 @@
 #include "intrinsic/assets/proto/v1/grpc_connection.pb.h"
 #include "intrinsic/assets/proto/v1/resolved_dependency.pb.h"
 #include "intrinsic/geometry/storage/in_memory_storage.h"  
-#include "intrinsic/motion_planning/motion_planner_client.h"
-#include "intrinsic/motion_planning/proto/v1/motion_planner_service.grpc.pb.h"
-#include "intrinsic/motion_planning/proto/v1/motion_planner_service_mock.grpc.pb.h"
 #include "intrinsic/skills/cc/equipment_pack.h"
 #include "intrinsic/skills/cc/execute_request.h"
 #include "intrinsic/skills/cc/skill_canceller.h"
@@ -62,8 +59,6 @@ std::string GenerateDefaultTestContextId() {
 
 }  // namespace
 
-using intrinsic_proto::motion_planning::v1::MockMotionPlannerServiceStub;
-using intrinsic_proto::motion_planning::v1::MotionPlannerService;
 using intrinsic_proto::world::MockObjectWorldServiceStub;
 using intrinsic_proto::world::ObjectWorldService;
 
@@ -149,10 +144,6 @@ std::unique_ptr<ExecuteContext> SkillTestFactory::MakeExecuteContext(
   std::shared_ptr<SkillCanceller> canceller =
       MakeSkillCanceller(initializer.canceller);
 
-  auto motion_planner_service = MaybeMock<MotionPlannerService::StubInterface,
-                                          MockMotionPlannerServiceStub>(
-      initializer.motion_planner_service);
-
   auto object_world_service =
       MaybeMock<ObjectWorldService::StubInterface, MockObjectWorldServiceStub>(
           initializer.object_world_service);
@@ -161,8 +152,6 @@ std::unique_ptr<ExecuteContext> SkillTestFactory::MakeExecuteContext(
   return std::make_unique<ExecuteContextImpl>(
       canceller, initializer.equipment_pack.value_or(EquipmentPack()),
       initializer.logging_context.value_or(SkillLoggingContext()),
-      motion_planning::MotionPlannerClient(initializer.world_id,
-                                           motion_planner_service),
       world::ObjectWorldClient(initializer.world_id,
                                object_world_service),
       *geometry_library_,                 
@@ -176,10 +165,6 @@ std::unique_ptr<PreviewContext> SkillTestFactory::MakePreviewContext(
   std::shared_ptr<SkillCanceller> canceller =
       MakeSkillCanceller(initializer.canceller);
 
-  auto motion_planner_service = MaybeMock<MotionPlannerService::StubInterface,
-                                          MockMotionPlannerServiceStub>(
-      initializer.motion_planner_service);
-
   auto object_world_service =
       MaybeMock<ObjectWorldService::StubInterface, MockObjectWorldServiceStub>(
           initializer.object_world_service);
@@ -188,8 +173,6 @@ std::unique_ptr<PreviewContext> SkillTestFactory::MakePreviewContext(
   return std::make_unique<PreviewContextImpl>(
       canceller, initializer.equipment_pack.value_or(EquipmentPack()),
       initializer.logging_context.value_or(SkillLoggingContext()),
-      motion_planning::MotionPlannerClient(initializer.world_id,
-                                           motion_planner_service),
       world::ObjectWorldClient(initializer.world_id,
                                object_world_service)
 
@@ -202,10 +185,6 @@ std::unique_ptr<PreviewContext> SkillTestFactory::MakePreviewContext(
 
 std::unique_ptr<GetFootprintContext> SkillTestFactory::MakeGetFootprintContext(
     const GetFootprintContextInitializer& initializer) {
-  auto motion_planner_service = MaybeMock<MotionPlannerService::StubInterface,
-                                          MockMotionPlannerServiceStub>(
-      initializer.motion_planner_service);
-
   auto object_world_service =
       MaybeMock<ObjectWorldService::StubInterface, MockObjectWorldServiceStub>(
           initializer.object_world_service);
@@ -213,8 +192,6 @@ std::unique_ptr<GetFootprintContext> SkillTestFactory::MakeGetFootprintContext(
   // clang-format off
   return std::make_unique<GetFootprintContextImpl>(
       initializer.equipment_pack.value_or(EquipmentPack()),
-      motion_planning::MotionPlannerClient(initializer.world_id,
-                                          motion_planner_service),
       world::ObjectWorldClient(initializer.world_id,
                               object_world_service)
 

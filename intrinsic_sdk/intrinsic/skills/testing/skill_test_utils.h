@@ -30,7 +30,6 @@
 #include "internal/testing.h"
 #include "intrinsic/assets/proto/v1/resolved_dependency.pb.h"
 #include "intrinsic/geometry/storage/geometry_library.h"  
-#include "intrinsic/motion_planning/proto/v1/motion_planner_service.grpc.pb.h"
 #include "intrinsic/skills/cc/equipment_pack.h"
 #include "intrinsic/skills/cc/skill_canceller.h"
 #include "intrinsic/skills/cc/skill_interface.h"
@@ -292,10 +291,6 @@ class SkillTestFactory final {
   //
   // `world_id` holds the id of the world that the skill should use.
   //
-  // `motion_planner_service` holds a stub to a `MotionPlannerService` instance
-  // that the skill can use. If not provided, `MakeExecuteContext` will create
-  // a mock instance.
-  //
   // `object_world_service` holds a stub to an `ObjectWorldService` that the
   // skill can use. If not provided, `MakeExecuteContext` will create a mock
   // instance.
@@ -305,9 +300,6 @@ class SkillTestFactory final {
     std::optional<EquipmentPack> equipment_pack;
     std::optional<SkillLoggingContext> logging_context;
     std::string world_id = "fake_world";
-    std::shared_ptr<intrinsic_proto::motion_planning::v1::MotionPlannerService::
-                        StubInterface>
-        motion_planner_service;
     std::shared_ptr<intrinsic_proto::world::ObjectWorldService::StubInterface>
         object_world_service;
     std::optional<std::string> context_id = std::nullopt;
@@ -330,9 +322,6 @@ class SkillTestFactory final {
     std::optional<EquipmentPack> equipment_pack;
     std::optional<SkillLoggingContext> logging_context;
     std::string world_id = "fake_world";
-    std::shared_ptr<intrinsic_proto::motion_planning::v1::MotionPlannerService::
-                        StubInterface>
-        motion_planner_service;
     std::shared_ptr<intrinsic_proto::world::ObjectWorldService::StubInterface>
         object_world_service;
     std::optional<std::string> context_id = std::nullopt;
@@ -353,9 +342,6 @@ class SkillTestFactory final {
   struct GetFootprintContextInitializer {
     std::optional<EquipmentPack> equipment_pack;
     std::string world_id = "fake_world";
-    std::shared_ptr<intrinsic_proto::motion_planning::v1::MotionPlannerService::
-                        StubInterface>
-        motion_planner_service;
     std::shared_ptr<intrinsic_proto::world::ObjectWorldService::StubInterface>
         object_world_service;
     std::optional<std::string> context_id = std::nullopt;

@@ -46,10 +46,8 @@ absl::Status SkillInit(
     const intrinsic_proto::skills::SkillServiceConfig& service_config,
     absl::string_view data_logger_grpc_service_address,
     absl::string_view world_service_address,
-    absl::string_view geometry_service_address,
-    absl::string_view motion_planner_service_address,
-    int32_t skill_service_port, absl::Duration connection_timeout,
-    SkillRepository& skill_repository);
+    absl::string_view geometry_service_address, int32_t skill_service_port,
+    absl::Duration connection_timeout, SkillRepository& skill_repository);
 
 }  // namespace intrinsic::skills
 

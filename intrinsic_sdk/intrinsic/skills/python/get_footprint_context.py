@@ -21,7 +21,6 @@ import abc
 from intrinsic.geometry.proto import geometry_service_pb2_grpc
 
 # isort: on
-from intrinsic.motion_planning import motion_planner_client
 from intrinsic.world.python import object_world_client
 from intrinsic.world.python import object_world_ids
 from intrinsic.world.python import object_world_resources
@@ -37,7 +36,6 @@ class GetFootprintContext(abc.ABC):
     context_id: A unique identifier shared across all interactions with the
       Skill for a single activation of a Skill node in a Process (including any
       preparation, planning, or execution calls).
-    motion_planner: A client for the motion planning service.
     object_world: A client for interacting with the object world.
   """
 
@@ -53,11 +51,6 @@ class GetFootprintContext(abc.ABC):
     pass
 
 
-
-  @property
-  @abc.abstractmethod
-  def motion_planner(self) -> motion_planner_client.MotionPlannerClient:
-    pass
 
   @property
   @abc.abstractmethod

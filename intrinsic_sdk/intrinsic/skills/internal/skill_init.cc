@@ -42,7 +42,6 @@
 #include "intrinsic/geometry/proto/geometry_service.grpc.pb.h"  
 #include "intrinsic/geometry/storage/geometry_service_storage.h"  
 #include "intrinsic/logging/data_logger_client.h"
-#include "intrinsic/motion_planning/proto/v1/motion_planner_service.grpc.pb.h"
 #include "intrinsic/platform/pubsub/pubsub.h"
 #include "intrinsic/skills/internal/skill_repository.h"
 #include "intrinsic/skills/internal/skill_service_impl.h"
@@ -66,8 +65,6 @@ void HandleGracefulShutdown(int /*signal*/) {
 }
 
 using ObjectWorldService = ::intrinsic_proto::world::ObjectWorldService;
-using MotionPlannerService =
-    ::intrinsic_proto::motion_planning::v1::MotionPlannerService;
 
 
 absl::StatusOr<
@@ -83,17 +80,6 @@ CreateGeometryServiceStub(absl::string_view geometry_service_address,
 }
 
 
-absl::StatusOr<std::shared_ptr<
-    intrinsic_proto::motion_planning::v1::MotionPlannerService::Stub>>
-CreateMotionPlannerServiceStub(absl::string_view motion_planner_service_address,
-                               absl::Duration connection_timeout) {
-  INTR_ASSIGN_OR_RETURN(
-      const std::shared_ptr<grpc::Channel> channel,
-      connect::CreateClientChannel(motion_planner_service_address,
-                                   absl::Now() + connection_timeout));
-  return intrinsic_proto::motion_planning::v1::MotionPlannerService::NewStub(
-      channel);
-}
 
 }  // namespace
 
@@ -101,10 +87,8 @@ absl::Status SkillInit(
     const intrinsic_proto::skills::SkillServiceConfig& service_config,
     absl::string_view data_logger_grpc_service_address,
     absl::string_view world_service_address,
-    absl::string_view geometry_service_address,
-    absl::string_view motion_planner_service_address,
-    int32_t skill_service_port, absl::Duration connection_timeout,
-    SkillRepository& skill_repository) {
+    absl::string_view geometry_service_address, int32_t skill_service_port,
+    absl::Duration connection_timeout, SkillRepository& skill_repository) {
   // Pre-warm the process-wide Zenoh session before serving RPCs so the first
   // skill call does not pay session setup latency or race router queryable
   // discovery.
@@ -138,20 +122,14 @@ absl::Status SkillInit(
   std::shared_ptr<ObjectWorldService::StubInterface> object_world_service =
       ObjectWorldService::NewStub(world_service_channel);
 
-  INTR_ASSIGN_OR_RETURN(
-      std::shared_ptr<MotionPlannerService::StubInterface>
-          motion_planner_service,
-      CreateMotionPlannerServiceStub(motion_planner_service_address,
-                                     connection_timeout));
-
   SkillProjectorServiceImpl project_service(
       skill_repository,
       *geometry_library,  // NOLINT  
-      object_world_service, motion_planner_service);
+      object_world_service);
   SkillExecutorServiceImpl execute_service(
       skill_repository,
       *geometry_library,  // NOLINT  
-      world_service_channel, object_world_service, motion_planner_service);
+      world_service_channel, object_world_service);
 
   std::string server_address = absl::StrCat("0.0.0.0:", skill_service_port);
 

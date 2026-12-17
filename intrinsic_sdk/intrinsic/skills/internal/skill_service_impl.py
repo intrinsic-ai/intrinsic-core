@@ -42,8 +42,6 @@ from opentelemetry import propagate
 from intrinsic.assets import id_utils
 from intrinsic.geometry.proto import geometry_service_pb2_grpc
 from intrinsic.logging.proto import context_pb2
-from intrinsic.motion_planning import motion_planner_client
-from intrinsic.motion_planning.proto.v1 import motion_planner_service_pb2_grpc
 from intrinsic.skills.internal import default_parameters
 from intrinsic.skills.internal import error_bindings
 from intrinsic.skills.internal import error_utils
@@ -129,12 +127,10 @@ class SkillProjectorServicer(skill_service_pb2_grpc.ProjectorServicer):
       self,
       skill_repository: skill_repo.SkillRepository,
       object_world_service: object_world_service_pb2_grpc.ObjectWorldServiceStub,
-      motion_planner_service: motion_planner_service_pb2_grpc.MotionPlannerServiceStub,
       geometry_service: geometry_service_pb2_grpc.GeometryServiceStub,
   ):
     self._skill_repository = skill_repository
     self._object_world_service = object_world_service
-    self._motion_planner_service = motion_planner_service
     self._geometry_service = geometry_service
 
   def GetFootprint(
@@ -221,9 +217,6 @@ class SkillProjectorServicer(skill_service_pb2_grpc.ProjectorServicer):
         self._object_world_service,
         self._geometry_service,
     )
-    motion_planner = motion_planner_client.MotionPlannerClient(
-        footprint_request.world_id, self._motion_planner_service
-    )
 
     context_id = _get_context_id(footprint_request.context)
 
@@ -231,7 +224,6 @@ class SkillProjectorServicer(skill_service_pb2_grpc.ProjectorServicer):
 
         geometry_service=self._geometry_service,
 
-        motion_planner=motion_planner,
         object_world=object_world,
         resource_handles=dict(footprint_request.instance.resource_handles),
         context_id=context_id,
@@ -299,14 +291,10 @@ class SkillExecutorServicer(skill_service_pb2_grpc.ExecutorServicer):
       object_world_service: (
           object_world_service_pb2_grpc.ObjectWorldServiceStub
       ),
-      motion_planner_service: (
-          motion_planner_service_pb2_grpc.MotionPlannerServiceStub
-      ),
       geometry_service: geometry_service_pb2_grpc.GeometryServiceStub,
   ):
     self._skill_repository = skill_repository
     self._object_world_service = object_world_service
-    self._motion_planner_service = motion_planner_service
     self._geometry_service = geometry_service
 
     self._operations = _SkillOperations()
@@ -373,9 +361,6 @@ class SkillExecutorServicer(skill_service_pb2_grpc.ExecutorServicer):
         geometry_service=self._geometry_service,
 
         logging_context=logging_context,
-        motion_planner=motion_planner_client.MotionPlannerClient(
-            request.world_id, self._motion_planner_service
-        ),
         object_world=object_world_client.ObjectWorldClient(
             request.world_id, self._object_world_service, self._geometry_service
         ),
@@ -473,9 +458,6 @@ class SkillExecutorServicer(skill_service_pb2_grpc.ExecutorServicer):
         geometry_service=self._geometry_service,
 
         logging_context=logging_context,
-        motion_planner=motion_planner_client.MotionPlannerClient(
-            request.world_id, self._motion_planner_service
-        ),
         object_world=object_world_client.ObjectWorldClient(
             request.world_id, self._object_world_service, self._geometry_service
         ),
