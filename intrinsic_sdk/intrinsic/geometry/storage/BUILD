@@ -19,6 +19,23 @@ load("//bazel:cc_macros.bzl", "cc_library")
 package(default_visibility = ["//intrinsic:intrinsic_internal"])
 
 cc_library(
+    name = "multi_loader_geometry_library",
+    srcs = ["multi_loader_geometry_library.cc"],
+    hdrs = ["multi_loader_geometry_library.h"],
+    deps = [
+        ":geometry_deserializer",
+        ":geometry_library",
+        ":geometry_serializer",
+        ":in_memory_storage",
+        "//intrinsic_sdk/intrinsic/geometry/api:geometry",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@intrinsic_apis//intrinsic/geometry/proto/v1:geometry_storage_refs_cc_proto",
+        "@intrinsic_apis//intrinsic/geometry/proto/v1:material_cc_proto",
+    ],
+)
+
+cc_library(
     name = "dummy_storage",
     srcs = ["dummy_storage.cc"],
     hdrs = ["dummy_storage.h"],

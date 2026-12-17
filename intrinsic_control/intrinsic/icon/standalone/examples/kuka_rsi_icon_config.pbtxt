@@ -1,0 +1,81 @@
+# proto-file: intrinsic/icon/server/config/icon_main_config.proto
+# proto-message: intrinsic_proto.icon.IconMainConfig
+
+# Copyright 2026 Intrinsic Innovation LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+
+# Points `ObjectWorldService` at `127.0.0.1:10000` for local `run_kuka_rsi`
+# launches; integration tests overwrite this address with an ephemeral port in a
+# temporary copy.
+intrinsic_runtime {
+  name: "intrinsic_runtime"
+  interfaces {
+    key: "grpc://intrinsic_proto.world.ObjectWorldService"
+    value {
+      grpc {
+        connection {
+          address: "127.0.0.1:10000"
+        }
+      }
+    }
+  }
+}
+control_frequency_hz: 250
+hardware_module_read_write_timeout_seconds: 1
+# `world_id` must match `--world_id` on `scene_object_world_adapter_main`.
+services {
+  world_service_from_grpc { world_id: "world" }
+  kinematics_from_world_service: true
+  assembly_from_world_service: true
+}
+realtime_control_config {
+  parts_by_name {
+    key: "arm"
+    value: {
+      part_type_name: "HalArmPart"
+      safety_action_type_name: "intrinsic.stop"
+      hardware_resource_name: "robot"
+      config: {
+        [type.googleapis.com/intrinsic_proto.icon.HalArmPartConfig] {
+          # Must match the robot instance name in the composed `.gzf` world.
+          kinematics_model_name: "robot"
+          joint_position_command: { module_name: "kuka_rsi_hal_module" interface_name: "joint_position_command" }
+          joint_position_state: { module_name: "kuka_rsi_hal_module" interface_name: "joint_position_state" }
+          joint_velocity_state: { module_name: "kuka_rsi_hal_module" interface_name: "joint_velocity_state" }
+          joint_acceleration_state: { module_name: "kuka_rsi_hal_module" interface_name: "joint_acceleration_state" }
+          payload_command: { module_name: "kuka_rsi_hal_module" interface_name: "payload_command" }
+          payload_state: { module_name: "kuka_rsi_hal_module" interface_name: "payload_state" }
+        }
+      }
+    }
+  }
+  parts_by_name: {
+    key: "adio"
+    value: {
+      part_type_name: "HalADIOPart"
+      safety_action_type_name: "intrinsic.empty"
+      config: {
+        [type.googleapis.com/intrinsic_proto.icon.HalADIOPartConfig] {
+          digital_outputs: { interface: { module_name: "kuka_rsi_hal_module" interface_name: "digital_output_command" } export_name: "outputs" }
+          digital_inputs: { interface: { module_name: "kuka_rsi_hal_module" interface_name: "digital_input_status" } export_name: "inputs" }
+          # The KUKA RSI HWM provides the actual values of outputs as inputs.
+          digital_inputs: { interface: { module_name: "kuka_rsi_hal_module" interface_name: "digital_output_status" } export_name: "current_outputs" }
+        }
+      }
+    }
+  }
+}
+hardware_module_names: "kuka_rsi_hal_module"
+hardware_module_that_drives_clock: "kuka_rsi_hal_module"

@@ -61,6 +61,7 @@ filegroup(
         "//intrinsic_control/intrinsic/icon/skills:move_gripper_joints_skill",
         "//intrinsic_control/intrinsic/icon/skills:set_payload_skill",
         "//intrinsic_control/intrinsic/icon/skills:update_robot_joint_positions_skill",
+        "//intrinsic_control/intrinsic/icon/standalone:standalone_core",
         "//intrinsic_hardware/intrinsic/hardware/force_torque/axia80_net:axia80_net_hardware_device",
     ],
 )
@@ -252,6 +253,9 @@ test_suite(
         "//intrinsic_control/intrinsic/icon/hardware_modules/kuka_rsi/kuka_system_status:kuka_eki_system_status_test",
         "//intrinsic_control/intrinsic/icon/hardware_modules/kuka_rsi/kuka_system_status:kuka_system_status_factory_test",
         "//intrinsic_control/intrinsic/icon/python:create_action_utils_test",
+        "//intrinsic_control/intrinsic/icon/standalone:scene_object_world_adapter_test",
+        "//intrinsic_control/intrinsic/icon/standalone/examples:kuka_loopback_integration_test",
+        "//intrinsic_control/intrinsic/icon/standalone/examples:kuka_rsi_integration_test",
         "//third_party/abb_hardware_module/abb_hwm/tests:abb_elog_test",
         "//third_party/abb_hardware_module/abb_hwm/tests:egm_serialization_test",
         "//third_party/abb_hardware_module/abb_hwm/tests:egm_server_test",
