@@ -17,9 +17,11 @@
 
 #include <memory>
 
+#include "absl/base/nullability.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "google/protobuf/message.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/motion_planning/proto/v1/geometric_constraints.pb.h"
 #include "intrinsic/perception/proto/v1/calibration_service.grpc.pb.h"
 #include "intrinsic/skills/cc/skill_interface.h"
@@ -45,7 +47,12 @@ class CollectCalibrationData : public SkillInterface {
 
   // Constructors and factories.
   static std::unique_ptr<SkillInterface> CreateSkill();
-  CollectCalibrationData() = default;
+  CollectCalibrationData();
+  // Constructs the skill with a custom `channel_factory`, e.g., to inject an
+  // `assets::dependencies::FakeChannelFactory` in tests.
+  explicit CollectCalibrationData(
+      absl_nonnull std::shared_ptr<assets::dependencies::ChannelFactory>
+          channel_factory);
   ~CollectCalibrationData() override = default;
 
   struct InputParameters;
@@ -62,6 +69,13 @@ class CollectCalibrationData : public SkillInterface {
           waypoint_initial,
       const intrinsic_proto::world::TransformNodeReference& tool,
       const intrinsic_proto::world::TransformNodeReference& frame);
+
+  // Factory used to create gRPC channels for resolved dependencies (ICON,
+  // CalibrationService, and MotionPlannerService). Shared across
+  // default-constructed skill instances (including those created via
+  // `CreateSkill()`).
+  absl_nonnull std::shared_ptr<assets::dependencies::ChannelFactory>
+      channel_factory_;
 };
 
 }  // namespace skills

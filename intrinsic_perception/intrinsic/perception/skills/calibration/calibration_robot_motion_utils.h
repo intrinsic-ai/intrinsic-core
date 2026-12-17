@@ -22,6 +22,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/assets/proto/v1/resolved_dependency.pb.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/icon/skills/util/position_part_util.h"
@@ -94,12 +95,26 @@ struct MoveOutcome {
 // reads the robot's current joint positions (preferring last commanded, falling
 // back to sensed), syncs them to the object world, and captures the initial
 // flange pose and return waypoint.
+//
+// Equivalent to calling the overload below with the default ICON and
+// MotionPlannerService channel factories.
 absl::StatusOr<CalibrationRobotSetup> InitializeCalibrationRobot(
     const intrinsic_proto::assets::v1::ResolvedDependency& robot_dependency,
     const intrinsic_proto::world::ObjectReference& arm_part,
     const intrinsic_proto::assets::v1::ResolvedDependency&
         motion_planner_service,
     ExecuteContext& context);
+
+// Same as above, but connects to both ICON and MotionPlannerService via
+// `channel_factory`. Custom factories should configure their channels with
+// `connect::UnlimitedMessageSizeGrpcChannelArgs()`.
+absl::StatusOr<CalibrationRobotSetup> InitializeCalibrationRobot(
+    const intrinsic_proto::assets::v1::ResolvedDependency& robot_dependency,
+    const intrinsic_proto::world::ObjectReference& arm_part,
+    const intrinsic_proto::assets::v1::ResolvedDependency&
+        motion_planner_service,
+    ExecuteContext& context,
+    const assets::dependencies::ChannelFactory& channel_factory);
 
 // Computes a collision-free IK joint solution for `base_t_flange` and verifies
 // that a trajectory can be planned to it.

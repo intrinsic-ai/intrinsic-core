@@ -29,6 +29,7 @@
 #include "absl/strings/string_view.h"
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/assets/proto/v1/resolved_dependency.pb.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/icon/cc_client/client.h"
@@ -341,24 +342,11 @@ PlanAndExecuteResult ExecuteWaypointMove(
   return result;
 }
 
-}  // namespace
-
-absl::StatusOr<CalibrationRobotSetup> InitializeCalibrationRobot(
-    const intrinsic_proto::assets::v1::ResolvedDependency& robot_dependency,
+absl::StatusOr<CalibrationRobotSetup> BuildCalibrationRobotSetup(
+    motion_planning::MotionPlannerClient planner,
+    icon::IconResolvedDependency icon_dep,
     const intrinsic_proto::world::ObjectReference& arm_part,
-    const intrinsic_proto::assets::v1::ResolvedDependency&
-        motion_planner_service,
-    ExecuteContext& context) {
-  world::ObjectWorldClient& world = context.object_world();
-
-  INTR_ASSIGN_OR_RETURN(motion_planning::MotionPlannerClient planner,
-                        GetMotionPlannerServiceAssetClient(
-                            world.GetWorldID(), motion_planner_service));
-
-  // Connect to ICON directly because the world joint state may be stale.
-  INTR_ASSIGN_OR_RETURN(
-      icon::IconResolvedDependency icon_dep,
-      icon::ConnectToIconResolvedDependency(robot_dependency));
+    world::ObjectWorldClient& world) {
   INTR_ASSIGN_OR_RETURN(
       icon::PositionPartWithObject part_with_object,
       icon_dep.GetPositionPartAndKinematicObject(world, arm_part));
@@ -396,6 +384,50 @@ absl::StatusOr<CalibrationRobotSetup> InitializeCalibrationRobot(
       .base_t_flange_initial = base_t_flange_initial,
       .waypoint_initial = std::move(waypoint_initial),
   };
+}
+
+}  // namespace
+
+absl::StatusOr<CalibrationRobotSetup> InitializeCalibrationRobot(
+    const intrinsic_proto::assets::v1::ResolvedDependency& robot_dependency,
+    const intrinsic_proto::world::ObjectReference& arm_part,
+    const intrinsic_proto::assets::v1::ResolvedDependency&
+        motion_planner_service,
+    ExecuteContext& context) {
+  world::ObjectWorldClient& world = context.object_world();
+
+  INTR_ASSIGN_OR_RETURN(motion_planning::MotionPlannerClient planner,
+                        GetMotionPlannerServiceAssetClient(
+                            world.GetWorldID(), motion_planner_service));
+
+  // Connect to ICON directly because the world joint state may be stale.
+  INTR_ASSIGN_OR_RETURN(
+      icon::IconResolvedDependency icon_dep,
+      icon::ConnectToIconResolvedDependency(robot_dependency));
+  return BuildCalibrationRobotSetup(std::move(planner), std::move(icon_dep),
+                                    arm_part, world);
+}
+
+absl::StatusOr<CalibrationRobotSetup> InitializeCalibrationRobot(
+    const intrinsic_proto::assets::v1::ResolvedDependency& robot_dependency,
+    const intrinsic_proto::world::ObjectReference& arm_part,
+    const intrinsic_proto::assets::v1::ResolvedDependency&
+        motion_planner_service,
+    ExecuteContext& context,
+    const assets::dependencies::ChannelFactory& channel_factory) {
+  world::ObjectWorldClient& world = context.object_world();
+
+  INTR_ASSIGN_OR_RETURN(
+      motion_planning::MotionPlannerClient planner,
+      GetMotionPlannerServiceAssetClient(
+          world.GetWorldID(), motion_planner_service, channel_factory));
+
+  // Connect to ICON directly because the world joint state may be stale.
+  INTR_ASSIGN_OR_RETURN(
+      icon::IconResolvedDependency icon_dep,
+      icon::ConnectToIconResolvedDependency(robot_dependency, channel_factory));
+  return BuildCalibrationRobotSetup(std::move(planner), std::move(icon_dep),
+                                    arm_part, world);
 }
 
 absl::StatusOr<std::optional<eigenmath::VectorXd>>

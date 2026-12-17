@@ -17,6 +17,8 @@
 #include <memory>
 #include <utility>
 
+#include "absl/base/nullability.h"
+#include "absl/log/check.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -24,9 +26,10 @@
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
 #include "google/protobuf/message.h"
+#include "grpcpp/channel.h"
 #include "grpcpp/client_context.h"
-#include "intrinsic/assets/dependencies/utils.h"
-#include "intrinsic/connect/cc/grpc/channel.h"
+#include "intrinsic/assets/dependencies/cached_channel_factory.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/math/pose3.h"
 #include "intrinsic/math/proto_conversion.h"
 #include "intrinsic/motion_planning/proto/v1/geometric_constraints.pb.h"
@@ -57,6 +60,18 @@ struct CollectCalibrationData::InputParameters {
 
 std::unique_ptr<SkillInterface> CollectCalibrationData::CreateSkill() {
   return std::make_unique<CollectCalibrationData>();
+}
+
+CollectCalibrationData::CollectCalibrationData()
+    : CollectCalibrationData(
+          assets::dependencies::
+              SharedCachedChannelFactoryWithUnlimitedMessageSize()) {}
+
+CollectCalibrationData::CollectCalibrationData(
+    absl_nonnull std::shared_ptr<assets::dependencies::ChannelFactory>
+        channel_factory)
+    : channel_factory_(std::move(channel_factory)) {
+  CHECK_NE(channel_factory_, nullptr);
 }
 
 namespace {
@@ -157,7 +172,8 @@ CollectCalibrationData::Execute(const ExecuteRequest& request,
   INTR_ASSIGN_OR_RETURN(
       CalibrationRobotSetup robot_setup,
       InitializeCalibrationRobot(params.robot(), params.arm_part(),
-                                 params.motion_planner_service(), context));
+                                 params.motion_planner_service(), context,
+                                 *channel_factory_));
   const world::KinematicObject& robot = robot_setup.robot;
   const world::Frame& flange = robot_setup.flange;
 
@@ -169,9 +185,8 @@ CollectCalibrationData::Execute(const ExecuteRequest& request,
 
   // Connect to the Calibration service.
   INTR_ASSIGN_OR_RETURN(std::shared_ptr<grpc::Channel> calibration_channel,
-                        intrinsic::assets::dependencies::Connect(
-                            params.calibration_service(), kCalibrationInterface,
-                            connect::UnlimitedMessageSizeGrpcChannelArgs()));
+                        channel_factory_->Connect(params.calibration_service(),
+                                                  kCalibrationInterface));
   std::unique_ptr<
       intrinsic_proto::perception::v1::CalibrationService::StubInterface>
       calibration_service_stub =
