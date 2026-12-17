@@ -17,7 +17,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from concurrent import futures
 import functools  
 import textwrap
 import threading
@@ -323,17 +322,12 @@ class SkillExecutorServicer(skill_service_pb2_grpc.ExecutorServicer):
             unfinished operations.
     """
     skill_name = id_utils.name_from(request.instance.id_version)
-    operation = self._make_operation(
-        name=request.instance.instance_name,
-        skill_name=skill_name,
-        context=context,
-    )
-
+    runtime_data = self._get_skill_runtime_data(skill_name, context=context)
     skill = self._skill_repository.get_skill_execute(skill_name)
 
     try:
       skill_request = skl.ExecuteRequest(
-          params=_resolve_params(request.parameters, operation.runtime_data),
+          params=_resolve_params(request.parameters, runtime_data),
       )
     except _CannotConstructRequestError as err:
       _abort_with_status(
@@ -341,12 +335,17 @@ class SkillExecutorServicer(skill_service_pb2_grpc.ExecutorServicer):
           code=status.StatusCode.INTERNAL,
           message=(
               'Could not construct execute request for skill'
-              f' {operation.runtime_data.skill_id}: {err}'
+              f' {runtime_data.skill_id}: {err}'
           ),
           skill_error_info=error_pb2.SkillErrorInfo(
               error_type=error_pb2.SkillErrorInfo.ERROR_TYPE_SKILL
           ),
       )
+
+    operation = _SkillOperation(
+        name=request.instance.instance_name,
+        runtime_data=runtime_data,
+    )
 
     logging_context = skill_logging_context.SkillLoggingContext(
         data_logger_context=request.context,
@@ -392,7 +391,18 @@ class SkillExecutorServicer(skill_service_pb2_grpc.ExecutorServicer):
 
     execute = _with_caller_trace_context(execute, context)
 
-    operation.start(op=execute, op_name='execute', log_context=request.context)
+    self._reserve_operation_name(
+        name=request.instance.instance_name,
+        context=context,
+    )
+    try:
+      operation.start(
+          op=execute, op_name='execute', log_context=request.context
+      )
+      self._operations.commit(operation)
+    except BaseException:
+      self._operations.release_reservation(request.instance.instance_name)
+      raise
 
     return operation.operation
 
@@ -420,17 +430,12 @@ class SkillExecutorServicer(skill_service_pb2_grpc.ExecutorServicer):
             unfinished operations.
     """
     skill_name = id_utils.name_from(request.instance.id_version)
-    operation = self._make_operation(
-        name=request.instance.instance_name,
-        skill_name=skill_name,
-        context=context,
-    )
-
+    runtime_data = self._get_skill_runtime_data(skill_name, context=context)
     skill = self._skill_repository.get_skill_execute(skill_name)
 
     try:
       skill_request = skl.PreviewRequest(
-          params=_resolve_params(request.parameters, operation.runtime_data),
+          params=_resolve_params(request.parameters, runtime_data),
       )
     except _CannotConstructRequestError as err:
       _abort_with_status(
@@ -438,12 +443,17 @@ class SkillExecutorServicer(skill_service_pb2_grpc.ExecutorServicer):
           code=status.StatusCode.INTERNAL,
           message=(
               'Could not construct preview request for skill'
-              f' {operation.runtime_data.skill_id}: {err}'
+              f' {runtime_data.skill_id}: {err}'
           ),
           skill_error_info=error_pb2.SkillErrorInfo(
               error_type=error_pb2.SkillErrorInfo.ERROR_TYPE_SKILL
           ),
       )
+
+    operation = _SkillOperation(
+        name=request.instance.instance_name,
+        runtime_data=runtime_data,
+    )
 
     logging_context = skill_logging_context.SkillLoggingContext(
         data_logger_context=request.context,
@@ -491,7 +501,18 @@ class SkillExecutorServicer(skill_service_pb2_grpc.ExecutorServicer):
 
     preview = _with_caller_trace_context(preview, context)
 
-    operation.start(op=preview, op_name='preview', log_context=request.context)
+    self._reserve_operation_name(
+        name=request.instance.instance_name,
+        context=context,
+    )
+    try:
+      operation.start(
+          op=preview, op_name='preview', log_context=request.context
+      )
+      self._operations.commit(operation)
+    except BaseException:
+      self._operations.release_reservation(request.instance.instance_name)
+      raise
 
     return operation.operation
 
@@ -685,12 +706,12 @@ class SkillExecutorServicer(skill_service_pb2_grpc.ExecutorServicer):
 
     return empty_pb2.Empty()
 
-  def _make_operation(
-      self, name: str, skill_name: str, context: grpc.ServicerContext
-  ) -> _SkillOperation:
-    """Makes a new skill operation and adds it to the collection."""
+  def _get_skill_runtime_data(
+      self, skill_name: str, context: grpc.ServicerContext
+  ) -> rd.SkillRuntimeData:
+    """Gets runtime data for a skill or aborts with NOT_FOUND."""
     try:
-      runtime_data = self._skill_repository.get_skill_runtime_data(skill_name)
+      return self._skill_repository.get_skill_runtime_data(skill_name)
     except skill_repo.InvalidSkillAliasError:
       _abort_with_status(
           context=context,
@@ -701,10 +722,14 @@ class SkillExecutorServicer(skill_service_pb2_grpc.ExecutorServicer):
           ),
       )
 
-    operation = _SkillOperation(name=name, runtime_data=runtime_data)
-
+  def _reserve_operation_name(
+      self,
+      name: str,
+      context: grpc.ServicerContext,
+  ) -> None:
+    """Reserves an operation name in the collection before starting it."""
     try:
-      self._operations.add(operation)
+      self._operations.reserve(name)
     except self._operations.OperationError as err:
       if isinstance(err, self._operations.OperationAlreadyExistsError):
         code = status.StatusCode.ALREADY_EXISTS
@@ -721,8 +746,6 @@ class SkillExecutorServicer(skill_service_pb2_grpc.ExecutorServicer):
               error_type=error_pb2.SkillErrorInfo.ERROR_TYPE_GRPC
           ),
       )
-
-    return operation
 
 
 class SkillInformationServicer(skill_service_pb2_grpc.SkillInformationServicer):
@@ -766,9 +789,98 @@ class _SkillOperations:
   class OperationCacheFullError(OperationError, RuntimeError):
     """The skill operation cache is full of unfinished operations."""
 
+  class OperationNotReservedError(OperationError, RuntimeError):
+    """An operation was committed without first reserving its name."""
+
   def __init__(self):
     self._lock = threading.Lock()
     self._operations: dict[str, _SkillOperation] = {}
+    self._reserved_names: set[str] = set()
+
+  def _evict_if_full(
+      self, incoming_name: str, evicted: list[_SkillOperation]
+  ) -> None:
+    """Evicts oldest finished operations while at capacity.
+
+    Caller must hold self._lock.
+
+    Args:
+      incoming_name: Name of the operation being added or reserved.
+      evicted: List to append evicted operations to for joining outside lock.
+
+    Raises:
+      OperationCacheFullError: If the cache is already full of unfinished
+        operations.
+    """
+    while (
+        len(self._operations) + len(self._reserved_names) >= MAX_NUM_OPERATIONS
+    ):
+      old_operation_name = None
+      for name, old_operation in self._operations.items():
+        if old_operation.finished:
+          assert name is not None, 'Operation name was unexpectedly None.'
+          old_operation_name = name
+          break
+
+      if old_operation_name is None:
+        total_active = len(self._operations) + len(self._reserved_names)
+        raise self.OperationCacheFullError(
+            f'Cannot add operation {incoming_name!r}, since there are'
+            f' already {total_active} unfinished operations.'
+        )
+
+      evicted.append(self._operations.pop(old_operation_name))
+
+  def reserve(self, name: str) -> None:
+    """Reserves an operation name before starting execution.
+
+    Prevents concurrent callers from observing an unstarted operation via
+    get/clear while still enforcing name uniqueness and cache capacity.
+
+    Args:
+      name: The operation name to reserve.
+
+    Raises:
+      OperationAlreadyExistsError: If an operation with the same name already
+        exists or is reserved.
+      OperationCacheFullError: If the cache is already full of unfinished
+        operations.
+    """
+    evicted: list[_SkillOperation] = []
+    try:
+      with self._lock:
+        if name in self._operations or name in self._reserved_names:
+          raise self.OperationAlreadyExistsError(
+              f'An operation already exists with name {name!r}.'
+          )
+        self._evict_if_full(name, evicted)
+        self._reserved_names.add(name)
+    finally:
+      for op in evicted:
+        op.join()
+
+  def commit(self, operation: _SkillOperation) -> None:
+    """Publishes a previously reserved and started operation.
+
+    Args:
+      operation: The operation to publish.
+
+    Raises:
+      OperationNotReservedError: If the operation name was not reserved.
+    """
+    name = operation.name
+    with self._lock:
+      if name not in self._reserved_names:
+        raise self.OperationNotReservedError(
+            f'Operation {name!r} was not reserved before commit.'
+        )
+      self._reserved_names.remove(name)
+      self._operations[name] = operation
+
+  def release_reservation(self, name: str) -> None:
+    """Releases a reserved operation name if startup failed."""
+    with self._lock:
+      self._reserved_names.discard(name)
 
   def add(self, operation: _SkillOperation) -> None:
     """Adds an operation to the collection.
@@ -782,31 +894,22 @@ class _SkillOperations:
       OperationCacheFullError: If the cache is already full of unfinished
         operations.
     """
-    with self._lock:
-      # First remove the oldest finished operation if we've reached our limit of
-      # tracked operations.
-      while len(self._operations) >= MAX_NUM_OPERATIONS:
-        old_operation_name = None
-        for name, old_operation in self._operations.items():
-          if old_operation.finished:
-            assert name is not None, 'Operation name was unexpectedly None.'
-            old_operation_name = name
-            break
-
-        if old_operation_name is None:
-          raise self.OperationCacheFullError(
-              f'Cannot add operation {operation.name!r}, since there are'
-              f' already {len(self._operations)} unfinished operations.'
+    evicted: list[_SkillOperation] = []
+    try:
+      with self._lock:
+        if (
+            operation.name in self._operations
+            or operation.name in self._reserved_names
+        ):
+          raise self.OperationAlreadyExistsError(
+              f'An operation already exists with name {operation.name!r}.'
           )
+        self._evict_if_full(operation.name, evicted)
 
-        del self._operations[old_operation_name]
-
-      if operation.name in self._operations:
-        raise self.OperationAlreadyExistsError(
-            f'An operation already exists with name {operation.name!r}.'
-        )
-
-      self._operations[operation.name] = operation
+        self._operations[operation.name] = operation
+    finally:
+      for op in evicted:
+        op.join()
 
   def get(self, name: str) -> _SkillOperation:
     """Gets an operation by name.
@@ -850,7 +953,11 @@ class _SkillOperations:
             f'The following operations are not yet finished: {names_list}.'
         )
 
+      cleared_operations = list(self._operations.values())
       self._operations = {}
+
+    for operation in cleared_operations:
+      operation.join()
 
 
 class _SkillOperation:
@@ -877,12 +984,14 @@ class _SkillOperation:
 
   @property
   def name(self) -> str:
-    return self.operation.name
+    return self._name
 
   @property
   def operation(self) -> operations_pb2.Operation:
+    operation_copy = operations_pb2.Operation()
     with self._lock:
-      return self._operation
+      operation_copy.CopyFrom(self._operation)
+    return operation_copy
 
   @property
   def runtime_data(self) -> rd.SkillRuntimeData:
@@ -900,6 +1009,7 @@ class _SkillOperation:
             runtime_data.execution_options.cancellation_ready_timeout.total_seconds()
         )
     )
+    self._name = name
     self._operation = operations_pb2.Operation(name=name, done=False)
     self._runtime_data = runtime_data
 
@@ -908,7 +1018,7 @@ class _SkillOperation:
     self._finished_event = threading.Event()
     self._lock = threading.RLock()
 
-    self._pool = futures.ThreadPoolExecutor()
+    self._thread: threading.Thread | None = None
 
   def start(
       self,
@@ -932,8 +1042,28 @@ class _SkillOperation:
             f'Execution has already started: {self.name!r}.'
         )
       self._started = True
+      thread = threading.Thread(
+          target=self._execute,
+          args=(op, op_name),
+          kwargs={'log_context': log_context},
+          daemon=True,
+      )
+      self._thread = thread
 
-    self._pool.submit(self._execute, op, op_name, log_context=log_context)
+    try:
+      thread.start()
+    except BaseException:
+      with self._lock:
+        self._started = False
+        self._thread = None
+      raise
+
+  def join(self, timeout: float | None = None) -> None:
+    """Joins the worker thread if this operation was started."""
+    with self._lock:
+      thread = self._thread
+    if thread is not None and thread is not threading.current_thread():
+      thread.join(timeout=timeout)
 
   def request_cancellation(self) -> None:
     """Requests cancellation of the operation.
@@ -1007,31 +1137,53 @@ class _SkillOperation:
     result = None
     error_status = None
     try:
-      result = op()
-    # Since we are calling user-provided code here, we want to be as broad as
-    # possible and catch anything that could occur.
-    except Exception as err:  # pylint: disable=broad-except
-      error_status = _handle_skill_error(
-          err=err,
-          skill_id=self._runtime_data.skill_id,
-          op_name=op_name,
-          log_context=log_context,
-          status_specs=self._runtime_data.status_specs,
-      )
+      try:
+        result = op()
+      # Since we are calling user-provided code here, we want to be as broad as
+      # possible and catch anything that could occur.
+      except Exception as err:  # pylint: disable=broad-except
+        error_status = _handle_skill_error(
+            err=err,
+            skill_id=self._runtime_data.skill_id,
+            op_name=op_name,
+            log_context=log_context,
+            status_specs=self._runtime_data.status_specs,
+        )
 
-    if error_status is not None:
-      error_status.details.add().Pack(
-          error_pb2.SkillErrorInfo(
-              error_type=error_pb2.SkillErrorInfo.ERROR_TYPE_SKILL
+      with self._lock:
+        if error_status is not None:
+          error_status.details.add().Pack(
+              error_pb2.SkillErrorInfo(
+                  error_type=error_pb2.SkillErrorInfo.ERROR_TYPE_SKILL
+              )
           )
+          self._operation.error.CopyFrom(error_status)
+        if result is not None:
+          self._operation.response.Pack(result)
+        self._operation.done = True
+    except BaseException as exc:  # pylint: disable=broad-except
+      logging.error(
+          'Unexpected error executing operation %r (%s)',
+          self.name,
+          op_name,
+          exc_info=exc,
       )
-      self.operation.error.CopyFrom(error_status)
-    if result is not None:
-      self.operation.response.Pack(result)
-
-    self.operation.done = True
-
-    self._finished_event.set()
+      with self._lock:
+        if not self._operation.done:
+          self._operation.error.code = status.StatusCodeAsInt(
+              status.StatusCode.INTERNAL
+          )
+          self._operation.error.message = (
+              f'Unexpected error during {op_name}: {type(exc).__name__}'
+          )
+          self._operation.error.details.add().Pack(
+              error_pb2.SkillErrorInfo(
+                  error_type=error_pb2.SkillErrorInfo.ERROR_TYPE_SKILL
+              )
+          )
+          self._operation.done = True
+    finally:
+      self._finished_event.set()
 
 
 def _skill_error_to_code_and_action(

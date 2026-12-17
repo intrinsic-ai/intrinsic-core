@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/cleanup/cleanup.h"
 #include "absl/functional/any_invocable.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
@@ -271,12 +272,18 @@ void SkillOperationCleaner::WaitThread(const std::string& caller_name) {
   }
 }
 
-absl::Status SkillOperations::Add(std::shared_ptr<SkillOperation> operation) {
+absl::Status SkillOperations::Reserve(absl::string_view name) {
   absl::MutexLock lock(&update_mutex_);
 
-  // First remove the oldest finished operation if we've reached our limit of
-  // tracked operations.
-  while (operation_names_.size() >= kMaxNumOperations) {
+  if (operations_.contains(name) || reserved_names_.contains(name)) {
+    return absl::InvalidArgumentError(
+        absl::StrFormat("An operation already exists with name '%s'.", name));
+  }
+
+  // Remove the oldest finished operation if we've reached our limit of tracked
+  // operations.
+  while (operation_names_.size() + reserved_names_.size() >=
+         kMaxNumOperations) {
     bool finished_operation_found = false;
     for (auto name_it = operation_names_.begin(), end = operation_names_.end();
          name_it != end; ++name_it) {
@@ -296,11 +303,23 @@ absl::Status SkillOperations::Add(std::shared_ptr<SkillOperation> operation) {
       return absl::FailedPreconditionError(
           absl::StrFormat("Cannot add operation %s, since there are already %d "
                           "unfinished operations.",
-                          operation->name(), operations_.size()));
+                          name, operations_.size() + reserved_names_.size()));
     }
   }
 
+  reserved_names_.emplace(name);
+  return absl::OkStatus();
+}
+
+absl::Status SkillOperations::Commit(
+    std::shared_ptr<SkillOperation> operation) {
+  absl::MutexLock lock(&update_mutex_);
+
   std::string operation_name = operation->name();
+  if (reserved_names_.erase(operation_name) == 0) {
+    return absl::FailedPreconditionError(absl::StrFormat(
+        "Operation '%s' was not reserved before Commit.", operation_name));
+  }
 
   if (auto [_, inserted] = operations_.emplace(operation_name, operation);
       !inserted) {
@@ -310,9 +329,14 @@ absl::Status SkillOperations::Add(std::shared_ptr<SkillOperation> operation) {
 
   operation_names_.push_back(operation_name);
 
-  INTR_RETURN_IF_ERROR(cleaner_.Watch(operation));
+  INTR_RETURN_IF_ERROR(cleaner_.Watch(std::move(operation)));
 
   return absl::OkStatus();
+}
+
+void SkillOperations::ReleaseReservation(absl::string_view name) {
+  absl::MutexLock lock(&update_mutex_);
+  reserved_names_.erase(name);
 }
 
 absl::StatusOr<std::shared_ptr<SkillOperation>> SkillOperations::Get(
@@ -498,21 +522,27 @@ grpc::Status SkillExecutorServiceImpl::StartExecute(
 
   INTR_ASSIGN_OR_RETURN_GRPC(std::string skill_name,
                              NameFrom(request->instance().id_version()));
-  INTR_ASSIGN_OR_RETURN_GRPC(
-      std::shared_ptr<internal::SkillOperation> operation,
-      MakeOperation(/*name=*/request->instance().instance_name(), skill_name,
-                    context));
-
+  INTR_ASSIGN_OR_RETURN_GRPC(internal::SkillRuntimeData runtime_data,
+                             skill_repository_.GetSkillRuntimeData(skill_name));
   INTR_ASSIGN_OR_RETURN_GRPC(std::unique_ptr<SkillExecuteInterface> skill,
                              skill_repository_.GetSkillExecute(skill_name));
 
   auto skill_request = std::make_unique<ExecuteRequest>(
       /*params=*/request->parameters(),
-      /*param_defaults=*/
-      operation->runtime_data().GetParameterData().GetDefault());
+      /*param_defaults=*/runtime_data.GetParameterData().GetDefault());
 
   INTR_ASSIGN_OR_RETURN_GRPC(EquipmentPack equipment,
                              EquipmentPack::GetEquipmentPack(*request));
+
+  INTR_RETURN_IF_ERROR_GRPC(
+      operations_.Reserve(request->instance().instance_name()));
+  absl::Cleanup release_reservation =
+      [this, name = request->instance().instance_name()] {
+        operations_.ReleaseReservation(name);
+      };
+
+  auto operation = std::make_shared<internal::SkillOperation>(
+      request->instance().instance_name(), runtime_data);
 
   SkillLoggingContext logging_context = {
       .data_logger_context = request->context(),
@@ -566,6 +596,8 @@ grpc::Status SkillExecutorServiceImpl::StartExecute(
         return result;
       },
       /*op_name=*/"Execute", log_context));
+  INTR_RETURN_IF_ERROR_GRPC(operations_.Commit(operation));
+  std::move(release_reservation).Cancel();
 
   *result = operation->operation();
 
@@ -589,21 +621,27 @@ grpc::Status SkillExecutorServiceImpl::StartPreview(
 
   INTR_ASSIGN_OR_RETURN_GRPC(std::string skill_name,
                              NameFrom(request->instance().id_version()));
-  INTR_ASSIGN_OR_RETURN_GRPC(
-      std::shared_ptr<internal::SkillOperation> operation,
-      MakeOperation(/*name=*/request->instance().instance_name(), skill_name,
-                    context));
-
+  INTR_ASSIGN_OR_RETURN_GRPC(internal::SkillRuntimeData runtime_data,
+                             skill_repository_.GetSkillRuntimeData(skill_name));
   INTR_ASSIGN_OR_RETURN_GRPC(std::unique_ptr<SkillExecuteInterface> skill,
                              skill_repository_.GetSkillExecute(skill_name));
 
   auto skill_request = std::make_unique<PreviewRequest>(
       /*params=*/request->parameters(),
-      /*param_defaults=*/
-      operation->runtime_data().GetParameterData().GetDefault());
+      /*param_defaults=*/runtime_data.GetParameterData().GetDefault());
 
   INTR_ASSIGN_OR_RETURN_GRPC(EquipmentPack equipment,
                              EquipmentPack::GetEquipmentPack(*request));
+
+  INTR_RETURN_IF_ERROR_GRPC(
+      operations_.Reserve(request->instance().instance_name()));
+  absl::Cleanup release_reservation =
+      [this, name = request->instance().instance_name()] {
+        operations_.ReleaseReservation(name);
+      };
+
+  auto operation = std::make_shared<internal::SkillOperation>(
+      request->instance().instance_name(), runtime_data);
 
   SkillLoggingContext logging_context = {
       .data_logger_context = request->context(),
@@ -661,6 +699,8 @@ grpc::Status SkillExecutorServiceImpl::StartPreview(
         return result;
       },
       /*op_name=*/"Preview", log_context));
+  INTR_RETURN_IF_ERROR_GRPC(operations_.Commit(operation));
+  std::move(release_reservation).Cancel();
 
   *result = operation->operation();
 
@@ -712,21 +752,6 @@ grpc::Status SkillExecutorServiceImpl::ClearOperations(
     grpc::ServerContext* context, const google::protobuf::Empty* request,
     google::protobuf::Empty* result) {
   return ToGrpcStatus(operations_.Clear(false));
-}
-
-absl::StatusOr<std::shared_ptr<internal::SkillOperation>>
-SkillExecutorServiceImpl::MakeOperation(absl::string_view name,
-                                        absl::string_view skill_name,
-                                        grpc::ServerContext* context) {
-  INTR_ASSIGN_OR_RETURN(internal::SkillRuntimeData runtime_data,
-                        skill_repository_.GetSkillRuntimeData(skill_name));
-
-  auto operation =
-      std::make_shared<internal::SkillOperation>(name, runtime_data);
-
-  INTR_RETURN_IF_ERROR(operations_.Add(operation));
-
-  return operation;
 }
 
 ::grpc::Status SkillInformationServiceImpl::GetSkillInfo(
