@@ -152,6 +152,8 @@ cc_library(
         exclude = ["%s/**" % x for x in RESTRICTED_CGAL_PACKAGES],
     ),
     deps = [
+        "@boost.algorithm",
+        "@boost.foreach",
         "@boost.format",
         "@boost.functional",
         "@boost.graph",

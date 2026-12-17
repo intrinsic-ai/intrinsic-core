@@ -510,19 +510,21 @@ bazel_dep(name = "assimp", version = "6.0.6")
 bazel_dep(name = "bazel_lib", version = "3.9.0")
 bazel_dep(name = "bazel_linux_packages", version = "0.5.0")
 bazel_dep(name = "bazel_skylib", version = "1.9.2")
-bazel_dep(name = "boost.bimap", version = "1.92.0")  
-bazel_dep(name = "boost.container", version = "1.92.0.bcr.1")  
-bazel_dep(name = "boost.context", version = "1.92.0")  
-bazel_dep(name = "boost.filesystem", version = "1.92.0")  # used by coal
-bazel_dep(name = "boost.format", version = "1.92.0")  # used by cgal 
-bazel_dep(name = "boost.functional", version = "1.92.0")  # used by cgal 
-bazel_dep(name = "boost.graph", version = "1.92.0")  
-bazel_dep(name = "boost.heap", version = "1.92.0")  # used by cgal 
-bazel_dep(name = "boost.iterator", version = "1.92.0")  
-bazel_dep(name = "boost.logic", version = "1.92.0")  # used by cgal 
-bazel_dep(name = "boost.math", version = "1.92.0")
-bazel_dep(name = "boost.multiprecision", version = "1.92.0")  # used by cgal 
-bazel_dep(name = "boost.regex", version = "1.92.0")  
+bazel_dep(name = "boost.algorithm", version = "1.93.0")  # used by cgal 
+bazel_dep(name = "boost.bimap", version = "1.93.0")  
+bazel_dep(name = "boost.container", version = "1.93.0")  
+bazel_dep(name = "boost.context", version = "1.93.0")  
+bazel_dep(name = "boost.filesystem", version = "1.93.0")  # used by coal
+bazel_dep(name = "boost.foreach", version = "1.93.0")  # used by cgal 
+bazel_dep(name = "boost.format", version = "1.93.0")  # used by cgal 
+bazel_dep(name = "boost.functional", version = "1.93.0")  # used by cgal 
+bazel_dep(name = "boost.graph", version = "1.93.0")  
+bazel_dep(name = "boost.heap", version = "1.93.0")  # used by cgal 
+bazel_dep(name = "boost.iterator", version = "1.93.0")  
+bazel_dep(name = "boost.logic", version = "1.93.0")  # used by cgal 
+bazel_dep(name = "boost.math", version = "1.93.0")
+bazel_dep(name = "boost.multiprecision", version = "1.93.0")  # used by cgal 
+bazel_dep(name = "boost.regex", version = "1.93.0")  
 bazel_dep(name = "boringssl", version = "0.20261105.0")
 bazel_dep(name = "brotli_go", version = "1.2.0", repo_name = "org_brotli_go")  
 bazel_dep(name = "brotli", version = "1.2.1", repo_name = "org_brotli")  
