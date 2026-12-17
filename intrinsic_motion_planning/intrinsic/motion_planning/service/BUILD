@@ -498,8 +498,6 @@ cc_library(
         "//intrinsic_motion_planning/intrinsic/motion_planning/motion_planner:motion_planner_flags",
         "//intrinsic_motion_planning/intrinsic/motion_planning/proto/v1:motion_planner_service_cc_proto",
         "//intrinsic_runtime/intrinsic/geometry/storage:geometry_service_storage",
-        "//intrinsic_runtime/intrinsic/world/service:world_service_cc_grpc_proto",
-        "//intrinsic_sdk/intrinsic/connect/cc/grpc:channel",
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/logging:structured_logging_client",
         "//intrinsic_sdk/intrinsic/logging/proto:logger_service_cc_grpc",

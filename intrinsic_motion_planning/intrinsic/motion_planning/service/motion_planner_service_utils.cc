@@ -35,7 +35,6 @@
 #include "absl/time/time.h"
 #include "absl/types/span.h"
 #include "grpcpp/channel.h"
-#include "intrinsic/connect/cc/grpc/channel.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/geometry/storage/geometry_library.h"
 #include "intrinsic/kinematics/types/joint_trajectories.h"
@@ -53,7 +52,6 @@
 #include "intrinsic/world/objects/object_world.h"
 #include "intrinsic/world/proto/object_world_service.grpc.pb.h"
 #include "intrinsic/world/proto/object_world_service.pb.h"
-#include "intrinsic/world/service/world_service.grpc.pb.h"
 #include "intrinsic/world/world.h"
 
 namespace intrinsic {
@@ -119,48 +117,6 @@ CreateMotionPlanningRequestFromPointPath(
                                                 ->mutable_joints());
   }
   return request;
-}
-
-absl::StatusOr<
-    std::unique_ptr<intrinsic_proto::world::ObjectWorldService::Stub>>
-CreateObjectWorldServiceStub(const std::string& world_service_address,
-                             const absl::Duration& grpc_connect_timeout) {
-  INTR_ASSIGN_OR_RETURN(
-      const std::shared_ptr<grpc::Channel> channel,
-      connect::CreateClientChannel(world_service_address,
-                                   absl::Now() + grpc_connect_timeout));
-  return intrinsic_proto::world::ObjectWorldService::NewStub(channel);
-}
-
-absl::StatusOr<
-    std::unique_ptr<intrinsic_proto::world::internal::WorldService::Stub>>
-CreateWorldServiceStub(const std::string& world_service_address,
-                       const absl::Duration& grpc_connect_timeout) {
-  INTR_ASSIGN_OR_RETURN(
-      const std::shared_ptr<grpc::Channel> world_service_channel,
-      connect::CreateClientChannel(world_service_address,
-                                   absl::Now() + grpc_connect_timeout));
-  return intrinsic_proto::world::internal::WorldService::NewStub(
-      world_service_channel);
-}
-
-StructuredLoggingClientAndStub CreateStructuredLoggingClient(
-    const std::string& data_logger_service_address,
-    const absl::Duration& grpc_connect_timeout) {
-  StructuredLoggingClientAndStub result{nullptr, nullptr};
-  if (data_logger_service_address.empty()) {
-    return result;
-  }
-  auto channel_or = connect::CreateClientChannel(
-      data_logger_service_address, absl::Now() + grpc_connect_timeout,
-      connect::UnlimitedMessageSizeGrpcChannelArgs());
-  if (!channel_or.ok()) {
-    LOG(WARNING) << "Failed to connect to data logger: " << channel_or.status();
-    return result;
-  }
-  result.client = std::make_unique<StructuredLoggingClient>(*channel_or);
-  result.stub = intrinsic_proto::data_logger::DataLogger::NewStub(*channel_or);
-  return result;
 }
 
 StructuredLoggingClientAndStub CreateStructuredLoggingClient(

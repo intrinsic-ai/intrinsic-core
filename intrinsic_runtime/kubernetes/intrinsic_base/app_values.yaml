@@ -73,23 +73,6 @@ gzserver_max_convex_hulls: 32
 # the gzserver container
 gzserver_memory_limit: "12Gi"
 
-#################################################################################
-# Motion Planning
-#################################################################################
-
-# verbose_collision_checking_logs turns on extra logging in the motion planning
-# service. This allows a user with access to absl logs to see timing and debug
-# information about collision checks being performed. Only use if you suspect
-# path planning or collision checking to be taking a long time and want to
-# investigate further.
-verbose_collision_checking_logs: false
-
-# motion_planning_object_store_cache_size_mb specifies an override for the default
-# size of the object store cache. A larger cache means we can store more computed
-# pre geometry and similar objects, which can help to speed up the path planning
-# process by avoiding duplicate pre work.
-motion_planning_object_store_cache_size_mb: 500
-
 ################################################################################
 # Application-level configuration
 ################################################################################

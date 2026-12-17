@@ -20,8 +20,8 @@
 
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
-#include "absl/time/time.h"
 #include "absl/types/span.h"
+#include "grpcpp/channel.h"
 #include "intrinsic/geometry/storage/geometry_library.h"
 #include "intrinsic/kinematics/types/joint_trajectories.h"
 #include "intrinsic/logging/structured_logging_client.h"
@@ -30,7 +30,6 @@
 #include "intrinsic/motion_planning/proto/v1/motion_planner_service.pb.h"
 #include "intrinsic/world/entity_id.h"
 #include "intrinsic/world/proto/object_world_service.grpc.pb.h"
-#include "intrinsic/world/service/world_service.grpc.pb.h"
 #include "intrinsic/world/world.h"
 
 namespace intrinsic {
@@ -78,24 +77,10 @@ CreateMotionPlanningRequestFromPointPath(
         motion_types,
     absl::string_view robot_name);
 
-absl::StatusOr<
-    std::unique_ptr<intrinsic_proto::world::internal::WorldService::Stub>>
-CreateWorldServiceStub(const std::string& world_service_address,
-                       const absl::Duration& grpc_connect_timeout);
-
-absl::StatusOr<
-    std::unique_ptr<intrinsic_proto::world::ObjectWorldService::Stub>>
-CreateObjectWorldServiceStub(const std::string& world_service_address,
-                             const absl::Duration& grpc_connect_timeout);
-
 struct StructuredLoggingClientAndStub {
   std::unique_ptr<intrinsic_proto::data_logger::DataLogger::StubInterface> stub;
   std::unique_ptr<StructuredLoggingClient> client;
 };
-
-StructuredLoggingClientAndStub CreateStructuredLoggingClient(
-    const std::string& data_logger_service_address,
-    const absl::Duration& grpc_connect_timeout);
 
 StructuredLoggingClientAndStub CreateStructuredLoggingClient(
     std::shared_ptr<grpc::Channel> channel);
