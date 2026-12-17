@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "intrinsic/geometry/internal/mesh_simplification/appearance/glb_appearance_simplifier.h"
+#include "intrinsic/geometry/mesh_simplification/glb_appearance_simplifier.h"
 
 #include <algorithm>
 #include <cmath>
@@ -34,9 +34,9 @@
 #include "intrinsic/geometry/gltf/gltf_io.h"
 #include "intrinsic/geometry/gltf/gltf_validation.h"
 #include "intrinsic/geometry/gltf/unpack_renderable.h"
-#include "intrinsic/geometry/internal/mesh_simplification/appearance/remapped_triangles.h"
-#include "intrinsic/geometry/internal/mesh_simplification/appearance/uv_seams.h"
-#include "intrinsic/geometry/internal/mesh_simplification/appearance/weld_vertices.h"
+#include "intrinsic/geometry/mesh_simplification/remapped_triangles.h"
+#include "intrinsic/geometry/mesh_simplification/uv_seams.h"
+#include "intrinsic/geometry/mesh_simplification/weld_vertices.h"
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/util/thread/stop_token.h"
 #include "meshoptimizer.h"

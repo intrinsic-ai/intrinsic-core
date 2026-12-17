@@ -163,10 +163,10 @@ cc_library(
     srcs = ["visual_simplification_processor.cc"],
     hdrs = ["visual_simplification_processor.h"],
     deps = [
-        "//intrinsic_runtime/intrinsic/geometry/api:simplify_preserving_appearance_memoize",
         "//intrinsic_runtime/intrinsic/geometry/processing:processor",
         "//intrinsic_runtime/intrinsic/longrunning/cc:operation_context",
         "//intrinsic_sdk/intrinsic/geometry/api:geometry",
+        "//intrinsic_sdk/intrinsic/geometry/api:simplify_preserving_appearance_memoize",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/memory",
         "@abseil-cpp//absl/status",

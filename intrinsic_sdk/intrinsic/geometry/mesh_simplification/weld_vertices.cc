@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "intrinsic/geometry/internal/mesh_simplification/appearance/weld_vertices.h"
+#include "intrinsic/geometry/mesh_simplification/weld_vertices.h"
 
 #include <cmath>
 #include <cstddef>
@@ -22,7 +22,7 @@
 #include "absl/strings/match.h"
 #include "absl/strings/string_view.h"
 #include "absl/types/span.h"
-#include "intrinsic/geometry/internal/mesh_simplification/appearance/remapped_triangles.h"
+#include "intrinsic/geometry/mesh_simplification/remapped_triangles.h"
 #include "meshoptimizer.h"
 
 namespace intrinsic::geo {

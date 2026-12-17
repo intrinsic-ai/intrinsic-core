@@ -12,14 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "intrinsic/geometry/internal/mesh_simplification/appearance/uv_seams.h"
+#include "intrinsic/geometry/mesh_simplification/uv_seams.h"
 
 #include <cstddef>
 #include <cstdint>
 #include <vector>
 
 #include "absl/types/span.h"
-#include "intrinsic/geometry/internal/mesh_simplification/appearance/remapped_triangles.h"
+#include "intrinsic/geometry/mesh_simplification/remapped_triangles.h"
 #include "meshoptimizer.h"
 
 namespace intrinsic::geo {

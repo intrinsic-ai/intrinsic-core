@@ -12,14 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef INTRINSIC_GEOMETRY_INTERNAL_MESH_SIMPLIFICATION_APPEARANCE_UV_SEAMS_H_
-#define INTRINSIC_GEOMETRY_INTERNAL_MESH_SIMPLIFICATION_APPEARANCE_UV_SEAMS_H_
+#ifndef INTRINSIC_GEOMETRY_MESH_SIMPLIFICATION_UV_SEAMS_H_
+#define INTRINSIC_GEOMETRY_MESH_SIMPLIFICATION_UV_SEAMS_H_
 
 #include <cstddef>
 #include <vector>
 
 #include "absl/types/span.h"
-#include "intrinsic/geometry/internal/mesh_simplification/appearance/remapped_triangles.h"
+#include "intrinsic/geometry/mesh_simplification/remapped_triangles.h"
 
 namespace intrinsic::geo {
 
@@ -63,4 +63,4 @@ std::vector<unsigned char> ProtectUvSeams(absl::Span<const float> positions,
 
 }  // namespace intrinsic::geo
 
-#endif  // INTRINSIC_GEOMETRY_INTERNAL_MESH_SIMPLIFICATION_APPEARANCE_UV_SEAMS_H_
+#endif  // INTRINSIC_GEOMETRY_MESH_SIMPLIFICATION_UV_SEAMS_H_

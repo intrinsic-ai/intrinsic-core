@@ -117,7 +117,7 @@ cc_library(
     srcs = ["unpack_renderable.cc"],
     hdrs = ["unpack_renderable.h"],
     visibility = [
-        "//intrinsic_runtime/intrinsic/geometry/internal/mesh_simplification/appearance:__pkg__",
+        "//intrinsic_sdk/intrinsic/geometry/mesh_simplification:__pkg__",
         "//intrinsic_sdk/intrinsic/scene/conversion:__pkg__",
     ],
     deps = [
