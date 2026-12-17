@@ -35,6 +35,8 @@ spec:
           args:
             - /intrinsic_runtime/intrinsic/proto_tools/builder/proto_builder
             - --port=8080
+            - --installed_assets_service_address=istio-ingressgateway.app-ingress.svc.cluster.local:80
+            - --poll_interval=10s
           securityContext:
             readOnlyRootFilesystem: true
       securityContext:

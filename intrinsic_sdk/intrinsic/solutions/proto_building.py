@@ -16,25 +16,35 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 import dataclasses
+import enum
 import re
 import typing
 from typing import Any
+from typing import cast
+from typing import Literal
 import uuid
 
+from google.protobuf import descriptor
 from google.protobuf import descriptor_pb2
 from google.protobuf import message as protobuf_message
 import grpc
 
+from intrinsic.assets import id_utils
 from intrinsic.executive.proto import proto_builder_pb2
 from intrinsic.executive.proto import proto_builder_pb2_grpc
 from intrinsic.solutions import blackboard_value
 from intrinsic.solutions import cel
 from intrinsic.solutions import errors as solutions_errors
 from intrinsic.solutions import provided
+from intrinsic.solutions import utils
 from intrinsic.solutions.internal import skill_utils
+from intrinsic.solutions.internal import text_formatting
 from intrinsic.util.grpc import error_handling
 from intrinsic.util.proto import descriptors
+from intrinsic.util.status import extended_status_pb2
+from intrinsic.util.status import status_exception
 
 _DEFAULT_PARAM_MSG_NAME = "Params"
 _DEFAULT_RETURN_MSG_NAME = "ReturnValue"
@@ -79,6 +89,85 @@ def _is_generated_signature(signature: Signature) -> bool:
   return False
 
 
+def _to_type_name(
+    type_object: str | BuilderType | type[skill_utils.MessageWrapper],
+) -> str:
+  if isinstance(type_object, str):
+    return type_object
+  if isinstance(type_object, BuilderType):
+    return type_object.full_name
+  if isinstance(type_object, type) and issubclass(
+      type_object, skill_utils.MessageWrapper
+  ):
+    return type_object.wrapped_type.DESCRIPTOR.full_name
+  raise TypeError(
+      "Expected a type name (str), a BuilderType or a MessageWrapper class, got"
+      f" {type_object!r}"
+  )
+
+
+class _TypeFromArg(enum.Enum):
+  TYPE_FROM_ARG = enum.auto()
+
+  def __repr__(self) -> str:
+    return "TYPE_FROM_ARG"
+
+
+# Sentinel value for triggering type inference from an argument.
+TYPE_FROM_ARG = _TypeFromArg.TYPE_FROM_ARG
+
+
+def _as_blackboard_value_or_raise(arg: Any) -> blackboard_value.BlackboardValue:
+  if not isinstance(arg, blackboard_value.BlackboardValue):
+    raise ValueError(
+        f"TYPE_FROM_ARG requires 'arg' to be a BlackboardValue, got {arg!r}"
+    )
+  return arg
+
+
+def _infer_field_type_from_arg(arg: Any) -> tuple[str, bool]:
+  bb_value = _as_blackboard_value_or_raise(arg)
+  if bb_value.is_toplevel_value:
+    is_repeated = False
+    return (
+        cast(descriptor.Descriptor, bb_value.value_type.DESCRIPTOR).full_name,
+        is_repeated,
+    )
+  if _is_map_field(bb_value.field_descriptor):
+    if bb_value.is_repeated:
+      raise ValueError(
+          f"'{bb_value.value_access_path()}' refers to a map field. Use"
+          " MapFieldSpec for map fields."
+      )
+    # Blackboard value references a map value (not the entire map field).
+    map_entry_type = bb_value.field_descriptor.message_type
+    return (
+        _format_field_type(map_entry_type.fields_by_name["value"]),
+        bb_value.is_repeated,
+    )
+  # Blackboard value references a regular or repeated field (but not a map) as a
+  # whole .
+  return _format_field_type(bb_value.field_descriptor), bb_value.is_repeated
+
+
+def _infer_map_types_from_arg(arg: Any) -> tuple[str, str]:
+  bb_value = _as_blackboard_value_or_raise(arg)
+  if (
+      bb_value.is_toplevel_value
+      or not _is_map_field(bb_value.field_descriptor)
+      or not bb_value.is_repeated
+  ):
+    raise ValueError(
+        f"'{bb_value.value_access_path()}' does not refer to a map field"
+    )
+  # Blackboard value references a map field as a whole.
+  map_entry_type = bb_value.field_descriptor.message_type
+  return (
+      _format_field_type(map_entry_type.fields_by_name["key"]),
+      _format_field_type(map_entry_type.fields_by_name["value"]),
+  )
+
+
 @dataclasses.dataclass(kw_only=True, frozen=True)
 class FieldSpecBase:
   """Base class for all field specs.
@@ -113,8 +202,10 @@ class FieldSpec(FieldSpecBase):
   Attributes:
     type: Proto type name as it would appear in a .proto file. Can be a scalar
       value type (see https://protobuf.dev/programming-guides/proto3/#scalar) or
-      the full name of a well-known message type (see
-      ProtoBuilder.get_well_known_types()).
+      the full name of a supported message or enum type (see
+      ProtoBuilder.list_types()). Use TYPE_FROM_ARG to infer the type from
+      'arg', which must then be a BlackboardValue. In that case, 'repeated' is
+      also inferred. Always a type name (str) after construction.
     repeated: True if the field should be repeated (cannot be combined with
       'optional'). Do not set explicitly when using 'type=TYPE_FROM_ARG'.
     optional: True if the field should be optional (cannot be combined with
@@ -134,7 +225,7 @@ class FieldSpec(FieldSpecBase):
       cause an error.
   """
 
-  type: str
+  type: str | BuilderType | type[skill_utils.MessageWrapper] | _TypeFromArg
   repeated: bool = False
   optional: bool = False
 
@@ -147,6 +238,21 @@ class FieldSpec(FieldSpecBase):
 
   def __post_init__(self):
     super().__post_init__()
+    # The dataclass is frozen, so object.__setattr__() is needed.
+    if self.type is TYPE_FROM_ARG:
+      type_name, repeated = _infer_field_type_from_arg(self.arg)
+      # This check unfortunately only works if the user explicitly sets
+      # 'repeated=True'. Otherwise, if 'self.repeated' is False (the default
+      # value), we cannot tell if the user set a value explicitly.
+      if self.repeated and not repeated:
+        raise ValueError(
+            "'repeated' cannot be True if 'arg' does not refer to a repeated"
+            " field"
+        )
+      object.__setattr__(self, "type", type_name)
+      object.__setattr__(self, "repeated", repeated)
+    else:
+      object.__setattr__(self, "type", _to_type_name(self.type))
     if self.repeated and self.optional:
       raise ValueError(
           "A field cannot be repeated and optional at the same time"
@@ -189,22 +295,42 @@ class MapFieldSpec(FieldSpecBase):
     key_type: Proto type name for the key as it would appear in a .proto file.
       Must be a scalar value type except float, double, and bytes (see
       https://protobuf.dev/programming-guides/proto3/#scalar).
+      Use TYPE_FROM_ARG for both 'key_type' and 'value_type' to infer them from
+      'arg', which must then be a BlackboardValue referring to a map field.
+      Always a type name (str) after construction.
     value_type: Proto type name for the value as it would appear in a .proto
       file. Can be a scalar value type (see
       https://protobuf.dev/programming-guides/proto3/#scalar) or the full name
-        of a well-known message type (see ProtoBuilder.get_well_known_types()).
+        of a supported message or enum type (see ProtoBuilder.list_types()).
+        Always a type name (str) after construction.
     arg: Value or parameter assignment to be applied to this field (see
       Signature.with_args() for a of list accepted values). Passing arguments is
       only applicable in some contexts, in other contexts setting this will
       cause an error.
   """
 
-  key_type: str
-  value_type: str
+  key_type: str | _TypeFromArg
+  value_type: (
+      str | BuilderType | type[skill_utils.MessageWrapper] | _TypeFromArg
+  )
   arg: Any | provided.ParamAssignment | None = None
 
   def __post_init__(self):
     super().__post_init__()
+    # The dataclass is frozen, so object.__setattr__() is needed.
+    if self.key_type is TYPE_FROM_ARG or self.value_type is TYPE_FROM_ARG:
+      if (
+          self.key_type is not TYPE_FROM_ARG
+          or self.value_type is not TYPE_FROM_ARG
+      ):
+        raise ValueError(
+            "'key_type' and 'value_type' must both be TYPE_FROM_ARG or neither"
+        )
+      key_type, value_type = _infer_map_types_from_arg(self.arg)
+      object.__setattr__(self, "key_type", key_type)
+      object.__setattr__(self, "value_type", value_type)
+    else:
+      object.__setattr__(self, "value_type", _to_type_name(self.value_type))
     if any(c.isspace() for c in str(self.key_type)):
       raise ValueError(f"Key type '{self.key_type}' cannot contain whitespace")
     if any(c.isspace() for c in str(self.value_type)):
@@ -529,14 +655,260 @@ class SignatureWithArgs:
     return self.signature.file_descriptor_set
 
 
+@dataclasses.dataclass(frozen=True)
+class BuilderType:
+  """A message or enum type known to the proto builder service.
+
+  Attributes:
+    full_name: Full name of the type, e.g., "intrinsic_proto.Pose".
+    supported: True if the type can be used in proto schemas compiled by the
+      proto builder service, e.g., as the type of a FieldSpec.
+    file: File which defines the type and which needs to be imported in order
+      to use the type. Empty for unsupported types.
+    sources: List of sources which define this type in addition to the proto
+      builder service. Currently, this may only include the IDs of installed
+      assets in the solution. Empty if the type is only provided by the proto
+      builder service by default.
+    tags: Tags classifying the type, e.g., Tag.INTRINSIC_WELL_KNOWN.
+    unsupported_reason: Detailed description why the type is unsupported. None
+      for supported types.
+  """
+
+  full_name: str
+  supported: bool
+  file: str
+  sources: list[str]
+  tags: list[BuilderType.Tag]
+  unsupported_reason: extended_status_pb2.ExtendedStatus | None = (
+      dataclasses.field(default=None, repr=False)
+  )
+
+  @utils.protoenum(
+      proto_enum_type=proto_builder_pb2.BuilderType.Tag,
+      unspecified_proto_enum_map_to_none=(
+          proto_builder_pb2.BuilderType.TAG_UNSPECIFIED
+      ),
+  )
+  class Tag(enum.Enum):
+    """Tag classifying a builder type."""
+
+  @classmethod
+  def from_proto(cls, proto: proto_builder_pb2.BuilderType) -> BuilderType:
+    known_tags = {tag.value for tag in cls.Tag}
+    return cls(
+        full_name=proto.full_name,
+        supported=proto.HasField("supported"),
+        file=proto.supported.file,
+        sources=[
+            id_utils.id_from_proto(source.asset_id)
+            for source in proto.sources
+            if source.HasField("asset_id")
+        ],
+        # Skip unknown tags, e.g., tags added in a newer service version.
+        tags=[
+            cls.Tag.from_proto(tag) for tag in proto.tags if tag in known_tags
+        ],
+        unsupported_reason=(
+            proto.unsupported.reason if proto.HasField("unsupported") else None
+        ),
+    )
+
+  def __str__(self) -> str:
+    if self.supported:
+      return self.full_name
+    return f"{self.full_name} (unsupported)"
+
+
+class BuilderTypes(list[BuilderType]):
+  """A list of builder types.
+
+  This class improves printing, e.g., it simplifies the output of
+  print(solution.proto_builder.list_types(...))."""
+
+  def __str__(self) -> str:
+    # The default would use repr(t) and "[x, y, z]" style (without newlines)
+    # which is very verbose.
+    return "\n".join(str(t) for t in self)
+
+
+def _format_builder_type_attributes(
+    builder_type: BuilderType, include_file: bool
+) -> list[str]:
+  lines = []
+  if builder_type.supported and include_file:
+    lines.append(f"File: {builder_type.file}")
+  tag_names = ", ".join(tag.name for tag in builder_type.tags) or "-"
+  lines.append(f"Tags: {tag_names}")
+  if builder_type.sources:
+    lines.append("Sources:")
+    lines.extend(f"  - {source}" for source in builder_type.sources)
+  else:
+    lines.append("Sources: -")
+  return lines
+
+
+def _format_field_type(field: descriptor.FieldDescriptor) -> str:
+  if field.message_type is not None:
+    return field.message_type.full_name
+  if field.enum_type is not None:
+    return field.enum_type.full_name
+  # For example: "TYPE_INT64" -> "int64"
+  return (
+      descriptor_pb2.FieldDescriptorProto.Type.Name(field.type)
+      .removeprefix("TYPE_")
+      .lower()
+  )
+
+
+def _is_map_field(field: descriptor.FieldDescriptor) -> bool:
+  return (
+      field.message_type is not None
+      and field.message_type.GetOptions().map_entry
+  )
+
+
+def _format_field(field: descriptor.FieldDescriptor) -> str:
+  """Formats a field as "<name>[?]: [<label> ]<type>".
+
+  The label can be "repeated" or "required", which mean the same in every .proto
+  syntax. The "optional" label is not used because whether a field has presence
+  (with or without that label) depends on the syntax of the .proto file.
+  Instead, fields with presence (i.e., fields which support HasField()) are
+  marked with a "?".
+  """
+  if _is_map_field(field):
+    key = field.message_type.fields_by_name["key"]
+    value = field.message_type.fields_by_name["value"]
+    label = ""
+    type_name = f"map<{_format_field_type(key)}, {_format_field_type(value)}>"
+  else:
+    if field.is_repeated:
+      label = "repeated "
+    elif field.is_required:
+      label = "required "
+    else:
+      label = ""
+    type_name = _format_field_type(field)
+
+  presence_marker = "?" if field.has_presence else ""
+  return f"{field.name}{presence_marker}: {label}{type_name}"
+
+
+def _get_field_type_descriptor(
+    field: descriptor.FieldDescriptor,
+) -> descriptor.Descriptor | descriptor.EnumDescriptor | None:
+  """Returns the message/enum type of a field (value type for map fields)."""
+  if _is_map_field(field):
+    field = field.message_type.fields_by_name["value"]
+  return field.message_type or field.enum_type
+
+
+def _format_child_count(
+    type_descriptor: descriptor.Descriptor | descriptor.EnumDescriptor,
+) -> str:
+  if isinstance(type_descriptor, descriptor.Descriptor):
+    count, noun = len(type_descriptor.fields), "field"
+  else:
+    count, noun = len(type_descriptor.values), "value"
+  if count == 0:
+    return f"(no {noun}s)"
+  if count == 1:
+    return f"(1 {noun})"
+  return f"({count} {noun}s)"
+
+
+def _format_comment(comment: str) -> str:
+  return "\n".join(f"// {line}" for line in comment.splitlines())
+
+
+def _create_type_tree_children(
+    type_descriptor: descriptor.Descriptor | descriptor.EnumDescriptor,
+    depth: int,  # >=1
+    comments: dict[str, str],
+) -> tuple[list[text_formatting.TreeNode], bool]:
+  has_presence_marker = False
+  if not isinstance(type_descriptor, descriptor.Descriptor):
+    # children = enum values
+    return [
+        text_formatting.TreeNode(
+            f"{value.name} = {value.number}",
+            text_above=_format_comment(
+                comments.get(f"{type_descriptor.full_name}.{value.name}", "")
+            ),
+        )
+        for value in type_descriptor.values
+    ], has_presence_marker
+
+  # children = message fields
+  children = []
+  for field in type_descriptor.fields:
+    has_presence_marker |= field.has_presence
+    text = _format_field(field)
+    text_above = _format_comment(comments.get(field.full_name, ""))
+    field_type_descriptor = _get_field_type_descriptor(field)
+    if field_type_descriptor is None:
+      children.append(text_formatting.TreeNode(text, text_above))
+    elif depth > 1:
+      grandchildren, grandchildren_have_presence_marker = (
+          _create_type_tree_children(field_type_descriptor, depth - 1, comments)
+      )
+      has_presence_marker |= grandchildren_have_presence_marker
+      children.append(text_formatting.TreeNode(text, text_above, grandchildren))
+    else:
+      children.append(
+          text_formatting.TreeNode(
+              f"{text} {_format_child_count(field_type_descriptor)}",
+              text_above,
+          )
+      )
+  return (
+      children or [text_formatting.TreeNode("(no fields)")],
+      has_presence_marker,
+  )
+
+
+def _format_type_tree(
+    full_name: str,
+    file_descriptor_set: descriptor_pb2.FileDescriptorSet,
+    depth: int,
+    with_comments: bool,
+) -> str:
+  """Formats the fields or enum values of the given type as a tree."""
+  pool = descriptors.create_descriptor_pool(file_descriptor_set)
+  try:
+    type_descriptor = pool.FindMessageTypeByName(full_name)
+  except KeyError:
+    type_descriptor = pool.FindEnumTypeByName(full_name)
+
+  comments = (
+      descriptors.extract_attached_comments_from_file_descriptor_set(
+          file_descriptor_set
+      )
+      if with_comments
+      else {}
+  )
+  children, has_presence_marker = _create_type_tree_children(
+      type_descriptor, depth, comments
+  )
+  tree = text_formatting.TreeNode(
+      full_name,
+      text_above=_format_comment(comments.get(full_name, "")),
+      children=children,
+  ).format()
+  if has_presence_marker:
+    return tree + "\n\n? = field has presence (supports HasField())"
+  return tree
+
+
 class ProtoBuilder:
   """Wrapper for the proto builder gRPC service."""
 
   _stub: proto_builder_pb2_grpc.ProtoBuilderStub
   _well_known_types_loaded: bool
   _well_known_types: proto_builder_pb2.GetWellKnownTypesResponse
-  # Mapping from full type name to file name
-  _well_known_types_imports: dict[str, str]
+
+  _builder_types: list[BuilderType] | None
+  _builder_types_supported: bool | None
 
   def __init__(self, stub: proto_builder_pb2_grpc.ProtoBuilderStub):
     """Constructs a new ProtoBuilder object.
@@ -628,10 +1000,6 @@ class ProtoBuilder:
         proto_builder_pb2.GetWellKnownTypesRequest()
     )
     self._well_known_types = response
-    self._well_known_types_imports = {}
-    for type_with_version in response.types_with_versions:
-      for version in type_with_version.versions:
-        self._well_known_types_imports[version.message_full_name] = version.file
     self._well_known_types_loaded = True
 
   def get_well_known_types(self) -> list[str]:
@@ -655,7 +1023,287 @@ class ProtoBuilder:
     """
     self._well_known_types_loaded = False
     self._well_known_types = proto_builder_pb2.GetWellKnownTypesResponse()
-    self._well_known_types_imports = {}
+    self._builder_types = None
+    self._builder_types_supported = None
+
+  @error_handling.retry_on_grpc_unavailable
+  def _get_builder_types(self) -> list[BuilderType]:
+    if self._builder_types is None:
+      builder_types = []
+      request = proto_builder_pb2.ListBuilderTypesRequest(
+          view=proto_builder_pb2.BUILDER_TYPE_VIEW_DETAIL
+      )
+      while True:
+        response = self._stub.ListBuilderTypes(request)
+        builder_types.extend(BuilderType.from_proto(t) for t in response.types)
+        if not response.next_page_token:
+          break
+        request.page_token = response.next_page_token
+      self._builder_types = builder_types
+    return self._builder_types
+
+
+  # TODO(b/597633086): Remove once ListBuilderTypes can be assumed to always be
+  # available.
+
+  def _are_builder_types_supported(self) -> bool:
+
+    """Returns whether the service supports ListBuilderTypes/GetBuilderType.
+
+    Older services don't implement these RPCs. Calling them directly, however,
+    can't tell whether they exist, because the ingress can return UNIMPLEMENTED
+    if the service is temporarily unavailable. Instead, this relies on a side
+    effect of the change which added these RPCs: Compile() switched from a fixed
+    well-known types pool to a merged descriptor pool. Line and column numbers
+    have no meaning in merged files, so all the returned source code locations
+    now have the span [0, 0, 0] (previously, the values were !=0).
+    """
+
+    if self._builder_types_supported is None:
+      # Compile an artificial file forcing empty.proto to be in the response.
+      file_descriptor_set = self.compile(
+          "check.proto", 'import "google/protobuf/empty.proto";'
+      )
+      (empty_file,) = [
+          f
+          for f in file_descriptor_set.file
+          if f.name == "google/protobuf/empty.proto"
+      ]
+      self._builder_types_supported = all(
+          all(value == 0 for value in location.span)
+          for location in empty_file.source_code_info.location
+      )
+    return self._builder_types_supported
+
+
+  # TODO(b/597633086): Remove once ListBuilderTypes can be assumed to always be
+  # available.
+
+  def _get_well_known_types_as_builder_types(self) -> list[BuilderType]:
+    self._load_well_known_types()
+    return [
+        BuilderType(
+            full_name=version.message_full_name,
+            supported=True,
+            file=version.file,
+            sources=[],
+            tags=[],
+        )
+        for type_with_versions in self._well_known_types.types_with_versions
+        for version in type_with_versions.versions
+    ]
+
+  def list_types(
+      self,
+      full_name_regex: str | None = None,
+      *,
+      supported: bool | None = None,
+      tags: Iterable[BuilderType.Tag | str] = (),
+      source_regexes: Iterable[str] = (),
+      file_regex: str | None = None,
+  ) -> BuilderTypes:
+    """Lists the message and enum types known to the proto builder service.
+
+    The parameters represent various filter options. Only types matching all of
+    the given filters are listed. If no filters are given, all types are listed.
+
+    If you want to run more complex queries you can also filter the types
+    yourself. For example:
+      - [t for t in solution.proto_builder.list_types()
+            if ("ai.intrinsic.my_skill" in t.sources and (
+                    BuilderType.Tag.SKILL_RETURN in t.tags or
+                    "Config" in t.full_name))]
+      - [t for t in solution.proto_builder.list_types(supported=True)
+                  if len(t.sources)==2]
+
+    Args:
+      full_name_regex: If set, only lists types whose full name matches this
+        regular expression (see re.search()). A plain substring works as well.
+      supported: If set, only lists types which are supported (True) or
+        unsupported (False).
+      tags: Tags of which a type must have at least one. Each tag can be given
+        as a BuilderType.Tag value or as its name, e.g., "SKILL_PARAM".
+      source_regexes: Regular expressions (see re.search()) of which at least
+        one must match one of the sources of a type, e.g.,
+        ["ai.intrinsic.move_robot"].
+      file_regex: If set, only lists supported types whose file matches this
+        regular expression (see re.search()), e.g., "^intrinsic/math/proto/". A
+        plain path works as well but also matches longer paths containing it.
+
+    Returns:
+      The list of matching types.
+    """
+    if file_regex is not None and supported is False:
+      raise ValueError(
+          "'file_regex' cannot be combined with supported=False (unsupported"
+          " types have no file)"
+      )
+    if not isinstance(tags, Iterable) or isinstance(tags, str):
+      raise TypeError(
+          f"'tags' must be an iterable of tags, got {type(tags).__name__}. "
+          "Use, e.g., tags=['SKILL_PARAM'] for a single tag."
+      )
+    if not isinstance(source_regexes, Iterable) or isinstance(
+        source_regexes, str
+    ):
+      raise TypeError(
+          "'source_regexes' must be an iterable of strings, got"
+          f" {type(source_regexes).__name__}. Use, e.g.,"
+          " source_regexes=['my_skill'] for a single regular expression."
+      )
+
+    full_name_re = (
+        re.compile(full_name_regex) if full_name_regex is not None else None
+    )
+    file_re = re.compile(file_regex) if file_regex is not None else None
+    accepted_tags = set()
+    for t in tags:
+      if isinstance(t, BuilderType.Tag):
+        accepted_tags.add(t)
+      elif isinstance(t, str):
+        accepted_tags.add(BuilderType.Tag.from_name(t))
+      else:
+        raise TypeError(
+            "'tags' must contain strings or BuilderType.Tag values, got"
+            f" {type(t).__name__}."
+        )
+    source_res = [re.compile(r) for r in source_regexes]
+
+    def matches(t: BuilderType) -> bool:
+      return (
+          (full_name_re is None or full_name_re.search(t.full_name) is not None)
+          and (supported is None or t.supported == supported)
+          and (not accepted_tags or any(tag in accepted_tags for tag in t.tags))
+          and (
+              not source_res
+              or any(r.search(s) for r in source_res for s in t.sources)
+          )
+          and (
+              file_re is None
+              # Unsupported types have an empty file which could still match.
+              or (t.supported and file_re.search(t.file) is not None)
+          )
+      )
+
+    return BuilderTypes(t for t in self._get_builder_types() if matches(t))
+
+  def _find_builder_type(self, full_name: str) -> BuilderType:
+    for builder_type in self._get_builder_types():
+      if builder_type.full_name == full_name:
+        return builder_type
+    raise ValueError(
+        f"Unknown type '{full_name}'. Use list_types() to find known types."
+    )
+
+  @error_handling.retry_on_grpc_unavailable
+  def _get_full_builder_type(
+      self, full_name: str
+  ) -> proto_builder_pb2.BuilderType:
+    return self._stub.GetBuilderType(
+        proto_builder_pb2.GetBuilderTypeRequest(
+            full_name=full_name,
+            view=proto_builder_pb2.BUILDER_TYPE_VIEW_FULL,
+        )
+    )
+
+  def format_type_description(
+      self,
+      builder_type: str | BuilderType,
+      *,
+      depth: int = 1,
+      mode: Literal["tree", "vtree", "proto"] = "tree",
+  ) -> str:
+    """Returns the description of a type which describe_type() prints.
+
+    See describe_type() for details.
+
+    Args:
+      builder_type: The full name of the type or a type returned by
+        list_types().
+      depth: The number of levels of the tree.
+      mode: The kind of description of supported types, "tree", "vtree" or
+        "proto".
+
+    Returns:
+      A human-readable, multi-line description of the type.
+    """
+    if mode not in ("tree", "vtree", "proto"):
+      raise ValueError(
+          f"'mode' must be 'tree', 'vtree' or 'proto', got '{mode}'"
+      )
+    if depth < 1:
+      raise ValueError(f"'depth' must be at least 1, got {depth}")
+    if isinstance(builder_type, str):
+      builder_type = self._find_builder_type(builder_type)
+
+    if builder_type.supported:
+      full_builder_type = self._get_full_builder_type(builder_type.full_name)
+      if mode == "proto":
+        lines = [full_builder_type.supported.proto_source.rstrip("\n")]
+      else:
+        lines = [
+            _format_type_tree(
+                builder_type.full_name,
+                full_builder_type.supported.file_descriptor_set,
+                depth,
+                with_comments=mode == "vtree",
+            )
+        ]
+    else:
+      lines = [str(builder_type)]
+      reason = (
+          str(
+              status_exception.ExtendedStatusError.create_from_proto(
+                  builder_type.unsupported_reason
+              )
+          ).rstrip("\n")
+          if builder_type.unsupported_reason is not None
+          else "<no reason found>"
+      )
+      lines.extend([
+          "",
+          "This type is unsupported because of the following reason:",
+          reason,
+      ])
+    lines.append("")
+    # In "proto" mode, the file is already printed as part of the proto source.
+    lines.extend(
+        _format_builder_type_attributes(
+            builder_type, include_file=mode != "proto"
+        )
+    )
+    return "\n".join(lines)
+
+  def describe_type(
+      self,
+      builder_type: str | BuilderType,
+      *,
+      depth: int = 1,
+      mode: Literal["tree", "vtree", "proto"] = "tree",
+  ) -> None:
+    """Prints a description of a message or enum type.
+
+    For supported types, the description shows the fields of a message type
+    (or the values of an enum type) as a tree or the definition of the type in
+    .proto syntax, depending on 'mode'. For unsupported types, the description
+    includes the reason why the type is unsupported.
+
+    Args:
+      builder_type: The full name of the type or a type returned by
+        list_types().
+      depth: The number of levels of the tree. With depth=1, only the fields of
+        the type itself are shown. With larger values, fields of message and
+        enum types are expanded recursively. Ignored in "proto" mode.
+      mode: The kind of description printed for supported types:
+        - "tree": The fields of a message type (or the values of an enum type)
+          as a tree.
+        - "vtree": Verbose tree. Like "tree" but also shows the comments of the
+          type and of its fields (or enum values).
+        - "proto": The definition of the type in .proto syntax, including
+          comments. It is generated from descriptors, so the formatting differs
+          from the original source.
+    """
+    print(self.format_type_description(builder_type, depth=depth, mode=mode))
 
   def create_message(
       self,
@@ -770,10 +1418,28 @@ class ProtoBuilder:
             imports_to_add.add(_FIELD_METADATA_FILE)
 
     if used_types:
-      self._load_well_known_types()
-      type_files = self._well_known_types_imports
+
+      # TODO(b/597633086): Remove fallback once ListBuilderTypes can be assumed
+      # to always be available.
+
+      if self._are_builder_types_supported():
+        builder_types = self._get_builder_types()
+      else:
+        # Older proto builder services only support the well-known types.
+        builder_types = self._get_well_known_types_as_builder_types()
+      type_files = {t.full_name: t.file for t in builder_types if t.supported}
+      unsupported_types = {
+          t.full_name for t in builder_types if not t.supported
+      }
 
       for used_type in used_types:
+        if used_type in unsupported_types:
+          raise ValueError(
+              f"Type '{used_type}' is defined in the solution but cannot be"
+              " supported by the proto builder service. Use"
+              f" solution.proto_builder.describe_type('{used_type}') to see"
+              " why."
+          )
         if used_type in type_files:
           imports_to_add.add(type_files[used_type])
 
@@ -870,9 +1536,9 @@ class ProtoBuilder:
 
     The FileDescriptorSet of the returned Signature consists of a file
     descriptor containing definitions for the messages specified by 'parameters'
-    and 'return_value'. If the given MessageSpecs use well-known types (see
-    get_well_known_types()), the corresponding file descriptors are included
-    automatically.
+    and 'return_value'. If the given MessageSpecs use message or enum types
+    known to the proto builder (see list_types()), the corresponding file
+    descriptors are included automatically.
 
     If a given MessageSpec is None, no message definition is generated for it.
     If both MessageSpecs are None, a Signature with an empty file descriptor set

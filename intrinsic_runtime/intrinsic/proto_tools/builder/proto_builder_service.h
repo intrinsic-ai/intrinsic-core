@@ -21,22 +21,39 @@
 #include <utility>
 #include <vector>
 
+#include "absl/base/thread_annotations.h"
+#include "absl/container/btree_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "absl/functional/any_invocable.h"
 #include "absl/status/status.h"
+#include "absl/synchronization/mutex.h"
+#include "absl/time/time.h"
+#include "absl/types/span.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/descriptor.pb.h"
 #include "grpcpp/server_context.h"
 #include "grpcpp/support/status.h"
 #include "intrinsic_runtime/intrinsic/proto_tools/util/descriptor_pool_loader.h"
+#include "intrinsic/assets/proto/installed_assets.grpc.pb.h"
 #include "intrinsic/executive/proto/proto_builder.grpc.pb.h"
 #include "intrinsic/executive/proto/proto_builder.pb.h"
+#include "intrinsic/util/thread/stop_token.h"
+#include "intrinsic/util/thread/thread.h"
+#include "intrinsic/util/time/clock.h"
 
 namespace intrinsic::executive {
 
 class ProtoBuilderService
     : public intrinsic_proto::executive::ProtoBuilder::Service {
  public:
-  ProtoBuilderService();
+  ProtoBuilderService(
+      std::shared_ptr<
+          intrinsic_proto::assets::v1::InstalledAssets::StubInterface>
+          installed_assets_stub,
+      absl::Duration poll_interval, const ClockInterface& clock,
+      absl::AnyInvocable<void()> on_poll_done = nullptr);
+  ~ProtoBuilderService() override;
+
   ProtoBuilderService(const ProtoBuilderService&) = delete;
   ProtoBuilderService& operator=(const ProtoBuilderService&) = delete;
 
@@ -55,7 +72,26 @@ class ProtoBuilderService
       const intrinsic_proto::executive::GetWellKnownTypesRequest* request,
       intrinsic_proto::executive::GetWellKnownTypesResponse* response) override;
 
+  grpc::Status GetBuilderType(
+      grpc::ServerContext* context,
+      const intrinsic_proto::executive::GetBuilderTypeRequest* request,
+      intrinsic_proto::executive::BuilderType* response) override;
+
+  grpc::Status ListBuilderTypes(
+      grpc::ServerContext* context,
+      const intrinsic_proto::executive::ListBuilderTypesRequest* request,
+      intrinsic_proto::executive::ListBuilderTypesResponse* response) override;
+
  private:
+  void PollingThreadMain(StopToken stop_token);
+  absl::Status UpdateMergedPoolWithInstalledSkills(
+      const StopToken& stop_token,
+      absl::btree_map<std::string, std::string>& cached_skill_id_versions)
+      ABSL_LOCKS_EXCLUDED(mutex_);
+  absl::Status UpdateMergedPool(
+      absl::Span<const intrinsic_proto::assets::v1::InstalledAsset>
+          skill_assets) ABSL_LOCKS_EXCLUDED(mutex_);
+
   // Registers multiple versions of the same well-known type. The first given
   // version is considered the default version.
   void RegisterWellKnownType(
@@ -84,6 +120,24 @@ class ProtoBuilderService
       well_known_types_with_versions_;
   std::unique_ptr<LoadedDescriptorPool> well_known_types_loaded_pool_;
 
+  absl::Mutex mutex_;
+  // Merged from the well-known types and the descriptors of all installed
+  // skills, or only from the well-known types if there is no installed assets
+  // service or if merging failed.
+  std::unique_ptr<LoadedDescriptorPool> merged_pool_ ABSL_GUARDED_BY(mutex_);
+  // Same as 'merged_pool_' but with descriptors adapted for DebugString().
+  std::unique_ptr<LoadedDescriptorPool> merged_pool_for_printing_
+      ABSL_GUARDED_BY(mutex_);
+  std::vector<intrinsic_proto::executive::BuilderType> merged_pool_types_
+      ABSL_GUARDED_BY(mutex_);
+
+  std::shared_ptr<intrinsic_proto::assets::v1::InstalledAssets::StubInterface>
+      installed_assets_stub_;
+
+  intrinsic::Thread polling_thread_;
+  absl::Duration poll_interval_;
+  absl::AnyInvocable<void()> on_poll_done_;
+  const ClockInterface& clock_;
 };
 
 }  // namespace intrinsic::executive

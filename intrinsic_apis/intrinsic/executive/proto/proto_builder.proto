@@ -18,6 +18,8 @@ package intrinsic_proto.executive;
 
 import "google/api/annotations.proto";
 import "google/protobuf/descriptor.proto";
+import "intrinsic/util/status/extended_status.proto";
+import "intrinsic/assets/proto/id.proto";
 import "intrinsic/kubernetes/generator/proto/auth_options.proto";
 
 option go_package = "intrinsic/executive/proto/proto_builder_go_proto";
@@ -57,6 +59,16 @@ service ProtoBuilder {
     };
   }
 
+  // Returns information about a single type which is supported in schemas sent
+  // to [Compile]. To discover which types are available, use
+  // [ListBuilderTypes].
+  rpc GetBuilderType(GetBuilderTypeRequest) returns (BuilderType);
+
+  // Returns information about the types which are supported in schemas sent to
+  // [Compile]. The response includes the well-known types returned by
+  // [GetWellKnownTypes] in an ungrouped form.
+  rpc ListBuilderTypes(ListBuilderTypesRequest)
+      returns (ListBuilderTypesResponse);
 }
 
 message ProtoCompileRequest {
@@ -64,10 +76,8 @@ message ProtoCompileRequest {
   // Example: "my_process/params.proto"
   string proto_filename = 1;
 
-  // clang-format off
   // Contents of the .proto file to compile. May import and use any of the types
-  // returned by [ProtoBuilder.GetWellKnownTypes].
-  // clang-format on
+  // returned by [ProtoBuilder.ListBuilderTypes].
   string proto_schema = 2;
 
   reserved 3;
@@ -133,4 +143,132 @@ message GetWellKnownTypesResponse {
 
   // Transitively closed file descriptor set containing all well-known types.
   google.protobuf.FileDescriptorSet file_descriptor_set = 2;
+}
+
+// Specifies which information about builder types is returned.
+enum BuilderTypeView {
+  // The default/unset value. Equivalent to BUILDER_TYPE_VIEW_BASIC.
+  BUILDER_TYPE_VIEW_UNSPECIFIED = 0;
+
+  // Only the information required to use a type: [BuilderType.full_name] and,
+  // for supported types, [BuilderType.Supported.file]. Unsupported types
+  // contain an empty [BuilderType.Unsupported] message.
+  BUILDER_TYPE_VIEW_BASIC = 1;
+
+  // All information about a type except for
+  // [BuilderType.Supported.proto_source] and
+  // [BuilderType.Supported.file_descriptor_set].
+  BUILDER_TYPE_VIEW_DETAIL = 2;
+
+  // All information about a type. Only supported by
+  // [ProtoBuilder.GetBuilderType].
+  BUILDER_TYPE_VIEW_FULL = 3;
+}
+
+message BuilderType {
+  // Full name of a message or enum type. E.g. "intrinsic_proto.Pose" or
+  // "intrinsic_proto.skills.MotionSegment.MotionType".
+  string full_name = 1;
+
+  message Source {
+    oneof source {
+      // ID of an installed asset in the solution whose file descriptor set
+      // contains the type.
+      intrinsic_proto.assets.Id asset_id = 1;
+    }
+  }
+  // List of sources which define this type, excluding the proto builder service
+  // itself (which has definitions of several well-known types by default). Can
+  // be shown, e.g., by UIs to provide additional information about the type.
+  repeated Source sources = 2;
+
+  enum Tag {
+    TAG_UNSPECIFIED = 0;
+
+    // Type is a protobuf well-known type
+    // (https://protobuf.dev/reference/protobuf/google.protobuf/).
+    PROTOBUF_WELL_KNOWN = 1;
+
+    // Type is an Intrinsic well-known type (intrinsic_proto.Pose,
+    // intrinsic_proto.world.ObjectReference, ...).
+    INTRINSIC_WELL_KNOWN = 2;
+
+    // Type is the parameter message of at least one installed skill.
+    SKILL_PARAM = 3;
+
+    // Type is the return value message of at least one installed skill.
+    SKILL_RETURN = 4;
+  }
+  // Optional tags classifying the type. Can be used as a query/filter mechanism
+  // by UIs but should not be relied upon being stable.
+  repeated Tag tags = 3;
+
+  message Supported {
+    // Path of the file in which the type is defined, relative to root of source
+    // tree (e.g., "intrinsic/math/proto/pose.proto"). Use this path in
+    // corresponding import statements when using the type in schemas sent to
+    // [ProtoBuilder.Compile].
+    string file = 1;
+
+    // Definition of the type in .proto syntax, e.g., for showing it to users.
+    // Generated from descriptors, so the formatting differs from the original
+    // source and may change. Only set when using the BUILDER_TYPE_VIEW_FULL
+    // view with [ProtoBuilder.GetBuilderType].
+    string proto_source = 2;
+
+    // Transitively closed file descriptor set containing the file which defines
+    // the type and all of its dependencies. Only set when using the
+    // BUILDER_TYPE_VIEW_FULL view with [ProtoBuilder.GetBuilderType].
+    google.protobuf.FileDescriptorSet file_descriptor_set = 3;
+  }
+
+  message Unsupported {
+    // Detailed description why the type cannot be supported. Provided in the
+    // form of an extended status with nested contexts which represent all
+    // problems of the type itself and of all its dependencies.
+    intrinsic_proto.status.ExtendedStatus reason = 1;
+  }
+
+  // Additional information about the type depending on whether it is supported
+  // or not. For example, if a type is defined in the file descriptor sets of
+  // multiple assets in the solution but these definitions are conflicting the
+  // type will be returned as an unsupported type.
+  oneof state {
+    Supported supported = 4;
+    Unsupported unsupported = 5;
+  }
+}
+
+message GetBuilderTypeRequest {
+  // Full name of the type to return, e.g., "intrinsic_proto.Pose".
+  string full_name = 1;
+
+  // Specifies which information is returned for the type.
+  BuilderTypeView view = 2;
+}
+
+message ListBuilderTypesRequest {
+  // Maximum number of types to return. Fewer types may be returned, even if
+  // there are more pages. If unspecified, at most 1000 types are returned. The
+  // maximum value is 10_000. Values larger than 10_000 will be coerced to
+  // 10_000.
+  int32 page_size = 1;
+
+  // Page token received from a previous [ProtoBuilder.ListBuilderTypes] call.
+  // Provide this to retrieve the subsequent page. All other request fields
+  // except for [page_size] must be equal to the ones of the previous call.
+  string page_token = 2;
+
+  // Specifies which information is returned for each type.
+  // BUILDER_TYPE_VIEW_FULL is not supported.
+  BuilderTypeView view = 3;
+}
+
+message ListBuilderTypesResponse {
+  // The types returned by this page.
+  repeated BuilderType types = 1;
+
+  // Token which can be sent to retrieve the next page. If this field is emtpy,
+  // there are no subsequent pages.
+  string next_page_token = 2;
 }
