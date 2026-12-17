@@ -242,6 +242,7 @@ cc_library(
     deps = [
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/math:pose3",
+        "//intrinsic_sdk/intrinsic/math:units",
         "@abseil-cpp//absl/random",
     ],
 )

@@ -15,6 +15,8 @@
 #ifndef INTRINSIC_PERCEPTION_CALIBRATION_POSE_SAMPLING_H_
 #define INTRINSIC_PERCEPTION_CALIBRATION_POSE_SAMPLING_H_
 
+#include <vector>
+
 #include "absl/random/random.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/math/pose3.h"
@@ -122,6 +124,12 @@ Pose3d SampleRandomPose(const Pose3d& base_t_flange,
   // Return the transformation w.r.t. the flange reference frame.
   return base_t_attached_object_sampled * flange_t_attached_object.inverse();
 }
+
+// Generates the 8 deterministic flange-offset poses around
+// `base_t_flange_initial` used for local pre-calibration.
+[[nodiscard]] std::vector<Pose3d> BuildPreCalibrationPoses(
+    const Pose3d& base_t_flange_initial, double max_distance,
+    double max_angle_degrees);
 
 }  // namespace intrinsic::perception
 

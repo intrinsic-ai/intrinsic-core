@@ -26,34 +26,20 @@
 #include "google/protobuf/message.h"
 #include "grpcpp/client_context.h"
 #include "intrinsic/assets/dependencies/utils.h"
-#include "intrinsic/assets/proto/v1/resolved_dependency.pb.h"
 #include "intrinsic/connect/cc/grpc/channel.h"
-#include "intrinsic/eigenmath/types.h"
-#include "intrinsic/icon/cc_client/client.h"
-#include "intrinsic/icon/equipment/resolved_dependency_utils.h"
-#include "intrinsic/icon/proto/cart_space_conversion.h"
-#include "intrinsic/icon/proto/part_status.pb.h"
-#include "intrinsic/icon/skills/util/position_part_util.h"
-#include "intrinsic/icon/utils/arm_utils.h"
-#include "intrinsic/logging/proto/context.pb.h"
 #include "intrinsic/math/pose3.h"
 #include "intrinsic/math/proto_conversion.h"
-#include "intrinsic/motion_planning/motion_planner_client.h"
 #include "intrinsic/motion_planning/proto/v1/geometric_constraints.pb.h"
-#include "intrinsic/motion_planning/service/motion_planner_service_asset_utils.h"
 #include "intrinsic/perception/proto/v1/calibration_service.grpc.pb.h"
 #include "intrinsic/perception/proto/v1/calibration_service.pb.h"
 #include "intrinsic/perception/skills/calibration/calibration_robot_motion_utils.h"
 #include "intrinsic/perception/skills/calibration/collect_calibration_data.pb.h"
-#include "intrinsic/util/eigen.h"
 #include "intrinsic/util/status/status_conversion_grpc.h"
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/world/objects/frame.h"
 #include "intrinsic/world/objects/kinematic_object.h"
 #include "intrinsic/world/objects/object_world_client.h"
-#include "intrinsic/world/objects/object_world_ids.h"
 #include "intrinsic/world/objects/world_object.h"
-#include "intrinsic/world/proto/collision_settings.pb.h"
 #include "intrinsic/world/proto/object_world_refs.pb.h"
 #include "intrinsic/world/util/object_reference_utils.h"
 
@@ -119,14 +105,13 @@ absl::Status CollectCalibrationData::CollectDataWithCalibrationService(
     LOG(INFO) << "Moving to waypoint " << i + 1 << "/" << waypoints.size()
               << "\n"
               << waypoint.DebugString();
-    absl::Status status = MoveToWaypoint(waypoint, tool, frame,
-                                         input_params.motion_config, context);
-    if (!status.ok()) {
-      if (absl::IsCancelled(status)) {
-        return status;
-      }
-      LOG(WARNING) << "Could not reach requested waypoint. Skipping."
-                   << status.message();
+    INTR_ASSIGN_OR_RETURN(
+        const MoveOutcome move_outcome,
+        TryMoveToWaypoint(waypoint, tool, frame, input_params.motion_config,
+                          context));
+    if (!move_outcome.reached) {
+      LOG(WARNING) << "Could not reach requested waypoint. Skipping: "
+                   << move_outcome.skip_reason;
       continue;
     }
 
@@ -169,37 +154,13 @@ CollectCalibrationData::Execute(const ExecuteRequest& request,
   INTR_RETURN_IF_ERROR(ValidateParams(params));
   world::ObjectWorldClient& world = context.object_world();
 
-  // Backup initial robot joint configuration so robot can return to this
-  // configuration after calibration.
-  eigenmath::VectorXd robot_start_joint_configuration;
-  // We need to talk to ICON directly because the world could be stale.
-  INTR_ASSIGN_OR_RETURN(icon::IconResolvedDependency icon_resolved_dependency,
-                        icon::ConnectToIconResolvedDependency(params.robot()));
   INTR_ASSIGN_OR_RETURN(
-      icon::PositionPartWithObject part_with_object,
-      icon_resolved_dependency.GetPositionPartAndKinematicObject(
-          world, params.arm_part()));
-  const world::KinematicObject& robot = part_with_object.kinematic_object;
-  INTR_ASSIGN_OR_RETURN(const world::Frame flange,
-                        robot.GetSingleIsoFlangeFrame());
+      CalibrationRobotSetup robot_setup,
+      InitializeCalibrationRobot(params.robot(), params.arm_part(),
+                                 params.motion_planner_service(), context));
+  const world::KinematicObject& robot = robot_setup.robot;
+  const world::Frame& flange = robot_setup.flange;
 
-  icon::Client icon_client(icon_resolved_dependency.channel);
-  INTR_ASSIGN_OR_RETURN(
-      intrinsic_proto::icon::PartStatus part_status,
-      icon_client.GetSinglePartStatus(part_with_object.part_name));
-  // Update the world with robot's joint configuration so are based on the
-  // current robot configuration.
-
-  robot_start_joint_configuration =
-      icon::GetCommandedOrSensedJointPosition(part_status);
-  INTR_RETURN_IF_ERROR(
-      world.UpdateJointPositions(robot, robot_start_joint_configuration));
-  // Store initial robot position so we can return to it.
-  auto waypoint_initial =
-      intrinsic_proto::motion_planning::v1::GeometricConstraint();
-  VectorXdToRepeatedDouble(
-      robot_start_joint_configuration,
-      waypoint_initial.mutable_joint_position()->mutable_joints());
   INTR_ASSIGN_OR_RETURN(const world::WorldObject calibration_object,
                         world.GetObject(params.calibration_object()));
 
@@ -221,11 +182,6 @@ CollectCalibrationData::Execute(const ExecuteRequest& request,
         "Calibration service stub could not be created.");
   }
 
-  INTR_ASSIGN_OR_RETURN(
-      motion_planning::MotionPlannerClient planner,
-      GetMotionPlannerServiceAssetClient(world.GetWorldID(),
-                                         params.motion_planner_service()));
-
   // Should not be here if simulation level is kinematics sim but
   // use_camera_rendering_in_draft_mode_sim is false.
   CollectCalibrationData::InputParameters input_params{
@@ -234,25 +190,16 @@ CollectCalibrationData::Execute(const ExecuteRequest& request,
       .calibration_object = calibration_object,
       .skip_return_to_base_between_waypoints =
           params.skip_return_to_base_between_waypoints(),
-      .motion_config =
-          CalibrationRobotMotionConfig{
-              .robot = robot,
-              .disable_collision_checking = params.disable_collision_checking(),
-              .motion_type = params.motion_type(),
-              .arm_part_info =
-                  ArmPartInformation{
-                      .name = part_with_object.part_name,
-                      .object = robot.ObjectReference(),
-                  },
-              .icon_channel = icon_resolved_dependency.channel,
-              .motion_planner = planner,
-          },
+      .motion_config = robot_setup.MakeMotionConfig(
+          params.disable_collision_checking(), params.motion_type()),
   };
 
   context.canceller().Ready();
 
   const auto tool = flange.TransformNodeReference();
   const auto frame = robot.TransformNodeReference();
+  const intrinsic_proto::motion_planning::v1::GeometricConstraint&
+      waypoint_initial = robot_setup.waypoint_initial;
 
   INTR_RETURN_IF_ERROR(CollectDataWithCalibrationService(
                            input_params, context,

@@ -14,49 +14,145 @@
 
 #include "intrinsic/perception/skills/calibration/calibration_robot_motion_utils.h"
 
+#include <memory>
 #include <optional>
+#include <string>
+#include <utility>
 
+#include "absl/algorithm/container.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/cord.h"
+#include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/string_view.h"
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
+#include "intrinsic/assets/proto/v1/resolved_dependency.pb.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/icon/cc_client/client.h"
+#include "intrinsic/icon/equipment/resolved_dependency_utils.h"
 #include "intrinsic/icon/proto/cart_space_conversion.h"
+#include "intrinsic/icon/proto/eigen_conversion.h"
 #include "intrinsic/icon/proto/part_status.pb.h"
 #include "intrinsic/icon/utils/arm_utils.h"
+#include "intrinsic/kinematics/types/cartesian_limits.h"
 #include "intrinsic/logging/proto/context.pb.h"
+#include "intrinsic/math/pose3.h"
 #include "intrinsic/math/proto_conversion.h"
 #include "intrinsic/motion_planning/motion_planner_client.h"
 #include "intrinsic/motion_planning/proto/v1/geometric_constraints.pb.h"
+#include "intrinsic/motion_planning/proto/v1/motion_planning_error.pb.h"
+#include "intrinsic/motion_planning/proto/v1/motion_specification.pb.h"
+#include "intrinsic/motion_planning/service/motion_planner_service_asset_utils.h"
 #include "intrinsic/motion_planning/skills/motion_planning_util.h"
 #include "intrinsic/motion_planning/trajectory_execution_utils.h"
+#include "intrinsic/util/eigen.h"
 #include "intrinsic/util/status/status_macros.h"
+#include "intrinsic/world/objects/frame.h"
+#include "intrinsic/world/proto/collision_settings.pb.h"
 
 namespace intrinsic {
 namespace skills {
+namespace {
 
-absl::Status UpdateRobotJointPositions(
-    const CalibrationRobotMotionConfig& config,
-    world::ObjectWorldClient& world) {
-  icon::Client icon_client(config.icon_channel);
-  INTR_ASSIGN_OR_RETURN(
-      intrinsic_proto::icon::PartStatus part_status,
-      icon_client.GetSinglePartStatus(config.arm_part_info.name));
-  const eigenmath::VectorXd joint_values =
-      icon::GetSensedJointPosition(part_status);
-  return world.UpdateJointPositions(config.robot, joint_values);
+bool IsInitialStateError(
+    const intrinsic_proto::motion_planning::v1::MotionPlanningError& error) {
+  using intrinsic_proto::motion_planning::v1::ErrorContext;
+  if (error.has_collision_error()) {
+    const auto ctx = error.collision_error().error_context();
+    return ctx == ErrorContext::INITIAL_STATE_COLLISION ||
+           ctx == ErrorContext::TRAJECTORY_PLANNING_INITIAL_STATE_COLLISION;
+  }
+  if (error.has_joint_limit_error()) {
+    return error.joint_limit_error().error_context() ==
+           ErrorContext::INITIAL_CONF_VALIDATION;
+  }
+  return false;
 }
 
-absl::Status PlanAndExecuteMotion(
+bool IsCollisionOrUnreachable(
+    const intrinsic_proto::motion_planning::v1::MotionPlanningError& error) {
+  if (IsInitialStateError(error)) {
+    return false;
+  }
+  if (error.has_collision_error() || error.has_joint_limit_error() ||
+      error.has_fine_path_ik_error() ||
+      error.has_linear_cartesian_path_planning_error()) {
+    return true;
+  }
+  if (error.has_ik_error()) {
+    using intrinsic_proto::motion_planning::v1::ErrorContext;
+    const auto ctx = error.ik_error().error_context();
+    return ctx == ErrorContext::IK_COLLISION ||
+           ctx == ErrorContext::IK_NO_SOLUTIONS_FOUND ||
+           ctx == ErrorContext::IK_NO_SOLUTIONS_FOUND_W_COLLISION_CHECKING;
+  }
+  return false;
+}
+
+// Classifies an error returned directly by `MotionPlannerClient::ComputeIk` or
+// `PlanTrajectory`. Returns true only for pose-specific collision, joint-limit,
+// or unreachable planning failures (excluding initial-state, cancellation,
+// transport, and auth errors). When `allow_bare_timeout_or_not_found` is true
+// (used for `PlanTrajectory`), bare `DEADLINE_EXCEEDED` / `NOT_FOUND` statuses
+// without a motion planning payload are treated as skippable.
+bool IsSkippablePlanningError(const absl::Status& status,
+                              bool allow_bare_timeout_or_not_found) {
+  if (status.ok()) {
+    return false;
+  }
+  if (absl::IsCancelled(status) || absl::IsUnavailable(status) ||
+      absl::IsPermissionDenied(status) || absl::IsUnauthenticated(status)) {
+    return false;
+  }
+  bool has_motion_error_payload = false;
+  bool has_initial_state_error = false;
+  bool has_unreachable_error = false;
+  status.ForEachPayload([&](absl::string_view type_url,
+                            const absl::Cord& payload) {
+    if (absl::StrContains(type_url, "MotionPipelineError")) {
+      has_motion_error_payload = true;
+      intrinsic_proto::motion_planning::v1::MotionPipelineError err;
+      if (err.ParseFromCord(payload)) {
+        if (absl::c_any_of(err.motion_planning_error(), IsInitialStateError)) {
+          has_initial_state_error = true;
+        }
+        if (absl::c_any_of(err.motion_planning_error(),
+                           IsCollisionOrUnreachable)) {
+          has_unreachable_error = true;
+        }
+      }
+    } else if (absl::StrContains(type_url, "MotionPlanningError")) {
+      has_motion_error_payload = true;
+      intrinsic_proto::motion_planning::v1::MotionPlanningError err;
+      if (err.ParseFromCord(payload)) {
+        if (IsInitialStateError(err)) {
+          has_initial_state_error = true;
+        } else if (IsCollisionOrUnreachable(err)) {
+          has_unreachable_error = true;
+        }
+      }
+    }
+  });
+  if (has_motion_error_payload) {
+    return !has_initial_state_error && has_unreachable_error;
+  }
+  return allow_bare_timeout_or_not_found &&
+         (absl::IsDeadlineExceeded(status) || absl::IsNotFound(status));
+}
+
+struct PreparedMotion {
+  intrinsic_proto::motion_planning::v1::RobotSpecification robot_specification;
+  intrinsic_proto::motion_planning::v1::MotionSpecification motion_specs;
+};
+
+absl::StatusOr<PreparedMotion> PrepareMotion(
     const intrinsic_proto::motion_planning::v1::GeometricConstraint& waypoint,
     const intrinsic_proto::world::TransformNodeReference& default_tool,
     const intrinsic_proto::world::TransformNodeReference& default_frame,
     const CalibrationRobotMotionConfig& config, ExecuteContext& context) {
-  LOG(INFO) << "Executing robot move.";
-
   // 1. Get the starting joint configuration to use. Prefer the last commanded
   // position from ICON if available, otherwise use the sensed position.
   icon::Client icon_client(config.icon_channel);
@@ -100,9 +196,9 @@ absl::Status PlanAndExecuteMotion(
       world.UpdateCartesianLimits(config.robot, default_cartesian_limits));
 
   // 4. Build the MotionSpecification directly.
-  intrinsic_proto::motion_planning::v1::MotionSpecification motion_specs;
+  PreparedMotion prepared;
   intrinsic_proto::motion_planning::v1::MotionSegment* segment =
-      motion_specs.add_motion_segments();
+      prepared.motion_specs.add_motion_segments();
 
   segment->mutable_collision_settings()->set_disable_collision_checking(
       config.disable_collision_checking);
@@ -122,6 +218,10 @@ absl::Status PlanAndExecuteMotion(
     if (!cartesian_pose.has_target_frame()) {
       *cartesian_pose.mutable_target_frame() = default_frame;
     }
+    INTR_RETURN_IF_ERROR(
+        world.GetTransformNode(cartesian_pose.moving_frame()).status());
+    INTR_RETURN_IF_ERROR(
+        world.GetTransformNode(cartesian_pose.target_frame()).status());
   }
 
   if (config.motion_type == intrinsic_proto::skills::MOTION_TYPE_JOINT) {
@@ -133,29 +233,58 @@ absl::Status PlanAndExecuteMotion(
         intrinsic_proto::motion_planning::v1::MotionSegment::LINEAR);
   }
 
-  // 5. Plan the trajectory.
-  intrinsic_proto::motion_planning::v1::RobotSpecification robot_specification =
+  prepared.robot_specification =
       ::intrinsic::motion_planning::CreateRobotSpecification(
           config.robot, starting_configuration);
+  return prepared;
+}
 
+struct PlanAndExecuteResult {
+  absl::Status status;
+  bool skippable_planning_failure = false;
+  bool execution_started = false;
+};
+
+PlanAndExecuteResult PlanAndExecuteMotion(
+    const intrinsic_proto::motion_planning::v1::GeometricConstraint& waypoint,
+    const intrinsic_proto::world::TransformNodeReference& default_tool,
+    const intrinsic_proto::world::TransformNodeReference& default_frame,
+    const CalibrationRobotMotionConfig& config, ExecuteContext& context) {
+  LOG(INFO) << "Executing robot move.";
+
+  absl::StatusOr<PreparedMotion> prepared =
+      PrepareMotion(waypoint, default_tool, default_frame, config, context);
+  if (!prepared.ok()) {
+    return {.status = std::move(prepared).status()};
+  }
+
+  // 5. Plan the trajectory.
   motion_planning::MotionPlannerClient::MotionPlanningOptions planning_options;
-  INTR_ASSIGN_OR_RETURN(const auto trajectory_result,
-                        config.motion_planner.PlanTrajectory(
-                            robot_specification, motion_specs, planning_options,
-                            "skills.CalibrationRobotMotion",
-                            context.logging_context().data_logger_context));
+  absl::StatusOr<motion_planning::MotionPlannerClient::PlanTrajectoryResult>
+      trajectory_result = config.motion_planner.PlanTrajectory(
+          prepared->robot_specification, prepared->motion_specs,
+          planning_options, "skills.CalibrationRobotMotion",
+          context.logging_context().data_logger_context);
+  if (!trajectory_result.ok()) {
+    const bool skippable = IsSkippablePlanningError(
+        trajectory_result.status(), /*allow_bare_timeout_or_not_found=*/true);
+    return {
+        .status = std::move(trajectory_result).status(),
+        .skippable_planning_failure = skippable,
+    };
+  }
 
-  if (trajectory_result.trajectory.state_size() == 0) {
+  if (trajectory_result->trajectory.state_size() == 0) {
     LOG(INFO) << "Trajectory is empty. We already reached desired position.";
-    return absl::OkStatus();
+    return {.status = absl::OkStatus()};
   }
 
   // 6. Execute the trajectory.
   LOG(INFO) << "Starting execution on the robot.";
   constexpr double kDefaultSettlingTimeoutSeconds = 2.0;
-  return motion_planning::ExecuteJointTrajectory(
+  absl::Status exec_status = motion_planning::ExecuteJointTrajectory(
       context.logging_context().data_logger_context, config.icon_channel,
-      config.arm_part_info.name, trajectory_result.trajectory,
+      config.arm_part_info.name, trajectory_result->trajectory,
       kDefaultSettlingTimeoutSeconds,
       /*use_is_settled_as_condition=*/true, context.canceller(),
       /*move_until_signal_params=*/std::nullopt,
@@ -163,9 +292,183 @@ absl::Status PlanAndExecuteMotion(
       nullptr
 
       ,
-      trajectory_result.motion_events
+      trajectory_result->motion_events
 
   );
+  return {
+      .status = std::move(exec_status),
+      .skippable_planning_failure = false,
+      .execution_started = true,
+  };
+}
+
+PlanAndExecuteResult ExecuteWaypointMove(
+    const intrinsic_proto::motion_planning::v1::GeometricConstraint& waypoint,
+    const intrinsic_proto::world::TransformNodeReference& default_tool,
+    const intrinsic_proto::world::TransformNodeReference& default_frame,
+    const CalibrationRobotMotionConfig& config, ExecuteContext& context) {
+  if (context.canceller().cancelled()) {
+    return {.status = absl::CancelledError("Motion was cancelled.")};
+  }
+
+  PlanAndExecuteResult result = PlanAndExecuteMotion(
+      waypoint, default_tool, default_frame, config, context);
+  if (result.status.ok()) {
+    if (result.execution_started) {
+      // TODO(b/261987487)
+      LOG(INFO) << "Waiting for one second to let robot motions settle down...";
+      absl::SleepFor(absl::Seconds(1));
+
+      // We need to sense the robot pose again, because the robot's pose might
+      // be stale in the world: b/208233733.
+      result.status = UpdateRobotJointPositions(config, context.object_world());
+    }
+    return result;
+  }
+
+  // On failure, skip the 1s settling sleep and preserve the primary failure
+  // status. If motion execution actually started, do a best-effort world sync
+  // so the object world reflects where the robot stopped.
+  if (result.execution_started) {
+    if (absl::Status update_status =
+            UpdateRobotJointPositions(config, context.object_world());
+        !update_status.ok()) {
+      LOG(WARNING)
+          << "Failed to update robot joint positions after failed move: "
+          << update_status;
+    }
+  }
+  return result;
+}
+
+}  // namespace
+
+absl::StatusOr<CalibrationRobotSetup> InitializeCalibrationRobot(
+    const intrinsic_proto::assets::v1::ResolvedDependency& robot_dependency,
+    const intrinsic_proto::world::ObjectReference& arm_part,
+    const intrinsic_proto::assets::v1::ResolvedDependency&
+        motion_planner_service,
+    ExecuteContext& context) {
+  world::ObjectWorldClient& world = context.object_world();
+
+  INTR_ASSIGN_OR_RETURN(motion_planning::MotionPlannerClient planner,
+                        GetMotionPlannerServiceAssetClient(
+                            world.GetWorldID(), motion_planner_service));
+
+  // Connect to ICON directly because the world joint state may be stale.
+  INTR_ASSIGN_OR_RETURN(
+      icon::IconResolvedDependency icon_dep,
+      icon::ConnectToIconResolvedDependency(robot_dependency));
+  INTR_ASSIGN_OR_RETURN(
+      icon::PositionPartWithObject part_with_object,
+      icon_dep.GetPositionPartAndKinematicObject(world, arm_part));
+  const world::KinematicObject& robot = part_with_object.kinematic_object;
+  INTR_ASSIGN_OR_RETURN(const world::Frame flange,
+                        robot.GetSingleIsoFlangeFrame());
+
+  icon::Client icon_client(icon_dep.channel);
+  INTR_ASSIGN_OR_RETURN(
+      intrinsic_proto::icon::PartStatus part_status,
+      icon_client.GetSinglePartStatus(part_with_object.part_name));
+  const eigenmath::VectorXd start_joints =
+      icon::GetCommandedOrSensedJointPosition(part_status);
+
+  INTR_RETURN_IF_ERROR(world.UpdateJointPositions(robot, start_joints));
+  INTR_ASSIGN_OR_RETURN(const Pose3d base_t_flange_initial,
+                        world.GetTransform(robot, flange));
+
+  intrinsic_proto::motion_planning::v1::GeometricConstraint waypoint_initial;
+  VectorXdToRepeatedDouble(
+      start_joints,
+      waypoint_initial.mutable_joint_position()->mutable_joints());
+
+  return CalibrationRobotSetup{
+      .robot = robot,
+      .flange = flange,
+      .arm_part_info =
+          ArmPartInformation{
+              .name = part_with_object.part_name,
+              .object = robot.ObjectReference(),
+          },
+      .icon_channel = std::move(icon_dep.channel),
+      .motion_planner = std::move(planner),
+      .start_joints = start_joints,
+      .base_t_flange_initial = base_t_flange_initial,
+      .waypoint_initial = std::move(waypoint_initial),
+  };
+}
+
+absl::StatusOr<std::optional<eigenmath::VectorXd>>
+ComputeReachableJointSolution(const Pose3d& base_t_flange,
+                              motion_planning::MotionPlannerClient& planner,
+                              const world::KinematicObject& robot,
+                              bool ensure_same_branch_ik,
+                              absl::string_view planning_log_tag) {
+  intrinsic_proto::world::CollisionSettings collision_settings;
+  intrinsic_proto::motion_planning::CartesianMotionTarget target;
+  *target.mutable_frame() = robot.TransformNodeReference();
+  INTR_ASSIGN_OR_RETURN(const world::Frame flange,
+                        robot.GetSingleIsoFlangeFrame());
+  *target.mutable_tool() = flange.TransformNodeReference();
+  *target.mutable_offset() = ToProto(base_t_flange);
+
+  auto ik_result =
+      planner.ComputeIk(robot, target,
+                        {.collision_settings = collision_settings,
+                         .ensure_same_branch = ensure_same_branch_ik});
+  if (!ik_result.ok()) {
+    if (IsSkippablePlanningError(ik_result.status(),
+                                 /*allow_bare_timeout_or_not_found=*/false)) {
+      return std::nullopt;
+    }
+    return std::move(ik_result).status();
+  }
+  if (ik_result->solutions.empty()) {
+    return std::nullopt;
+  }
+
+  auto robot_spec = motion_planning::CreateRobotSpecification(
+      robot, /*start_configuration=*/std::nullopt);
+  intrinsic_proto::motion_planning::v1::MotionSpecification motion_spec;
+  auto* seg = motion_spec.add_motion_segments();
+  *seg->mutable_target()->mutable_joint_position() =
+      icon::ToJointVecProto(ik_result->solutions[0]);
+  const auto limits = icon::ToProto(CartesianLimits::Unlimited());
+  seg->mutable_cartesian_limits()->set_max_rotational_acceleration(
+      limits.max_rotational_acceleration());
+  seg->mutable_cartesian_limits()->set_max_rotational_velocity(
+      limits.max_rotational_velocity());
+  seg->mutable_cartesian_limits()->set_max_translational_velocity(
+      limits.max_translational_velocity().at(0));
+  seg->mutable_cartesian_limits()->set_max_translational_acceleration(
+      limits.max_translational_acceleration().at(0));
+
+  absl::Status plan_status =
+      planner
+          .PlanTrajectory(robot_spec, motion_spec,
+                          {.path_planning_time_out = 10.0},
+                          std::string(planning_log_tag))
+          .status();
+  if (!plan_status.ok()) {
+    if (IsSkippablePlanningError(plan_status,
+                                 /*allow_bare_timeout_or_not_found=*/true)) {
+      return std::nullopt;
+    }
+    return plan_status;
+  }
+  return ik_result->solutions[0];
+}
+
+absl::Status UpdateRobotJointPositions(
+    const CalibrationRobotMotionConfig& config,
+    world::ObjectWorldClient& world) {
+  icon::Client icon_client(config.icon_channel);
+  INTR_ASSIGN_OR_RETURN(
+      intrinsic_proto::icon::PartStatus part_status,
+      icon_client.GetSinglePartStatus(config.arm_part_info.name));
+  const eigenmath::VectorXd joint_values =
+      icon::GetSensedJointPosition(part_status);
+  return world.UpdateJointPositions(config.robot, joint_values);
 }
 
 absl::Status MoveToWaypoint(
@@ -173,27 +476,28 @@ absl::Status MoveToWaypoint(
     const intrinsic_proto::world::TransformNodeReference& default_tool,
     const intrinsic_proto::world::TransformNodeReference& default_frame,
     const CalibrationRobotMotionConfig& config, ExecuteContext& context) {
-  if (context.canceller().cancelled()) {
-    return absl::CancelledError("Motion was cancelled.");
+  return ExecuteWaypointMove(waypoint, default_tool, default_frame, config,
+                             context)
+      .status;
+}
+
+absl::StatusOr<MoveOutcome> TryMoveToWaypoint(
+    const intrinsic_proto::motion_planning::v1::GeometricConstraint& waypoint,
+    const intrinsic_proto::world::TransformNodeReference& default_tool,
+    const intrinsic_proto::world::TransformNodeReference& default_frame,
+    const CalibrationRobotMotionConfig& config, ExecuteContext& context) {
+  PlanAndExecuteResult result = ExecuteWaypointMove(
+      waypoint, default_tool, default_frame, config, context);
+  if (result.status.ok()) {
+    return MoveOutcome{.reached = true};
   }
-
-  absl::Status status = PlanAndExecuteMotion(waypoint, default_tool,
-                                             default_frame, config, context);
-
-  if (!status.ok()) {
-    LOG(INFO) << "Could not reach requested joint configuration. Skipping."
-              << status.message();
+  if (result.skippable_planning_failure) {
+    return MoveOutcome{
+        .reached = false,
+        .skip_reason = result.status.ToString(),
+    };
   }
-  // TODO(b/261987487)
-  LOG(INFO) << "Waiting for one second to let robot motions settle down...";
-  absl::SleepFor(absl::Seconds(1));
-
-  // We need to sense the robot pose again, because the robot's pose might
-  // be stale in the world: b/208233733.
-  INTR_RETURN_IF_ERROR(
-      UpdateRobotJointPositions(config, context.object_world()));
-
-  return status;
+  return std::move(result).status;
 }
 
 }  // namespace skills

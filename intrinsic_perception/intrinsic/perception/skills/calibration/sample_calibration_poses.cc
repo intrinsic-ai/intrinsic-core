@@ -20,36 +20,23 @@
 #include <random>
 #include <vector>
 
-#include "absl/algorithm/container.h"
 #include "absl/log/log.h"
 #include "absl/random/random.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
-#include "absl/strings/match.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
 #include "absl/synchronization/mutex.h"
 #include "google/protobuf/message.h"
-#include "intrinsic/assets/proto/v1/resolved_dependency.pb.h"
 #include "intrinsic/eigenmath/types.h"
-#include "intrinsic/icon/cc_client/client.h"
-#include "intrinsic/icon/equipment/resolved_dependency_utils.h"
-#include "intrinsic/icon/proto/cart_space_conversion.h"
-#include "intrinsic/icon/proto/eigen_conversion.h"
-#include "intrinsic/icon/proto/part_status.pb.h"
-#include "intrinsic/icon/utils/arm_utils.h"
-#include "intrinsic/kinematics/types/cartesian_limits.h"
 #include "intrinsic/math/pose3.h"
 #include "intrinsic/math/proto_conversion.h"
 #include "intrinsic/math/units.h"
 #include "intrinsic/motion_planning/motion_planner_client.h"
 #include "intrinsic/motion_planning/proto/v1/geometric_constraints.pb.h"
-#include "intrinsic/motion_planning/proto/v1/motion_planning_error.pb.h"
-#include "intrinsic/motion_planning/proto/v1/motion_specification.pb.h"
-#include "intrinsic/motion_planning/service/motion_planner_service_asset_utils.h"
-#include "intrinsic/motion_planning/skills/motion_planning_util.h"
 #include "intrinsic/perception/calibration/pose_sampling.h"
 #include "intrinsic/perception/proto/v1/camera_setup.pb.h"
+#include "intrinsic/perception/skills/calibration/calibration_robot_motion_utils.h"
 #include "intrinsic/perception/skills/calibration/sample_calibration_poses.pb.h"
 #include "intrinsic/skills/cc/skill_interface.h"
 #include "intrinsic/skills/proto/footprint.pb.h"
@@ -61,9 +48,7 @@
 #include "intrinsic/world/objects/kinematic_object.h"
 #include "intrinsic/world/objects/object_world_client.h"
 #include "intrinsic/world/objects/object_world_ids.h"
-#include "intrinsic/world/objects/transform_node.h"
 #include "intrinsic/world/objects/world_object.h"
-#include "intrinsic/world/proto/collision_settings.pb.h"
 #include "intrinsic/world/util/object_reference_utils.h"
 
 namespace intrinsic::skills {
@@ -77,59 +62,6 @@ namespace {
 using intrinsic_proto::perception::v1::CAMERA_SETUP_UNSPECIFIED;
 
 constexpr int kNumTriedPosesPerRequestedSample = 10;
-
-// Returns true if the motion planning error indicates a collision or
-// unreachable/out of limits planning failure.
-bool IsCollisionOrUnreachable(
-    const intrinsic_proto::motion_planning::v1::MotionPlanningError& error) {
-  if (error.has_collision_error() || error.has_joint_limit_error() ||
-      error.has_fine_path_ik_error() ||
-      error.has_linear_cartesian_path_planning_error()) {
-    return true;
-  }
-  if (error.has_ik_error()) {
-    using intrinsic_proto::motion_planning::v1::ErrorContext;
-    const auto context = error.ik_error().error_context();
-    return context == ErrorContext::IK_COLLISION ||
-           context == ErrorContext::IK_NO_SOLUTIONS_FOUND ||
-           context == ErrorContext::IK_NO_SOLUTIONS_FOUND_W_COLLISION_CHECKING;
-  }
-  return false;
-};
-
-// Returns true if the status indicates a collision or unreachable/out of limits
-// planning failure.
-bool HasCollisionOrUnreachableError(const absl::Status& status) {
-  // Some PlanTrajectory failures (e.g., path planning timeouts or planners
-  // returning no solution) do not attach a MotionPlanningError payload, so
-  // they are not caught by the payload check below.
-  if (absl::IsDeadlineExceeded(status) || absl::IsNotFound(status)) {
-    return true;
-  }
-  bool has_collision_or_unreachable_error = false;
-  status.ForEachPayload(
-      [&](absl::string_view type_url, const absl::Cord& payload) {
-        if (has_collision_or_unreachable_error) return;
-        has_collision_or_unreachable_error = [&]() {
-          if (absl::StrContains(type_url, "MotionPipelineError")) {
-            intrinsic_proto::motion_planning::v1::MotionPipelineError error;
-            static_cast<void>(
-                error.ParseFromCord(payload));  // TODO: Handle return value
-            if (absl::c_any_of(error.motion_planning_error(),
-                               IsCollisionOrUnreachable))
-              return true;
-          }
-          if (absl::StrContains(type_url, "MotionPlanningError")) {
-            intrinsic_proto::motion_planning::v1::MotionPlanningError error;
-            static_cast<void>(
-                error.ParseFromCord(payload));  // TODO: Handle return value
-            if (IsCollisionOrUnreachable(error)) return true;
-          }
-          return false;
-        }();
-      });
-  return has_collision_or_unreachable_error;
-}
 
 absl::Status ValidateParams(
     const intrinsic_proto::skills::SampleCalibrationPosesParams& params) {
@@ -195,118 +127,6 @@ struct PoseWithJointConfiguration {
   std::optional<Pose3d> base_t_flange;
   std::optional<eigenmath::VectorXd> joint_configuration;
 };
-
-// Sample poses for pre-calibration. The sequence is
-// deterministic so that repeated calls to this skill can be relied upon - even
-// though we used unplanned moves.
-std::vector<PoseWithJointConfiguration> SamplePreCalibrationPoses(
-    const Pose3d& base_t_flange_initial, const double max_distance,
-    const double max_angle_degrees) {
-  const std::vector<eigenmath::Vector3d> offsets_uniform = {
-      eigenmath::Vector3d(1, 0, 0),       eigenmath::Vector3d(0, 1, 0),
-      eigenmath::Vector3d(0, 0, 1),       eigenmath::Vector3d(-1, 0, 0),
-      eigenmath::Vector3d(0, -1, 0),      eigenmath::Vector3d(0, 0, -1),
-      eigenmath::Vector3d(0.5, 0.5, 0.5), eigenmath::Vector3d(-0.5, -0.5, -0.5),
-  };
-  // A different rotation axis corresponding to each offset vector. Can be any
-  // deterministic sequence of vectors, so we just re-use the offset vectors as
-  // axes.
-  const std::vector<eigenmath::Vector3d>& rotation_axes = offsets_uniform;
-
-  std::vector<PoseWithJointConfiguration> result;
-  result.reserve(offsets_uniform.size());
-  for (int i = 0; i < offsets_uniform.size(); i++) {
-    // Compute offset poses from the initial pose of the flange. The offset
-    // poses are 'max_distance' away from the initial pose and rotated about
-    // different axes by 'max_angle_degrees'.
-    // Note that the offsets are relative to the robot's flange frame and not to
-    // the calibration object attached to the robot. This is because the
-    // calibration object cannot be assumed to have a correct pose in the world.
-    Pose3d flange_t_calibration_pose;
-    flange_t_calibration_pose.translation() = max_distance * offsets_uniform[i];
-    flange_t_calibration_pose.setRotationMatrix(
-        Eigen::AngleAxisd(DegToRad(max_angle_degrees),
-                          rotation_axes[i].normalized())
-            .matrix());
-
-    // Combine 'base_t_flange_initial' with 'flange_t_calibration_pose' such
-    // that the rotation of 'flange_t_calibration_pose' is relative to the
-    // robot's base frame.
-    result.emplace_back(PoseWithJointConfiguration{
-        .base_t_flange = Pose3d(flange_t_calibration_pose.rotationMatrix() *
-                                    base_t_flange_initial.rotationMatrix(),
-                                flange_t_calibration_pose.translation() +
-                                    base_t_flange_initial.translation())});
-  }
-  return result;
-}
-
-// Computes possible joint space solution for the given base_t_flange
-// pose, which can also be reached by a planned motion.
-absl::StatusOr<eigenmath::VectorXd> ComputeJointSpaceSolution(
-    const Pose3d& base_t_flange, motion_planning::MotionPlannerClient& planner,
-    const world::KinematicObject& robot, const bool ensure_same_branch_ik) {
-  // TODO(darkoz): Add collision settings to skill params.
-  intrinsic_proto::world::CollisionSettings collision_settings;
-  intrinsic_proto::motion_planning::CartesianMotionTarget cartesian_target;
-  *cartesian_target.mutable_frame() = robot.TransformNodeReference();
-  *cartesian_target.mutable_tool() =
-      robot.GetSingleIsoFlangeFrame()->TransformNodeReference();
-  *cartesian_target.mutable_offset() = ToProto(base_t_flange);
-
-  // Compute collision-free same branch IK solutions for the given pose.
-  auto ik_result =
-      planner.ComputeIk(robot, cartesian_target,
-                        {.collision_settings = collision_settings,
-                         .ensure_same_branch = ensure_same_branch_ik});
-
-  // If pose is reachable, check whether a path is feasible to the first IK
-  // solution.
-  if (ik_result.ok() && !ik_result.value().solutions.empty()) {
-    // Construct RobotSpecification for planning a trajectory.
-    // It is fine to use inf Cartesian limits because that is the default if
-    // nothing is set. The planned trajectory is only used to validate if there
-    // is a feasible motion to the IK solution of the sampled pose.
-    auto robot_specification =
-        ::intrinsic::motion_planning::CreateRobotSpecification(
-            robot, /*start_configuration=*/std::nullopt);
-
-    // Construct MotionSpecification for planning a trajectory to the IK
-    // solution.
-    intrinsic_proto::motion_planning::v1::MotionSpecification
-        motion_specification;
-    auto motion_segment = motion_specification.add_motion_segments();
-    *motion_segment->mutable_target()->mutable_joint_position() =
-        icon::ToJointVecProto(ik_result.value().solutions[0]);
-    auto cart_limits = icon::ToProto(CartesianLimits::Unlimited());
-    motion_segment->mutable_cartesian_limits()->set_max_rotational_acceleration(
-        cart_limits.max_rotational_acceleration());
-    motion_segment->mutable_cartesian_limits()->set_max_rotational_velocity(
-        cart_limits.max_rotational_velocity());
-    motion_segment->mutable_cartesian_limits()->set_max_translational_velocity(
-        cart_limits.max_translational_velocity().at(0));
-    motion_segment->mutable_cartesian_limits()
-        ->set_max_translational_acceleration(
-            cart_limits.max_translational_acceleration().at(0));
-
-    // Plan trajectory.
-    auto trajectory_result = planner.PlanTrajectory(
-        robot_specification, motion_specification,
-        {.path_planning_time_out = 10.0},
-        "skills.SampleCalibrationPoses/ComputeJointSpaceSolution");
-
-    // Return the IK solution if trajectory planning is successful.
-    if (trajectory_result.ok()) {
-      return ik_result.value().solutions[0];
-    }
-
-    // Return the status if trajectory planning failed. This means that there is
-    // no feasible motion to the joint configuration.
-    return trajectory_result.status();
-  }
-
-  return ik_result.status();
-}
 
 // Randomly samples n reachable and collision-free poses, where n is the amount
 // of requested samples, based on 'randomized_box_params'. The sampled poses are
@@ -381,34 +201,31 @@ absl::StatusOr<std::vector<PoseWithJointConfiguration>> SampleRandomWaypoints(
                  DegToRad(rotation_randomization_roll_angle_degrees)},
             engine);
       }
-      auto joint_space_solution = ComputeJointSpaceSolution(
-          base_t_obj_unchecked, planner, robot, ensure_same_branch_ik);
-      absl::StatusOr<PoseWithJointConfiguration> checked_pose;
-      if (joint_space_solution.ok()) {
-        checked_pose = PoseWithJointConfiguration{
-            .base_t_flange = base_t_obj_unchecked,
-            .joint_configuration = joint_space_solution.value(),
-        };
-      } else {
-        checked_pose = joint_space_solution.status();
-      }
+      absl::StatusOr<std::optional<eigenmath::VectorXd>> joint_space_solution =
+          ComputeReachableJointSolution(
+              base_t_obj_unchecked, planner, robot, ensure_same_branch_ik,
+              "skills.SampleCalibrationPoses/ComputeJointSpaceSolution");
 
       absl::MutexLock lock(mutex);
-      if (HasCollisionOrUnreachableError(checked_pose.status())) {
-        // If the sampled pose cannot be reached or is in collision, skip it.
-        continue;
-      } else if (!checked_pose.ok()) {
+      if (!joint_space_solution.ok()) {
         // If we encountered an actual error set the error status for
         // communication to other threads and exit.
-        error_status = checked_pose.status();
+        error_status = joint_space_solution.status();
         break;
+      }
+      if (!joint_space_solution->has_value()) {
+        // If the sampled pose cannot be reached or is in collision, skip it.
+        continue;
       }
       // If we found enough valid poses, exit.
       if (valid_waypoints.size() == num_samples) {
         break;
       }
       // If we made it this far, we have a valid pose - save it.
-      valid_waypoints.push_back(*checked_pose);
+      valid_waypoints.push_back(PoseWithJointConfiguration{
+          .base_t_flange = base_t_obj_unchecked,
+          .joint_configuration = std::move(**joint_space_solution),
+      });
     }
   };
 
@@ -461,48 +278,29 @@ SampleCalibrationPoses::ExecuteWithRandomEngine(const ExecuteRequest& request,
   world::ObjectWorldClient& world = context.object_world();
 
   INTR_ASSIGN_OR_RETURN(
-      motion_planning::MotionPlannerClient planner,
-      GetMotionPlannerServiceAssetClient(world.GetWorldID(),
-                                         params.motion_planner_service()));
+      CalibrationRobotSetup robot_setup,
+      InitializeCalibrationRobot(params.robot(), params.arm_part(),
+                                 params.motion_planner_service(), context));
+  const world::KinematicObject& robot = robot_setup.robot;
+  const world::Frame& flange = robot_setup.flange;
+  const Pose3d& base_t_flange_initial = robot_setup.base_t_flange_initial;
 
-  // Connect to robot's ICON server.
-  INTR_ASSIGN_OR_RETURN(icon::IconResolvedDependency icon_resolved_dependency,
-                        icon::ConnectToIconResolvedDependency(params.robot()));
-
-  INTR_ASSIGN_OR_RETURN(
-      icon::PositionPartWithObject part_with_object,
-      icon_resolved_dependency.GetPositionPartAndKinematicObject(
-          world, params.arm_part()));
-
-  const world::KinematicObject& robot = part_with_object.kinematic_object;
-  INTR_ASSIGN_OR_RETURN(const world::Frame flange,
-                        robot.GetSingleIsoFlangeFrame());
   INTR_ASSIGN_OR_RETURN(const world::WorldObject calibration_object,
                         world.GetObject(params.calibration_object()));
-
-  // Backup initial robot joint configuration so robot can return to this
-  // configuration after calibration.
-  // We need to talk to ICON directly because the world could be stale.
-  icon::Client icon_client(icon_resolved_dependency.channel);
-  INTR_ASSIGN_OR_RETURN(
-      intrinsic_proto::icon::PartStatus part_status,
-      icon_client.GetSinglePartStatus(part_with_object.part_name));
-  const eigenmath::VectorXd robot_start_joint_configuration =
-      icon::GetSensedJointPosition(part_status);
-
-  // Update the joint positions in the world from the sensed joint positions.
-  INTR_RETURN_IF_ERROR(
-      world.UpdateJointPositions(robot, robot_start_joint_configuration));
-  INTR_ASSIGN_OR_RETURN(const Pose3d base_t_flange_initial,
-                        world.GetTransform(robot, flange));
 
   std::vector<PoseWithJointConfiguration> sampled_waypoints;
   if (params.has_pre_calibration_params()) {
     const ::intrinsic_proto::skills::PreCalibrationParams&
         sampling_strategy_params = params.pre_calibration_params();
-    sampled_waypoints = SamplePreCalibrationPoses(
-        base_t_flange_initial, sampling_strategy_params.max_distance(),
-        sampling_strategy_params.max_angle_degrees());
+    const std::vector<Pose3d> precalib_poses =
+        perception::BuildPreCalibrationPoses(
+            base_t_flange_initial, sampling_strategy_params.max_distance(),
+            sampling_strategy_params.max_angle_degrees());
+    sampled_waypoints.reserve(precalib_poses.size());
+    for (const Pose3d& pose : precalib_poses) {
+      sampled_waypoints.push_back(
+          PoseWithJointConfiguration{.base_t_flange = pose});
+    }
   } else if (params.has_randomized_box_params()) {
     INTR_ASSIGN_OR_RETURN(
         const world::WorldObject camera,
@@ -511,6 +309,7 @@ SampleCalibrationPoses::ExecuteWithRandomEngine(const ExecuteRequest& request,
         sampling_strategy_params = params.randomized_box_params();
     const eigenmath::VectorXd sample_box_halfsize = RepeatedDoubleToVectorXd(
         sampling_strategy_params.sample_box_halfsize().value());
+    motion_planning::MotionPlannerClient& planner = robot_setup.motion_planner;
     INTR_ASSIGN_OR_RETURN(
         sampled_waypoints,
         SampleRandomWaypoints(
