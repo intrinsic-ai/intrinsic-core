@@ -341,6 +341,9 @@ func RuntimeToHardwareDevice(rtr *resourcetyperuntimepb.ResourceTypeRuntime) (*h
 	if rtr.GetServiceDef() == nil {
 		return nil, fmt.Errorf("runtime is missing Service definition")
 	}
+	if rtr.GetMetadata() == nil {
+		return nil, fmt.Errorf("runtime is missing Metadata")
+	}
 
 	phdm := &hardwaredevicemanifestpb.ProcessedHardwareDeviceManifest{
 		Metadata: metadata.AssetMetadataToHardwareDeviceMetadata(rtr.GetMetadata()),
@@ -597,6 +600,15 @@ func SkillToRuntime(ctx context.Context, skill *processedskillmanifestpb.Process
 
 // ProcessToRuntime converts ProcessAsset to ResourceTypeRuntime.
 func ProcessToRuntime(ctx context.Context, process *processassetpb.ProcessAsset, options ...ToRuntimeOption) (*resourcetyperuntimepb.ResourceTypeRuntime, error) {
+	if process == nil {
+		return nil, status.Error(codes.InvalidArgument, "process asset cannot be nil")
+	}
+	if process.GetMetadata() == nil {
+		return nil, status.Error(codes.InvalidArgument, "process asset metadata cannot be nil")
+	}
+	if process.GetMetadata().GetIdVersion() == nil {
+		return nil, status.Error(codes.InvalidArgument, "process asset metadata id_version cannot be nil")
+	}
 	opts, err := resolveToRuntimeOptions(process, options)
 	if err != nil {
 		return nil, err
@@ -759,6 +771,15 @@ func SceneObjectToRuntime(ctx context.Context, sceneObject *sceneobjectmanifestp
 
 // DataToRuntime converts DataAsset to ResourceTypeRuntime.
 func DataToRuntime(ctx context.Context, data *dataassetpb.DataAsset, options ...ToRuntimeOption) (*resourcetyperuntimepb.ResourceTypeRuntime, error) {
+	if data == nil {
+		return nil, status.Error(codes.InvalidArgument, "data asset cannot be nil")
+	}
+	if data.GetMetadata() == nil {
+		return nil, status.Error(codes.InvalidArgument, "data asset metadata cannot be nil")
+	}
+	if data.GetMetadata().GetIdVersion() == nil {
+		return nil, status.Error(codes.InvalidArgument, "data asset metadata id_version cannot be nil")
+	}
 	opts, err := resolveToRuntimeOptions(data, options)
 	if err != nil {
 		return nil, err
