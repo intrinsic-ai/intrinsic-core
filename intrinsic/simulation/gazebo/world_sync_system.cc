@@ -14,12 +14,16 @@
 
 #include "intrinsic/simulation/gazebo/world_sync_system.h"
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
+#include "Eigen/Geometry"
 #include "absl/base/log_severity.h"
 #include "absl/base/macros.h"
 #include "absl/container/flat_hash_map.h"
@@ -36,21 +40,33 @@
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
 #include "absl/types/span.h"
-#include "google/rpc/code.pb.h"
 #include "grpcpp/client_context.h"
 #include "grpcpp/support/status.h"
 #include "gz/common/Profiler.hh"
+#include "gz/math/Pose3.hh"
+#include "gz/math/Vector3.hh"
+#include "gz/math/eigen3/Conversions.hh"
 #include "gz/sim/Entity.hh"
 #include "gz/sim/EntityComponentManager.hh"
+#include "gz/sim/Model.hh"
 #include "gz/sim/System.hh"
 #include "gz/sim/Types.hh"
 #include "gz/sim/Util.hh"
+#include "gz/sim/components/AngularVelocityCmd.hh"
+#include "gz/sim/components/CanonicalLink.hh"
+#include "gz/sim/components/DetachableJoint.hh"
+#include "gz/sim/components/Joint.hh"
+#include "gz/sim/components/LinearVelocityCmd.hh"
 #include "gz/sim/components/Model.hh"
+#include "gz/sim/components/ParentEntity.hh"
+#include "gz/sim/components/ParentLinkName.hh"
 #include "gz/sim/components/Pose.hh"
 #include "intrinsic/math/pose3.h"
 #include "intrinsic/math/proto_conversion.h"
 #include "intrinsic/platform/pubsub/pubsub.h"
 #include "intrinsic/simulation/gazebo/components/world_component.h"
+#include "intrinsic/simulation/gazebo/plugins/link_device_util.h"
+#include "intrinsic/simulation/gazebo/plugins/priority_constants.h"
 #include "intrinsic/simulation/gazebo/type_conversion.h"
 #include "intrinsic/util/grpc/grpc.h"
 #include "intrinsic/util/proto_time.h"
@@ -59,6 +75,7 @@
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/world/entity_id.h"
 #include "intrinsic/world/objects/object_world_client.h"
+#include "intrinsic/world/objects/object_world_ids.h"
 #include "intrinsic/world/objects/world_object.h"
 #include "intrinsic/world/proto/v1/pubsub_world_updates.pb.h"
 #include "intrinsic/world/util/tf_frame_util.h"
@@ -66,7 +83,17 @@
 namespace intrinsic {
 namespace simulation {
 
+using ::gz::sim::Entity;
+using ::gz::sim::EntityComponentManager;
+using ::gz::sim::kNullEntity;
+using ::gz::sim::components::DetachableJoint;
+
 namespace {
+// Must be strictly less than SimulationRuntime's WorldUpdateAck timeout (10s)
+// so Gazebo sends an explicit NACK and discards unapplied updates before the
+// platform times out and rolls back.
+constexpr absl::Duration kWorldUpdateApplyTimeout = absl::Seconds(5);
+
 using StreamInterface = grpc::ClientReaderWriterInterface<
     intrinsic_proto::simulation::v1::SimulatorSceneMessage,
     intrinsic_proto::simulation::v1::WorldMessage>;
@@ -190,9 +217,15 @@ absl::Status RunSyncWorldSession(
     StreamInterface& stream, std::string_view simulator_name,
     absl::AnyInvocable<
         absl::Status(const intrinsic_proto::simulation::v1::SessionAck&)>&
-        on_session_established) {
+        on_session_established,
+    absl::AnyInvocable<
+        absl::Status(const intrinsic_proto::simulation::v1::WorldUpdates&)>&
+        on_world_updates) {
   intrinsic_proto::simulation::v1::SimulatorSceneMessage init_msg;
-  init_msg.mutable_session_init()->set_simulator_name(simulator_name);
+  auto* session_init = init_msg.mutable_session_init();
+  session_init->set_simulator_name(simulator_name);
+  session_init->mutable_capabilities()->add_supported_world_updates(
+      intrinsic_proto::simulation::v1::WORLD_UPDATE_TYPE_ATTACH_OBJECT);
   if (!stream.Write(init_msg)) {
     return ToAbslStatus(stream.Finish());
   }
@@ -220,8 +253,17 @@ absl::Status RunSyncWorldSession(
 
   intrinsic_proto::simulation::v1::WorldMessage msg;
   while (stream.Read(&msg)) {
-    // Currently, we don't handle messages here. But need to keep the steam
-    // open to indicate that the sync is active (over pubsub).
+    if (msg.has_world_updates()) {
+      absl::Status update_status = on_world_updates(msg.world_updates());
+      intrinsic_proto::simulation::v1::SimulatorSceneMessage reply_msg;
+      auto* update_ack = reply_msg.mutable_world_update_ack();
+      update_ack->set_simulator_world_generation_id(
+          msg.world_updates().simulator_world_generation_id());
+      *update_ack->mutable_status() = ToGoogleRpcStatus(update_status);
+      if (!stream.Write(reply_msg)) {
+        return ToAbslStatus(stream.Finish());
+      }
+    }
   }
 
   return ToAbslStatus(stream.Finish());
@@ -233,6 +275,9 @@ void RunSyncWorldLoop(
     absl::AnyInvocable<
         absl::Status(const intrinsic_proto::simulation::v1::SessionAck&)>
         on_session_established,
+    absl::AnyInvocable<
+        absl::Status(const intrinsic_proto::simulation::v1::WorldUpdates&)>
+        on_world_updates,
     absl::AnyInvocable<void(const absl::Status&)> on_disconnected) {
   LOG(INFO) << "Starting RunSyncWorldLoop";
   while (!stop_token.stop_requested()) {
@@ -243,8 +288,8 @@ void RunSyncWorldLoop(
       break;
     }
 
-    absl::Status run_session_status =
-        RunSyncWorldSession(*stream, simulator_name, on_session_established);
+    absl::Status run_session_status = RunSyncWorldSession(
+        *stream, simulator_name, on_session_established, on_world_updates);
 
     on_disconnected(run_session_status);
 
@@ -316,65 +361,65 @@ absl::StatusOr<std::unique_ptr<WorldSyncSystem>> WorldSyncSystem::Create(
       simulator_name));
 
   // Launch background thread to handle streaming and connection retry loop
-  system->stream_connection_thread_ = std::make_unique<Thread>(
-      [sys = system.get(), stub = system->world_sync_stub_.get(),
-       name = system->simulator_name_,
-       pubsub = system->pubsub_](StopToken stop_token) {
-        RunSyncWorldLoop(
-            stop_token, name,
-            /*create_stream=*/
-            [sys, stub, stop_token]() -> std::unique_ptr<StreamInterface> {
-              auto ctx = std::make_unique<grpc::ClientContext>();
-              ConfigureClientContext(ctx.get());
-              ctx->set_deadline(absl::ToChronoTime(absl::InfiniteFuture()));
-              absl::MutexLock l(sys->stream_mutex_);
-              if (stop_token.stop_requested()) {
-                return nullptr;
-              }
-              sys->stream_context_ = std::move(ctx);
-              return stub->SyncWorld(sys->stream_context_.get());
-            },
-            /*on_session_established=*/
-            [sys,
-             pubsub](const intrinsic_proto::simulation::v1::SessionAck& ack)
-                -> absl::Status {
-              if (ack.simulator_world_id() !=
-                  sys->expected_simulator_world_id_) {
-                return absl::FailedPreconditionError(
-                    absl::StrCat("Simulator world ID mismatch. Expected: ",
-                                 sys->expected_simulator_world_id_,
-                                 ", got: ", ack.simulator_world_id()));
-              }
-              absl::MutexLock l(sys->stream_mutex_);
-              INTR_ASSIGN_OR_RETURN(
-                  auto publisher,
-                  pubsub->CreatePublisher(ack.state_updates_pubsub_topic_name(),
-                                          {}));
-              sys->stream_data_ = StreamData{
-                  .simulator_world_id = ack.simulator_world_id(),
-                  .pose_update_pubsub_topic =
-                      ack.state_updates_pubsub_topic_name(),
-                  .publisher = std::move(publisher),
-                  .pose_cache_invalidated = true,
-              };
-              return absl::OkStatus();
-            },
-            /*on_disconnected=*/
-            [sys](const absl::Status& status) {
-              absl::MutexLock l(sys->stream_mutex_);
-              if (status.ok()) {
-                LOG(ERROR) << "SyncWorld stream closed with Ok, this should "
-                              "not happen in practice!";
-                sys->stream_data_ =
-                    absl::AbortedError("SyncWorld stream was closed.");
-              } else {
-                LOG(WARNING) << "SyncWorld stream disconnected: " << status;
-                sys->stream_data_ = absl::Status(
-                    status.code(), absl::StrCat("SyncWorld stream failed: ",
-                                                status.message()));
-              }
-            });
-      });
+  system->stream_connection_thread_ = std::make_unique<
+      Thread>([sys = system.get(), stub = system->world_sync_stub_.get(),
+               name = system->simulator_name_,
+               pubsub = system->pubsub_](StopToken stop_token) {
+    RunSyncWorldLoop(
+        stop_token, name,
+        /*create_stream=*/
+        [sys, stub, stop_token]() -> std::unique_ptr<StreamInterface> {
+          auto ctx = std::make_unique<grpc::ClientContext>();
+          ConfigureClientContext(ctx.get());
+          ctx->set_deadline(absl::ToChronoTime(absl::InfiniteFuture()));
+          absl::MutexLock l(sys->stream_mutex_);
+          if (stop_token.stop_requested()) {
+            return nullptr;
+          }
+          sys->stream_context_ = std::move(ctx);
+          return stub->SyncWorld(sys->stream_context_.get());
+        },
+        /*on_session_established=*/
+        [sys, pubsub](const intrinsic_proto::simulation::v1::SessionAck& ack)
+            -> absl::Status {
+          if (ack.simulator_world_id() != sys->expected_simulator_world_id_) {
+            return absl::FailedPreconditionError(
+                absl::StrCat("Simulator world ID mismatch. Expected: ",
+                             sys->expected_simulator_world_id_,
+                             ", got: ", ack.simulator_world_id()));
+          }
+          absl::MutexLock l(sys->stream_mutex_);
+          INTR_ASSIGN_OR_RETURN(auto publisher,
+                                pubsub->CreatePublisher(
+                                    ack.state_updates_pubsub_topic_name(), {}));
+          sys->stream_data_ = StreamData{
+              .simulator_world_id = ack.simulator_world_id(),
+              .pose_update_pubsub_topic = ack.state_updates_pubsub_topic_name(),
+              .publisher = std::move(publisher),
+              .pose_cache_invalidated = true,
+          };
+          return absl::OkStatus();
+        },
+        /*on_world_updates=*/
+        [sys](const intrinsic_proto::simulation::v1::WorldUpdates& updates) {
+          return sys->ApplyWorldUpdates(updates);
+        },
+        /*on_disconnected=*/
+        [sys](const absl::Status& status) {
+          absl::MutexLock l(sys->stream_mutex_);
+          if (status.ok()) {
+            LOG(ERROR) << "SyncWorld stream closed with Ok, this should "
+                          "not happen in practice!";
+            sys->stream_data_ =
+                absl::AbortedError("SyncWorld stream was closed.");
+          } else {
+            LOG(WARNING) << "SyncWorld stream disconnected: " << status;
+            sys->stream_data_ = absl::Status(
+                status.code(),
+                absl::StrCat("SyncWorld stream failed: ", status.message()));
+          }
+        });
+  });
 
   return system;
 }
@@ -399,6 +444,7 @@ WorldSyncSystem::~WorldSyncSystem() {
   }
   {
     absl::MutexLock l(stream_mutex_);
+    stopping_ = true;
     if (stream_context_ != nullptr) {
       stream_context_->TryCancel();
     }
@@ -408,6 +454,61 @@ WorldSyncSystem::~WorldSyncSystem() {
 absl::Status WorldSyncSystem::stream_connection_status() {
   absl::MutexLock l(stream_mutex_);
   return stream_data_.status();
+}
+
+gz::sim::System::PriorityType WorldSyncSystem::ConfigurePriority() {
+  return plugins::kWorldSyncSystemPriority;
+}
+
+absl::Status WorldSyncSystem::ApplyWorldUpdates(
+    const intrinsic_proto::simulation::v1::WorldUpdates& updates) {
+  if (updates.updates().empty()) {
+    return absl::OkStatus();
+  }
+  if (updates.updates_size() > 1) {
+    return absl::UnimplementedError(
+        "Only a single WorldUpdate per request is currently supported.");
+  }
+  const intrinsic_proto::simulation::v1::WorldUpdate& update =
+      updates.updates(0);
+  if (update.update_case() ==
+      intrinsic_proto::simulation::v1::WorldUpdate::UPDATE_NOT_SET) {
+    return absl::InvalidArgumentError(
+        "WorldUpdate must specify an update operation.");
+  }
+  if (!update.has_attach_object()) {
+    return absl::UnimplementedError(
+        absl::StrCat("Unsupported WorldUpdate type: ", update.update_case()));
+  }
+
+  absl::MutexLock l(stream_mutex_);
+  if (stopping_) {
+    return absl::UnavailableError("WorldSyncSystem is shutting down.");
+  }
+  pending_world_update_ =
+      PendingWorldUpdate{.attach_update = update.attach_object()};
+  auto done = [this]() {
+    stream_mutex_.AssertReaderHeld();
+    return stopping_ || pending_world_update_->result.has_value();
+  };
+  if (!stream_mutex_.AwaitWithTimeout(absl::Condition(&done),
+                                      kWorldUpdateApplyTimeout)) {
+    const bool mutated_ecm = pending_world_update_->mutated_ecm;
+    pending_world_update_ = std::nullopt;
+    return mutated_ecm
+               ? absl::AbortedError(
+                     "Timed out applying world update after Gazebo mutations.")
+               : absl::DeadlineExceededError(
+                     "Timed out waiting for Gazebo to apply world update.");
+  }
+  if (!pending_world_update_->result.has_value()) {
+    pending_world_update_ = std::nullopt;
+    return absl::AbortedError(
+        "WorldSyncSystem stopped while applying world update.");
+  }
+  absl::Status status = *pending_world_update_->result;
+  pending_world_update_ = std::nullopt;
+  return status;
 }
 
 absl::Status WorldSyncSystem::RebuildPoseCache(
@@ -512,15 +613,253 @@ std::string WorldSyncSystem::GetScopedName(
   return name;
 }
 
+namespace {
+
+bool IsStaticOrAnchoredModel(const gz::sim::Model& model,
+                             const EntityComponentManager& ecm) {
+  return model.Static(ecm) ||
+         ecm.EntityByComponents(
+             gz::sim::components::Joint(),
+             gz::sim::components::ParentEntity(model.Entity()),
+             gz::sim::components::ParentLinkName(std::string("world"))) !=
+             kNullEntity;
+}
+
+absl::StatusOr<Entity> ResolveCanonicalLink(Entity model_entity,
+                                            std::string_view object_name,
+                                            const EntityComponentManager& ecm) {
+  const Entity link =
+      ecm.ComponentData<gz::sim::components::ModelCanonicalLink>(model_entity)
+          .value_or(kNullEntity);
+  if (link == kNullEntity || !ecm.HasEntity(link)) {
+    return absl::InternalError(
+        absl::StrCat("Object '", object_name, "' has no canonical link."));
+  }
+  return link;
+}
+
+}  // namespace
+
+absl::StatusOr<WorldSyncSystem::ResolvedAttachUpdate>
+WorldSyncSystem::ResolveAttachTarget(
+    const intrinsic_proto::simulation::v1::AttachObjectUpdate& attach,
+    const EntityComponentManager& ecm) {
+  if (attach.object_name().empty() || attach.parent_object_name().empty()) {
+    return absl::InvalidArgumentError(
+        "AttachObjectUpdate requires object_name and parent_object_name.");
+  }
+  const Entity child_model = ecm.EntityByComponents(
+      gz::sim::components::Model(), WorldObjectName(attach.object_name()));
+  if (child_model == kNullEntity) {
+    return absl::NotFoundError(absl::StrCat("Object '", attach.object_name(),
+                                            "' not found in Gazebo."));
+  }
+  if (gz::sim::topLevelModel(child_model, ecm) != child_model) {
+    return absl::FailedPreconditionError(absl::StrCat(
+        "Object '", attach.object_name(),
+        "' was attached to another object when the simulation was last "
+        "started or reset, so the simulator treats it as a fixed part of that "
+        "object. To attach or detach it in simulation, make it a direct child "
+        "of the world root before the simulation starts."));
+  }
+  if (IsStaticOrAnchoredModel(gz::sim::Model(child_model), ecm)) {
+    return absl::FailedPreconditionError(absl::StrCat(
+        "Object '", attach.object_name(),
+        "' is static or fixed to the world and cannot be attached or detached "
+        "in simulation."));
+  }
+  INTR_ASSIGN_OR_RETURN(
+      const Entity child_link,
+      ResolveCanonicalLink(child_model, attach.object_name(), ecm));
+
+  ResolvedAttachUpdate target{
+      .object_name = attach.object_name(),
+      .child_model = child_model,
+      .child_link = child_link,
+  };
+  if (attach.parent_object_name() == RootObjectName().value()) {
+    if (attach.has_parent_entity_t_object()) {
+      return absl::UnimplementedError(
+          "Setting target pose when detaching to root is not supported.");
+    }
+    if (!attach.parent_entity_name().empty()) {
+      return absl::InvalidArgumentError(
+          "parent_entity_name must be empty when detaching to root.");
+    }
+    return target;
+  }
+
+  if (attach.has_parent_entity_t_object()) {
+    INTR_ASSIGN_OR_RETURN(const Pose3d pose,
+                          FromProtoNormalized(attach.parent_entity_t_object()));
+    if (!pose.translation().allFinite()) {
+      return absl::InvalidArgumentError(
+          "AttachObjectUpdate parent_entity_t_object is not finite.");
+    }
+    target.parent_link_t_object = pose;
+  }
+
+  const Entity parent_model =
+      ecm.EntityByComponents(gz::sim::components::Model(),
+                             WorldObjectName(attach.parent_object_name()));
+  if (parent_model == kNullEntity) {
+    return absl::NotFoundError(absl::StrCat("Parent object '",
+                                            attach.parent_object_name(),
+                                            "' not found in Gazebo."));
+  }
+  if (child_model == parent_model) {
+    return absl::InvalidArgumentError(absl::StrCat(
+        "Cannot attach object '", attach.object_name(), "' to itself."));
+  }
+  if (attach.parent_entity_name().empty()) {
+    INTR_ASSIGN_OR_RETURN(
+        target.parent_link,
+        ResolveCanonicalLink(parent_model, attach.parent_object_name(), ecm));
+  } else {
+    INTR_ASSIGN_OR_RETURN(
+        target.parent_link,
+        GetLinkEntityFromRelativeScopedName(attach.parent_entity_name(),
+                                            kLinkDeviceLinkNameScopeSeparator,
+                                            parent_model, ecm),
+        _.SetPrepend() << "Parent object '" << attach.parent_object_name()
+                       << "' in Gazebo: ");
+  }
+  return target;
+}
+
+absl::StatusOr<bool> WorldSyncSystem::StepWorldUpdateInEcm(
+    PendingWorldUpdate& pending, EntityComponentManager& ecm) {
+  using Phase = PendingWorldUpdate::Phase;
+  auto validate_attach_entities =
+      [&ecm](const ResolvedAttachUpdate& attach) -> absl::Status {
+    if (!ecm.HasEntity(attach.child_model) ||
+        !ecm.HasEntity(attach.child_link) ||
+        !ecm.HasEntity(attach.parent_link)) {
+      return absl::AbortedError(absl::StrCat(
+          "Entity for object '", attach.object_name,
+          "' was removed from Gazebo before attachment completed."));
+    }
+    return absl::OkStatus();
+  };
+
+  if (pending.phase == Phase::kResolveAndRemoveJoints) {
+    INTR_ASSIGN_OR_RETURN(ResolvedAttachUpdate target,
+                          ResolveAttachTarget(pending.attach_update, ecm));
+
+    // Unconditionally take over any existing DetachableJoints targeting
+    // child_model (including OIM surface welds and FixedJointGripper grasps).
+    std::vector<Entity> existing_joints;
+    ecm.Each<DetachableJoint>(
+        [&](const Entity& joint_entity, const DetachableJoint* joint) {
+          if (gz::sim::topLevelModel(joint->Data().childLink, ecm) ==
+              target.child_model) {
+            existing_joints.push_back(joint_entity);
+          }
+          return true;
+        });
+
+    if (target.parent_link != kNullEntity) {
+      pending.attach = std::move(target);
+    }
+    for (const Entity joint_entity : existing_joints) {
+      INTR_RETURN_IF_ERROR(RemoveDetachableJoint(joint_entity, ecm));
+      pending.mutated_ecm = true;
+    }
+    pending.phase = Phase::kSetPose;
+    if (!existing_joints.empty()) {
+      // Yield one physics step for RemovePhysicsEntities to destroy the
+      // removed DetachableJoint(s) before moving or re-attaching.
+      return false;
+    }
+  }
+
+  if (pending.phase == Phase::kSetPose) {
+    if (pending.attach.has_value()) {
+      const ResolvedAttachUpdate& attach = *pending.attach;
+      INTR_RETURN_IF_ERROR(validate_attach_entities(attach));
+      if (attach.parent_link_t_object.has_value()) {
+        INTR_ASSIGN_OR_RETURN(
+            const Pose3d world_t_parent,
+            GzToIntrinsicChecked(gz::sim::worldPose(attach.parent_link, ecm)));
+        const Pose3d world_t_object =
+            world_t_parent * *attach.parent_link_t_object;
+        gz::sim::Model(attach.child_model)
+            .SetWorldPoseCmd(
+                ecm,
+                gz::math::Pose3d(
+                    gz::math::eigen3::convert(world_t_object.translation()),
+                    gz::math::eigen3::convert(
+                        Eigen::Quaterniond(world_t_object.quaternion()))));
+        // Zero velocity alongside WorldPoseCmd so residual momentum does not
+        // drift the pose before welding; Physics auto-removes both commands.
+        ecm.SetComponentData<gz::sim::components::LinearVelocityCmd>(
+            attach.child_model, gz::math::Vector3d::Zero);
+        ecm.SetComponentData<gz::sim::components::AngularVelocityCmd>(
+            attach.child_model, gz::math::Vector3d::Zero);
+        pending.mutated_ecm = true;
+        pending.phase = Phase::kAttachInEcm;
+        // Yield one physics step for Physics::Update to apply WorldPoseCmd.
+        return false;
+      }
+    }
+    pending.phase = Phase::kAttachInEcm;
+  }
+
+  if (pending.phase == Phase::kAttachInEcm && pending.attach.has_value()) {
+    const ResolvedAttachUpdate& attach = *pending.attach;
+    INTR_RETURN_IF_ERROR(validate_attach_entities(attach));
+    INTR_RETURN_IF_ERROR(
+        AddDetachableJoint(attach.parent_link, attach.child_link, ecm)
+            .status());
+    pending.mutated_ecm = true;
+  }
+  return true;
+}
+
 void WorldSyncSystem::PreUpdate(const gz::sim::UpdateInfo& info,
                                 gz::sim::EntityComponentManager& ecm) {
+  using Phase = PendingWorldUpdate::Phase;
   bool pose_cache_invalidated = false;
+  bool defer_pose_cache_rebuild = false;
   {
     absl::MutexLock l(stream_mutex_);
     if (!stream_data_.ok()) {
       return;
     }
     pose_cache_invalidated = stream_data_->pose_cache_invalidated;
+    if (pending_world_update_.has_value() &&
+        !pending_world_update_->result.has_value() &&
+        pending_world_update_->phase != Phase::kWaitPostUpdate) {
+      absl::StatusOr<bool> completed =
+          StepWorldUpdateInEcm(*pending_world_update_, ecm);
+      if (!completed.ok()) {
+        absl::Status failure = completed.status();
+        if (pending_world_update_->mutated_ecm && !absl::IsAborted(failure)) {
+          failure = absl::AbortedError(absl::StrCat(
+              "Failed to apply world update after partial Gazebo mutations: ",
+              failure.message()));
+        }
+        LOG(ERROR) << "Failed to apply world update to Gazebo ECM: " << failure;
+        pending_world_update_->result = std::move(failure);
+        return;
+      }
+      if (*completed) {
+        // ECM mutations are committed; advance to kWaitPostUpdate so PostUpdate
+        // reports OK even if RebuildPoseCache transiently fails and retries.
+        pending_world_update_->phase = Phase::kWaitPostUpdate;
+        stream_data_->pose_cache_invalidated = true;
+        pose_cache_invalidated = true;
+      }
+    }
+    // Defer RebuildPoseCache while a multi-tick update is in progress or
+    // awaiting rollback so we never cache uncommitted sim_world state.
+    defer_pose_cache_rebuild =
+        pending_world_update_.has_value() &&
+        pending_world_update_->phase != Phase::kWaitPostUpdate;
+  }
+
+  if (defer_pose_cache_rebuild) {
+    return;
   }
 
   std::vector<gz::sim::Entity> dirty_entities =
@@ -560,6 +899,16 @@ void WorldSyncSystem::PostUpdate(const gz::sim::UpdateInfo& info,
                                  const gz::sim::EntityComponentManager& ecm) {
   GZ_PROFILE("WorldSyncSystem::PostUpdate");
 
+  {
+    absl::MutexLock l(stream_mutex_);
+    if (pending_world_update_.has_value() &&
+        pending_world_update_->phase ==
+            PendingWorldUpdate::Phase::kWaitPostUpdate &&
+        !pending_world_update_->result.has_value()) {
+      pending_world_update_->result = absl::OkStatus();
+    }
+  }
+
   // TODO: b/290264637 - We may want to provide a configurable clock for
   // managing the frequency of these updates, since we would generate poses at
   // different rates in different contexts.
@@ -574,7 +923,10 @@ void WorldSyncSystem::PostUpdate(const gz::sim::UpdateInfo& info,
 
   {
     absl::MutexLock l(stream_mutex_);
-    if (!stream_data_.ok() || stream_data_->pose_cache_invalidated) {
+    if (!stream_data_.ok() || stream_data_->pose_cache_invalidated ||
+        (pending_world_update_.has_value() &&
+         pending_world_update_->phase !=
+             PendingWorldUpdate::Phase::kWaitPostUpdate)) {
       return;
     }
   }

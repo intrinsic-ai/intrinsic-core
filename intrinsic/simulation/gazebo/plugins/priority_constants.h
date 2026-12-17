@@ -41,5 +41,12 @@ constexpr gz::sim::System::PriorityType kHardwareModuleLauncherPriority =
 // attempts to use them.
 constexpr gz::sim::System::PriorityType kServiceStateAggregatorPriority =
     kHardwareModuleLauncherPriority - 10;
+
+// Configure WorldSyncSystem to execute after all default-priority systems
+// (including startup and dynamically spawned ObjectInteractionModerator and
+// gripper plugins) in PreUpdate so incoming WorldUpdates observe same-tick
+// DetachableJoint changes and avoid competing welds.
+constexpr gz::sim::System::PriorityType kWorldSyncSystemPriority =
+    gz::sim::System::kDefaultPriority + 10;
 }  // namespace intrinsic::simulation::plugins
 #endif  // INTRINSIC_SIMULATION_GAZEBO_PLUGINS_PRIORITY_CONSTANTS_H_

@@ -16,11 +16,14 @@
 #define INTRINSIC_SIMULATION_GAZEBO_WORLD_SYNC_SYSTEM_H_
 
 #include <memory>
+#include <optional>
 #include <string>
+#include <string_view>
 
 #include "absl/base/thread_annotations.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "absl/synchronization/mutex.h"
 #include "absl/time/time.h"
 #include "grpcpp/client_context.h"
@@ -31,16 +34,26 @@
 #include "intrinsic/platform/pubsub/publisher.h"
 #include "intrinsic/platform/pubsub/pubsub.h"
 #include "intrinsic/simulation/service/proto/v1/simulator_world_sync.grpc.pb.h"
+#include "intrinsic/simulation/service/proto/v1/simulator_world_sync.pb.h"
 #include "intrinsic/util/thread/thread.h"
 #include "intrinsic/world/proto/object_world_service.grpc.pb.h"
 
 namespace intrinsic {
 namespace simulation {
 
-// WorldSyncSystem class monitors simulation entity pose updates and syncs them
-// with the simulation service by establishing a session over SimulatorWorldSync
-// gRPC stream.
+// WorldSyncSystem monitors simulation entity pose updates and syncs them with
+// the simulation service over the bidirectional SimulatorWorldSync gRPC stream,
+// and applies incoming WorldUpdates (such as runtime object attach/detach
+// requests) to the Gazebo ECM.
+//
+// Limitations when applying WorldUpdates:
+// - One AttachObjectUpdate per request.
+// - The object must be a top-level model that is not static or world-fixed.
+// - Existing DetachableJoints on the object, including gripper grasps and
+//   ObjectInteractionModerator welds, are replaced.
+// - Detaching to root with a target pose is not supported.
 class WorldSyncSystem : public gz::sim::System,
+                        public gz::sim::ISystemConfigurePriority,
                         public gz::sim::ISystemPreUpdate,
                         public gz::sim::ISystemPostUpdate {
  public:
@@ -51,13 +64,14 @@ class WorldSyncSystem : public gz::sim::System,
 
   // Creates a Gazebo System that connects to the SimulatorWorldSync service
   // to initialize a session, retrieve the simulator world and pubsub topic,
-  // and publish updates.
+  // publish pose updates, and apply incoming WorldUpdates to the Gazebo ECM.
   //
   // - The Gazebo ECS is assumed to be initialized from the simulator
   // world ID. This System fetches the simulator World objects from Object World
   // Service to establish a mapping between entities in the simulator world and
   // entities in the Gazebo ECS. This mapping is used to generate World pose
-  // updates that are published over pubsub.
+  // updates that are published over pubsub, and is rebuilt whenever incoming
+  // WorldUpdates mutate the world hierarchy.
   //
   // @param simulator_name The unique name identifying this simulator instance.
   // This is forwarded to the SimulatorWorldSync Service when establishing a
@@ -88,6 +102,10 @@ class WorldSyncSystem : public gz::sim::System,
   WorldSyncSystem& operator=(const WorldSyncSystem&) = delete;
   WorldSyncSystem(WorldSyncSystem&&) = delete;
   WorldSyncSystem& operator=(WorldSyncSystem&&) = delete;
+
+  // Configures WorldSyncSystem::PreUpdate to execute after all default-priority
+  // systems (startup and dynamically spawned OIMs and grippers).
+  gz::sim::System::PriorityType ConfigurePriority() override;
 
   void PreUpdate(const gz::sim::UpdateInfo& info,
                  gz::sim::EntityComponentManager& ecm) override;
@@ -128,6 +146,29 @@ class WorldSyncSystem : public gz::sim::System,
     bool pose_cache_invalidated = true;
   };
 
+  struct ResolvedAttachUpdate {
+    std::string object_name;
+    gz::sim::Entity child_model = gz::sim::kNullEntity;
+    gz::sim::Entity child_link = gz::sim::kNullEntity;
+    // kNullEntity when detaching to world root.
+    gz::sim::Entity parent_link = gz::sim::kNullEntity;
+    std::optional<intrinsic::Pose3d> parent_link_t_object;
+  };
+
+  struct PendingWorldUpdate {
+    enum class Phase {
+      kResolveAndRemoveJoints,
+      kSetPose,
+      kAttachInEcm,
+      kWaitPostUpdate,
+    };
+    intrinsic_proto::simulation::v1::AttachObjectUpdate attach_update;
+    Phase phase = Phase::kResolveAndRemoveJoints;
+    std::optional<ResolvedAttachUpdate> attach;
+    bool mutated_ecm = false;
+    std::optional<absl::Status> result;
+  };
+
   WorldSyncSystem(
       std::string_view expected_simulator_world_id,
       std::unique_ptr<WorldSyncStub> world_sync_stub,
@@ -135,6 +176,15 @@ class WorldSyncSystem : public gz::sim::System,
       absl::Duration refresh_time, PubSub* pubsub,
       std::string_view simulator_name);
 
+  static absl::StatusOr<ResolvedAttachUpdate> ResolveAttachTarget(
+      const intrinsic_proto::simulation::v1::AttachObjectUpdate& attach,
+      const gz::sim::EntityComponentManager& ecm);
+  absl::Status ApplyWorldUpdates(
+      const intrinsic_proto::simulation::v1::WorldUpdates& updates)
+      ABSL_LOCKS_EXCLUDED(stream_mutex_);
+  absl::StatusOr<bool> StepWorldUpdateInEcm(
+      PendingWorldUpdate& pending, gz::sim::EntityComponentManager& ecm)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(stream_mutex_);
   absl::Status RebuildPoseCache(const gz::sim::EntityComponentManager& ecm);
   std::string GetScopedName(gz::sim::Entity entity,
                             const gz::sim::EntityComponentManager& ecm);
@@ -159,6 +209,9 @@ class WorldSyncSystem : public gz::sim::System,
       absl::UnavailableError("Connecting to simulation service...");
   std::unique_ptr<grpc::ClientContext> stream_context_
       ABSL_GUARDED_BY(stream_mutex_);
+  std::optional<PendingWorldUpdate> pending_world_update_
+      ABSL_GUARDED_BY(stream_mutex_);
+  bool stopping_ ABSL_GUARDED_BY(stream_mutex_) = false;
 
   // The stream connection thread is declared last to ensure the grpc context
   // and all accessed data remains valid until the thread is destroyed.

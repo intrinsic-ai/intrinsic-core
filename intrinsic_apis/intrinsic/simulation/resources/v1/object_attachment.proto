@@ -52,6 +52,8 @@ message AttachObjectResponse {}
 service ObjectAttachment {
   // Rigidly attaches an object to a link entity of a parent object in
   // simulation, or detaches it back to the world root when `parent_object_name`
-  // is `"root"`. This is a no-op when running on a real workcell.
+  // is `"root"`. This is a no-op when running on a real workcell. Setting
+  // `parent_entity_t_object` when detaching to `"root"` is not supported and
+  // returns UNIMPLEMENTED.
   rpc AttachObject(AttachObjectRequest) returns (AttachObjectResponse) {}
 }
