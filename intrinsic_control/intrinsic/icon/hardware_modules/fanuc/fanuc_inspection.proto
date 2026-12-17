@@ -1,0 +1,75 @@
+// Copyright 2026 Intrinsic Innovation LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto3";
+
+package intrinsic_proto.icon;
+
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+import "intrinsic/world/proto/robot_payload.proto";
+
+option go_package = "intrinsic/icon/hardware_modules/fanuc/fanuc_inspection_go_proto";
+
+// Fanuc specific inspection data.
+// NEXT ID: 9
+message FanucInspectionData {
+  // Whether the communication to the stream motion interface is currently
+  // active.
+  bool stream_motion_active = 1;
+  // Time of the last stream motion packet received from the robot.
+  google.protobuf.Timestamp last_stream_motion_packet_received = 2;
+  // Whether the robot is ready to receive commands. This is reported by the
+  // stream motion server and corresponds to bit 0 of the status packet.
+  bool robot_ready_to_receive_commands = 3;
+  // Maximum payload mass in kg.
+  optional double max_payload = 4;
+  // Payload currently configured and active on the robot.
+  optional world.RobotPayload payload = 5;
+  // Uptime of the FANUC control box.
+  optional google.protobuf.Duration fanuc_control_box_uptime = 6;
+  // Whether the OPCUA connection to the FANUC control box is currently active.
+  // This can be a few seconds delayed depending on the connection timeout.
+  bool opcua_connected = 7;
+
+  // Metrics related to the cycle timing of the robot.
+  message CycleMetrics {
+    // Jitter metrics for the control loops.
+    message JitterMetrics {
+      // The maximum jitter since start.
+      google.protobuf.Duration max = 1;
+      // The minimum jitter since start.
+      google.protobuf.Duration min = 2;
+      // The average jitter since start.
+      google.protobuf.Duration average = 3;
+      // The standard deviation of the jitter since start.
+      google.protobuf.Duration standard_deviation = 4;
+    }
+    // The current phase shift between the robot's internal control cycle and
+    // the ICON control cycle.
+    google.protobuf.Duration current_phase_shift = 1;
+    // The difference in clock time observed per cycle between robot clock and
+    // ICON clock.
+    google.protobuf.Duration clock_difference_per_cycle = 2;
+    // The total accumulated clock compensation applied to keep ICON in
+    // sync with the robot.
+    google.protobuf.Duration total_clock_compensation = 3;
+    // Jitter of the communication cycle with the Fanuc robot.
+    JitterMetrics fanuc_cycle_jitter = 4;
+    // Jitter of the ICON realtime control cycle.
+    JitterMetrics rt_control_cycle_jitter = 5;
+  }
+  // Metrics related to the cycle timing of the robot.
+  CycleMetrics cycle_metrics = 8;
+}

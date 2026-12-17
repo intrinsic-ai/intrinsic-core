@@ -84,3 +84,17 @@ cc_library(
         "@com_google_googletest//:gtest",
     ],
 )
+
+cc_library(
+    name = "fake_lockstep_clock",
+    testonly = True,
+    srcs = ["fake_lockstep_clock.cc"],
+    hdrs = ["fake_lockstep_clock.h"],
+    deps = [
+        "//intrinsic_control/intrinsic/icon/hardware_modules/fanuc:opcua_client",
+        "//intrinsic_hardware/intrinsic/hardware/opcua:opcua_server",
+        "//intrinsic_sdk/intrinsic/util/status:ret_check",
+        "@abseil-cpp//absl/memory",
+        "@abseil-cpp//absl/status:statusor",
+    ],
+)

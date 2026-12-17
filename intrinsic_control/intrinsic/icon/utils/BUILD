@@ -40,6 +40,16 @@ cc_library(
 )
 
 cc_library(
+    name = "byte_order",
+    hdrs = ["byte_order.h"],
+    deps = [
+        "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/numeric:bits",
+        "@abseil-cpp//absl/types:span",
+    ],
+)
+
+cc_library(
     name = "constants",
     hdrs = ["constants.h"],
     deps = [
@@ -419,6 +429,18 @@ cc_library(
     name = "async_buffer",
     hdrs = ["async_buffer.h"],
     deps = ["@abseil-cpp//absl/log:check"],
+)
+
+cc_library(
+    name = "multiple_producer_single_consumer_async_buffer",
+    hdrs = ["multiple_producer_single_consumer_async_buffer.h"],
+    deps = [
+        ":async_buffer",
+        "//intrinsic_control/intrinsic/icon/testing:realtime_annotations",
+        "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/synchronization",
+    ],
 )
 
 cc_library(

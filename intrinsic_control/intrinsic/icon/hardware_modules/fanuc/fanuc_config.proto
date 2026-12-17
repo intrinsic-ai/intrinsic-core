@@ -1,0 +1,270 @@
+// Copyright 2026 Intrinsic Innovation LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto3";
+
+package intrinsic_proto.icon;
+
+import "google/protobuf/duration.proto";
+
+option go_package = "intrinsic/icon/hardware_modules/fanuc/fanuc_config_go_proto";
+
+// NEXT ID: 20
+message FanucConfig {
+  // IP address of the FANUC controller PC.
+  string controller_ip = 1;
+
+  // Configuration of a single contiguous block of up to 16 inputs/outputs that
+  // are read from or written to. This stems from the strict Stream Motion
+  // protocol which only allows to read/write a single 16-bit word per cycle and
+  // only supported digital signals. These restrictions have since been lifted
+  // in the more recent auto-clamping implementation. There one can read
+  // arbitrary ranges of contiguous inputs and outputs. For backwards
+  // compatibility we keep the same API.
+  message IOBlockConfig {
+    // Register type values accepted by the FANUC robot controller via Stream
+    // Motion interface. The values are taken from the strict Stream Motion
+    // protocol documentation.
+    enum RegisterType {
+      INVALID = 0;
+      // The following register types are supported by both Stream Motion
+      // protocols.
+      DIGITAL_INPUT = 1;
+      DIGITAL_OUTPUT = 2;
+      ROBOT_INPUT = 8;
+      ROBOT_OUTPUT = 9;
+      FLAG = 35;
+      // The following register types are only supported by the strict Stream
+      // Motion implementation.
+      STANDARD_OPERATOR_PANEL_INPUT = 11;
+      STANDARD_OPERATOR_PANEL_OUTPUT = 12;
+      WELD_INPUT = 16;
+      WELD_OUTPUT = 17;
+      USER_OPERATOR_PANEL_INPUT = 20;
+      USER_OPERATOR_PANEL_OUTPUT = 21;
+      WIRE_SOLDERING_INPUT = 26;
+      WIRE_SOLDERING_OUTPUT = 27;
+      MARKER = 36;
+      // The following register types are only supported by the auto-clamping
+      // Stream Motion implementation.
+      ANALOG_OUTPUT = 104;
+      ANALOG_INPUT = 105;
+      // FLOAT_REGISTER is currently not implemented. This would require mapping
+      // them to holding registers in OPC UA.
+    }
+
+    // Type of the register. See FANUC documentation for details about the
+    // different register types.
+    // Analog inputs are currently only supported in the auto-clamping
+    // Stream Motion protocol. In case a register type is not compatible with
+    // the chosen Stream Motion version, an initialization error will be thrown.
+    RegisterType register_type = 1;
+    // Index of the register to start reading from/writing to. Starting from 1.
+    // Must be <= 65535. Invalid indices will result in an initialization error
+    // of the hardware module.
+    uint32 index = 2;
+    // Masks adjacent analog and digital register values for reading or writing.
+    //
+    // In case of the strict Stream Motion implementation only the first 16 bits
+    // are supported:
+    // - A mask of 0x00 would mean all values are ignored (this is invalid).
+    // - A mask of 0x01 means the first IO is reported/written.
+    // - A mask of 0xA (in binary 0b1010) means the second and fourth IO
+    // are reported/written.
+    // - A mask of 0xFFFF means all 16 values are reported/written to/from
+    // Flowstate.
+    //
+    // The auto-clamping Stream Motion implementation furthermore only supports
+    // contiguous masks. Non-contiguous masks will result in an initialization
+    // error.
+    //
+    // The I/O indices in flowstate are generated consecutively starting with
+    // the least significant bit as index 0.
+    uint32 mask = 3;
+
+    message AnalogConversion {
+      // The scaling factor to apply. If 0, no scaling is applied.
+      // For inputs (FANUC -> Flowstate): The raw integer value (derived from
+      // masked bits) is multiplied by this factor.
+      // For outputs (Flowstate -> FANUC): The Flowstate value is divided by
+      // this factor.
+      double scaling_factor = 1;
+      // The offset to apply.
+      // For inputs (FANUC -> Flowstate): This offset is added after scaling.
+      // For outputs (Flowstate -> FANUC): This offset is subtracted before
+      // scaling.
+      double offset = 2;
+    }
+    // Conversion of a block of FANUC digital inputs to a Flowstate analog value
+    // was implemented in the strict Stream Motion protocol to support analog
+    // signals using digital registers. This is not needed in the auto-clamping
+    // Stream Motion implementation as it supports analog registers directly.
+    // When specified for the auto-clamping Stream Motion implementation an
+    // initialization error will be thrown. For the auto-clamping Stream Motion
+    // implementation please use analog inputs and outputs directly. If set, the
+    // IO block is registered in Flowstate as a single analog input or output.
+    // The digital bits specified by the `mask` are combined into a contiguous
+    // 16-bit unsigned integer for conversion between the FANUC controller and
+    // Flowstate. For example, if `mask` is `0b1010` (indices 1 and 3 are set),
+    // the bit at index 1 of the FANUC register becomes bit 0 of the new
+    // integer, and the bit at index 3 becomes bit 1. If the raw FANUC value is
+    // `0b11011010`, the combined integer is `0b11` (decimal 3), which is then
+    // converted to the Flowstate analog value.
+    //
+    // The conversion formulas are:
+    //
+    // For inputs (FANUC -> Flowstate): `double flowstate_analog =
+    // (uint16_from_masked_fanuc_bits * scaling_factor) + offset`
+    //
+    // For outputs (Flowstate -> FANUC): `uint16_masked_fanuc_bits =
+    // static_cast<uint16_t>((flowstate_analog - offset) / scaling_factor)`
+    // This means values larger than 65535 will be clamped to 65535 (for non
+    // full masks the value will be clamped to the number of set bits), and
+    // values smaller than 0 will be clamped to 0.
+    //
+    // You can find a more detailed explanation how to set up analog inputs
+    // usage on the FANUC documentation page in the Flowstate documentation.
+    optional AnalogConversion analog_conversion = 4;
+  }
+
+  // Set of input blocks to read.
+  // One block is read per control cycle. This means that the more blocks are
+  // set, the longer can it take for an input value to be available. The
+  // expected maximum delay is (number of blocks + internal buffer size + 1) *
+  // cycle duration. The internal buffer size is 3.
+  //
+  // The delay can be minimized for 16 or fewer non consecutive inputs by
+  // mapping the inputs on the FANUC side to a consecutive range and using a
+  // single input block here.
+  map<string, IOBlockConfig> input_block_configs = 13;
+  // Set of output blocks to write.
+  // One block is written per control cycle. This means that the more blocks are
+  // set, the longer can it take for the robot to react to a command. The
+  // expected maximum delay is (number of blocks + internal buffer size + 1) *
+  // cycle duration. The internal buffer size is 3.
+  //
+  // The delay can be minimized for 16 or fewer non consecutive outputs by
+  // mapping the outputs on the FANUC side to a consecutive range and using a
+  // single output block here.
+  map<string, IOBlockConfig> output_block_configs = 14;
+
+  // LINT.IfChange(proto_defaults)
+  // Name and offset of the register type to use for user input signals.
+  // Defaults to "UI[1]", i.e. using user inputs directly going from 1 to 18.
+  // This can be used to redirect the user input signals coming from the
+  // hardware module to a different register type. It is the user's
+  // responsibility to make sure that the register type is correctly mapped on
+  // FANUC side to control the state of the robot controller.
+  optional string user_input_signals = 15;
+  // Delay inserted after each OPC-UA command (e.g. payload change or clearing
+  // faults, *not* robot control) since the result of the commands cannot be
+  // read. Defaults to 40ms.
+  optional google.protobuf.Duration opcua_command_delay = 10;
+  // Index of the program to start the stream motion program. Defaults to 3.
+  optional int32 stream_motion_program_index = 11;
+  message PayloadUpdateConfig {
+    // Index of the payload to set. Defaults to 1.
+    optional int32 payload_index = 1;
+  }
+  // Config for payload updates on the FANUC robot controller. The actual
+  // payload is set via the set_payload skill.
+  optional PayloadUpdateConfig payload_update_config = 12;
+  // Maximum payload of the robot model in kg. If not set, the hardware module
+  // will try to read the maximum payload from the FANUC control box, which is
+  // not possible on all control box versions. On those, it will fail to read
+  // it. Therefore, this values must be set when using those versions.
+  optional double max_payload = 17;
+
+  enum StreamMotionProtocol {
+    STRICT_STREAM_MOTION_PROTOCOL = 0;
+    AUTO_CLAMPING_STREAM_MOTION_PROTOCOL = 1;
+  }
+  // Stream Motion streaming protocol type. The legacy Stream Motion protocol is
+  // strict about limit violations, in particular jerk limit violations.
+  // The auto-clamping protocol tries to follow the provided motion and clamps
+  // the command on the controller side in case limits are violated.
+  StreamMotionProtocol stream_motion_protocol = 18;
+
+  message VerificationAndSetupConfig {
+    enum Mode {
+      // A mismatched configuration will result in a fault and a log message.
+      VERIFY_AND_FAULT = 0;
+      // A mismatched configuration will result only in a log message.
+      VERIFY_AND_LOG = 1;
+      // This will overwrite the current configuration with the expected
+      // configuration. After applying the setup, the configuration file
+      // needs to be changed to a verification mode to use the robot.
+      AUTOMATED_SETUP = 2;
+    }
+    enum Feature {
+      // Default value. Has no effect.
+      UNSPECIFIED = 0;
+      // Verify and write the system variables needed for usage with Flowstate.
+      SYSTEM_VARIABLES = 1;
+      // Verify the teach pendant program using FTP. This is only a rudimentary
+      // check to verify that the program contains the necessary commands and no
+      // motion commands.
+      VERIFY_TP_PROGRAM = 2;
+      // Setup the teach pendant program using FTP. This needs FTP write access.
+      // This is currently not possible if a user is defined on the FANUC
+      // controller since this would require storing the credentials in the
+      // configuration file. The TP program is named `PNS0003.ls` if
+      // `stream_motion_program_index` is 3.
+      WRITE_TP_PROGRAM = 3;
+      // Write the IO mappings. This will back up the existing configuration
+      // and replace it with the minimal configuration needed for the hardware
+      // module to work.
+      WRITE_IO_MAPPINGS = 4;
+      // Verify that the software version on the robot controller meets the
+      // minimum required version for the controller and robot model.
+      VERIFY_CONTROLLER_SOFTWARE_VERSION = 5;
+    }
+    // Mode to use for verification and automated setup of the configuration.
+    Mode mode = 1;
+    // Features to disable for verification and automated setup of the
+    // configuration. By default, all features are enabled.
+    repeated Feature disabled_features = 2;
+    // Name of the robot model to verify that the robot connected to the
+    // hardware module is the one configured in Flowstate.
+    string robot_model = 3;
+    // Expected filter length configured on the FANUC robot controller in system
+    // variable `$STMO_GRP[1].$FLTR_LN`. Defaults to 8.
+    optional int32 filter_length = 4;
+    // FTP username to use with the FANUC control box. Not necessary for control
+    // box version R-30iB+ unless specifically configured on it.
+    optional string ftp_username = 5;
+    // FTP password to use with the FANUC control box. Not necessary for control
+    // box version R-30iB+ unless specifically configured on it.
+    optional string ftp_password = 6;
+  }
+  // Config for automated setup of the configuration and verification of it.
+  optional VerificationAndSetupConfig automated_setup = 16;
+
+  // The desired phase shift between the FANUC control cycle and the Flowstate
+  // control cycle. A positive value means, the Flowstate control cycle will
+  // align itself to the FANUC control cycle so that its about the configured
+  // duration later than the FANUC control cycle. This value must be
+  // significanly lower than the cycle duration so that the command is received
+  // in time by FANUC control pc. If not set, will default to 200 microseconds.
+  // Only set this value if you know the exact effects of it. Setting this to
+  // an unsuitable value can lead to an unstable real-time loop!
+  optional google.protobuf.Duration desired_cycle_phase_shift = 19;
+
+  // LINT.ThenChange(//intrinsic_control/intrinsic/icon/hardware_modules/fanuc/fanuc_hardware_module.cc:proto_defaults)
+
+  reserved 2, 3 to 9;
+  reserved "frequency", "read_input_register", "read_register_index",
+      "read_register_length", "write_output_register", "write_register_index",
+      "write_register_length", "opcua_index_offset";
+}

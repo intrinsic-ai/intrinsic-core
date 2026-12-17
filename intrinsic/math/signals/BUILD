@@ -103,6 +103,17 @@ cc_test(
 )
 
 cc_library(
+    name = "phase_locked_loop",
+    srcs = ["phase_locked_loop.cc"],
+    hdrs = ["phase_locked_loop.h"],
+    deps = [
+        "//intrinsic_control/intrinsic/icon/utils:realtime_status",
+        "//intrinsic_control/intrinsic/icon/utils:realtime_status_or",
+        "@abseil-cpp//absl/time",
+    ],
+)
+
+cc_library(
     name = "planck_taper_window",
     srcs = ["planck_taper_window.cc"],
     hdrs = ["planck_taper_window.h"],
