@@ -19,6 +19,8 @@ load("//intrinsic_control/intrinsic/icon/hal/bzl:hardware_module_binary.bzl", "h
 load("//intrinsic_control/intrinsic/icon/hal/bzl:hardware_module_image.bzl", "hardware_module_image")
 load("//intrinsic_control/intrinsic/icon/hal/bzl:resources.bzl", "hardware_module_manifest")
 load("//intrinsic_control/intrinsic/icon/testing:cc_test_and_malloc_test.bzl", "cc_test_and_malloc_test")
+load("//intrinsic_sdk/intrinsic/assets/hardware_devices/build_defs:hardware_device.bzl", "intrinsic_hardware_device")
+load("//intrinsic_sdk/intrinsic/assets/scene_objects/build_defs:scene_object.bzl", "intrinsic_scene_object")
 load("//intrinsic_sdk/intrinsic/assets/services/build_defs:services.bzl", "intrinsic_service")
 load("//intrinsic_sdk/bazel:go_macros.bzl", "go_proto_library")
 
@@ -619,6 +621,789 @@ intrinsic_service(
     ],
 )
 
+hardware_module_manifest(
+    name = "lr_mate_200id_7l_hardware_module_manifest",
+    image = ":fanuc_hardware_module_image.tar",
+    image_sim = "//intrinsic_control/intrinsic/icon/hardware_modules/gazebo_hwm_stub:gazebo_hwm_stub_image.tar",
+    manifest = "lr_mate_200id_7l_hardware_module_type_service_node_manifest.textproto",
+    provides_service_inspection = True,
+    service_proto_prefixes = [
+        "/intrinsic_proto.icon.LimitProviderService/",
+        "/intrinsic_proto.icon.RobotControlBoxSetupService/",
+    ],
+)
+
+intrinsic_service(
+    name = "lr_mate_200id_7l_hardware_module_type_service_node",
+    default_config = ":lr_mate_200id_7l_module_config.textproto",
+    images = [
+        ":fanuc_hardware_module_image.tar",
+        "//intrinsic_control/intrinsic/icon/hardware_modules/gazebo_hwm_stub:gazebo_hwm_stub_image.tar",
+    ],
+    manifest = ":lr_mate_200id_7l_hardware_module_manifest",
+    visibility = ["//visibility:private"],
+    deps = [
+        ":fanuc_config_proto",
+        ":fanuc_inspection_proto",
+        "//intrinsic_control/intrinsic/icon/hardware_modules:robot_control_box_setup_service_proto",
+        "@intrinsic_apis//intrinsic/assets/services/proto/v1:service_state_proto",
+        "@intrinsic_apis//intrinsic/icon/hal/proto:hardware_module_config_proto",
+        "@intrinsic_apis//intrinsic/icon/hal/proto:hardware_module_inspection_proto",
+        "@intrinsic_apis//intrinsic/icon/proto:limit_provider_service_proto",
+    ],
+)
+
+intrinsic_scene_object(
+    name = "lr_mate_200id_7l_hardware_module_type_scene_object_node",
+    manifest = "lr_mate_200id_7l_hardware_module_type_scene_object_node_manifest.textproto",
+    scene_object = "//intrinsic_control/intrinsic/models/robot_definitions/fanuc:lr_mate_200id_7l_scene_object",
+    visibility = ["//visibility:private"],
+)
+
+intrinsic_hardware_device(
+    name = "lr_mate_200id_7l_hardware_module_type",
+    assets = [
+        ":lr_mate_200id_7l_hardware_module_type_scene_object_node",
+        ":lr_mate_200id_7l_hardware_module_type_service_node",
+    ],
+    manifest = "lr_mate_200id_7l_manifest.textproto",
+)
+
+hardware_module_manifest(
+    name = "lr_mate_200id_4s_hardware_module_manifest",
+    image = ":fanuc_hardware_module_image.tar",
+    image_sim = "//intrinsic_control/intrinsic/icon/hardware_modules/gazebo_hwm_stub:gazebo_hwm_stub_image.tar",
+    manifest = "lr_mate_200id_4s_hardware_module_type_service_node_manifest.textproto",
+    provides_service_inspection = True,
+    service_proto_prefixes = [
+        "/intrinsic_proto.icon.LimitProviderService/",
+        "/intrinsic_proto.icon.RobotControlBoxSetupService/",
+    ],
+)
+
+intrinsic_service(
+    name = "lr_mate_200id_4s_hardware_module_type_service_node",
+    default_config = ":lr_mate_200id_4s_module_config.textproto",
+    images = [
+        ":fanuc_hardware_module_image.tar",
+        "//intrinsic_control/intrinsic/icon/hardware_modules/gazebo_hwm_stub:gazebo_hwm_stub_image.tar",
+    ],
+    manifest = ":lr_mate_200id_4s_hardware_module_manifest",
+    visibility = ["//visibility:private"],
+    deps = [
+        ":fanuc_config_proto",
+        ":fanuc_inspection_proto",
+        "//intrinsic_control/intrinsic/icon/hardware_modules:robot_control_box_setup_service_proto",
+        "@intrinsic_apis//intrinsic/assets/services/proto/v1:service_state_proto",
+        "@intrinsic_apis//intrinsic/icon/hal/proto:hardware_module_config_proto",
+        "@intrinsic_apis//intrinsic/icon/hal/proto:hardware_module_inspection_proto",
+        "@intrinsic_apis//intrinsic/icon/proto:limit_provider_service_proto",
+    ],
+)
+
+intrinsic_scene_object(
+    name = "lr_mate_200id_4s_hardware_module_type_scene_object_node",
+    manifest = "lr_mate_200id_4s_hardware_module_type_scene_object_node_manifest.textproto",
+    scene_object = "//intrinsic_control/intrinsic/models/robot_definitions/fanuc:lr_mate_200id_4s_scene_object",
+    visibility = ["//visibility:private"],
+)
+
+intrinsic_hardware_device(
+    name = "lr_mate_200id_4s_hardware_module_type",
+    assets = [
+        ":lr_mate_200id_4s_hardware_module_type_scene_object_node",
+        ":lr_mate_200id_4s_hardware_module_type_service_node",
+    ],
+    manifest = "lr_mate_200id_4s_manifest.textproto",
+)
+
+hardware_module_manifest(
+    name = "crx_10ia_hardware_module_manifest",
+    image = ":fanuc_hardware_module_image.tar",
+    image_sim = "//intrinsic_control/intrinsic/icon/hardware_modules/gazebo_hwm_stub:gazebo_hwm_stub_image.tar",
+    manifest = "crx_10ia_hardware_module_type_service_node_manifest.textproto",
+    provides_service_inspection = True,
+    service_proto_prefixes = [
+        "/intrinsic_proto.icon.LimitProviderService/",
+        "/intrinsic_proto.icon.RobotControlBoxSetupService/",
+    ],
+)
+
+intrinsic_service(
+    name = "crx_10ia_hardware_module_type_service_node",
+    default_config = ":crx_10ia_module_config.textproto",
+    images = [
+        ":fanuc_hardware_module_image.tar",
+        "//intrinsic_control/intrinsic/icon/hardware_modules/gazebo_hwm_stub:gazebo_hwm_stub_image.tar",
+    ],
+    manifest = ":crx_10ia_hardware_module_manifest",
+    visibility = ["//visibility:private"],
+    deps = [
+        ":fanuc_config_proto",
+        ":fanuc_inspection_proto",
+        "//intrinsic_control/intrinsic/icon/hardware_modules:robot_control_box_setup_service_proto",
+        "@intrinsic_apis//intrinsic/assets/services/proto/v1:service_state_proto",
+        "@intrinsic_apis//intrinsic/icon/hal/proto:hardware_module_config_proto",
+        "@intrinsic_apis//intrinsic/icon/hal/proto:hardware_module_inspection_proto",
+        "@intrinsic_apis//intrinsic/icon/proto:limit_provider_service_proto",
+    ],
+)
+
+intrinsic_scene_object(
+    name = "crx_10ia_hardware_module_type_scene_object_node",
+    manifest = "crx_10ia_hardware_module_type_scene_object_node_manifest.textproto",
+    scene_object = "//intrinsic_control/intrinsic/models/robot_definitions/fanuc:crx_10ia_scene_object",
+    visibility = ["//visibility:private"],
+)
+
+intrinsic_hardware_device(
+    name = "crx_10ia_hardware_module_type",
+    assets = [
+        ":crx_10ia_hardware_module_type_scene_object_node",
+        ":crx_10ia_hardware_module_type_service_node",
+    ],
+    manifest = "crx_10ia_manifest.textproto",
+)
+
+hardware_module_manifest(
+    name = "crx_10ia_l_hardware_module_manifest",
+    image = ":fanuc_hardware_module_image.tar",
+    image_sim = "//intrinsic_control/intrinsic/icon/hardware_modules/gazebo_hwm_stub:gazebo_hwm_stub_image.tar",
+    manifest = "crx_10ia_l_hardware_module_type_service_node_manifest.textproto",
+    provides_service_inspection = True,
+    service_proto_prefixes = [
+        "/intrinsic_proto.icon.LimitProviderService/",
+        "/intrinsic_proto.icon.RobotControlBoxSetupService/",
+    ],
+)
+
+intrinsic_service(
+    name = "crx_10ia_l_hardware_module_type_service_node",
+    default_config = ":crx_10ia_l_module_config.textproto",
+    images = [
+        ":fanuc_hardware_module_image.tar",
+        "//intrinsic_control/intrinsic/icon/hardware_modules/gazebo_hwm_stub:gazebo_hwm_stub_image.tar",
+    ],
+    manifest = ":crx_10ia_l_hardware_module_manifest",
+    visibility = ["//visibility:private"],
+    deps = [
+        ":fanuc_config_proto",
+        ":fanuc_inspection_proto",
+        "//intrinsic_control/intrinsic/icon/hardware_modules:robot_control_box_setup_service_proto",
+        "@intrinsic_apis//intrinsic/assets/services/proto/v1:service_state_proto",
+        "@intrinsic_apis//intrinsic/icon/hal/proto:hardware_module_config_proto",
+        "@intrinsic_apis//intrinsic/icon/hal/proto:hardware_module_inspection_proto",
+        "@intrinsic_apis//intrinsic/icon/proto:limit_provider_service_proto",
+    ],
+)
+
+intrinsic_scene_object(
+    name = "crx_10ia_l_hardware_module_type_scene_object_node",
+    manifest = "crx_10ia_l_hardware_module_type_scene_object_node_manifest.textproto",
+    scene_object = "//intrinsic_control/intrinsic/models/robot_definitions/fanuc:crx_10ia_l_scene_object",
+    visibility = ["//visibility:private"],
+)
+
+intrinsic_hardware_device(
+    name = "crx_10ia_l_hardware_module_type",
+    assets = [
+        ":crx_10ia_l_hardware_module_type_scene_object_node",
+        ":crx_10ia_l_hardware_module_type_service_node",
+    ],
+    manifest = "crx_10ia_l_manifest.textproto",
+)
+
+hardware_module_manifest(
+    name = "crx_20ia_l_hardware_module_manifest",
+    image = ":fanuc_hardware_module_image.tar",
+    image_sim = "//intrinsic_control/intrinsic/icon/hardware_modules/gazebo_hwm_stub:gazebo_hwm_stub_image.tar",
+    manifest = "crx_20ia_l_hardware_module_type_service_node_manifest.textproto",
+    provides_service_inspection = True,
+    service_proto_prefixes = [
+        "/intrinsic_proto.icon.LimitProviderService/",
+        "/intrinsic_proto.icon.RobotControlBoxSetupService/",
+    ],
+)
+
+intrinsic_service(
+    name = "crx_20ia_l_hardware_module_type_service_node",
+    default_config = ":crx_20ia_l_module_config.textproto",
+    images = [
+        ":fanuc_hardware_module_image.tar",
+        "//intrinsic_control/intrinsic/icon/hardware_modules/gazebo_hwm_stub:gazebo_hwm_stub_image.tar",
+    ],
+    manifest = ":crx_20ia_l_hardware_module_manifest",
+    visibility = ["//visibility:private"],
+    deps = [
+        ":fanuc_config_proto",
+        ":fanuc_inspection_proto",
+        "//intrinsic_control/intrinsic/icon/hardware_modules:robot_control_box_setup_service_proto",
+        "@intrinsic_apis//intrinsic/assets/services/proto/v1:service_state_proto",
+        "@intrinsic_apis//intrinsic/icon/hal/proto:hardware_module_config_proto",
+        "@intrinsic_apis//intrinsic/icon/hal/proto:hardware_module_inspection_proto",
+        "@intrinsic_apis//intrinsic/icon/proto:limit_provider_service_proto",
+    ],
+)
+
+intrinsic_scene_object(
+    name = "crx_20ia_l_hardware_module_type_scene_object_node",
+    manifest = "crx_20ia_l_hardware_module_type_scene_object_node_manifest.textproto",
+    scene_object = "//intrinsic_control/intrinsic/models/robot_definitions/fanuc:crx_20ia_l_scene_object",
+    visibility = ["//visibility:private"],
+)
+
+intrinsic_hardware_device(
+    name = "crx_20ia_l_hardware_module_type",
+    assets = [
+        ":crx_20ia_l_hardware_module_type_scene_object_node",
+        ":crx_20ia_l_hardware_module_type_service_node",
+    ],
+    manifest = "crx_20ia_l_manifest.textproto",
+)
+
+hardware_module_manifest(
+    name = "crx_30ia_hardware_module_manifest",
+    image = ":fanuc_hardware_module_image.tar",
+    image_sim = "//intrinsic_control/intrinsic/icon/hardware_modules/gazebo_hwm_stub:gazebo_hwm_stub_image.tar",
+    manifest = "crx_30ia_hardware_module_type_service_node_manifest.textproto",
+    provides_service_inspection = True,
+    service_proto_prefixes = [
+        "/intrinsic_proto.icon.LimitProviderService/",
+        "/intrinsic_proto.icon.RobotControlBoxSetupService/",
+    ],
+)
+
+intrinsic_service(
+    name = "crx_30ia_hardware_module_type_service_node",
+    default_config = ":crx_30ia_module_config.textproto",
+    images = [
+        ":fanuc_hardware_module_image.tar",
+        "//intrinsic_control/intrinsic/icon/hardware_modules/gazebo_hwm_stub:gazebo_hwm_stub_image.tar",
+    ],
+    manifest = ":crx_30ia_hardware_module_manifest",
+    visibility = ["//visibility:private"],
+    deps = [
+        ":fanuc_config_proto",
+        ":fanuc_inspection_proto",
+        "//intrinsic_control/intrinsic/icon/hardware_modules:robot_control_box_setup_service_proto",
+        "@intrinsic_apis//intrinsic/assets/services/proto/v1:service_state_proto",
+        "@intrinsic_apis//intrinsic/icon/hal/proto:hardware_module_config_proto",
+        "@intrinsic_apis//intrinsic/icon/hal/proto:hardware_module_inspection_proto",
+        "@intrinsic_apis//intrinsic/icon/proto:limit_provider_service_proto",
+    ],
+)
+
+intrinsic_scene_object(
+    name = "crx_30ia_hardware_module_type_scene_object_node",
+    manifest = "crx_30ia_hardware_module_type_scene_object_node_manifest.textproto",
+    scene_object = "//intrinsic_control/intrinsic/models/robot_definitions/fanuc:crx_30ia_scene_object",
+    visibility = ["//visibility:private"],
+)
+
+intrinsic_hardware_device(
+    name = "crx_30ia_hardware_module_type",
+    assets = [
+        ":crx_30ia_hardware_module_type_scene_object_node",
+        ":crx_30ia_hardware_module_type_service_node",
+    ],
+    manifest = "crx_30ia_manifest.textproto",
+)
+
+intrinsic_service(
+    name = "lr_10ia_10_hardware_module_type_service_node",
+    default_config = ":lr_10ia_10_module_config.textproto",
+    images = [
+        ":fanuc_hardware_module_image.tar",
+        "//intrinsic_control/intrinsic/icon/hardware_modules/gazebo_hwm_stub:gazebo_hwm_stub_image.tar",
+    ],
+    manifest = ":lr_10ia_10_hardware_module_manifest",
+    visibility = ["//visibility:private"],
+    deps = [
+        ":fanuc_config_proto",
+        ":fanuc_inspection_proto",
+        "//intrinsic_control/intrinsic/icon/hardware_modules:robot_control_box_setup_service_proto",
+        "@intrinsic_apis//intrinsic/assets/services/proto/v1:service_state_proto",
+        "@intrinsic_apis//intrinsic/icon/hal/proto:hardware_module_config_proto",
+        "@intrinsic_apis//intrinsic/icon/hal/proto:hardware_module_inspection_proto",
+        "@intrinsic_apis//intrinsic/icon/proto:limit_provider_service_proto",
+    ],
+)
+
+intrinsic_scene_object(
+    name = "lr_10ia_10_hardware_module_type_scene_object_node",
+    manifest = "lr_10ia_10_hardware_module_type_scene_object_node_manifest.textproto",
+    scene_object = "//intrinsic_control/intrinsic/models/robot_definitions/fanuc:lr_10ia_10_scene_object",
+    visibility = ["//visibility:private"],
+)
+
+intrinsic_hardware_device(
+    name = "lr_10ia_10_hardware_module_type",
+    assets = [
+        ":lr_10ia_10_hardware_module_type_scene_object_node",
+        ":lr_10ia_10_hardware_module_type_service_node",
+    ],
+    manifest = "lr_10ia_10_manifest.textproto",
+)
+
+hardware_module_manifest(
+    name = "m_20id_35_hardware_module_manifest",
+    image = ":fanuc_hardware_module_image.tar",
+    image_sim = "//intrinsic_control/intrinsic/icon/hardware_modules/gazebo_hwm_stub:gazebo_hwm_stub_image.tar",
+    manifest = "m_20id_35_hardware_module_type_service_node_manifest.textproto",
+    provides_service_inspection = True,
+    service_proto_prefixes = [
+        "/intrinsic_proto.icon.LimitProviderService/",
+        "/intrinsic_proto.icon.RobotControlBoxSetupService/",
+    ],
+)
+
+intrinsic_service(
+    name = "m_20id_35_hardware_module_type_service_node",
+    default_config = ":m_20id_35_module_config.textproto",
+    images = [
+        ":fanuc_hardware_module_image.tar",
+        "//intrinsic_control/intrinsic/icon/hardware_modules/gazebo_hwm_stub:gazebo_hwm_stub_image.tar",
+    ],
+    manifest = ":m_20id_35_hardware_module_manifest",
+    visibility = ["//visibility:private"],
+    deps = [
+        ":fanuc_config_proto",
+        ":fanuc_inspection_proto",
+        "//intrinsic_control/intrinsic/icon/hardware_modules:robot_control_box_setup_service_proto",
+        "@intrinsic_apis//intrinsic/assets/services/proto/v1:service_state_proto",
+        "@intrinsic_apis//intrinsic/icon/hal/proto:hardware_module_config_proto",
+        "@intrinsic_apis//intrinsic/icon/hal/proto:hardware_module_inspection_proto",
+        "@intrinsic_apis//intrinsic/icon/proto:limit_provider_service_proto",
+    ],
+)
+
+intrinsic_scene_object(
+    name = "m_20id_35_hardware_module_type_scene_object_node",
+    manifest = "m_20id_35_hardware_module_type_scene_object_node_manifest.textproto",
+    scene_object = "//intrinsic_control/intrinsic/models/robot_definitions/fanuc:m_20id_35_scene_object",
+    visibility = ["//visibility:private"],
+)
+
+intrinsic_hardware_device(
+    name = "m_20id_35_hardware_module_type",
+    assets = [
+        ":m_20id_35_hardware_module_type_scene_object_node",
+        ":m_20id_35_hardware_module_type_service_node",
+    ],
+    manifest = "m_20id_35_manifest.textproto",
+)
+
+hardware_module_manifest(
+    name = "m_20id_25_hardware_module_manifest",
+    image = ":fanuc_hardware_module_image.tar",
+    image_sim = "//intrinsic_control/intrinsic/icon/hardware_modules/gazebo_hwm_stub:gazebo_hwm_stub_image.tar",
+    manifest = "m_20id_25_hardware_module_type_service_node_manifest.textproto",
+    provides_service_inspection = True,
+    service_proto_prefixes = [
+        "/intrinsic_proto.icon.LimitProviderService/",
+        "/intrinsic_proto.icon.RobotControlBoxSetupService/",
+    ],
+)
+
+intrinsic_service(
+    name = "m_20id_25_hardware_module_type_service_node",
+    default_config = ":m_20id_25_module_config.textproto",
+    images = [
+        ":fanuc_hardware_module_image.tar",
+        "//intrinsic_control/intrinsic/icon/hardware_modules/gazebo_hwm_stub:gazebo_hwm_stub_image.tar",
+    ],
+    manifest = ":m_20id_25_hardware_module_manifest",
+    visibility = ["//visibility:private"],
+    deps = [
+        ":fanuc_config_proto",
+        ":fanuc_inspection_proto",
+        "//intrinsic_control/intrinsic/icon/hardware_modules:robot_control_box_setup_service_proto",
+        "@intrinsic_apis//intrinsic/assets/services/proto/v1:service_state_proto",
+        "@intrinsic_apis//intrinsic/icon/hal/proto:hardware_module_config_proto",
+        "@intrinsic_apis//intrinsic/icon/hal/proto:hardware_module_inspection_proto",
+        "@intrinsic_apis//intrinsic/icon/proto:limit_provider_service_proto",
+    ],
+)
+
+intrinsic_scene_object(
+    name = "m_20id_25_hardware_module_type_scene_object_node",
+    manifest = "m_20id_25_hardware_module_type_scene_object_node_manifest.textproto",
+    scene_object = "//intrinsic_control/intrinsic/models/robot_definitions/fanuc:m_20id_25_scene_object",
+    visibility = ["//visibility:private"],
+)
+
+intrinsic_hardware_device(
+    name = "m_20id_25_hardware_module_type",
+    assets = [
+        ":m_20id_25_hardware_module_type_scene_object_node",
+        ":m_20id_25_hardware_module_type_service_node",
+    ],
+    manifest = "m_20id_25_manifest.textproto",
+)
+
+hardware_module_manifest(
+    name = "m_710id_50m_hardware_module_manifest",
+    image = ":fanuc_hardware_module_image.tar",
+    image_sim = "//intrinsic_control/intrinsic/icon/hardware_modules/gazebo_hwm_stub:gazebo_hwm_stub_image.tar",
+    manifest = "m_710id_50m_hardware_module_type_service_node_manifest.textproto",
+    provides_service_inspection = True,
+    service_proto_prefixes = [
+        "/intrinsic_proto.icon.LimitProviderService/",
+        "/intrinsic_proto.icon.RobotControlBoxSetupService/",
+    ],
+)
+
+intrinsic_service(
+    name = "m_710id_50m_hardware_module_type_service_node",
+    default_config = ":m_710id_50m_module_config.textproto",
+    images = [
+        ":fanuc_hardware_module_image.tar",
+        "//intrinsic_control/intrinsic/icon/hardware_modules/gazebo_hwm_stub:gazebo_hwm_stub_image.tar",
+    ],
+    manifest = ":m_710id_50m_hardware_module_manifest",
+    visibility = ["//visibility:private"],
+    deps = [
+        ":fanuc_config_proto",
+        ":fanuc_inspection_proto",
+        "//intrinsic_control/intrinsic/icon/hardware_modules:robot_control_box_setup_service_proto",
+        "@intrinsic_apis//intrinsic/assets/services/proto/v1:service_state_proto",
+        "@intrinsic_apis//intrinsic/icon/hal/proto:hardware_module_config_proto",
+        "@intrinsic_apis//intrinsic/icon/hal/proto:hardware_module_inspection_proto",
+        "@intrinsic_apis//intrinsic/icon/proto:limit_provider_service_proto",
+    ],
+)
+
+intrinsic_scene_object(
+    name = "m_710id_50m_hardware_module_type_scene_object_node",
+    manifest = "m_710id_50m_hardware_module_type_scene_object_node_manifest.textproto",
+    scene_object = "//intrinsic_control/intrinsic/models/robot_definitions/fanuc:m_710id_50m_scene_object",
+    visibility = ["//visibility:private"],
+)
+
+intrinsic_hardware_device(
+    name = "m_710id_50m_hardware_module_type",
+    assets = [
+        ":m_710id_50m_hardware_module_type_scene_object_node",
+        ":m_710id_50m_hardware_module_type_service_node",
+    ],
+    manifest = "m_710id_50m_manifest.textproto",
+)
+
+hardware_module_manifest(
+    name = "lr_mate_200id_hardware_module_manifest",
+    image = ":fanuc_hardware_module_image.tar",
+    image_sim = "//intrinsic_control/intrinsic/icon/hardware_modules/gazebo_hwm_stub:gazebo_hwm_stub_image.tar",
+    manifest = "lr_mate_200id_hardware_module_type_service_node_manifest.textproto",
+    provides_service_inspection = True,
+    service_proto_prefixes = [
+        "/intrinsic_proto.icon.LimitProviderService/",
+        "/intrinsic_proto.icon.RobotControlBoxSetupService/",
+    ],
+)
+
+intrinsic_service(
+    name = "lr_mate_200id_hardware_module_type_service_node",
+    default_config = ":lr_mate_200id_module_config.textproto",
+    images = [
+        ":fanuc_hardware_module_image.tar",
+        "//intrinsic_control/intrinsic/icon/hardware_modules/gazebo_hwm_stub:gazebo_hwm_stub_image.tar",
+    ],
+    manifest = ":lr_mate_200id_hardware_module_manifest",
+    visibility = ["//visibility:private"],
+    deps = [
+        ":fanuc_config_proto",
+        ":fanuc_inspection_proto",
+        "//intrinsic_control/intrinsic/icon/hardware_modules:robot_control_box_setup_service_proto",
+        "@intrinsic_apis//intrinsic/assets/services/proto/v1:service_state_proto",
+        "@intrinsic_apis//intrinsic/icon/hal/proto:hardware_module_config_proto",
+        "@intrinsic_apis//intrinsic/icon/hal/proto:hardware_module_inspection_proto",
+        "@intrinsic_apis//intrinsic/icon/proto:limit_provider_service_proto",
+    ],
+)
+
+intrinsic_scene_object(
+    name = "lr_mate_200id_hardware_module_type_scene_object_node",
+    manifest = "lr_mate_200id_hardware_module_type_scene_object_node_manifest.textproto",
+    scene_object = "//intrinsic_control/intrinsic/models/robot_definitions/fanuc:lr_mate_200id_scene_object",
+    visibility = ["//visibility:private"],
+)
+
+intrinsic_hardware_device(
+    name = "lr_mate_200id_hardware_module_type",
+    assets = [
+        ":lr_mate_200id_hardware_module_type_scene_object_node",
+        ":lr_mate_200id_hardware_module_type_service_node",
+    ],
+    manifest = "lr_mate_200id_manifest.textproto",
+)
+
+hardware_module_manifest(
+    name = "m_10id_12_hardware_module_manifest",
+    image = ":fanuc_hardware_module_image.tar",
+    image_sim = "//intrinsic_control/intrinsic/icon/hardware_modules/gazebo_hwm_stub:gazebo_hwm_stub_image.tar",
+    manifest = "m_10id_12_hardware_module_type_service_node_manifest.textproto",
+    provides_service_inspection = True,
+    service_proto_prefixes = [
+        "/intrinsic_proto.icon.LimitProviderService/",
+        "/intrinsic_proto.icon.RobotControlBoxSetupService/",
+    ],
+)
+
+intrinsic_service(
+    name = "m_10id_12_hardware_module_type_service_node",
+    default_config = ":m_10id_12_module_config.textproto",
+    images = [
+        ":fanuc_hardware_module_image.tar",
+        "//intrinsic_control/intrinsic/icon/hardware_modules/gazebo_hwm_stub:gazebo_hwm_stub_image.tar",
+    ],
+    manifest = ":m_10id_12_hardware_module_manifest",
+    visibility = ["//visibility:private"],
+    deps = [
+        ":fanuc_config_proto",
+        ":fanuc_inspection_proto",
+        "//intrinsic_control/intrinsic/icon/hardware_modules:robot_control_box_setup_service_proto",
+        "@intrinsic_apis//intrinsic/assets/services/proto/v1:service_state_proto",
+        "@intrinsic_apis//intrinsic/icon/hal/proto:hardware_module_config_proto",
+        "@intrinsic_apis//intrinsic/icon/hal/proto:hardware_module_inspection_proto",
+        "@intrinsic_apis//intrinsic/icon/proto:limit_provider_service_proto",
+    ],
+)
+
+intrinsic_scene_object(
+    name = "m_10id_12_hardware_module_type_scene_object_node",
+    manifest = "m_10id_12_hardware_module_type_scene_object_node_manifest.textproto",
+    scene_object = "//intrinsic_control/intrinsic/models/robot_definitions/fanuc:m_10id_12_scene_object",
+    visibility = ["//visibility:private"],
+)
+
+intrinsic_hardware_device(
+    name = "m_10id_12_hardware_module_type",
+    assets = [
+        ":m_10id_12_hardware_module_type_scene_object_node",
+        ":m_10id_12_hardware_module_type_service_node",
+    ],
+    manifest = "m_10id_12_manifest.textproto",
+)
+
+hardware_module_manifest(
+    name = "crx_20ia_l_r50ia_hardware_module_manifest",
+    image = ":fanuc_hardware_module_image.tar",
+    image_sim = "//intrinsic_control/intrinsic/icon/hardware_modules/gazebo_hwm_stub:gazebo_hwm_stub_image.tar",
+    manifest = "crx_20ia_l_r50ia_hardware_module_type_service_node_manifest.textproto",
+    provides_service_inspection = True,
+    service_proto_prefixes = [
+        "/intrinsic_proto.icon.LimitProviderService/",
+        "/intrinsic_proto.icon.RobotControlBoxSetupService/",
+    ],
+)
+
+intrinsic_service(
+    name = "crx_20ia_l_r50ia_hardware_module_type_service_node",
+    default_config = ":crx_20ia_l_r50ia_module_config.textproto",
+    images = [
+        ":fanuc_hardware_module_image.tar",
+        "//intrinsic_control/intrinsic/icon/hardware_modules/gazebo_hwm_stub:gazebo_hwm_stub_image.tar",
+    ],
+    manifest = ":crx_20ia_l_r50ia_hardware_module_manifest",
+    visibility = ["//visibility:private"],
+    deps = [
+        ":fanuc_config_proto",
+        ":fanuc_inspection_proto",
+        "//intrinsic_control/intrinsic/icon/hardware_modules:robot_control_box_setup_service_proto",
+        "@intrinsic_apis//intrinsic/assets/services/proto/v1:service_state_proto",
+        "@intrinsic_apis//intrinsic/icon/hal/proto:hardware_module_config_proto",
+        "@intrinsic_apis//intrinsic/icon/hal/proto:hardware_module_inspection_proto",
+        "@intrinsic_apis//intrinsic/icon/proto:limit_provider_service_proto",
+    ],
+)
+
+intrinsic_hardware_device(
+    name = "crx_20ia_l_r50ia_hardware_module_type",
+    assets = [
+        ":crx_20ia_l_hardware_module_type_scene_object_node",
+        ":crx_20ia_l_r50ia_hardware_module_type_service_node",
+    ],
+    manifest = "crx_20ia_l_r50ia_manifest.textproto",
+)
+
+hardware_module_manifest(
+    name = "crx_30ia_r50ia_hardware_module_manifest",
+    image = ":fanuc_hardware_module_image.tar",
+    image_sim = "//intrinsic_control/intrinsic/icon/hardware_modules/gazebo_hwm_stub:gazebo_hwm_stub_image.tar",
+    manifest = "crx_30ia_r50ia_hardware_module_type_service_node_manifest.textproto",
+    provides_service_inspection = True,
+    service_proto_prefixes = [
+        "/intrinsic_proto.icon.LimitProviderService/",
+        "/intrinsic_proto.icon.RobotControlBoxSetupService/",
+    ],
+)
+
+intrinsic_service(
+    name = "crx_30ia_r50ia_hardware_module_type_service_node",
+    default_config = ":crx_30ia_r50ia_module_config.textproto",
+    images = [
+        ":fanuc_hardware_module_image.tar",
+        "//intrinsic_control/intrinsic/icon/hardware_modules/gazebo_hwm_stub:gazebo_hwm_stub_image.tar",
+    ],
+    manifest = ":crx_30ia_r50ia_hardware_module_manifest",
+    visibility = ["//visibility:private"],
+    deps = [
+        ":fanuc_config_proto",
+        ":fanuc_inspection_proto",
+        "//intrinsic_control/intrinsic/icon/hardware_modules:robot_control_box_setup_service_proto",
+        "@intrinsic_apis//intrinsic/assets/services/proto/v1:service_state_proto",
+        "@intrinsic_apis//intrinsic/icon/hal/proto:hardware_module_config_proto",
+        "@intrinsic_apis//intrinsic/icon/hal/proto:hardware_module_inspection_proto",
+        "@intrinsic_apis//intrinsic/icon/proto:limit_provider_service_proto",
+    ],
+)
+
+intrinsic_hardware_device(
+    name = "crx_30ia_r50ia_hardware_module_type",
+    assets = [
+        ":crx_30ia_hardware_module_type_scene_object_node",
+        ":crx_30ia_r50ia_hardware_module_type_service_node",
+    ],
+    manifest = "crx_30ia_r50ia_manifest.textproto",
+)
+
+hardware_module_manifest(
+    name = "lr_10ia_10_hardware_module_manifest",
+    image = ":fanuc_hardware_module_image.tar",
+    image_sim = "//intrinsic_control/intrinsic/icon/hardware_modules/gazebo_hwm_stub:gazebo_hwm_stub_image.tar",
+    manifest = "lr_10ia_10_hardware_module_type_service_node_manifest.textproto",
+    provides_service_inspection = True,
+    service_proto_prefixes = [
+        "/intrinsic_proto.icon.LimitProviderService/",
+        "/intrinsic_proto.icon.RobotControlBoxSetupService/",
+    ],
+)
+
+hardware_module_manifest(
+    name = "lr_10ia_10_r50ia_hardware_module_manifest",
+    image = ":fanuc_hardware_module_image.tar",
+    image_sim = "//intrinsic_control/intrinsic/icon/hardware_modules/gazebo_hwm_stub:gazebo_hwm_stub_image.tar",
+    manifest = "lr_10ia_10_r50ia_hardware_module_type_service_node_manifest.textproto",
+    provides_service_inspection = True,
+    service_proto_prefixes = [
+        "/intrinsic_proto.icon.LimitProviderService/",
+        "/intrinsic_proto.icon.RobotControlBoxSetupService/",
+    ],
+)
+
+intrinsic_service(
+    name = "lr_10ia_10_r50ia_hardware_module_type_service_node",
+    default_config = ":lr_10ia_10_r50ia_module_config.textproto",
+    images = [
+        ":fanuc_hardware_module_image.tar",
+        "//intrinsic_control/intrinsic/icon/hardware_modules/gazebo_hwm_stub:gazebo_hwm_stub_image.tar",
+    ],
+    manifest = ":lr_10ia_10_r50ia_hardware_module_manifest",
+    visibility = ["//visibility:private"],
+    deps = [
+        ":fanuc_config_proto",
+        ":fanuc_inspection_proto",
+        "//intrinsic_control/intrinsic/icon/hardware_modules:robot_control_box_setup_service_proto",
+        "@intrinsic_apis//intrinsic/assets/services/proto/v1:service_state_proto",
+        "@intrinsic_apis//intrinsic/icon/hal/proto:hardware_module_config_proto",
+        "@intrinsic_apis//intrinsic/icon/hal/proto:hardware_module_inspection_proto",
+        "@intrinsic_apis//intrinsic/icon/proto:limit_provider_service_proto",
+    ],
+)
+
+intrinsic_hardware_device(
+    name = "lr_10ia_10_r50ia_hardware_module_type",
+    assets = [
+        ":lr_10ia_10_hardware_module_type_scene_object_node",
+        ":lr_10ia_10_r50ia_hardware_module_type_service_node",
+    ],
+    manifest = "lr_10ia_10_r50ia_manifest.textproto",
+)
+
+hardware_module_manifest(
+    name = "r_2000ic_210l_hardware_module_manifest",
+    image = ":fanuc_hardware_module_image.tar",
+    image_sim = "//intrinsic_control/intrinsic/icon/hardware_modules/gazebo_hwm_stub:gazebo_hwm_stub_image.tar",
+    manifest = "r_2000ic_210l_hardware_module_type_service_node_manifest.textproto",
+    provides_service_inspection = True,
+    service_proto_prefixes = [
+        "/intrinsic_proto.icon.LimitProviderService/",
+        "/intrinsic_proto.icon.RobotControlBoxSetupService/",
+    ],
+)
+
+intrinsic_service(
+    name = "r_2000ic_210l_hardware_module_type_service_node",
+    default_config = ":r_2000ic_210l_module_config.textproto",
+    images = [
+        ":fanuc_hardware_module_image.tar",
+        "//intrinsic_control/intrinsic/icon/hardware_modules/gazebo_hwm_stub:gazebo_hwm_stub_image.tar",
+    ],
+    manifest = ":r_2000ic_210l_hardware_module_manifest",
+    visibility = ["//visibility:private"],
+    deps = [
+        ":fanuc_config_proto",
+        ":fanuc_inspection_proto",
+        "//intrinsic_control/intrinsic/icon/hardware_modules:robot_control_box_setup_service_proto",
+        "@intrinsic_apis//intrinsic/assets/services/proto/v1:service_state_proto",
+        "@intrinsic_apis//intrinsic/icon/hal/proto:hardware_module_config_proto",
+        "@intrinsic_apis//intrinsic/icon/hal/proto:hardware_module_inspection_proto",
+        "@intrinsic_apis//intrinsic/icon/proto:limit_provider_service_proto",
+    ],
+)
+
+intrinsic_scene_object(
+    name = "r_2000ic_210l_hardware_module_type_scene_object_node",
+    manifest = "r_2000ic_210l_hardware_module_type_scene_object_node_manifest.textproto",
+    scene_object = "//intrinsic_control/intrinsic/models/robot_definitions/fanuc:r_2000ic_210l_scene_object",
+    visibility = ["//visibility:private"],
+)
+
+intrinsic_hardware_device(
+    name = "r_2000ic_210l_hardware_module_type",
+    assets = [
+        ":r_2000ic_210l_hardware_module_type_scene_object_node",
+        ":r_2000ic_210l_hardware_module_type_service_node",
+    ],
+    manifest = "r_2000ic_210l_manifest.textproto",
+)
+
+hardware_module_manifest(
+    name = "loopback_hal_module_manifest",
+    image = "//intrinsic_control/intrinsic/icon/hardware_modules/loopback:loopback_hardware_module_image.tar",
+    image_sim = "//intrinsic_control/intrinsic/icon/hardware_modules/loopback:loopback_hardware_module_image.tar",
+    manifest = "r_2000_loopback_hardware_module_type_service_node_manifest.textproto",
+)
+
+intrinsic_service(
+    name = "r_2000_loopback_hardware_module_type_service_node",
+    default_config = ":loopback_hwm_config.textproto",
+    images = ["//intrinsic_control/intrinsic/icon/hardware_modules/loopback:loopback_hardware_module_image.tar"],
+    manifest = ":loopback_hal_module_manifest",
+    visibility = ["//visibility:private"],
+    deps = [
+        "@intrinsic_apis//intrinsic/assets/services/proto/v1:service_state_proto",
+        "@intrinsic_apis//intrinsic/icon/hal/proto:hardware_module_config_proto",
+        "@intrinsic_apis//intrinsic/icon/hardware_modules/loopback:loopback_config_proto",
+    ],
+)
+
+intrinsic_scene_object(
+    name = "r_2000_loopback_hardware_module_type_scene_object_node",
+    manifest = "r_2000_loopback_hardware_module_type_scene_object_node_manifest.textproto",
+    scene_object = "//intrinsic_control/intrinsic/models/robot_definitions/fanuc:r_2000ic_210l_scene_object",
+    visibility = ["//visibility:private"],
+)
+
+intrinsic_hardware_device(
+    name = "r_2000_loopback_hardware_module_type",
+    assets = [
+        ":r_2000_loopback_hardware_module_type_scene_object_node",
+        ":r_2000_loopback_hardware_module_type_service_node",
+    ],
+    manifest = "loopback_manifest.textproto",
+)
+
 cc_library(
     name = "fanuc_verification_and_setup_service",
     srcs = ["fanuc_verification_and_setup_service.cc"],
@@ -702,5 +1487,28 @@ cc_test(
         "@com_google_googletest//:gtest_main",
         "@intrinsic_apis//intrinsic/icon/proto:limit_provider_service_cc_grpc_proto",
         "@intrinsic_apis//intrinsic/icon/proto:limit_provider_service_cc_proto",
+    ],
+)
+
+filegroup(
+    name = "fanuc_robots_core",
+    srcs = [
+        ":crx_10ia_hardware_module_type",
+        ":crx_10ia_l_hardware_module_type",
+        ":crx_20ia_l_hardware_module_type",
+        ":crx_20ia_l_r50ia_hardware_module_type",
+        ":crx_30ia_hardware_module_type",
+        ":crx_30ia_r50ia_hardware_module_type",
+        ":lr_10ia_10_hardware_module_type",
+        ":lr_10ia_10_r50ia_hardware_module_type",
+        ":lr_mate_200id_4s_hardware_module_type",
+        ":lr_mate_200id_7l_hardware_module_type",
+        ":lr_mate_200id_hardware_module_type",
+        ":m_10id_12_hardware_module_type",
+        ":m_20id_25_hardware_module_type",
+        ":m_20id_35_hardware_module_type",
+        ":m_710id_50m_hardware_module_type",
+        ":r_2000_loopback_hardware_module_type",
+        ":r_2000ic_210l_hardware_module_type",
     ],
 )

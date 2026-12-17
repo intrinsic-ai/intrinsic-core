@@ -46,6 +46,7 @@ filegroup(
         "//intrinsic_control/intrinsic/icon/hardware_modules/fanuc:fanuc_config_go_proto",
         "//intrinsic_control/intrinsic/icon/hardware_modules/fanuc:fanuc_ftp_client_demo",
         "//intrinsic_control/intrinsic/icon/hardware_modules/fanuc:fanuc_hardware_module_without_geometry",
+        "//intrinsic_control/intrinsic/icon/hardware_modules/fanuc:fanuc_robots_core",
         "//intrinsic_control/intrinsic/icon/hardware_modules/fanuc:opcua_demo_client",
         "//intrinsic_control/intrinsic/icon/hardware_modules/fanuc:read_fanuc_limits",
         "//intrinsic_control/intrinsic/icon/hardware_modules/fanuc/stream_motion:fanuc_stream_motion_dissector.lua",

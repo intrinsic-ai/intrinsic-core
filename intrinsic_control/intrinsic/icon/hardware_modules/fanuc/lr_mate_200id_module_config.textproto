@@ -1,0 +1,62 @@
+# proto-file: google/protobuf/any.proto
+# proto-message: google.protobuf.Any
+
+# Copyright 2026 Intrinsic Innovation LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+
+[type.googleapis.com/intrinsic_proto.icon.HardwareModuleConfig] {
+  module_config {
+    [type.googleapis.com/intrinsic_proto.icon.FanucConfig] {
+      controller_ip: "192.170.10.1"
+      automated_setup: {
+        robot_model: "LRM200iD"
+      }
+      input_block_configs: {
+        key: "input"
+        value: {
+          register_type: ROBOT_INPUT
+          index: 1
+          mask: 0xFF
+        }
+      }
+      output_block_configs: {
+        key: "output"
+        value: {
+          register_type: ROBOT_OUTPUT
+          index: 1
+          mask: 0xFF
+        }
+      }
+    }
+  }
+  drives_realtime_clock: true
+  control_period_ns: 4000000
+  simulation_module_config {
+    dio_config {
+      outputs {
+        # `output_block_1` has to match the first output block name as declared
+        # in the FANUC simulation plugin
+        # see intrinsic_control/intrinsic/models/robot_definitions/fanuc/timeslicer_plugins.xacro
+        device_name: "output_block_1"
+        command_interface_name_sim_only: "output"
+      }
+      inputs {
+        # Similar here, for the first *input* block name
+        device_name: "input_block_1"
+        status_interface_name_sim_only: "input"
+      }
+    }
+  }
+}
