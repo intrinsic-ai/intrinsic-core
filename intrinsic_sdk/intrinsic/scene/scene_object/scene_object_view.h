@@ -136,6 +136,13 @@ class SceneObjectView {
   // entity, or `Pose3d::Identity()` for the root entity.
   absl::StatusOr<Pose3d> GetPoseInParent(absl::string_view entity_name) const;
 
+  // Returns `target_t_source`: the pose of `source_entity` expressed in
+  // `target_entity`'s coordinate frame (the transform that maps poses from
+  // `source_entity`'s frame into `target_entity`'s frame). Returns
+  // `Pose3d::Identity()` when `target_entity == source_entity`.
+  absl::StatusOr<Pose3d> GetRelativePose(absl::string_view target_entity,
+                                         absl::string_view source_entity) const;
+
   // Returns the pose of every entity relative to the root entity keyed
   // by entity name. Returns an error if the pose of an entity cannot be
   // computed.

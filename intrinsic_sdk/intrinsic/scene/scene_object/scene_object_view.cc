@@ -335,6 +335,24 @@ absl::StatusOr<Pose3d> SceneObjectView::GetPoseInParent(
   return ResolveLocalEntityPose(*this, *node.entity, /*joint_values=*/{});
 }
 
+absl::StatusOr<Pose3d> SceneObjectView::GetRelativePose(
+    absl::string_view target_entity, absl::string_view source_entity) const {
+  if (!HasEntity(target_entity)) {
+    return absl::NotFoundError(absl::StrCat(
+        "Entity '", target_entity, "' does not exist in scene object."));
+  }
+  if (!HasEntity(source_entity)) {
+    return absl::NotFoundError(absl::StrCat(
+        "Entity '", source_entity, "' does not exist in scene object."));
+  }
+  if (target_entity == source_entity) {
+    return Pose3d::Identity();
+  }
+  using RootPoseMap = absl::flat_hash_map<absl::string_view, Pose3d>;
+  INTR_ASSIGN_OR_RETURN(const RootPoseMap root_poses, GetRootPoses());
+  return root_poses.at(target_entity).inverse() * root_poses.at(source_entity);
+}
+
 absl::StatusOr<absl::flat_hash_map<absl::string_view, Pose3d>>
 SceneObjectView::GetRootPoses() const {
   return GetRootPosesWithJointValues(/*joint_values=*/{});

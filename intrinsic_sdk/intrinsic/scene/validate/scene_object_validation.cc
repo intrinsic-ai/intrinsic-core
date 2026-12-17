@@ -52,6 +52,7 @@ using intrinsic_proto::scene_object::v1::CollisionRules;
 using intrinsic_proto::scene_object::v1::Entity;
 using intrinsic_proto::scene_object::v1::Kinematics;
 using intrinsic_proto::scene_object::v1::SceneObject;
+using intrinsic_proto::world::KinematicsComponent;
 
 enum class VisitState : uint8_t {
   kUnvisited,
@@ -353,25 +354,27 @@ absl::Status ValidateSceneObject(const SceneObject& object) {
         INTR_RETURN_IF_ERROR(ValidateJointLimits(kinematics))
             << "Invalid joint limits on joint " << e.name();
 
-        if (kinematics.motion_type() !=
-            intrinsic_proto::world::KinematicsComponent::MOTION_TYPE_FIXED) {
-          non_fixed_joint_names.insert(e.name());
+        const bool is_fixed_joint =
+            kinematics.motion_type() == KinematicsComponent::MOTION_TYPE_FIXED;
+        if (is_fixed_joint && kinematics.raw_value() != 0.0) {
+          return absl::InvalidArgumentError(absl::Substitute(
+              "Invalid non-zero joint value for fixed joint '$0'", e.name()));
+        }
 
-          // Rejects joints whose pose cannot be computed from their
-          // kinematics, e.g., a zero axis, even if `parent_t_this` or
-          // `raw_value` is unset.
-          INTR_ASSIGN_OR_RETURN(
-              const Pose3d computed_parent_t_this, ResolveJointEntityPose(e),
-              _ << "Invalid kinematics on joint " << e.name());
+        // Rejects joints whose pose cannot be computed from their kinematics,
+        // e.g., a zero axis or an invalid `parent_t_inboard` or
+        // `outboard_t_child`, even if `parent_t_this` or `raw_value` is unset.
+        INTR_ASSIGN_OR_RETURN(const Pose3d computed_parent_t_this,
+                              ResolveJointEntityPose(e),
+                              _ << "Invalid kinematics on joint " << e.name());
 
+        if (!is_fixed_joint) {
           if (parent_t_this.has_value()) {
             INTR_RETURN_IF_ERROR(
                 ValidateJointValue(e, *parent_t_this, computed_parent_t_this))
                 << "Invalid joint value on joint " << e.name();
           }
-        } else if (kinematics.raw_value() != 0.0) {
-          return absl::InvalidArgumentError(absl::Substitute(
-              "Invalid non-zero joint value for fixed joint '$0'", e.name()));
+          non_fixed_joint_names.insert(e.name());
         }
       } break;
       case Entity::kSensor: {

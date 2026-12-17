@@ -329,6 +329,29 @@ absl::Status UpdateJointInboardPoseForReparent(
   return absl::OkStatus();
 }
 
+// Resolves the local `parent_t_this` pose of a non-root `entity`, matching
+// `SceneObjectView`: movable joints and fixed joints without `parent_t_this`
+// resolve from kinematics, other entities with `parent_t_this` parse that pose,
+// and non-joint entities without `parent_t_this` default to identity.
+absl::StatusOr<Pose3d> ResolveEntityParentTThis(const Entity& entity) {
+  if (entity.has_joint() &&
+      (entity.joint().kinematics_component().motion_type() !=
+           KinematicsComponent::MOTION_TYPE_FIXED ||
+       !entity.has_parent_t_this())) {
+    INTR_ASSIGN_OR_RETURN(
+        const Pose3d pose, ResolveJointEntityPose(entity),
+        _ << "Cannot compute the pose of joint '" << entity.name() << "'");
+    return pose;
+  }
+  if (entity.has_parent_t_this()) {
+    INTR_ASSIGN_OR_RETURN(
+        const Pose3d pose, FromProtoNormalized(entity.parent_t_this()),
+        _ << "Invalid parent_t_this on entity '" << entity.name() << "'");
+    return pose;
+  }
+  return Pose3d::Identity();
+}
+
 // Accumulates parent-to-child transforms up the tree to calculate the
 // transform of the given entity relative to the root entity.
 absl::StatusOr<Pose3d> GetRootTEntity(
@@ -347,7 +370,7 @@ absl::StatusOr<Pose3d> GetRootTEntity(
 
     if (!entity->parent_name().empty()) {
       INTR_ASSIGN_OR_RETURN(const Pose3d parent_T_curr,
-                            FromProtoNormalized(entity->parent_t_this()));
+                            ResolveEntityParentTThis(*entity));
       accumulated = parent_T_curr * accumulated;
     }
     current_name = entity->parent_name();
@@ -553,16 +576,15 @@ absl::StatusOr<SceneObject> ProcessSceneObjectUpdate(
         break;
       }
       case DeleteEntityUpdate::CHILD_POLICY_REPARENT_CHILDREN: {
-        INTR_ASSIGN_OR_RETURN(
-            const auto parent_t_entity_to_delete,
-            FromProtoNormalized(entity_to_delete->parent_t_this()));
+        INTR_ASSIGN_OR_RETURN(const auto parent_t_entity_to_delete,
+                              ResolveEntityParentTThis(*entity_to_delete));
 
         for (auto& child : children) {
+          INTR_ASSIGN_OR_RETURN(const auto entity_to_delete_t_child,
+                                ResolveEntityParentTThis(*child));
           INTR_RETURN_IF_ERROR(UpdateJointInboardPoseForReparent(
               *child, parent_t_entity_to_delete));
           child->set_parent_name(entity_to_delete->parent_name());
-          INTR_ASSIGN_OR_RETURN(const auto entity_to_delete_t_child,
-                                FromProtoNormalized(child->parent_t_this()));
           const Pose3d parent_t_child =
               parent_t_entity_to_delete * entity_to_delete_t_child;
           *child->mutable_parent_t_this() = ToProto(parent_t_child);
