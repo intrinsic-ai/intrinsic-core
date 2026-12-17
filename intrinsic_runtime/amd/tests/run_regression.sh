@@ -68,7 +68,8 @@ report() {  # report PASS|FAIL|SKIP <check> [detail]
 
 omts_bazel() {  # bazel in the OMTS workspace against this checkout
   (cd "${OMTS_DIR}" && bazel "$1" -c opt \
-    "--override_module=intrinsic-core=${CORE_DIR}" "${@:2}")
+    "--override_module=intrinsic-core=${CORE_DIR}" \
+    "--override_module=intrinsic_apis=${CORE_DIR}/intrinsic_apis" "${@:2}")
 }
 
 tier_kernels() {
@@ -193,6 +194,7 @@ check_inference_service() {
   fi
   (cd "${OMTS_DIR}" && bazel build -c opt \
     "--override_module=intrinsic-core=${CORE_DIR}" \
+    "--override_module=intrinsic_apis=${CORE_DIR}/intrinsic_apis" \
     "@intrinsic-core//${TESTDATA}:smallnet_gpu" "@intrinsic-core//${TESTDATA}:smallnet_cpu" \
     "@intrinsic-core//${TESTDATA}:refiner_gpu" "@intrinsic-core//${TESTDATA}:refiner_cpu") \
     >> "${log}" 2>&1 || ok=0

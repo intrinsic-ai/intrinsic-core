@@ -97,6 +97,7 @@ if (( FREE_GB < 45 )); then
 fi
 (cd "${OMTS_DIR}" && sg containerd -c "bazel run //:omts_solution -c opt \
   --override_module=intrinsic-core=${CORE_DIR} \
+  --override_module=intrinsic_apis=${CORE_DIR}/intrinsic_apis \
   --@intrinsic-core//bazel:gpu_backend=hip ${STEREO_FLAG} \
   -- --address=${ADDRESS} --operation_mode=sim") > "${LOG_DIR}/recover-omts.log" 2>&1
 say "omts exit $?"
@@ -156,6 +157,7 @@ if [[ "${WITH_INFERENCE_SERVICE:-0}" == 1 ]]; then
   readonly IS=intrinsic_inference/assets/inference_service
   readonly IS_BIN="${OMTS_DIR}/bazel-bin/external/intrinsic-core+"
   (cd "${OMTS_DIR}" && bazel build -c opt "--override_module=intrinsic-core=${CORE_DIR}" \
+    "--override_module=intrinsic_apis=${CORE_DIR}/intrinsic_apis" \
     --@intrinsic-core//bazel:gpu_backend=hip \
     "@intrinsic-core//${IS}:inference_service_amd_asset") > "${LOG_DIR}/recover-inference.log" 2>&1
   say "inference service build exit $?"
@@ -173,6 +175,7 @@ fi
 # camera image ("Known limits" in amd_port_report.md), hence these defaults.
 say "register the workpiece pose estimator"
 (cd "${OMTS_DIR}" && bazel run -c opt "--override_module=intrinsic-core=${CORE_DIR}" \
+  "--override_module=intrinsic_apis=${CORE_DIR}/intrinsic_apis" \
   "@intrinsic-core//intrinsic_perception/intrinsic/perception/service/tools:register_using_ioc_train_service" -- \
   "--address=${ADDRESS}" --scene_object_id=ai.intrinsic.raw_stock_2x3x5 \
   --pose_estimator_id=ai.intrinsic.raw_stock_2x3x5_estimator_text \
