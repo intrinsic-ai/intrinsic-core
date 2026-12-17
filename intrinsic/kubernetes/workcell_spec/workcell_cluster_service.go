@@ -109,9 +109,7 @@ const (
 	// operationsWorkers is 1 so requests for installed assets are handled
 	// sequentially, and always operate on the current state of the cluster
 	// left by the previous request.
-	operationsWorkers  = 1
-	artifactsQueueSize = 100
-	artifactsWorkers   = 10
+	operationsWorkers = 1
 	// artifactsUploadMaxFinalizeDuration bounds Finalize calls to the on-prem CAS.
 	// These calls require more time because on-prem CAS in connected mode
 	// synchronously uploads a file to cloud CAS. It can take a long time
@@ -550,15 +548,9 @@ func main() {
 		RTRClient: resourceTypeRuntimeClient,
 	})
 
-	artifactsQueue := operations.NewQueue(artifactsQueueSize)
-	artifactsQueue.Start(artifactsWorkers)
-	defer artifactsQueue.Stop()
 	artifactsOps := operations.NewMap()
-	artifactsRunner := operations.NewRunner(artifactsOps, artifactsQueue)
 	ap, err := processor.New(&processor.Config{
-		CASClient:        casClient,
-		CASClientFactory: processor.DefaultCASClientFactory,
-		Runner:           artifactsRunner,
+		CASClient: casClient,
 	})
 	if err != nil {
 		log.ExitContextf(ctx, "failed to create artifact processor: %v", err)

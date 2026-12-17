@@ -22,7 +22,6 @@ go_library(
         "//intrinsic/assets/artifacts:__pkg__",
         "//intrinsic/kubernetes/data_store/firestore_shim:__pkg__",
         "//intrinsic/kubernetes/workcell_spec:__pkg__",
-        "//intrinsic/storage/content_addressable_storage/pkg/crossproject:__pkg__",
         "//intrinsic/storage/content_addressable_storage/pkg/filetocas:__pkg__",
         "//intrinsic/storage/onprem_cas:__subpackages__",
     ],
