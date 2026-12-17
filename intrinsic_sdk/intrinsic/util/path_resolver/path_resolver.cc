@@ -58,6 +58,7 @@ std::string BuildFullyQualifiedRunfilesPath(absl::string_view path) {
         "_main/intrinsic_motion_planning",
         "_main/intrinsic_perception",
         "_main/intrinsic_hardware",
+        "_main/intrinsic_simulation",
         "_main/intrinsic_apis",
     };
     for (const char* loc : kLocations) {

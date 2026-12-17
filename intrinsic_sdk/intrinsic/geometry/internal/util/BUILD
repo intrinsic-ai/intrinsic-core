@@ -49,11 +49,11 @@ cc_library(
     srcs = ["scale_shape.cc"],
     hdrs = ["scale_shape.h"],
     visibility = [
-        "//intrinsic/simulation/world:__pkg__",
         "//intrinsic/world:__subpackages__",
         "//intrinsic_runtime/intrinsic/scene/sdf:__pkg__",
         "//intrinsic_sdk/intrinsic/geometry:__subpackages__",
         "//intrinsic_sdk/intrinsic/scene/sdf:__pkg__",
+        "//intrinsic_simulation/intrinsic/simulation/world:__pkg__",
     ],
     deps = [
         "//intrinsic_sdk/intrinsic/eigenmath",

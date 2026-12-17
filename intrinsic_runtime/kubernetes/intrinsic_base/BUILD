@@ -31,7 +31,7 @@ helm_chart(
         "proto_registry": "//intrinsic_runtime/intrinsic/proto_tools/registry:proto-registry-image.tar",
         # keep-sorted end
     } | {
-        "gzserver_insrc": "//intrinsic/simulation/docker:gzserver-proxy-oci-image.tar",
+        "gzserver_insrc": "//intrinsic_simulation/intrinsic/simulation/docker:gzserver-proxy-oci-image.tar",
     } | {},
     templates = [
         # keep-sorted start
@@ -40,7 +40,7 @@ helm_chart(
         "//intrinsic_runtime/intrinsic/proto_tools/templates:proto-registry-template",
         # keep-sorted end
     ] + [
-        "//intrinsic/simulation/templates:gzserver-core-template",
+        "//intrinsic_simulation/intrinsic/simulation/templates:gzserver-core-template",
     ] + [],
     values = ":app_values.yaml",
 )
@@ -67,7 +67,7 @@ helm_chart(
         "resource_registry": "//intrinsic/resources/service:resource-registry-image.tar",
         "runtime_db": "//intrinsic/resources/service:runtime-db-image.tar",
         "scene_object_import": "//intrinsic_runtime/intrinsic/scene/service:scene-object-import-image.tar",
-        "simulation_service": "//intrinsic/simulation/service:simulation-service-image.tar",
+        "simulation_service": "//intrinsic_simulation/intrinsic/simulation/service:simulation-service-image.tar",
         "skill_registry": "//intrinsic/skills/tools:skill-registry-image.tar",
         "solution_service": "//intrinsic_runtime/solution_service:solution-service-image.tar",
         "workcell_spec_service": "//intrinsic/kubernetes/workcell_spec:workcell-spec-service-image.tar",

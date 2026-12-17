@@ -17,7 +17,6 @@
 load("//bazel:cc_macros.bzl", "cc_library")
 
 package(default_visibility = [
-    "//intrinsic/simulation:__subpackages__",
     "//intrinsic/skills:__subpackages__",
     "//intrinsic/world:__subpackages__",
     "//intrinsic_control/intrinsic/icon:__subpackages__",
@@ -29,6 +28,7 @@ package(default_visibility = [
     "//intrinsic_runtime/intrinsic/world:__subpackages__",
     "//intrinsic_sdk/intrinsic/skills:__subpackages__",
     "//intrinsic_sdk/intrinsic/world:__subpackages__",
+    "//intrinsic_simulation/intrinsic/simulation:__subpackages__",
 ])
 
 cc_library(
@@ -73,7 +73,6 @@ cc_library(
         ":object_world_creation_utils",
         ":user_data_conversion",
         "//intrinsic/resources/proto:geometric_resource_data_cc_proto",
-        "//intrinsic/simulation/world:sim_plugins",
         "//intrinsic/stats:scoped_span",
         "//intrinsic/world",
         "//intrinsic/world:entity",
@@ -120,6 +119,7 @@ cc_library(
         "//intrinsic_sdk/intrinsic/world/objects:object_entity_filter",
         "//intrinsic_sdk/intrinsic/world/objects:object_world_ids",
         "//intrinsic_sdk/intrinsic/world/robot_payload",
+        "//intrinsic_simulation/intrinsic/simulation/world:sim_plugins",
         "@abseil-cpp//absl/algorithm:container",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/base:nullability",

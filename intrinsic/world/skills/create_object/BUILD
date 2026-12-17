@@ -113,7 +113,7 @@ cc_skill(
     manifest = ":create_object_cc_manifest",
     visibility = [
         "//intrinsic:public_asset_users",
-        "//intrinsic/simulation/tests:__subpackages__",
+        "//intrinsic_simulation/intrinsic/simulation/tests:__subpackages__",
         "//visibility:public",
     ],
     deps = [

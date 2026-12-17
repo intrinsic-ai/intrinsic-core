@@ -83,7 +83,7 @@ cc_library(
     name = "gripper_utils",
     srcs = ["gripper_utils.cc"],
     hdrs = ["gripper_utils.h"],
-    visibility = ["//intrinsic/simulation/gazebo/plugins/grippers:__subpackages__"],
+    visibility = ["//intrinsic_simulation/intrinsic/simulation/gazebo/plugins/grippers:__subpackages__"],
     deps = [
         "@abseil-cpp//absl/container:flat_hash_set",
         "@abseil-cpp//absl/status",

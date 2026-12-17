@@ -68,12 +68,12 @@ cc_binary(
     visibility = ["//intrinsic:intrinsic_internal"],
     deps = [
         "//intrinsic/resources/proto:geometric_resource_data_cc_proto",
-        "//intrinsic/simulation/world:world_to_sdf",
         "//intrinsic/world/util:compose_world_util",
         "//intrinsic_control/intrinsic/icon/release:file_helpers",
         "//intrinsic_control/intrinsic/icon/release/portable:init_intrinsic",
         "//intrinsic_sdk/intrinsic/geometry/storage:dummy_storage",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "//intrinsic_simulation/intrinsic/simulation/world:world_to_sdf",
         "@abseil-cpp//absl/flags:flag",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/log:check",

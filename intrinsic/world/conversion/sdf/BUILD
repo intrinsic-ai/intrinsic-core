@@ -70,7 +70,6 @@ cc_library(
     hdrs = ["world_from_sdf.h"],
     deps = [
         ":collision_component_from_sdf",
-        "//intrinsic/simulation/world:sim_plugins",
         "//intrinsic/world",
         "//intrinsic/world:entity",
         "//intrinsic/world:grouping",
@@ -106,6 +105,7 @@ cc_library(
         "//intrinsic_sdk/intrinsic/world/conversion/sdf:physics_component_from_sdf",
         "//intrinsic_sdk/intrinsic/world/conversion/sdf:sensor_conversion",
         "//intrinsic_sdk/intrinsic/world/hashing",
+        "//intrinsic_simulation/intrinsic/simulation/world:sim_plugins",
         "@abseil-cpp//absl/cleanup",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/log:check",

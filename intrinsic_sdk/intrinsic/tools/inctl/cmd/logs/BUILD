@@ -40,6 +40,7 @@ go_library(
         "//intrinsic_sdk/intrinsic/tools/inctl/util",
         "//intrinsic_sdk/intrinsic/tools/inctl/util:color",
         "//intrinsic_sdk/intrinsic/tools/inctl/util:orgutil",
+        "//intrinsic_simulation/intrinsic/simulation/gazebo/proto:introspection_go_proto",
         "@com_github_cenkalti_backoff_v4//:go_default_library",
         "@com_github_golang_glog//:go_default_library",
         "@com_github_pkg_errors//:go_default_library",

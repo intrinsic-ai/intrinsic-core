@@ -75,12 +75,12 @@ cc_library(
     srcs = ["object_world_updates_utils.cc"],
     hdrs = ["object_world_updates_utils.h"],
     visibility = [
-        "//intrinsic/simulation/service:__subpackages__",
-        "//intrinsic/simulation/world:__pkg__",
         "//intrinsic/world/test:__subpackages__",
         "//intrinsic/world/tools:__subpackages__",
         "//intrinsic/world/util:__subpackages__",
         "//intrinsic_runtime/intrinsic/world/service:__subpackages__",
+        "//intrinsic_simulation/intrinsic/simulation/service:__subpackages__",
+        "//intrinsic_simulation/intrinsic/simulation/world:__pkg__",
     ],
     deps = [
         ":object_world_converter",

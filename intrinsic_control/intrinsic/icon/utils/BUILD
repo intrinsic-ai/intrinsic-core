@@ -408,11 +408,11 @@ cc_library(
     name = "current_cycle",
     hdrs = ["current_cycle.h"],
     visibility = [
-        "//intrinsic/simulation/gazebo/plugins:__subpackages__",
         "//intrinsic_control/intrinsic/icon/control:__pkg__",
         "//intrinsic_control/intrinsic/icon/hal:__pkg__",
         "//intrinsic_control/intrinsic/icon/hardware_modules:__subpackages__",
         "//intrinsic_control/intrinsic/icon/server:__pkg__",
+        "//intrinsic_simulation/intrinsic/simulation/gazebo/plugins:__subpackages__",
     ],
 )
 
@@ -521,7 +521,7 @@ cc_library(
     srcs = ["aggregated_health_to_state.cc"],
     hdrs = ["aggregated_health_to_state.h"],
     deps = [
-        "//intrinsic/simulation/gazebo/plugins:aggregated_resource_health_cc_proto",
+        "//intrinsic_simulation/intrinsic/simulation/gazebo/plugins:aggregated_resource_health_cc_proto",
         "@intrinsic_apis//intrinsic/assets/services/proto/v1:service_state_cc_proto",
         "@intrinsic_apis//intrinsic/util/status:extended_status_cc_proto",
     ],

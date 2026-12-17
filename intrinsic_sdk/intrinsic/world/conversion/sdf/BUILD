@@ -125,7 +125,6 @@ cc_library(
     srcs = ["sensor_conversion.cc"],
     hdrs = ["sensor_conversion.h"],
     deps = [
-        "//intrinsic/simulation/world:sim_plugins",
         "//intrinsic_sdk/intrinsic/math:pose3",
         "//intrinsic_sdk/intrinsic/scene/sdf:sdf_sensor_pose",
         "//intrinsic_sdk/intrinsic/scene/sdf:sdf_util",
@@ -133,6 +132,7 @@ cc_library(
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "//intrinsic_sdk/intrinsic/world/component:sensor_component",
         "//intrinsic_sdk/intrinsic/world/hashing",
+        "//intrinsic_simulation/intrinsic/simulation/world:sim_plugins",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",

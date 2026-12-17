@@ -23,7 +23,6 @@ filegroup(
         "//intrinsic/math/signals:planck_taper_window",
         "//intrinsic/math/spline:uniform_between_knots_bspline_sampler",
         "//intrinsic/math/spline:uniform_bspline_sampler",
-        "//intrinsic/simulation/gazebo/plugins:gazebo_hwm",
         "//intrinsic/skills/apps/icon2:homing_skill",
         "//intrinsic_control/intrinsic/icon/actions:joint_jogging_py_pb2",
         "//intrinsic_control/intrinsic/icon/control/algorithms:chirp_signal",
@@ -70,6 +69,7 @@ filegroup(
         "//intrinsic_control/intrinsic/icon/skills:update_robot_joint_positions_skill",
         "//intrinsic_control/intrinsic/icon/standalone:standalone_core",
         "//intrinsic_hardware/intrinsic/hardware/force_torque/axia80_net:axia80_net_hardware_device",
+        "//intrinsic_simulation/intrinsic/simulation/gazebo/plugins:gazebo_hwm",
     ],
 )
 
@@ -114,7 +114,6 @@ test_suite(
         "//intrinsic/math/signals:planck_taper_window_test",
         "//intrinsic/math/spline:uniform_between_knots_bspline_sampler_test",
         "//intrinsic/math/spline:uniform_bspline_sampler_test",
-        "//intrinsic/simulation/gazebo/plugins:gazebo_hwm_test",
         "//intrinsic_control/intrinsic/icon/actions:action_utils_test",
         "//intrinsic_control/intrinsic/icon/actions:adio_utils_test",
         "//intrinsic_control/intrinsic/icon/actions:cartesian_admittance_utils_test",
@@ -280,6 +279,7 @@ test_suite(
         "//intrinsic_control/intrinsic/icon/standalone:scene_object_world_adapter_test",
         "//intrinsic_control/intrinsic/icon/standalone/examples:kuka_loopback_integration_test",
         "//intrinsic_control/intrinsic/icon/standalone/examples:kuka_rsi_integration_test",
+        "//intrinsic_simulation/intrinsic/simulation/gazebo/plugins:gazebo_hwm_test",
         "//third_party/abb_hardware_module/abb_hwm/tests:abb_elog_test",
         "//third_party/abb_hardware_module/abb_hwm/tests:egm_serialization_test",
         "//third_party/abb_hardware_module/abb_hwm/tests:egm_server_test",

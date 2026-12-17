@@ -17,9 +17,9 @@ load("//bazel:cc_macros.bzl", "cc_library")
 package(
     default_visibility =
         [
-            "//intrinsic/simulation:__subpackages__",
             "//intrinsic/world/conversion/sdf:__subpackages__",
             "//intrinsic_runtime/intrinsic/scene:__subpackages__",
+            "//intrinsic_simulation/intrinsic/simulation:__subpackages__",
         ],
 )
 

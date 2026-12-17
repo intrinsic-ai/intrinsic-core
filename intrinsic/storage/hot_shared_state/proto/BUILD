@@ -32,8 +32,8 @@ proto_library(
 cc_proto_library(
     name = "application_service_cc_proto",
     visibility = [
-        "//intrinsic/simulation/service:__subpackages__",
         "//intrinsic/storage/hot_shared_state:__subpackages__",
+        "//intrinsic_simulation/intrinsic/simulation/service:__subpackages__",
     ],
     deps = [":application_service_proto"],
 )
@@ -43,8 +43,8 @@ cc_grpc_library(
     srcs = [":application_service_proto"],
     grpc_only = True,
     visibility = [
-        "//intrinsic/simulation/service:__subpackages__",
         "//intrinsic/storage/hot_shared_state:__subpackages__",
+        "//intrinsic_simulation/intrinsic/simulation/service:__subpackages__",
     ],
     deps = [":application_service_cc_proto"],
 )

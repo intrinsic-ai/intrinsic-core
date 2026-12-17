@@ -39,8 +39,8 @@ cc_library(
     srcs = ["gz_transport_env.cc"],
     hdrs = ["gz_transport_env.h"],
     visibility = [
-        "//intrinsic/simulation/gazebo:__pkg__",
         "//intrinsic_sdk/intrinsic/simulation/gazebo:__subpackages__",
+        "//intrinsic_simulation/intrinsic/simulation/gazebo:__pkg__",
     ],
     deps = [
         "//intrinsic_sdk/intrinsic/platform/pubsub/zenoh_util:zenoh_config",

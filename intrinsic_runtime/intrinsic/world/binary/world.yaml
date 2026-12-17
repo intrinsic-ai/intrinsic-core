@@ -76,13 +76,13 @@ spec:
         - name: simulation-service
           image: {{ .Values.registry }}{{ .Values.images.simulation_service }}
           args:
-            - intrinsic/kubernetes/waitforservices/waitforservices
+            - google3/intrinsic/kubernetes/waitforservices/waitforservices
             # Wait for the Zenoh router to be ready before starting the service. Else,
             # simulation service querying for stored runtime state via kv store may
             # falsely return key_not_found error.
             - zenoh-router.app-intrinsic-base.svc.cluster.local:7447
             - --
-            - /intrinsic/simulation/service/simulation_service_main
+            - /intrinsic_simulation/intrinsic/simulation/service/simulation_service_main
             - --grpc_verbosity=INFO
             - --port=8088
             - --grpc_connect_timeout=5m

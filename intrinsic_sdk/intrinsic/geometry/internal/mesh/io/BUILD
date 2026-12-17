@@ -141,8 +141,8 @@ cc_library(
     srcs = ["save_mesh_to_stl_file.cc"],
     hdrs = ["save_mesh_to_stl_file.h"],
     visibility = [
-        "//intrinsic/simulation/world:__pkg__",
         "//intrinsic_runtime/intrinsic/scene/sdf:__pkg__",
+        "//intrinsic_simulation/intrinsic/simulation/world:__pkg__",
     ],
     deps = [
         "//intrinsic_sdk/intrinsic/geometry/mesh",
