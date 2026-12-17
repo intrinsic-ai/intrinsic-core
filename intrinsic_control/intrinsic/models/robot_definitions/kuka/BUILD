@@ -76,6 +76,10 @@ filegroup(
     ],
 )
 
+exports_files([
+    "kr6_r900_2_limits.pbtxt",
+])
+
 xacro_file(
     name = "kr6_r900_2_xacro",
     src = "kr6_r900_2/kr6_r900_2.sdf.xacro",
