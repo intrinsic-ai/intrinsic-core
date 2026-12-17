@@ -15,6 +15,7 @@
 #ifndef INTRINSIC_ICON_HAL_LIB_FIELDBUS_SERVICE_VARIABLE_H_
 #define INTRINSIC_ICON_HAL_LIB_FIELDBUS_SERVICE_VARIABLE_H_
 
+#include <concepts>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -24,6 +25,7 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
 #include "intrinsic/util/status/status_macros.h"
 
 namespace intrinsic::fieldbus {
@@ -106,6 +108,32 @@ absl::StatusOr<std::pair<T, T>> ReadWriteReadConfirm(ServiceVariable variable,
         ". Are you writing the same value via process variable?");
   }
   return std::make_pair(current_value, updated_value);
+}
+
+// Validates that integer `value` fits within `[min_value, max_value]` before
+// narrowing. Uses C++20 integer comparisons so mixed-signedness arguments do
+// not wrap via usual arithmetic conversions. Constrained on the template
+// signature so non-integer overloads (such as floating-point) can be added
+// later without ambiguity. Only standard signed and unsigned integer types are
+// supported; `wchar_t`, `char8_t`, `char16_t`, and `char32_t` are not excluded
+// from overload resolution and fail to compile inside `std::cmp_less` /
+// `std::cmp_greater`.
+template <std::integral SourceType, std::integral TargetType>
+  requires(!std::same_as<SourceType, bool> && !std::same_as<SourceType, char> &&
+           !std::same_as<TargetType, bool> && !std::same_as<TargetType, char>)
+absl::Status RangeCheck(SourceType value, TargetType min_value,
+                        TargetType max_value) {
+  // Unary `+` promotes 8-bit integers to `int` for absl::StrCat while keeping
+  // 64-bit integers exact (unlike casting to double).
+  if (std::cmp_less(value, min_value)) {
+    return absl::OutOfRangeError(absl::StrCat(
+        "Value is ", +value, ", but must not be less than ", +min_value));
+  }
+  if (std::cmp_greater(value, max_value)) {
+    return absl::OutOfRangeError(absl::StrCat(
+        "Value is ", +value, ", but must not be greater than ", +max_value));
+  }
+  return absl::OkStatus();
 }
 
 }  // namespace intrinsic::fieldbus

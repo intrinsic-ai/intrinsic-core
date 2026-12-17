@@ -21,6 +21,7 @@
 #include <cstdint>
 #include <cstring>
 #include <functional>
+#include <limits>
 #include <type_traits>
 
 #include "absl/status/status.h"
@@ -129,6 +130,80 @@ TEST(ServiceVariableShortReadTest, ZeroInitializesReadBufferAcrossCalls) {
   EXPECT_THAT(sv.Read<uint32_t>(), absl_testing::IsOkAndHolds(0xABABABABu));
   EXPECT_THAT(sv.Read<uint32_t>(), absl_testing::IsOkAndHolds(0x00000012u));
 }
+
+TEST(RangeCheckTest, AcceptsInRangeAndRejectsOutOfRangeSameSignedness) {
+  EXPECT_THAT(RangeCheck(uint32_t{0}, std::numeric_limits<uint8_t>::min(),
+                         std::numeric_limits<uint8_t>::max()),
+              absl_testing::IsOk());
+  EXPECT_THAT(RangeCheck(uint32_t{255}, std::numeric_limits<uint8_t>::min(),
+                         std::numeric_limits<uint8_t>::max()),
+              absl_testing::IsOk());
+  EXPECT_THAT(RangeCheck(uint32_t{256}, std::numeric_limits<uint8_t>::min(),
+                         std::numeric_limits<uint8_t>::max()),
+              absl_testing::StatusIs(
+                  absl::StatusCode::kOutOfRange,
+                  ::testing::HasSubstr("must not be greater than 255")));
+
+  EXPECT_THAT(RangeCheck(int32_t{-128}, std::numeric_limits<int8_t>::min(),
+                         std::numeric_limits<int8_t>::max()),
+              absl_testing::IsOk());
+  EXPECT_THAT(RangeCheck(int32_t{127}, std::numeric_limits<int8_t>::min(),
+                         std::numeric_limits<int8_t>::max()),
+              absl_testing::IsOk());
+  EXPECT_THAT(RangeCheck(int32_t{-129}, std::numeric_limits<int8_t>::min(),
+                         std::numeric_limits<int8_t>::max()),
+              absl_testing::StatusIs(
+                  absl::StatusCode::kOutOfRange,
+                  ::testing::HasSubstr("must not be less than -128")));
+  EXPECT_THAT(RangeCheck(int32_t{128}, std::numeric_limits<int8_t>::min(),
+                         std::numeric_limits<int8_t>::max()),
+              absl_testing::StatusIs(
+                  absl::StatusCode::kOutOfRange,
+                  ::testing::HasSubstr("must not be greater than 127")));
+}
+
+TEST(RangeCheckTest, HandlesMixedSignednessAndExact64BitBounds) {
+  EXPECT_THAT(
+      RangeCheck(int32_t{-1}, std::numeric_limits<uint32_t>::min(),
+                 std::numeric_limits<uint32_t>::max()),
+      absl_testing::StatusIs(absl::StatusCode::kOutOfRange,
+                             ::testing::HasSubstr("must not be less than 0")));
+  EXPECT_THAT(RangeCheck(uint32_t{0}, std::numeric_limits<int8_t>::min(),
+                         std::numeric_limits<int8_t>::max()),
+              absl_testing::IsOk());
+  EXPECT_THAT(RangeCheck(uint32_t{128}, std::numeric_limits<int8_t>::min(),
+                         std::numeric_limits<int8_t>::max()),
+              absl_testing::StatusIs(
+                  absl::StatusCode::kOutOfRange,
+                  ::testing::HasSubstr("must not be greater than 127")));
+  EXPECT_THAT(
+      RangeCheck(std::numeric_limits<uint64_t>::max(),
+                 std::numeric_limits<int64_t>::min(),
+                 std::numeric_limits<int64_t>::max()),
+      absl_testing::StatusIs(absl::StatusCode::kOutOfRange,
+                             ::testing::HasSubstr(absl::StrCat(
+                                 "must not be greater than ",
+                                 std::numeric_limits<int64_t>::max()))));
+  EXPECT_THAT(
+      RangeCheck(int64_t{-1}, std::numeric_limits<uint64_t>::min(),
+                 std::numeric_limits<uint64_t>::max()),
+      absl_testing::StatusIs(absl::StatusCode::kOutOfRange,
+                             ::testing::HasSubstr("must not be less than 0")));
+}
+
+template <typename Source, typename Target>
+concept CanRangeCheck =
+    requires(Source value, Target bound) { RangeCheck(value, bound, bound); };
+
+static_assert(CanRangeCheck<int32_t, uint8_t>);
+static_assert(CanRangeCheck<uint8_t, int8_t>);
+static_assert(!CanRangeCheck<double, float>);
+static_assert(!CanRangeCheck<float, float>);
+static_assert(!CanRangeCheck<double, int32_t>);
+static_assert(!CanRangeCheck<bool, uint8_t>);
+static_assert(!CanRangeCheck<char, int8_t>);
+static_assert(!CanRangeCheck<int32_t, bool>);
+static_assert(!CanRangeCheck<int32_t, char>);
 
 }  // namespace
 }  // namespace intrinsic::fieldbus
