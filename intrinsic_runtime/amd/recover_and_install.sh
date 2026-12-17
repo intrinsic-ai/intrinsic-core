@@ -179,9 +179,15 @@ say "register the workpiece pose estimator"
   "@intrinsic-core//intrinsic_perception/intrinsic/perception/service/tools:register_using_ioc_train_service" -- \
   "--address=${ADDRESS}" --scene_object_id=ai.intrinsic.raw_stock_2x3x5 \
   --pose_estimator_id=ai.intrinsic.raw_stock_2x3x5_estimator_text \
-  --refinement_iters=5 "--confidence_threshold=${ESTIMATOR_CONFIDENCE}" \
-  --visibility_threshold=0.15 "--text_prompt=${ESTIMATOR_PROMPT}") 2>&1 \
-  | tail -1 | cut -c1-160 | tee -a "${LOG}"
+  "--confidence_threshold=${ESTIMATOR_CONFIDENCE}" \
+  --visibility_threshold=0.15 "--text_prompt=${ESTIMATOR_PROMPT}") \
+  > "${LOG_DIR}/recover-register.log" 2>&1
+rc=$?
+say "register exit ${rc}"
+if (( rc != 0 )); then
+  say "register failed: see ${LOG_DIR}/recover-register.log"
+  exit 1
+fi
 
 say "pods: $(kubectl get pods -A --no-headers | awk '{print $4}' | sort | uniq -c | tr '\n' ' ')"
 say "DONE; the pose estimator now compiles its models (see: kubectl logs -n app-resources ${PE_POD})"
