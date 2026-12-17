@@ -39,8 +39,6 @@ GRPC_OPTIONS = [
     ("grpc.max_receive_message_length", -1),
     ("grpc.max_send_message_length", -1),
 ]
-MAX_PUBSUB_RETRIEVAL_TIMEOUT_IN_SECONDS = 30.0
-
 
 
 @dataclasses.dataclass
@@ -68,6 +66,13 @@ class InferenceServiceServicer(
       self,
       inference_runner: inference_runner_lib.InferenceRunner,
   ):
+    """Initializes the inference service servicer.
+
+    Args:
+      inference_runner: Runner managing communication with the backend server.
+      kvstore_ref_reader: Optional C++ KVStore reference reader. When None, a
+        reader is created lazily on the first KVStore-backed ModelInfer RPC.
+    """
     # Constructor is fast and side-effect free.
     # _update_state_safe, Disable) access properties (e.g., inference_runner)
     #  that also acquire it.
