@@ -361,6 +361,8 @@ func (d *deploy) create(ctx context.Context, i *instance, worldID string) error 
 			return status.Errorf(codes.InvalidArgument, "invalid asset id %q", idutils.IDVersionFromProtoUnchecked(i.asset))
 		case errors.Is(err, resourcewriter.ErrParentSetMissingWorldFragment):
 			return status.Errorf(codes.InvalidArgument, "parent was set but asset doesn't contain a world fragment")
+		case errors.Is(err, resourcewriter.ErrInvalidParentReference):
+			return status.Errorf(codes.InvalidArgument, "%v", err)
 		case errors.Is(err, resourcewriter.ErrResourceTypeNotFound):
 			return status.Errorf(codes.NotFound, "asset id %q cannot be found in catalog", idutils.IDVersionFromProtoUnchecked(i.asset))
 		case errors.Is(err, resourcewriter.ErrInvalidWorldFragmentUpdate):

@@ -68,6 +68,9 @@ var (
 	// ErrParentSetMissingWorldFragment occurs when a resource's parent was set
 	// but the resource is missing geometry.
 	ErrParentSetMissingWorldFragment = errors.New("parent was set but resource type doesn't contain a world fragment")
+	// ErrInvalidParentReference occurs when a resource's parent was set without
+	// a valid object reference.
+	ErrInvalidParentReference = errors.New("invalid parent reference")
 	// ErrResourceInstanceAlreadyExists occurs when trying to add a resource whose
 	// name already exists.
 	ErrResourceInstanceAlreadyExists = errors.New("resource instance already exists")
@@ -130,7 +133,7 @@ func makeReparentUpdate(name string, parent *owrpb.ObjectReferenceWithEntityFilt
 
 func makeTransformUpdate(name string, parent *owrpb.ObjectReferenceWithEntityFilter, parentTThis *ppb.Pose) (*owupb.ObjectWorldUpdate, error) {
 	var parentTransformReference *owrpb.TransformNodeReference
-	switch x := parent.Reference.ObjectReference.(type) {
+	switch x := parent.GetReference().GetObjectReference().(type) {
 	case *owrpb.ObjectReference_Id:
 		parentTransformReference = &owrpb.TransformNodeReference{
 			TransformNodeReference: &owrpb.TransformNodeReference_Id{Id: x.Id},
@@ -143,6 +146,8 @@ func makeTransformUpdate(name string, parent *owrpb.ObjectReferenceWithEntityFil
 				},
 			},
 		}
+	case nil:
+		return nil, fmt.Errorf("%w: object reference must be set", ErrInvalidParentReference)
 	default:
 		return nil, errors.New(fmt.Errorf("Object reference case is not supported: %T", x).Error())
 	}
@@ -198,6 +203,7 @@ type CreateResourceInstanceOpts struct {
 //
 // ErrInvalidResourceTypeID
 // ErrParentSetMissingWorldFragment
+// ErrInvalidParentReference
 // ErrResourceInstanceAlreadyExists
 // ErrResourceTypeNotFound
 // ErrInvalidWorldFragmentUpdate
