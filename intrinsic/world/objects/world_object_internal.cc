@@ -374,6 +374,14 @@ std::vector<const WorldObject*> WorldObject::GetChildren() const {
   return {children_.begin(), children_.end()};
 }
 
+std::vector<const WorldObject*> WorldObject::GetChildrenSorted() const {
+  std::vector<const WorldObject*> children = GetChildren();
+  absl::c_sort(children, [](const WorldObject* a, const WorldObject* b) {
+    return a->GetName() < b->GetName();
+  });
+  return children;
+}
+
 void WorldObject::AddChildAsymmetric(WorldObject* child) {
   children_.push_back(child);
 }

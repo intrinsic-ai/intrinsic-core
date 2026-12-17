@@ -176,6 +176,11 @@ class WorldObject : public TransformNode {
   std::vector<WorldObject*> GetChildren();
   std::vector<const WorldObject*> GetChildren() const;
 
+  // Returns the child objects sorted according to their names in
+  // lexicographical order. The order is total since sibling objects always have
+  // distinct names.
+  std::vector<const WorldObject*> GetChildrenSorted() const;
+
   // Returns all entities represented by this object, excluding any collection
   // entities (see GetCollectionEntity()). Most of the returned entities will be
   // part of the entity collection but this is not guaranteed.
