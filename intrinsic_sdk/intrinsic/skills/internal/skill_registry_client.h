@@ -94,14 +94,6 @@ class SkillRegistryClient : public SkillRegistryClientInterface {
       intrinsic_proto::skills::SkillRegistration skill_registration,
       absl::Duration timeout) const final;
 
-  absl::Status RegisterOrUpdateBehaviorTree(
-      intrinsic_proto::skills::BehaviorTreeRegistration
-          behavior_tree_registration) const final;
-  absl::Status RegisterOrUpdateBehaviorTree(
-      intrinsic_proto::skills::BehaviorTreeRegistration
-          behavior_tree_registration,
-      absl::Duration timeout) const final;
-
   absl::Status UnregisterBehaviorTree(std::string skill_id) const final;
   absl::Status UnregisterBehaviorTree(std::string skill_id,
                                       absl::Duration timeout) const final;

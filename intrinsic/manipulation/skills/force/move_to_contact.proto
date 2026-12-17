@@ -16,6 +16,9 @@ syntax = "proto3";
 
 package intrinsic_proto.manipulation.skills;
 
+import "intrinsic/assets/proto/field_metadata.proto";
+import "intrinsic/assets/proto/v1/resolved_dependency.proto";
+import "intrinsic/icon/proto/v1/field_metadata.proto";
 import "intrinsic/manipulation/skills/force/contact_stiffness.proto";
 import "intrinsic/math/proto/vector3.proto";
 import "intrinsic/world/proto/object_world_refs.proto";
@@ -23,6 +26,32 @@ import "intrinsic/world/proto/object_world_refs.proto";
 option go_package = "intrinsic/manipulation/skills/force/move_to_contact_go_proto";
 
 message MoveToContactParams {
+  // The robot ICON service to use.
+  intrinsic_proto.assets.v1.ResolvedDependency robot = 17
+      [(intrinsic_proto.assets.field_metadata).dependency = {
+        requires: "grpc://intrinsic_proto.icon.v1.IconApi",
+        skill_annotations: {
+          // Lets `get_footprint` query the ICON config to resolve the arm's
+          // kinematic object if `arm_part` is not set. This is safe because
+          // `get_footprint` only reads the ICON config and `preview` is a
+          // no-op.
+          always_provide_connection_info: true,
+          fallback_manifest_dependency_key: "robot",
+        }
+      }];
+
+  // Name of the ICON arm part to control. Required if the ICON instance has
+  // more than one arm part. If omitted, the single arm part is used.
+  optional intrinsic_proto.world.ObjectReference arm_part = 18 [
+    (intrinsic_proto.assets.field_metadata) = { is_icon2_position_part: true },
+    (intrinsic_proto.icon.v1.field_metadata) = { resolved_at_runtime: "robot" }
+  ];
+
+  // Name of the ICON force-torque sensor part to use. Required if the ICON
+  // instance has more than one force-torque sensor part. If omitted, the single
+  // force-torque sensor part is used.
+  optional string force_torque_sensor_part = 19;
+
   // Tool frame for which motion and forces are being commanded. Must be a
   // descendant of a wrist mounted FT sensor.
   intrinsic_proto.world.TransformNodeReference tool = 1;

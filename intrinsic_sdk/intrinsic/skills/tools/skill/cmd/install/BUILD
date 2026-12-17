@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:go_macros.bzl", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -25,13 +25,13 @@ go_library(
         "//intrinsic_sdk/intrinsic/assets:cmdutils",
         "//intrinsic_sdk/intrinsic/assets:idutils",
         "//intrinsic_sdk/intrinsic/assets:imagetransfer",
-        "//intrinsic_sdk/intrinsic/assets/proto:installed_assets_go_proto",
         "//intrinsic_sdk/intrinsic/assets/services:bundleimages",
         "//intrinsic_sdk/intrinsic/skills:skillbundle",
         "//intrinsic_sdk/intrinsic/skills/tools/skill/cmd:waitforskill",
         "//intrinsic_sdk/intrinsic/skills/tools/skill/cmd/directupload",
+        "//intrinsic_sdk/intrinsic/util/grpc:lroutil",
         "@com_github_spf13_cobra//:go_default_library",
         "@com_google_cloud_go_longrunning//autogen/longrunningpb",
-        "@org_golang_google_grpc//status:go_default_library",
+        "@intrinsic_apis//intrinsic/assets/proto:installed_assets_go_proto",
     ],
 )

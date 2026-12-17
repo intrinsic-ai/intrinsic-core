@@ -13,8 +13,8 @@
 # limitations under the License.
 
 load("//bazel:cc_macros.bzl", "cc_library")
-load("//bazel:go_macros.bzl", "go_library")
 load("//bazel:python.bzl", "py_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 go_library(
     name = "utils",
@@ -39,6 +39,69 @@ go_library(
 )
 
 cc_library(
+    name = "channel_factory_cc",
+    srcs = ["channel_factory.cc"],
+    hdrs = ["channel_factory.h"],
+    visibility = ["//intrinsic:public_api_users"],
+    deps = [
+        ":utils_cc",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/types:span",
+        "@com_github_grpc_grpc//:grpc++",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:resolved_dependency_cc_proto",
+    ],
+)
+
+cc_library(
+    name = "fake_channel_factory_cc",
+    testonly = True,
+    srcs = ["fake_channel_factory.cc"],
+    hdrs = ["fake_channel_factory.h"],
+    visibility = ["//intrinsic:public_api_users"],
+    deps = [
+        ":channel_factory_cc",
+        ":utils_cc",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "@abseil-cpp//absl/container:flat_hash_map",
+        "@abseil-cpp//absl/log:check",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/types:span",
+        "@com_github_grpc_grpc//:grpc++",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:resolved_dependency_cc_proto",
+    ],
+)
+
+cc_library(
+    name = "cached_channel_factory_cc",
+    srcs = ["cached_channel_factory.cc"],
+    hdrs = ["cached_channel_factory.h"],
+    visibility = ["//intrinsic:public_api_users"],
+    deps = [
+        ":channel_factory_cc",
+        ":utils_cc",
+        "//intrinsic_sdk/intrinsic/assets/instances/connect:connect_cc",
+        "//intrinsic_sdk/intrinsic/connect/cc/grpc:channel",
+        "//intrinsic_sdk/intrinsic/util/grpc:generic_channel_cache",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "@abseil-cpp//absl/base:no_destructor",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/time",
+        "@abseil-cpp//absl/types:span",
+        "@com_github_grpc_grpc//:grpc++",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:grpc_connection_cc_proto",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:resolved_dependency_cc_proto",
+    ],
+)
+
+cc_library(
     name = "utils_cc",
     srcs = ["utils.cc"],
     hdrs = ["utils.h"],
@@ -48,12 +111,14 @@ cc_library(
         "//intrinsic_sdk/intrinsic/assets/instances/connect:connect_cc",
         "//intrinsic_sdk/intrinsic/util/status:status_conversion_grpc",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "@abseil-cpp//absl/container:flat_hash_map",
         "@abseil-cpp//absl/container:flat_hash_set",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/types:span",
         "@com_github_grpc_grpc//:grpc++",
         "@com_google_protobuf//:protobuf",
         "@intrinsic_apis//intrinsic/assets/data/proto/v1:data_assets_cc_grpc_proto",
@@ -71,12 +136,12 @@ py_library(
     deps = [
         ":platform_py",
         "//intrinsic_sdk/intrinsic/assets/instances/connect:connect_py",
-        "//intrinsic_sdk/intrinsic/util/grpc:interceptor",
         "@com_github_grpc_grpc//src/python/grpcio/grpc:grpcio",
         "@com_google_absl_py//absl/logging",
         "@com_google_protobuf//:protobuf_python",
         "@intrinsic_apis//intrinsic/assets/data/proto/v1:data_assets_py_pb2",
         "@intrinsic_apis//intrinsic/assets/data/proto/v1:data_assets_py_pb2_grpc",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:grpc_connection_py_pb2",
         "@intrinsic_apis//intrinsic/assets/proto/v1:resolved_dependency_py_pb2",
     ],
 )
@@ -114,8 +179,6 @@ cc_library(
     hdrs = ["platform.h"],
     visibility = [
         "//intrinsic:__subpackages__",
-        "//intrinsic/assets:__subpackages__",
-        "//intrinsic/assets/dependencies:__pkg__",
         "//intrinsic_sdk/intrinsic/assets:__subpackages__",
     ],
     deps = [
@@ -128,8 +191,6 @@ py_library(
     srcs = ["platform.py"],
     visibility = [
         "//intrinsic:__subpackages__",
-        "//intrinsic/assets:__subpackages__",
-        "//intrinsic/assets/dependencies:__pkg__",
         "//intrinsic_sdk/intrinsic/assets:__subpackages__",
     ],
 )

@@ -13,8 +13,8 @@
 # limitations under the License.
 
 load("//bazel:cc_macros.bzl", "cc_library", "pybind_extension")
-load("//bazel:go_macros.bzl", "go_library")
 load("//bazel:python.bzl", "py_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -97,7 +97,9 @@ cc_library(
         "@abseil-cpp//absl/memory",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:str_format",
+        "@abseil-cpp//absl/strings:string_view",
         "@com_google_protobuf//:protobuf",
     ],
 )

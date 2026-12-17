@@ -38,14 +38,15 @@ class CollisionComponentImpl : public CollisionComponent {
 
   absl::StatusOr<intrinsic_proto::world::CollisionComponent> ToProto()
       const override;
-  std::unique_ptr<CollisionComponent> Clone() const override;
+  [[nodiscard]] std::unique_ptr<CollisionComponent> Clone() const override;
 
   void AddExclusionId(PhysicalEntityId other_handle) override;
   void RemoveExclusionId(PhysicalEntityId other_handle) override;
-  bool HasCollisionResponse() const override;
+  [[nodiscard]] bool HasCollisionResponse() const override;
   void SetCollisionResponse(bool flag) override;
   void ClearExclusions() override;
-  const WorldHashSet<PhysicalEntityId>& GetExclusions() const override;
+  [[nodiscard]] const WorldHashSet<PhysicalEntityId>& GetExclusions()
+      const override;
 
   absl::Status UpdateFromProto(
       const intrinsic_proto::world::CollisionComponent& proto) override;
@@ -63,7 +64,7 @@ CollisionComponentImpl::ToProto() const {
   intrinsic_proto::world::CollisionComponent result;
   std::vector<PhysicalEntityId> sorted_exclusions(exclusions_.begin(),
                                                   exclusions_.end());
-  std::sort(sorted_exclusions.begin(), sorted_exclusions.end());
+  std::ranges::sort(sorted_exclusions);
   for (const auto& exclusion_handle : sorted_exclusions) {
     result.add_exclusions()->set_uid(exclusion_handle.id.value());
   }

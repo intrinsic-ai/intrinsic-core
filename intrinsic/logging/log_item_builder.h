@@ -27,7 +27,6 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
 #include "google/protobuf/any.pb.h"
-#include "intrinsic/executive/proto/clips_snapshot.pb.h"
 #include "intrinsic/executive/proto/log_items.pb.h"
 #include "intrinsic/icon/proto/cart_space.pb.h"
 #include "intrinsic/icon/proto/joint_space.pb.h"
@@ -195,17 +194,6 @@ class ErrorBuilder : public data_logger::Builder {
               ->PackFrom(
                   opt_proto_message.value()));  // TODO: Handle return value
     }
-    return *this;
-  }
-
-  // Optional. Can be called multiple times to attach multiple items.
-  ErrorBuilder& WithClipsSnapshot(
-      const intrinsic_proto::executive::ClipsSnapshot& clips_snapshot) {
-    *item_.mutable_payload()
-         ->mutable_error_report()
-         ->mutable_data()
-         ->add_items()
-         ->mutable_clips_snapshot() = clips_snapshot;
     return *this;
   }
 

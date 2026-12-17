@@ -31,7 +31,6 @@ import (
 	"intrinsic/storage/hot_shared_state/onpreminit"
 
 	log "github.com/golang/glog"
-	"go.opencensus.io/plugin/ocgrpc"
 	"golang.org/x/sys/unix"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -66,12 +65,11 @@ func startHSS(ctx context.Context, hssPort, intrinsicDBPort int, cloudAddress, c
 	log.InfoContext(ctx, "Using hot shared state service.")
 
 	onpremIntrinsicDBAddress := fmt.Sprintf("0.0.0.0:%d", intrinsicDBPort)
-	onpremIntrinsicDBConn, err := grpc.NewClient(
-		onpremIntrinsicDBAddress,
+	onpremOpts := append(telemetry.NewOtelGRPCClientOptions(),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithStatsHandler(new(ocgrpc.ClientHandler)),
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(maxRecvMsgBytes)),
 	)
+	onpremIntrinsicDBConn, err := grpc.NewClient(onpremIntrinsicDBAddress, onpremOpts...)
 	if err != nil {
 		log.ExitContextf(ctx, "Failed to establish connection to the onprem IntrinsicDB service at %q: %v", onpremIntrinsicDBAddress, err)
 	}
@@ -81,11 +79,10 @@ func startHSS(ctx context.Context, hssPort, intrinsicDBPort int, cloudAddress, c
 	var casC casgrpcpb.ContentAddressableStorageServiceClient
 	if casAddress != "" {
 		log.InfoContextf(ctx, "Connecting to CAS service %q", casAddress)
-		casConn, err := grpc.NewClient(
-			casAddress,
+		casOpts := append(telemetry.NewOtelGRPCClientOptions(),
 			grpc.WithTransportCredentials(insecure.NewCredentials()),
-			grpc.WithStatsHandler(new(ocgrpc.ClientHandler)),
 		)
+		casConn, err := grpc.NewClient(casAddress, casOpts...)
 		if err != nil {
 			log.ExitContextf(ctx, "Failed to establish connection to the CAS service %q: %v", casAddress, err)
 		}
@@ -98,10 +95,10 @@ func startHSS(ctx context.Context, hssPort, intrinsicDBPort int, cloudAddress, c
 	if err != nil {
 		log.ErrorContextf(ctx, "Failed to listen: %v", err)
 	}
-	grpcServer := grpc.NewServer(
-		grpc.StatsHandler(&ocgrpc.ServerHandler{}),
+	serverOpts := append(telemetry.NewOtelGRPCServerOptions(),
 		grpc.MaxRecvMsgSize(maxRecvMsgBytes),
 	)
+	grpcServer := grpc.NewServer(serverOpts...)
 	opts := hotsharedstateservice.DefaultOptions()
 	opts.ClusterName = cluster
 	opts.DisableClusterDocBackup = disableClusterDocBackup
@@ -134,7 +131,6 @@ func main() {
 		telemetry.WithTracing(*opencensusTracing), // on-prem!
 		telemetry.WithProbability(*traceProbability),
 		telemetry.EnableMetrics(*prometheusPort),
-		telemetry.WithViews(append(ocgrpc.DefaultClientViews, ocgrpc.DefaultServerViews...)),
 	)
 
 	ctx := context.Background()

@@ -68,7 +68,6 @@ cc_library(
         "//intrinsic_perception/intrinsic/perception/core:single_thread_executor",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/log",
-        "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/time",

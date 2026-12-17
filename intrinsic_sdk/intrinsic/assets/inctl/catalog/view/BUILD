@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:go_macros.bzl", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 go_library(
     name = "view",
@@ -25,11 +25,13 @@ go_library(
     deps = [
         "//intrinsic_sdk/intrinsic/assets:idutils",
         "//intrinsic_sdk/intrinsic/assets:typeutils",
-        "//intrinsic_sdk/intrinsic/assets/catalog/proto/v1:asset_catalog_go_proto",
+        "//intrinsic_sdk/intrinsic/assets/inctl/resolvingmessage",
         "//intrinsic_sdk/intrinsic/tools/inctl/util:printer",
+        "//intrinsic_sdk/intrinsic/util/proto:protoio",
+        "//intrinsic_sdk/intrinsic/util/proto:registryutil",
+        "@intrinsic_apis//intrinsic/assets/catalog/proto/v1:asset_catalog_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto:asset_tag_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto:asset_type_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto:id_go_proto",
-        "@org_golang_google_protobuf//encoding/protojson",
     ],
 )

@@ -25,7 +25,13 @@ spec:
       labels:
         app: http-gateway
     spec:
+      {{- if .Values.feature_options.enable_webrtc_turn_auth_servers }}
+      # Specified twice to allow safe reverts/downgrades via synk three-way merge (b/590004657).
+      serviceAccount: http-gateway
+      serviceAccountName: http-gateway
+      {{- else }}
       automountServiceAccountToken: false
+      {{- end }}
       containers:
         - name: http-gateway
           image: {{ .Values.registry }}{{ .Values.images.http_gateway_service }}
@@ -39,6 +45,9 @@ spec:
             {{- end }}
             {{- if .Values.feature_options.enable_webrtc_turn_auth_servers }}
             - --enable_webrtc_turn_auth_servers
+            {{- end }}
+            {{- with (.Values.portal).domain }}
+            - --portal_domain={{ . }}
             {{- end }}
           {{- if .Values.feature_options.enable_http_gateway_pubsub }}
           env:
@@ -121,7 +130,7 @@ spec:
   endpoints:
     - port: http-metrics
       path: /metrics
-      interval: 10s
+      interval: 30s
       metricRelabelings:   # This solves high cardinality labeling issue in prometheus tsdb, reach out to intrinsic-data-infra before removing
         - action: labeldrop
           regex: pod
@@ -149,5 +158,24 @@ spec:
   selector:
     app: http-gateway
   type: NodePort
+{{- end }}
+{{- if .Values.feature_options.enable_webrtc_turn_auth_servers }}
 ---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: http-gateway
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: http-gateway-sa-xfa-config-ipcidentity-fetcher
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: xfa-config-ipcidentity-fetcher
+subjects:
+  - kind: ServiceAccount
+    name: http-gateway
+    namespace: {{ .Release.Namespace }}
 {{- end }}

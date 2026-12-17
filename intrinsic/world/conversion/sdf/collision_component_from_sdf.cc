@@ -23,8 +23,7 @@
 #include "sdf/Link.hh"
 #include "sdf/Surface.hh"
 
-namespace intrinsic {
-namespace sdf {
+namespace intrinsic::sdf {
 
 absl::StatusOr<std::unique_ptr<CollisionComponent>>
 CollisionComponentFromSdfLink(const ::sdf::Link& sdf_link) {
@@ -34,7 +33,7 @@ CollisionComponentFromSdfLink(const ::sdf::Link& sdf_link) {
   INTR_ASSIGN_OR_RETURN(const ::sdf::Surface* surface,
                         GetSingleSurface(sdf_link));
   if (surface != nullptr) {
-    INTR_ASSIGN_OR_RETURN(ParseSurfaceResult parse_surface_result,
+    INTR_ASSIGN_OR_RETURN(const ParseSurfaceResult parse_surface_result,
                           ParseSurface(*surface));
     collision_component->SetCollisionResponse(
         !parse_surface_result.contact.collide_without_contact.value_or(false));
@@ -42,5 +41,4 @@ CollisionComponentFromSdfLink(const ::sdf::Link& sdf_link) {
   return collision_component;
 }
 
-}  // namespace sdf
-}  // namespace intrinsic
+}  // namespace intrinsic::sdf

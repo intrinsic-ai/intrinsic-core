@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"runtime/debug"
 	"time"
 
 	"intrinsic/assets/artifacts/assetartifactsservice"
@@ -56,18 +57,21 @@ import (
 	log "github.com/golang/glog"
 	apps "github.com/googlecloudrobotics/core/src/go/pkg/apis/apps/v1alpha1"
 	"github.com/googlecloudrobotics/core/src/go/pkg/client/versioned"
+	"github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/recovery"
 	"github.com/pkg/errors"
-	"go.opencensus.io/plugin/ocgrpc"
 	"go.opencensus.io/trace"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/reflection"
+	"google.golang.org/grpc/status"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/cache"
 
 	acigrpcpb "intrinsic/assets/catalog/proto/v1/asset_catalog_internal_go_proto"
 	dasgrpcpb "intrinsic/assets/data/proto/v1/data_assets_go_proto"
@@ -94,7 +98,7 @@ import (
 	appservicepb "intrinsic/storage/hot_shared_state/proto/application_service_go_proto"
 	clusterservicepb "intrinsic/storage/hot_shared_state/proto/v1/cluster_service_go_proto"
 	rsgrpcpb "intrinsic/storage/hot_shared_state/proto/v1/resource_set_service_go_proto"
-	owsgrpcpb "intrinsic/world/public/proto/object_world_service_go_proto"
+	owsgrpcpb "intrinsic/world/proto/object_world_service_go_proto"
 
 	lrogrpcpb "cloud.google.com/go/longrunning/autogen/longrunningpb"
 )
@@ -105,9 +109,13 @@ const (
 	// operationsWorkers is 1 so requests for installed assets are handled
 	// sequentially, and always operate on the current state of the cluster
 	// left by the previous request.
-	operationsWorkers  = 1
-	artifactsQueueSize = 100
-	artifactsWorkers   = 10
+	operationsWorkers = 1
+	// artifactsUploadMaxFinalizeDuration bounds Finalize calls to the on-prem CAS.
+	// These calls require more time because on-prem CAS in connected mode
+	// synchronously uploads a file to cloud CAS. It can take a long time
+	// and is bounded by --transfer_upload_max_timeout from connected CAS
+	// and by gateway's request timeout. Both of them are set to 1h.
+	artifactsUploadMaxFinalizeDuration = 58 * time.Minute
 )
 
 var (
@@ -139,6 +147,8 @@ var (
 	enableSecurityContext       = flag.Bool("enable_security_context", false, "Enable services with non-default security context")
 	enableRelaxedHostPathChecks = flag.Bool("enable_relaxed_host_path_checks", false, "Enable services with non-default host path mounts")
 	numSkillPods                = flag.Int("num_skill_pods", 0, "The number of pods to distribute skills across. Must be > 0.")
+
+	enableAssetArtifactsResumableUpload = flag.Bool("enable_asset_artifacts_resumable_upload", false, "Whether the AssetArtifacts service uses the CAS resumable upload API.")
 )
 
 var onSolutionUpdateFactory = func(ctx context.Context, rtrClient resourcetyperuntime.Client, crcClient versioned.Interface) (func(context.Context, *apb.Application, []*rtrpb.ResourceTypeRuntime) error, func()) {
@@ -180,16 +190,15 @@ func makeKubeClients() (versioned.Interface, kubernetes.Interface) {
 
 func makeCloudClients() (idbcsgrpcpb.ClusterServiceClient, svsgrpcpb.SolutionVersionServiceClient, func()) {
 	log.Infof("Connecting to the cloud ingress at %q", *cloudIngressAddress)
-	conn, err := grpc.NewClient(
-		*cloudIngressAddress,
+	opts := append(telemetry.NewOtelGRPCClientOptions(),
 		// Use secure connection since this is going to the compute project
 		// endpoint, rather than just within the cluster where we can use
 		// insecure.
 		grpc.WithTransportCredentials(credentials.NewTLS(new(tls.Config))),
-		grpc.WithStatsHandler(new(ocgrpc.ClientHandler)),
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(numBytesInGiB)),
 		grpc.WithDefaultCallOptions(grpc.MaxCallSendMsgSize(numBytesInGiB)),
 	)
+	conn, err := grpc.NewClient(*cloudIngressAddress, opts...)
 	if err != nil {
 		log.Exitf("Failed to establish connection to the cloud ingress at %q: %v", *cloudIngressAddress, err)
 	}
@@ -224,11 +233,10 @@ func makeAssetCatalogInternalClient() (acigrpcpb.AssetCatalogInternalClient, fun
 
 func makeLoggerClient() (loggerservicepb.DataLoggerClient, func()) {
 	log.Infof("Connecting to the data logger at %q", *loggerServiceAddress)
-	conn, err := grpc.NewClient(
-		*loggerServiceAddress,
+	opts := append(telemetry.NewOtelGRPCClientOptions(),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithStatsHandler(new(ocgrpc.ClientHandler)),
 	)
+	conn, err := grpc.NewClient(*loggerServiceAddress, opts...)
 	if err != nil {
 		log.Exitf("Failed to connect to the data logger at %q", *loggerServiceAddress)
 	}
@@ -237,11 +245,10 @@ func makeLoggerClient() (loggerservicepb.DataLoggerClient, func()) {
 
 func makeObjectWorldClient() (owsgrpcpb.ObjectWorldServiceClient, func()) {
 	log.Infof("Connecting to the object world service at %q", *objectWorldServiceAddress)
-	conn, err := grpc.NewClient(
-		*objectWorldServiceAddress,
+	opts := append(telemetry.NewOtelGRPCClientOptions(),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithStatsHandler(new(ocgrpc.ClientHandler)),
 	)
+	conn, err := grpc.NewClient(*objectWorldServiceAddress, opts...)
 	if err != nil {
 		log.Exitf("Failed to establish connection to world service %q: %v", *objectWorldServiceAddress, err)
 	}
@@ -264,13 +271,12 @@ func makeCASClient() (caspb.ContentAddressableStorageServiceClient, func()) {
 
 func makeHSSClients() (clusterservicepb.HotSharedStateClusterServiceClient, appservicepb.HotSharedStateApplicationServiceClient, rsgrpcpb.HotSharedStateResourceSetServiceClient, func()) {
 	log.Infof("Connecting to the hot shared state service at %q", *hssServiceAddress)
-	conn, err := grpc.NewClient(
-		*hssServiceAddress,
+	opts := append(telemetry.NewOtelGRPCClientOptions(),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithStatsHandler(new(ocgrpc.ClientHandler)),
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(numBytesInGiB)),
 		grpc.WithDefaultCallOptions(grpc.MaxCallSendMsgSize(numBytesInGiB)),
 	)
+	conn, err := grpc.NewClient(*hssServiceAddress, opts...)
 	if err != nil {
 		log.Exitf("Failed to establish connection to the hot shared state service %q: %v", *hssServiceAddress, err)
 	}
@@ -279,13 +285,12 @@ func makeHSSClients() (clusterservicepb.HotSharedStateClusterServiceClient, apps
 
 func makeRuntimeDBClient() (rdbgrpcpb.RuntimeDbClient, func()) {
 	log.Infof("Connecting to the runtime db service at %q", *runtimeDbServiceAddress)
-	conn, err := grpc.NewClient(
-		*runtimeDbServiceAddress,
+	opts := append(telemetry.NewOtelGRPCClientOptions(),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithStatsHandler(new(ocgrpc.ClientHandler)),
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(numBytesInGiB)),
 		grpc.WithDefaultCallOptions(grpc.MaxCallSendMsgSize(numBytesInGiB)),
 	)
+	conn, err := grpc.NewClient(*runtimeDbServiceAddress, opts...)
 	if err != nil {
 		log.Exitf("Failed to establish connection to the runtime db service %q: %v", *runtimeDbServiceAddress, err)
 	}
@@ -294,11 +299,10 @@ func makeRuntimeDBClient() (rdbgrpcpb.RuntimeDbClient, func()) {
 
 func makeSimClient() (simgrpcpb.SimulationServiceClient, func()) {
 	log.Infof("Connecting to the simulation service at %q", *simServiceAddress)
-	conn, err := grpc.NewClient(
-		*simServiceAddress,
+	opts := append(telemetry.NewOtelGRPCClientOptions(),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithStatsHandler(new(ocgrpc.ClientHandler)),
 	)
+	conn, err := grpc.NewClient(*simServiceAddress, opts...)
 	if err != nil {
 		log.Exitf("failed to connect to sim service: %v", err.Error())
 	}
@@ -307,11 +311,10 @@ func makeSimClient() (simgrpcpb.SimulationServiceClient, func()) {
 
 func makeConductorClient() (conductorgrpcpb.ConductorServiceClient, func()) {
 	log.Infof("Connecting to ConductorService at %q", *conductorServiceAddress)
-	conn, err := grpc.NewClient(
-		*conductorServiceAddress,
+	opts := append(telemetry.NewOtelGRPCClientOptions(),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithStatsHandler(new(ocgrpc.ClientHandler)),
 	)
+	conn, err := grpc.NewClient(*conductorServiceAddress, opts...)
 	if err != nil {
 		log.Exitf("Failed to establish connection to the ConductorService at %q: %v", *conductorServiceAddress, err)
 	}
@@ -391,7 +394,6 @@ func main() {
 		telemetry.WithTracing(*opencensusTracing), // on-prem!
 		telemetry.WithProbability(*traceProbability),
 		telemetry.EnableMetrics(*prometheusPort),
-		telemetry.WithViews(append(ocgrpc.DefaultClientViews, ocgrpc.DefaultServerViews...)),
 	)
 	defer telem.Shutdown(ctx)
 
@@ -528,7 +530,7 @@ func main() {
 
 	factory := informers.NewSharedInformerFactory(coreClient, 10*time.Minute)
 
-	systemServiceState, err := systemservicestate.New(ctx, &systemservicestate.Options{
+	systemServiceState, stateSynced, err := systemservicestate.New(ctx, &systemservicestate.Options{
 		K8sClient: coreClient,
 		Factory:   factory,
 	})
@@ -537,28 +539,31 @@ func main() {
 	}
 
 	factory.Start(ctx.Done())
-	factory.WaitForCacheSync(ctx.Done())
+	if !cache.WaitForCacheSync(ctx.Done(), stateSynced) {
+		log.ExitContextf(ctx, "Failed to sync SystemServiceState service")
+	}
 
 	assetConfigService := assetconfigurationservice.New(assetconfigurationservice.Options{
 		RRClient:  reader,
 		RTRClient: resourceTypeRuntimeClient,
 	})
 
-	artifactsQueue := operations.NewQueue(artifactsQueueSize)
-	artifactsQueue.Start(artifactsWorkers)
-	defer artifactsQueue.Stop()
 	artifactsOps := operations.NewMap()
-	artifactsRunner := operations.NewRunner(artifactsOps, artifactsQueue)
 	ap, err := processor.New(&processor.Config{
-		CASClient:        casClient,
-		CASClientFactory: processor.DefaultCASClientFactory,
-		Runner:           artifactsRunner,
+		CASClient: casClient,
 	})
 	if err != nil {
 		log.ExitContextf(ctx, "failed to create artifact processor: %v", err)
 	}
 	log.InfoContextf(ctx, "Starting AssetArtifacts service at %d", *assetArtifactsPort)
-	artifactsSvc, err := assetartifactsservice.New(ap, uploader.New(casClient))
+	uploaderOpts := []uploader.UploaderOption{
+		uploader.WithMaxFinalizeDuration(artifactsUploadMaxFinalizeDuration),
+	}
+	if *enableAssetArtifactsResumableUpload {
+		uploaderOpts = append(uploaderOpts, uploader.WithResumableUpload())
+	}
+	au := uploader.New(casClient, uploaderOpts...)
+	artifactsSvc, err := assetartifactsservice.New(ap, au)
 	if err != nil {
 		log.ExitContextf(ctx, "failed to create artifacts service: %v", err)
 	}
@@ -574,13 +579,26 @@ func main() {
 		}
 		log.InfoContext(ctx, "Group exited successfully.  Stopping.")
 	}()
+	recoveryOpts := []recovery.Option{
+		recovery.WithRecoveryHandlerContext(func(ctx context.Context, p any) error {
+			log.ErrorContextf(ctx, "Recovered from panic: %v\n%s", p, debug.Stack())
+			return status.Error(codes.Internal, "internal server error")
+		}),
+	}
+
 	if lis, err := net.Listen("tcp", fmt.Sprintf("0.0.0.0:%d", *transferServicePort)); err != nil {
 		log.ExitContextf(ctx, "Failed to listen on transfer service port: %v", err)
 	} else {
-		server := grpc.NewServer(
-			grpc.StatsHandler(&ocgrpc.ServerHandler{}),
+		serverOpts := append(telemetry.NewOtelGRPCServerOptions(),
 			grpc.MaxRecvMsgSize(numBytesInGiB),
+			grpc.ChainUnaryInterceptor(
+				recovery.UnaryServerInterceptor(recoveryOpts...),
+			),
+			grpc.ChainStreamInterceptor(
+				recovery.StreamServerInterceptor(recoveryOpts...),
+			),
 		)
+		server := grpc.NewServer(serverOpts...)
 		dasgrpcpb.RegisterDataAssetsServer(server, dataAssets)
 		deploygrpcpb.RegisterDeployServiceServer(server, deployService)
 		iagrpcpb.RegisterInstalledAssetsReaderServer(server, installedAssets)
@@ -608,10 +626,16 @@ func main() {
 	if lis, err := net.Listen("tcp", fmt.Sprintf("0.0.0.0:%d", *assetArtifactsPort)); err != nil {
 		log.ExitContextf(ctx, "Failed to listen on artifacts service port: %v", err)
 	} else {
-		server := grpc.NewServer(
-			grpc.StatsHandler(&ocgrpc.ServerHandler{}),
+		serverOpts := append(telemetry.NewOtelGRPCServerOptions(),
 			grpc.MaxRecvMsgSize(numBytesInGiB),
+			grpc.ChainUnaryInterceptor(
+				recovery.UnaryServerInterceptor(recoveryOpts...),
+			),
+			grpc.ChainStreamInterceptor(
+				recovery.StreamServerInterceptor(recoveryOpts...),
+			),
 		)
+		server := grpc.NewServer(serverOpts...)
 		assetartifactspb.RegisterAssetArtifactsServer(server, artifactsSvc)
 		lrogrpcpb.RegisterOperationsServer(server, operations.NewServer(artifactsOps))
 
@@ -643,11 +667,17 @@ func main() {
 			defer span.End()
 			return handler(ctx, req)
 		})
-		server := grpc.NewServer(
-			grpc.StatsHandler(&ocgrpc.ServerHandler{}),
+		serverOpts := append(telemetry.NewOtelGRPCServerOptions(),
 			grpc.MaxRecvMsgSize(numBytesInGiB),
-			grpc.UnaryInterceptor(stats),
+			grpc.ChainUnaryInterceptor(
+				stats,
+				recovery.UnaryServerInterceptor(recoveryOpts...),
+			),
+			grpc.ChainStreamInterceptor(
+				recovery.StreamServerInterceptor(recoveryOpts...),
+			),
 		)
+		server := grpc.NewServer(serverOpts...)
 		adsgrpcpb.RegisterAssetDeploymentServiceServer(server, ads)
 		lrogrpcpb.RegisterOperationsServer(server, operations.NewServer(assetDeploymentOps))
 
@@ -669,11 +699,17 @@ func main() {
 	if lis, err := net.Listen("tcp", fmt.Sprintf(":%d", *solutionDeploymentPort)); err != nil {
 		log.FatalContextf(ctx, "Failed to listen: %v", err)
 	} else {
-		server := grpc.NewServer(
-			grpc.StatsHandler(&ocgrpc.ServerHandler{}),
+		serverOpts := append(telemetry.NewOtelGRPCServerOptions(),
 			grpc.MaxSendMsgSize(numBytesInGiB),
 			grpc.MaxRecvMsgSize(numBytesInGiB),
+			grpc.ChainUnaryInterceptor(
+				recovery.UnaryServerInterceptor(recoveryOpts...),
+			),
+			grpc.ChainStreamInterceptor(
+				recovery.StreamServerInterceptor(recoveryOpts...),
+			),
 		)
+		server := grpc.NewServer(serverOpts...)
 		solutiondeploymentgrpcpb.RegisterSolutionDeploymentServiceServer(server, deployService)
 		lrogrpcpb.RegisterOperationsServer(server, operations.NewServer(solutionDeploymentOps))
 
@@ -695,11 +731,17 @@ func main() {
 	if lis, err := net.Listen("tcp", fmt.Sprintf(":%d", *assetInstancesPort)); err != nil {
 		log.FatalContextf(ctx, "Failed to listen: %v", err)
 	} else {
-		server := grpc.NewServer(
-			grpc.StatsHandler(&ocgrpc.ServerHandler{}),
+		serverOpts := append(telemetry.NewOtelGRPCServerOptions(),
 			grpc.MaxSendMsgSize(numBytesInGiB),
 			grpc.MaxRecvMsgSize(numBytesInGiB),
+			grpc.ChainUnaryInterceptor(
+				recovery.UnaryServerInterceptor(recoveryOpts...),
+			),
+			grpc.ChainStreamInterceptor(
+				recovery.StreamServerInterceptor(recoveryOpts...),
+			),
 		)
+		server := grpc.NewServer(serverOpts...)
 		assetinstancesgrpcpb.RegisterAssetInstancesServer(server, assetInstances)
 		assetinstancesgrpcpb.RegisterAssetInstancesReaderServer(server, assetInstances)
 

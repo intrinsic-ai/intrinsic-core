@@ -28,6 +28,7 @@
 #include "absl/strings/string_view.h"
 #include "absl/synchronization/mutex.h"
 #include "absl/synchronization/notification.h"
+#include "absl/time/time.h"
 #include "grpcpp/channel.h"
 #include "grpcpp/server.h"
 #include "grpcpp/support/channel_arguments.h"
@@ -93,6 +94,11 @@ class IconImplInterface {
 
 class GrpcEnvelope {
  public:
+  // Default time `~GrpcEnvelope()` waits for in-flight RPCs to drain before
+  // cancelling them via `grpc::Server::Shutdown(deadline)`.
+  static constexpr absl::Duration kDefaultServerShutdownTimeout =
+      absl::Seconds(5);
+
   struct Config {
     // Listening address of the gRPC services that GrpcEnvelope exposes:
     // * ICON Application Layer
@@ -120,6 +126,9 @@ class GrpcEnvelope {
     // destroyed. Can be left empty if no additional shutdown tasks are needed.
     std::function<absl::Status()> icon_shutdown_for_restart_callback;
     std::string icon_name;
+    // Maximum time `~GrpcEnvelope()` waits for in-flight RPCs to finish before
+    // cancelling them.
+    absl::Duration server_shutdown_timeout = kDefaultServerShutdownTimeout;
   };
 
   explicit GrpcEnvelope(Config config);

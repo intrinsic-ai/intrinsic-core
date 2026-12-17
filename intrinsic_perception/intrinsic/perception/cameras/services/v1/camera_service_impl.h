@@ -19,26 +19,27 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
+#include <vector>
 
 #include "absl/base/nullability.h"
 #include "absl/base/thread_annotations.h"
 #include "absl/status/statusor.h"
-#include "absl/strings/string_view.h"
 #include "absl/synchronization/mutex.h"
 #include "grpcpp/server_context.h"
 #include "grpcpp/support/status.h"
 #include "grpcpp/support/sync_stream.h"
 #include "intrinsic/perception/cameras/camera.h"
 #include "intrinsic/perception/cameras/camera_identifier.h"
-#include "intrinsic/perception/cameras/image_source_interface.h"
+#include "intrinsic/perception/cameras/capture_result.h"
+#include "intrinsic/perception/cameras/services/v1/camera_service_utils.h"
+#include "intrinsic/perception/core/encoding.h"
 #include "intrinsic/perception/core/single_thread_executor.h"
 #include "intrinsic/perception/proto/v1/camera_service.grpc.pb.h"
 #include "intrinsic/perception/proto/v1/camera_service.pb.h"
-#include "intrinsic/platform/pubsub/publisher.h"
 #include "intrinsic/platform/pubsub/pubsub.h"
 
-namespace intrinsic {
-namespace perception {
+namespace intrinsic::perception {
 
 // Registers instruments and eagerly initializes metrics. Must be called in
 // main() after intrinsic::OpenCensusPlugin is constructed.
@@ -73,6 +74,13 @@ class CameraServiceImpl final
       intrinsic_proto::perception::v1::CaptureResponse* absl_nonnull response)
       override;
 
+  grpc::Status CaptureStream(
+      grpc::ServerContext* absl_nonnull context,
+      grpc::ServerReaderWriter<
+          intrinsic_proto::perception::v1::CaptureStreamResponse,
+          intrinsic_proto::perception::v1::CaptureRequest>* absl_nonnull stream)
+      override;
+
   grpc::Status ReadCameraSettingAccess(
       grpc::ServerContext* absl_nonnull context,
       const intrinsic_proto::perception::v1::
@@ -102,49 +110,48 @@ class CameraServiceImpl final
           response) override;
 
  private:
+  struct StreamingSession {
+    CameraIdentifier camera_identifier;
+    std::shared_ptr<ConcurrentCamera> camera;
+    std::vector<bool> occupied_consumer_slots;
+    std::function<void()> cleanup;
+
+    ~StreamingSession() {
+      if (cleanup) {
+        cleanup();
+      }
+    }
+  };
+
+  // Registers session-level metrics and debug callbacks, starts the hardware
+  // stream on `session.camera` with `stream_capture_args`, and returns a
+  // cleanup closure that stops the stream and removes the session callbacks.
+  absl::StatusOr<std::function<void()>> StartCameraStream(
+      const StreamingSession& session, const CaptureArgs& stream_capture_args)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(streaming_mutex_);
+
+  // Registers or attaches a consumer for `camera_identifier`, allocating or
+  // reusing a topic name and starting the underlying hardware stream if not
+  // already running. Returns `FailedPreconditionError` if another camera is
+  // currently streaming or if `consumer_capture_args.camera_config` has
+  // `camera_settings` incompatible with the active stream.
+  absl::StatusOr<std::unique_ptr<ConsumerStreamState>> RegisterStreamConsumer(
+      const CameraIdentifier& camera_identifier,
+      const std::shared_ptr<ConcurrentCamera>& camera,
+      CaptureArgs consumer_capture_args,
+      EncodingBySensorId encoding_by_sensor_id)
+      ABSL_LOCKS_EXCLUDED(streaming_mutex_);
+
   const absl_nonnull std::shared_ptr<CameraManager> camera_manager_;
   const std::string streaming_topic_name_;
   const PubSub pubsub_;
   const SingleThreadExecutor executor_;
 
-  struct StreamingSession {
-    // The request that started the streaming session.
-    intrinsic_proto::perception::v1::CaptureRequest request;
-
-    absl::Mutex mutex;
-    std::optional<std::function<void()>> cleanup ABSL_GUARDED_BY(mutex) =
-        std::nullopt;
-
-    ~StreamingSession() {
-      if (cleanup.has_value()) {
-        (*cleanup)();
-      }
-    }
-  };
-
   absl::Mutex streaming_mutex_;
-  std::weak_ptr<StreamingSession> streaming_session_
+  std::optional<StreamingSession> streaming_session_
       ABSL_GUARDED_BY(streaming_mutex_);
-
-  // A publisher that can be reused.
-  absl::Mutex publisher_mutex_;
-  std::weak_ptr<Publisher> publisher_ ABSL_GUARDED_BY(publisher_mutex_);
-
-  absl::StatusOr<std::shared_ptr<Publisher>> GetOrCreatePublisher(
-      absl::string_view topic_name) ABSL_LOCKS_EXCLUDED(publisher_mutex_);
-
-  // Gets the publishing callback to the image source.
-  absl::StatusOr<ImageSourceInterface::CaptureCallback> GetPublishingCallback(
-      const CameraIdentifier& camera_identifier, std::string topic_name);
-  // Adds the metrics callback to the image source.
-  absl::StatusOr<ImageSourceInterface::CaptureCallback> GetMetricsCallback(
-      const CameraIdentifier& camera_identifier);
-  // Optionally adds the debug logs callback to the image source.
-  absl::StatusOr<ImageSourceInterface::CaptureCallback> GetDebugLogsCallback(
-      const CameraIdentifier& camera_identifier);
 };
 
-}  // namespace perception
-}  // namespace intrinsic
+}  // namespace intrinsic::perception
 
 #endif  // INTRINSIC_PERCEPTION_CAMERAS_SERVICES_V1_CAMERA_SERVICE_IMPL_H_

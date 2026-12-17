@@ -18,53 +18,68 @@
 #include <string>
 #include <utility>
 
-#include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
-#include "grpcpp/support/time.h"
 #include "intrinsic/icon/cc_client/client.h"
-#include "intrinsic/icon/equipment/channel_factory.h"
-#include "intrinsic/icon/equipment/equipment_utils.h"
+#include "intrinsic/icon/equipment/resolved_dependency_utils.h"
 #include "intrinsic/icon/skills/set_payload.pb.h"
-#include "intrinsic/math/proto/point.pb.h"
-#include "intrinsic/resources/proto/resource_handle.pb.h"
-#include "intrinsic/skills/cc/equipment_pack.h"
 #include "intrinsic/skills/cc/skill_interface.h"
 #include "intrinsic/skills/cc/skill_utils.h"
-#include "intrinsic/skills/internal/kinematic_object_for_position_part.h"
 #include "intrinsic/skills/proto/footprint.pb.h"
 #include "intrinsic/skills/proto/skill_service.pb.h"
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/world/objects/kinematic_object.h"
 #include "intrinsic/world/objects/object_world_client.h"
 #include "intrinsic/world/robot_payload/robot_payload.h"
+#include "intrinsic/world/util/object_reference_utils.h"
 
 namespace intrinsic::skills {
+namespace {
 
 using ::intrinsic_proto::skills::SetPayloadParams;
 
-SetPayload::SetPayload(
-    std::unique_ptr<icon::ChannelFactory> icon_channel_factory)
-    : icon_channel_factory_(std::move(icon_channel_factory)) {}
+// Returns the robot's kinematic object for `GetFootprint` and `Preview`.
+//
+// Avoids connecting to ICON if `arm_part` already refers to the robot's object,
+// so that footprinting/previewing works even if ICON is not running. Unlike
+// `Execute`, this does not verify that `arm_part` is an arm part of `robot`.
+absl::StatusOr<world::KinematicObject> GetRobotObjectWithoutExecuting(
+    const SetPayloadParams& params, const world::ObjectWorldClient& world) {
+  if (!IsEmptyObjectReference(params.arm_part())) {
+    return world.GetKinematicObject(params.arm_part());
+  }
+  INTR_ASSIGN_OR_RETURN(icon::IconResolvedDependency icon_resolved_dependency,
+                        icon::ConnectToIconResolvedDependency(params.robot()));
+  INTR_ASSIGN_OR_RETURN(
+      icon::PositionPartWithObject part_with_object,
+      icon_resolved_dependency.GetPositionPartAndKinematicObject(world));
+  return std::move(part_with_object.kinematic_object);
+}
+
+}  // namespace
 
 std::unique_ptr<SkillInterface> SetPayload::CreateSkill() {
-  return std::make_unique<SetPayload>(
-      std::make_unique<icon::DefaultChannelFactory>());
+  return std::make_unique<SetPayload>();
 }
 
 absl::StatusOr<intrinsic_proto::skills::Footprint> SetPayload::GetFootprint(
     const GetFootprintRequest& request, GetFootprintContext& context) const {
-  INTR_ASSIGN_OR_RETURN(world::KinematicObject robot,
-                        context.GetKinematicObjectForEquipment(kEquipmentSlot));
+  INTR_ASSIGN_OR_RETURN(const SetPayloadParams params,
+                        request.params<SetPayloadParams>());
+  INTR_ASSIGN_OR_RETURN(
+      world::KinematicObject robot,
+      GetRobotObjectWithoutExecuting(params, context.object_world()));
 
   intrinsic_proto::skills::Footprint proto;
   ::intrinsic::skills::AddObjectReservation(
       robot.Name().value(),
       intrinsic_proto::skills::ObjectWorldReservation::WRITE, proto);
-  ::intrinsic::skills::AddResourceReservation(
-      kEquipmentSlot, intrinsic_proto::skills::ResourceReservation::WRITE,
-      proto);
+  if (!params.robot().name().empty()) {
+    ::intrinsic::skills::AddResourceReservation(
+        params.robot().name(),
+        intrinsic_proto::skills::ResourceReservation::WRITE, proto);
+  }
   return proto;
 }
 
@@ -76,25 +91,19 @@ absl::StatusOr<std::unique_ptr<google::protobuf::Message>> SetPayload::Execute(
   INTR_ASSIGN_OR_RETURN(RobotPayload mounted_payload,
                         FromProto(params.mounted_payload()));
 
-  const skills::EquipmentPack& equipment_pack = context.equipment();
+  INTR_ASSIGN_OR_RETURN(icon::IconResolvedDependency icon_resolved_dependency,
+                        icon::ConnectToIconResolvedDependency(params.robot()),
+                        _.LogError());
 
+  world::ObjectWorldClient& world = context.object_world();
   INTR_ASSIGN_OR_RETURN(
-      icon::IconEquipment icon_equipment,
-      icon::ConnectToIconEquipment(equipment_pack, kEquipmentSlot,
-                                   *icon_channel_factory_),
-      _.LogError());
+      icon::PositionPartWithObject part_with_object,
+      icon_resolved_dependency.GetPositionPartAndKinematicObject(
+          world, params.arm_part()));
 
-  icon::Client icon_client(icon_equipment.channel);
-  std::string position_part_name;
-  if (icon_equipment.position_part_name.has_value()) {
-    position_part_name = icon_equipment.position_part_name.value();
-  } else {
-    return absl::InvalidArgumentError(
-        "No position part name found in the equipment.");
-  }
-
+  icon::Client icon_client(icon_resolved_dependency.channel);
   absl::Status status = icon_client.SetPayload(
-      mounted_payload, position_part_name, "full_payload");
+      mounted_payload, part_with_object.part_name, "full_payload");
   if (!status.ok()) {
     if (status.code() == absl::StatusCode::kNotFound) {
       return absl::NotFoundError(absl::StrCat(
@@ -105,13 +114,8 @@ absl::StatusOr<std::unique_ptr<google::protobuf::Message>> SetPayload::Execute(
     return status;
   }
 
-  world::ObjectWorldClient& world = context.object_world();
-  INTR_ASSIGN_OR_RETURN(
-      world::KinematicObject robot_object,
-      KinematicObjectForPositionPart(kEquipmentSlot, equipment_pack, world));
-
-  INTR_RETURN_IF_ERROR(
-      world.UpdateMountedPayload(robot_object, mounted_payload));
+  INTR_RETURN_IF_ERROR(world.UpdateMountedPayload(
+      part_with_object.kinematic_object, mounted_payload));
 
   return nullptr;
 }
@@ -122,7 +126,7 @@ SetPayload::Preview(const PreviewRequest& request, PreviewContext& context) {
                         request.params<SetPayloadParams>());
   world::ObjectWorldClient& world = context.object_world();
   INTR_ASSIGN_OR_RETURN(world::KinematicObject robot_object,
-                        context.GetKinematicObjectForEquipment(kEquipmentSlot));
+                        GetRobotObjectWithoutExecuting(params, world));
   INTR_ASSIGN_OR_RETURN(RobotPayload mounted_payload,
                         FromProto(params.mounted_payload()));
   INTR_RETURN_IF_ERROR(

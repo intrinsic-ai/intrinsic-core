@@ -18,7 +18,6 @@
 #include <cstdint>
 #include <exception>
 
-#include "absl/cleanup/cleanup.h"
 #include "absl/functional/function_ref.h"
 #include "absl/log/check.h"
 #include "absl/status/status.h"
@@ -36,7 +35,6 @@
 #include "opencv2/core/hal/interface.h"
 #include "opencv2/core/mat.hpp"
 #include "opencv2/core/types.hpp"
-#include "opencv2/core/utility.hpp"
 
 namespace intrinsic {
 namespace perception {
@@ -319,13 +317,6 @@ absl::StatusOr<Pose3d> FromCVPose(const cv::Mat& rotation,
 
 absl::Status TryCatchCvFunction(absl::FunctionRef<void()> f,
                                 absl::StatusCode code) {
-  // When the break-on-error mode is set, the default error handler issues a
-  // hardware exception. Those can't be handled in our stack so we turn them
-  // off.
-  const bool prev_break_on_error = cv::setBreakOnError(false);
-  const absl::Cleanup on_return = [prev_break_on_error] {
-    cv::setBreakOnError(prev_break_on_error);
-  };
   try {
     f();
   } catch (const cv::Exception& e) {

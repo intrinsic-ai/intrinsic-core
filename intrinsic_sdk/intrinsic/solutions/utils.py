@@ -24,8 +24,6 @@ from typing import Optional
 from typing import Type
 from typing import TypeVar
 
-from intrinsic.solutions import errors
-
 
 class classproperty:  # pylint: disable=invalid-name
   """Decorator that can be used to make @classmethod like @properties.
@@ -105,7 +103,7 @@ def protoenum(
     proto_enum_type: Type[Any],  # EnumTypeWrapper is internal, hence Any
     unspecified_proto_enum_map_to_none: Optional[int] = None,
     strip_prefix: Optional[str] = None,
-) -> Callable[[Type[enum.Enum]], Type[Any]]:
+) -> Callable[[Type[enum.Enum]], Any]:
   """Decorator to create Python wrappers for proto enums.
 
   The intention of enum wrappers are to decouple the Python API from the
@@ -128,6 +126,8 @@ def protoenum(
   proto enum value and converts it to the Python enum value. Here, the
   MYENUM_UNSPECIFIED value is mapped to none. Therefore, it is not made a member
   of the enum and when passed to from_proto() the function returns None.
+  Finally, the decorator adds a from_name() class method that takes the name of
+  a member (e.g., "MY_VALUE") and returns the corresponding member.
 
   Args:
     proto_enum_type: the proto enum type class, e.g., for a MyEnum value in a
@@ -147,7 +147,7 @@ def protoenum(
     Decorator function.
   """
 
-  def protoenum_decorator(cls: Type[enum.Enum]) -> Type[Any]:
+  def protoenum_decorator(cls: Type[enum.Enum]) -> Any:
     @classmethod
     def from_proto(
         cls, value: Optional[proto_enum_type.__class__]
@@ -161,7 +161,7 @@ def protoenum(
         Corresponding value from Python enum.
 
       Raises:
-        errors.InvalidArgumentError: Unknown proto enum value passed.
+        ValueError: Unknown proto enum value passed.
       """
       if value is None:
         return None
@@ -173,7 +173,29 @@ def protoenum(
         if enum_item.value == value:
           return enum_item
 
-      raise errors.InvalidArgumentError(f"Unknown {cls.__name__} proto type")
+      raise ValueError(f"Unknown {cls.__name__} proto type")
+
+    @classmethod
+    def from_name(cls, name: str) -> cls:
+      """Converts a member name to enum value.
+
+      Args:
+        name: The name of the member, e.g., "MY_VALUE" (after stripping the
+          prefix).
+
+      Returns:
+        Corresponding value from Python enum.
+
+      Raises:
+        ValueError: Unknown name passed.
+      """
+      try:
+        return cls[name]
+      except KeyError:
+        known_names = ", ".join(enum_item.name for enum_item in cls)
+        raise ValueError(
+            f"Unknown {cls.__name__} name '{name}' (known names: {known_names})"
+        ) from None
 
     def remove_prefix(string: str, prefix: Optional[str]) -> str:
       if prefix is not None and string.startswith(prefix):
@@ -189,6 +211,7 @@ def protoenum(
         },
     )
     custom_enum.from_proto = from_proto
+    custom_enum.from_name = from_name
 
     allow_alias = proto_enum_type.DESCRIPTOR.GetOptions().allow_alias
     if allow_alias:

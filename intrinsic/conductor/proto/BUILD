@@ -13,70 +13,20 @@
 # limitations under the License.
 
 load("@com_google_protobuf//bazel:cc_proto_library.bzl", "cc_proto_library")
-load("//bazel:go_macros.bzl", "go_proto_library")
 load("//bazel:protos.bzl", "proto_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_proto_library")
 
 package(default_visibility = [
     "//visibility:public",
 ])
-
-alias(
-    name = "conductor_go_proto",
-    actual = "//intrinsic_sdk/intrinsic/conductor/proto:conductor_go_proto",
-    tags = ["go/intrinsic-ioc-transition-tdd"],
-)
-
-proto_library(
-    name = "execution_context_proto",
-    srcs = ["execution_context.proto"],
-    deps = [
-        "@intrinsic_apis//intrinsic/config/proto:operation_mode_proto",
-        "@intrinsic_apis//intrinsic/util/status:extended_status_proto",
-    ],
-)
-
-go_proto_library(
-    name = "execution_context_go_proto",
-    importpath = "intrinsic/conductor/proto/execution_context_go_proto",
-    protos = [":execution_context_proto"],
-    deps = [
-        "@intrinsic_apis//intrinsic/config/proto:operation_mode_go_proto",
-        "@intrinsic_apis//intrinsic/util/status:extended_status_go_proto",
-    ],
-)
-
-cc_proto_library(
-    name = "execution_context_cc_proto",
-    deps = [":execution_context_proto"],
-)
-
-proto_library(
-    name = "save_status_proto",
-    srcs = ["save_status.proto"],
-    deps = [
-        "@com_google_protobuf//:timestamp_proto",
-    ],
-)
-
-go_proto_library(
-    name = "save_status_go_proto",
-    importpath = "intrinsic/conductor/proto/save_status_go_proto",
-    protos = [":save_status_proto"],
-)
-
-cc_proto_library(
-    name = "save_status_cc_proto",
-    visibility = ["//visibility:public"],
-    deps = [":save_status_proto"],
-)
 
 proto_library(
     name = "wrapper_bridge_proto",
     srcs = ["wrapper_bridge.proto"],
     deps = [
         "//intrinsic/resources/proto:geometric_resource_data_proto",
-        "//intrinsic_sdk/intrinsic/world/proto:object_world_updates_proto",
         "@intrinsic_apis//intrinsic/util/status:status_proto",
+        "@intrinsic_apis//intrinsic/world/proto:object_world_updates_proto",
     ],
 )
 
@@ -86,8 +36,8 @@ go_proto_library(
     protos = [":wrapper_bridge_proto"],
     deps = [
         "//intrinsic/resources/proto:geometric_resource_data_go_proto",
-        "//intrinsic_sdk/intrinsic/world/proto:object_world_updates_go_proto",
         "@intrinsic_apis//intrinsic/util/status:status_go_proto",
+        "@intrinsic_apis//intrinsic/world/proto:object_world_updates_go_proto",
     ],
 )
 

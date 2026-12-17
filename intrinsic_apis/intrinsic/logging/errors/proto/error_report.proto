@@ -18,7 +18,6 @@ package intrinsic_proto.error;
 
 import "google/protobuf/any.proto";
 import "google/rpc/status.proto";
-import "intrinsic/executive/proto/clips_snapshot.proto"; 
 
 option go_package = "intrinsic/logging/errors/proto/error_report_go_proto";
 
@@ -98,16 +97,11 @@ message ErrorReport {
 
         // status may be set if acquiring data failed
         google.rpc.Status status = 4;
-
-
-        // Specialized CLIPS snapshot for better readability. This is internal
-        // data of the executive which can be helpful to analyze plan failures.
-        intrinsic_proto.executive.ClipsSnapshot clips_snapshot = 3;
-
       }
       // TODO(tabachnyk): Add mechanism to refer to another LogItem by ID.
 
-      reserved 2;
+      reserved 2, 3;
+      reserved "clips_snapshot";
     }
 
     repeated Item items = 1;

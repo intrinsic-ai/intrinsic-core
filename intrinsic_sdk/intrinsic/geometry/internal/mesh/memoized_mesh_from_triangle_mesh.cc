@@ -14,9 +14,9 @@
 
 #include "intrinsic/geometry/internal/mesh/memoized_mesh_from_triangle_mesh.h"
 
-#include "intrinsic/geometry/internal/mesh/mesh.h"
 #include "intrinsic/geometry/internal/mesh/mesh_from_triangle_mesh.h"
 #include "intrinsic/geometry/internal/mesh/triangle_mesh_riegeli_coder.h"
+#include "intrinsic/geometry/mesh/mesh.h"
 #include "intrinsic/geometry/shapes/triangle_mesh.h"
 #include "intrinsic/util/object_store/memoize.h"
 #include "intrinsic/util/object_store/object_ref.h"

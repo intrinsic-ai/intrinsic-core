@@ -18,6 +18,7 @@
 #include <optional>
 #include <string>
 
+#include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "intrinsic/geometry/api/exact_geometry.h"
 #include "intrinsic/geometry/api/geometry.h"
@@ -41,8 +42,9 @@ class DummyGeometryLibrary : public GeometryLibrary,
   const GeometryDeserializer& Deserializer() const override { return *this; }
 
 
-  absl::StatusOr<Geometry> GetGeometry(
-      const intrinsic_proto::geometry::GeometryStorageRefs& geo_storage_refs,
+  absl::StatusOr<Geometry> DoGetGeometryV0(
+      const intrinsic_proto::geometry::GeometryStorageRefs&
+      /*geo_storage_refs*/,
       const GeometryOptions& options) const override {
     return Geometry(ExactGeometry(result_.GetExactGeometry(), options),
                     result_.GetRenderable(),
@@ -53,7 +55,7 @@ class DummyGeometryLibrary : public GeometryLibrary,
 
   absl::StatusOr<Geometry> GetGeometry(
       const intrinsic_proto::geometry::v1::GeometryStorageRefs&
-          geo_storage_refs,
+      /*geo_storage_refs*/,
       std::optional<intrinsic_proto::geometry::v1::MaterialProperties>
           material_properties) const override {
     return Geometry(
@@ -61,19 +63,14 @@ class DummyGeometryLibrary : public GeometryLibrary,
         result_.KeepRenderableForSerialization(), material_properties);
   }
 
-
-  absl::StatusOr<intrinsic_proto::geometry::GeometryStorageRefs> SaveGeometry(
-      const Geometry& geometry) override {
-    intrinsic_proto::geometry::GeometryStorageRefs geo_storage_refs;
-    INTR_ASSIGN_OR_RETURN(std::string fingerprint,
-                          GenerateFingerprint(geometry));
-    geo_storage_refs.set_fingerprint(fingerprint);
-    return geo_storage_refs;
-  }
-
-
   absl::StatusOr<intrinsic_proto::geometry::v1::GeometryStorageRefs>
-  SaveGeometryV1(const Geometry& geometry) override {
+  SaveGeometry(const Geometry& geometry,
+               const SaveGeometryOptions& options) override {
+    if (options.HasCustomKeys()) {
+      return absl::InvalidArgumentError(
+          "DummyGeometryLibrary is a stateless stub and does not accept custom "
+          "storage keys.");
+    }
     intrinsic_proto::geometry::v1::GeometryStorageRefs geo_storage_refs;
     INTR_ASSIGN_OR_RETURN(std::string exact_fingerprint,
                           GenerateFingerprint(geometry.GetExactGeometry()));
@@ -90,7 +87,7 @@ class DummyGeometryLibrary : public GeometryLibrary,
   }
 
  private:
-  const Geometry result_ = {};
+  const Geometry result_;
 };
 
 }  // namespace

@@ -76,7 +76,6 @@ CartesianImpedanceController::CartesianImpedanceController(
       tip_frame_id_(tip_frame_id),
       njoints_(kinematics_model.GetNumberDegreesOfFreedom()),
       frequency_hz_(frequency_hz),
-      jacobian_(eigenmath::Matrix6Nd::Zero(6, njoints_)),
       settling_time_counter_(frequency_hz) {}
 
 void CartesianImpedanceController::SetCartesianTarget(
@@ -314,18 +313,23 @@ RealtimeStatusOr<JointStateA> CartesianImpedanceController::ComputeControl(
       *jacobian_pinv_ * (cartesian_acceleration_command_ -
                          jacobian_time_derivative_ * joint_state.velocity);
 
-  // Joint nullspace PD control law for redundant manipulators.
+  // Joint nullspace PD + feedforward control law for redundant manipulators.
   if (njoints_ > 6) {
     eigenmath::MatrixNMd nullspace_projector =
         eigenmath::MatrixNMd::Identity(njoints_, njoints_) -
         (*jacobian_pinv_) * (*jacobian_);
-    // Compute nullspace-invariant feedback.
-    joint_acceleration_command -=
+    // Compute the desired nullspace tracking acceleration using a PD +
+    // feedforward law:
+    //   qdd_ns = qdd_ref - K_ns * (q - q_ref) - D_ns * (qd - qd_ref)
+    // Projecting through N = I - J^+ * J and adding N * qdd_ns tracks the
+    // nullspace reference trajectory without disturbing the primary task-space
+    // acceleration (J * N = 0 for undamped J^+).
+    joint_acceleration_command +=
         nullspace_projector *
-        (nullspace_reference_->joint_state.acceleration +
+        (nullspace_reference_->joint_state.acceleration -
          nullspace_reference_->nullspace_stiffness *
              (joint_state.position -
-              nullspace_reference_->joint_state.position) +
+              nullspace_reference_->joint_state.position) -
          nullspace_reference_->nullspace_damping *
              (joint_state.velocity -
               nullspace_reference_->joint_state.velocity));
@@ -438,8 +442,19 @@ CartesianImpedanceController::GetSensedWrenchJointTorques() const {
   if (!jacobian_.has_value()) {
     return FailedPreconditionError("Jacobian is not available.");
   }
+  if (!cartesian_reference_.has_value()) {
+    return FailedPreconditionError(
+        "No cartesian reference, did you call SetCartesianTarget()?");
+  }
+  // `jacobian_` is the geometric Jacobian at the tool origin (expressed in
+  // base axes), so by virtual work its transpose must multiply the sensed
+  // wrench reduced at the tool origin (also expressed in base axes),
+  // equivalent to -J_tip^T * w_tip_in_base.
+  const Wrench sensed_wrench_at_tool_in_base_frame = RotateCartesianVector(
+      cartesian_reference_->robot_base_t_task.quaternion(),
+      sensed_wrench_at_tool_in_task_frame_);
   return eigenmath::VectorNd(
-      -(jacobian_.value().transpose() * sensed_wrench_in_base_frame_));
-};
+      -(jacobian_.value().transpose() * sensed_wrench_at_tool_in_base_frame));
+}
 
 }  // namespace intrinsic::icon

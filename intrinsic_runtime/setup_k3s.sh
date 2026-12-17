@@ -131,6 +131,7 @@ function configure_kubeconfig() {
     local k3s_yaml="/etc/rancher/k3s/k3s.yaml"
     local kube_dir="${HOME}/.kube"
     local kube_config="${kube_dir}/config"
+    local tmp_k3s_yaml="${WORK_DIR}/k3s.yaml"
 
     sudo sed -i \
         -e 's/name: default/name: k3s/g' \
@@ -139,28 +140,31 @@ function configure_kubeconfig() {
         -e 's/current-context: default/current-context: k3s/g' \
         "${k3s_yaml}"
 
-    if getent group adm >/dev/null; then
-        sudo chgrp adm "${k3s_yaml}"
-        sudo chmod 640 "${k3s_yaml}"
-    else
-        sudo chown "${USER}" "${k3s_yaml}"
-        chmod 600 "${k3s_yaml}"
-    fi
+    sudo chgrp containerd "${k3s_yaml}"
+    sudo chmod 640 "${k3s_yaml}"
+
+    # Copy via sudo so the current shell (which does not have the containerd
+    # group active yet if it was just added) can read k3s.yaml.
+    sudo install -m 600 -o "$(id -u)" -g "$(id -g)" "${k3s_yaml}" "${tmp_k3s_yaml}"
 
     mkdir -p "${kube_dir}"
 
     if [ ! -f "${kube_config}" ]; then
-        cp "${k3s_yaml}" "${kube_config}"
+        cp "${tmp_k3s_yaml}" "${kube_config}"
         chmod 600 "${kube_config}"
     else
         local backup_config="${kube_config}.bak.$(date +%s)"
         cp "${kube_config}" "${backup_config}"
 
-        KUBECONFIG="${k3s_yaml}:${kube_config}" kubectl config view --flatten > "${kube_dir}/config.tmp"
+        KUBECONFIG="${tmp_k3s_yaml}:${kube_config}" kubectl config view --flatten > "${kube_dir}/config.tmp"
         mv "${kube_dir}/config.tmp" "${kube_config}"
         chmod 600 "${kube_config}"
-        kubectl config use-context k3s >/dev/null 2>&1 || true
+        KUBECONFIG="${kube_config}" kubectl config use-context k3s >/dev/null 2>&1 || true
     fi
+
+    # k3s's kubectl ignores ~/.kube/config when /etc/rancher/k3s/k3s.yaml exists
+    # and KUBECONFIG is unset, so export it for the rest of this run.
+    export KUBECONFIG="${kube_config}"
 }
 
 function configure_containerd() {
@@ -191,6 +195,102 @@ EOF
     if [[ -S /run/k3s/containerd/containerd.sock ]]; then
         sudo chgrp containerd /run/k3s/containerd/containerd.sock
     fi
+}
+
+function configure_apparmor() {
+    # Workaround containerd/containerd#14485.
+    # Remove once k3s bundles containerd >= v2.3.8.
+    #
+    # This replicates the logic from:
+    #   https://github.com/containerd/containerd/blob/8969e6a9859218383ac4636645e5344654e5cd38/contrib/apparmor/template.go
+    #
+    # Writing it to  /etc/apparmor.d/cri-containerd.apparmor.d prevents containerd from
+    # overwriting our patched policy.
+    if ! sudo test -f /sys/kernel/security/apparmor/profiles \
+        || ! command -v apparmor_parser >/dev/null 2>&1; then
+        return
+    fi
+
+    local profile_dir="/etc/apparmor.d"
+    local profile_path="${profile_dir}/cri-containerd.apparmor.d"
+    local tmp_profile="${WORK_DIR}/cri-containerd.apparmor.d"
+    local rootlesskit_path=""
+    rootlesskit_path=$(command -v rootlesskit 2>/dev/null || true)
+
+    {
+        if [[ -e "${profile_dir}/abi/3.0" ]]; then
+            echo 'abi <abi/3.0>,'
+            echo ''
+        fi
+        if [[ -e "${profile_dir}/tunables/global" ]]; then
+            echo '#include <tunables/global>'
+        else
+            echo '@{PROC}=/proc/'
+        fi
+        echo ''
+        echo 'profile cri-containerd.apparmor.d flags=(attach_disconnected,mediate_deleted) {'
+        if [[ -e "${profile_dir}/abstractions/base" ]]; then
+            echo '  #include <abstractions/base>'
+            echo ''
+        fi
+        cat << 'EOF'
+  network,
+  # Disallow AF_ALG (Linux kernel crypto API); see https://copy.fail/
+  deny network alg,
+  # Disallow AF_VSOCK to prevent host/guest communication.
+  deny network vsock,
+  capability,
+  file,
+  umount,
+  # Host (privileged) processes may send signals to container processes.
+  signal (receive) peer=unconfined,
+  # runc may send signals to container processes.
+  signal (receive) peer=runc,
+  # crun may send signals to container processes.
+  signal (receive) peer=crun,
+  # Container processes may send signals amongst themselves.
+  signal (send,receive) peer=cri-containerd.apparmor.d,
+  # With kernel.apparmor_restrict_unprivileged_unconfined=1, an unprivileged
+  # profile change is converted to stacking, producing
+  # "cri-containerd.apparmor.d//&unconfined". Allow signals to peers with this
+  # stacked label as well.
+  signal (send,receive) peer=cri-containerd.apparmor.d//&unconfined,
+EOF
+        if [[ -n "${rootlesskit_path}" ]]; then
+            echo "  signal (receive) peer=${rootlesskit_path},"
+        fi
+        cat << 'EOF'
+
+  deny @{PROC}/* w,   # deny write for all files directly in /proc (not in a subdir)
+  # deny write to files not in /proc/<number>/** or /proc/sys/**
+  deny @{PROC}/{[^1-9/],[^1-9/][^0-9/],[^1-9s/][^0-9y/][^0-9s/],[^1-9/][^0-9/][^0-9/][^0-9/]*}/** w,
+  deny @{PROC}/sys/[^k]** w,  # deny /proc/sys except /proc/sys/k* (effectively /proc/sys/kernel)
+  deny @{PROC}/sys/kernel/{?,??,[^s][^h][^m]**} w,  # deny everything except shm* in /proc/sys/kernel/
+  deny @{PROC}/sysrq-trigger rwklx,
+  deny @{PROC}/kcore rwklx,
+
+  deny mount,
+
+  deny /sys/[^f]*/** wklx,
+  deny /sys/f[^s]*/** wklx,
+  deny /sys/fs/[^c]*/** wklx,
+  deny /sys/fs/c[^g]*/** wklx,
+  deny /sys/fs/cg[^r]*/** wklx,
+  deny /sys/firmware/** rwklx,
+  deny /sys/devices/virtual/powercap/** rwklx,
+  deny /sys/kernel/security/** rwklx,
+
+  # allow processes within the container to trace each other,
+  # provided all other LSM and yama setting allow it.
+  ptrace (trace,tracedby,read,readby) peer=cri-containerd.apparmor.d,
+  # Same stacked-label peer as the signal rule above.
+  ptrace (trace,tracedby,read,readby) peer=cri-containerd.apparmor.d//&unconfined,
+}
+EOF
+    } > "${tmp_profile}"
+
+    sudo install -m 644 -o root -g root "${tmp_profile}" "${profile_path}"
+    run_silent sudo apparmor_parser -Kr "${profile_path}"
 }
 
 function configure_sysctl() {
@@ -287,12 +387,10 @@ function main() {
     local GATEWAY_CONFIG_FILE="${WORK_DIR}/gateway_config.yaml"
 
     configure_sysctl
+    configure_apparmor
     configure_containerd
 
-    local k3s_args=("--disable=traefik" "--write-kubeconfig-mode=0640")
-    if getent group adm >/dev/null; then
-        k3s_args+=("--write-kubeconfig-group=adm")
-    fi
+    local k3s_args=("--disable=traefik" "--write-kubeconfig-mode=0640" "--write-kubeconfig-group=containerd")
     local node_name
     node_name=$(get_node_name_override)
     if [[ -n "${node_name}" ]]; then
@@ -323,7 +421,7 @@ function main() {
 
     echo "Installing Istio CLI version ${ISTIO_VERSION}..."
     local istio_tarball="${WORK_DIR}/istioctl-${ISTIO_VERSION}-linux-amd64.tar.gz"
-    curl -fsSL "https://storage.googleapis.com/istio-release/releases/${ISTIO_VERSION}/istioctl-${ISTIO_VERSION}-linux-amd64.tar.gz" -o "${istio_tarball}"
+    curl -fsSL "https://github.com/istio/istio/releases/download/${ISTIO_VERSION}/istioctl-${ISTIO_VERSION}-linux-amd64.tar.gz" -o "${istio_tarball}"
     echo "${ISTIO_SHA256}  ${istio_tarball}" | sha256sum -c --quiet
     run_silent sudo tar -C /usr/local/bin -zxf "${istio_tarball}" istioctl
 
@@ -344,6 +442,11 @@ function main() {
       --version "${CHART_ASSIGNMENT_CONTROLLER_VERSION}" --set webhook.enabled=false
 
     echo "Setup complete!"
+
+    if [[ "${EUID}" -ne 0 ]] && ! id -nG | tr ' ' '\n' | grep -qx containerd; then
+        echo ""
+        echo "NOTE: Log out and back in (or run 'newgrp containerd') to use kubectl and containerd without sudo."
+    fi
 
     check_nvidia_support
 }

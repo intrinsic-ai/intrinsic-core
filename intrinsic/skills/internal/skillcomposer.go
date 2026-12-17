@@ -115,11 +115,13 @@ func NewClient(rtrClient resourcetyperuntime.Client, factory informers.SharedInf
 		skillInfoClient: skillinfo.NewCachedClient(),
 		mu:              sync.RWMutex{},
 	}
-	configmapwatcher.StartConfigMapWatcher(factory,
+	if _, err := configmapwatcher.StartConfigMapWatcher(factory,
 		configmapwatcher.WithUpdaterFn(client.updateAddress),
 		configmapwatcher.WithDeleterFn(client.deleteAddress),
 		configmapwatcher.WithLabelSelector(fmt.Sprintf("%s=%s", configMapLabelKey, configMapLabelValue)),
-	)
+	); err != nil {
+		log.Errorf("Failed to start ConfigMap watcher for skill addresses: %v", err)
+	}
 	return client
 }
 
@@ -133,7 +135,7 @@ func (c *productionClient) BatchGetSkills(ctx context.Context, ids []string, opt
 		return nil, nil
 	}
 
-	idVersionProtos, err := c.rtrClient.List(ctx)
+	idVersionProtos, _, err := c.rtrClient.List(ctx)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "failed to list runtime info: %v", err)
 	}
@@ -180,7 +182,7 @@ func (c *productionClient) ListSkills(ctx context.Context, opts ...Option) ([]*S
 		opt(o)
 	}
 
-	idVersions, err := c.rtrClient.List(ctx)
+	idVersions, _, err := c.rtrClient.List(ctx)
 	if err != nil {
 		return nil, status.Errorf(codes.Internal, "failed to list runtime info: %v", err)
 	}

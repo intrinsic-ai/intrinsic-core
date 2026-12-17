@@ -48,9 +48,16 @@ class Discs : public ShapeBase {
           centroids_.size() == radiuses_.size())
         << "Centroids, normals and radiuses vectors should have "
            "the same dimensions";
-    CHECK_GT(*std::min_element(radiuses_.begin(), radiuses_.end()), 0)
-        << "Discs radiuses must be all positive";
+    if (!radiuses_.empty()) {
+      CHECK_GT(*std::min_element(radiuses_.begin(), radiuses_.end()), 0)
+          << "Discs radiuses must be all positive";
+    }
   }
+
+  Discs(const Discs&) = default;
+  Discs& operator=(const Discs&) = default;
+  Discs(Discs&&) noexcept = default;
+  Discs& operator=(Discs&&) noexcept = default;
   ~Discs() override = default;
 
   std::unique_ptr<ShapeBase> clone() const override {

@@ -22,6 +22,7 @@
 #include <string>
 #include <vector>
 
+#include "absl/base/nullability.h"
 #include "absl/base/thread_annotations.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/status/status.h"
@@ -53,7 +54,9 @@
 #include "intrinsic/perception/proto/v1/pattern_detection_config.pb.h"
 #include "intrinsic/perception/proto/v1/pattern_detection_result.pb.h"
 #include "intrinsic/perception/storage/capture_result_storage.h"
+#include "intrinsic/perception/storage/kvstore_factory.h"
 #include "intrinsic/platform/pubsub/pubsub.h"
+#include "intrinsic/platform/pubsub/storage_location.pb.h"
 #include "intrinsic/resources/proto/resource_handle.pb.h"
 #include "intrinsic/util/grpc/connection_params.h"
 #include "intrinsic/world/objects/kinematic_object.h"
@@ -65,8 +68,10 @@ namespace intrinsic::perception {
 class CalibrationServiceImpl final
     : public intrinsic_proto::perception::v1::CalibrationService::Service {
  public:
-  // The pointer arguments of the constructor can be null, in which case
-  // the corresponding stubs will be created internally.
+  // `operations_stub`, `asset_instances_stub`, and `object_world_service_stub`
+  // must be non-null for RPC paths that use them.
+  // `asset_deployment_service_stub` may be null, in which case it is created
+  // lazily over the ingress.
   explicit CalibrationServiceImpl(
       std::unique_ptr<::google::longrunning::Operations::StubInterface>
           operations_stub,
@@ -78,7 +83,8 @@ class CalibrationServiceImpl final
           asset_deployment_service_stub,
       std::shared_ptr<intrinsic_proto::world::ObjectWorldService::StubInterface>
           object_world_service_stub = nullptr,
-      KeyValueStoreFactory kvstore_factory = CreateKeyValueStoreFactory());
+      absl_nonnull KeyValueStoreFactory kvstore_factory =
+          OpenDefaultKeyValueStore);
 
   grpc::Status Initialize(
       grpc::ServerContext* context,
@@ -117,7 +123,7 @@ class CalibrationServiceImpl final
  private:
   perception::GrpcCamera grpc_camera_;
   PubSub pubsub_;
-  const KeyValueStoreFactory kvstore_factory_;
+  const absl_nonnull KeyValueStoreFactory kvstore_factory_;
 
   absl::Mutex mutex_;
   int64_t next_capture_id_ ABSL_GUARDED_BY(mutex_) = 0;
@@ -135,6 +141,8 @@ class CalibrationServiceImpl final
     // be performed.
     std::optional<intrinsic_proto::Pose> base_t_flange;
     std::string capture_id;
+    std::vector<intrinsic_proto::kvstore::StorageLocation>
+        annotated_image_locations;
   };
   std::vector<CalibrationDataPoint> calibration_data_ ABSL_GUARDED_BY(mutex_);
   intrinsic_proto::perception::v1::PatternDetectionConfig
@@ -166,27 +174,28 @@ class CalibrationServiceImpl final
 
   absl::Mutex stub_mutex_;
   std::shared_ptr<grpc::Channel> ingress_channel_ ABSL_GUARDED_BY(stub_mutex_);
-  std::unique_ptr<::google::longrunning::Operations::StubInterface>
-      operations_stub_ ABSL_GUARDED_BY(stub_mutex_);
-  std::unique_ptr<intrinsic_proto::assets::v1::AssetInstances::StubInterface>
-      asset_instances_stub_ ABSL_GUARDED_BY(stub_mutex_);
+  const std::unique_ptr<::google::longrunning::Operations::StubInterface>
+      operations_stub_;
+  const std::unique_ptr<
+      intrinsic_proto::assets::v1::AssetInstances::StubInterface>
+      asset_instances_stub_;
   std::unique_ptr<
       intrinsic_proto::assets::AssetDeploymentService::StubInterface>
       asset_deployment_service_stub_ ABSL_GUARDED_BY(stub_mutex_);
-  std::shared_ptr<intrinsic_proto::world::ObjectWorldService::StubInterface>
-      object_world_service_stub_ ABSL_GUARDED_BY(stub_mutex_);
+  const std::shared_ptr<
+      intrinsic_proto::world::ObjectWorldService::StubInterface>
+      object_world_service_stub_;
 
-  // Helper functions to get or create stubs.
+  // Helper functions to get injected stubs or lazily create ingress stubs.
   std::shared_ptr<grpc::Channel> GetOrCreateIngressChannel()
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(stub_mutex_);
   intrinsic_proto::assets::AssetDeploymentService::StubInterface*
   GetOrCreateAssetDeploymentServiceStub() ABSL_LOCKS_EXCLUDED(stub_mutex_);
   intrinsic_proto::assets::v1::AssetInstances::StubInterface*
-  GetOrCreateAssetInstancesStub() ABSL_LOCKS_EXCLUDED(stub_mutex_);
-  google::longrunning::Operations::StubInterface* GetOrCreateOperationsStub()
-      ABSL_LOCKS_EXCLUDED(stub_mutex_);
+  GetAssetInstancesStub() const;
+  google::longrunning::Operations::StubInterface* GetOperationsStub() const;
   std::shared_ptr<intrinsic_proto::world::ObjectWorldService::StubInterface>
-  GetOrCreateObjectWorldServiceStub() ABSL_LOCKS_EXCLUDED(stub_mutex_);
+  GetObjectWorldServiceStub() const;
 
   // Helper function to retrieve camera config.
   absl::StatusOr<intrinsic_proto::perception::v1::CameraConfig>

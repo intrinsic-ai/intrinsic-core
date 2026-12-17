@@ -18,6 +18,7 @@ package intrinsic_proto.assets.v1alpha1;
 
 import "intrinsic/assets/proto/id.proto";
 import "intrinsic/resources/proto/geometric_resource_data.proto";
+import "intrinsic/resources/proto/resource_handle.proto";
 import "intrinsic/resources/proto/resource_type_runtime.proto";
 import "intrinsic/util/status/extended_status.proto";
 
@@ -46,6 +47,10 @@ service AssetInfoInternal {
   // Checks validity of the running Solution.
   rpc CheckSolutionValidity(CheckSolutionValidityRequest)
       returns (CheckSolutionValidityResponse) {}
+
+  // Lists all resource handles in the currently deployed app.
+  rpc ListResourceHandles(ListResourceHandlesRequest)
+      returns (ListResourceHandlesResponse) {}
 }
 
 message BatchGetInternalSkillDataRequest {
@@ -101,4 +106,10 @@ message CheckSolutionValidityRequest {}
 
 message CheckSolutionValidityResponse {
   intrinsic_proto.status.ExtendedStatus validation_errors = 1;
+}
+
+message ListResourceHandlesRequest {}
+
+message ListResourceHandlesResponse {
+  repeated intrinsic_proto.resources.ResourceHandle resource_handles = 1;
 }

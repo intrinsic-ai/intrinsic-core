@@ -18,12 +18,34 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
+#include <limits>
 
 #include "absl/log/log.h"
 #include "intrinsic/perception/core/image_traits.h"
 
 namespace intrinsic {
 namespace perception {
+namespace {
+
+Label32i::PixelType DecodeLabel32i(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
+  // Labels in [-1, INT32_MAX] are stored with a +1 bias so -1 (Invalid)
+  // encodes as 0 and INT32_MAX encodes as INT32_MAX + 1.
+  const uint32_t encoded =
+      static_cast<uint32_t>(r) | (static_cast<uint32_t>(g) << 8) |
+      (static_cast<uint32_t>(b) << 16) | (static_cast<uint32_t>(a) << 24);
+  if (encoded == 0u) {
+    return Label32i::Invalid();
+  }
+  const uint32_t decoded = encoded - 1u;
+  if (decoded > static_cast<uint32_t>(std::numeric_limits<int32_t>::max())) {
+    LOG_EVERY_N_SEC(ERROR, 5)
+        << "Decoded Label32i value exceeds INT32_MAX: " << decoded;
+    return Label32i::Invalid();
+  }
+  return static_cast<int32_t>(decoded);
+}
+
+}  // namespace
 
 template <class OutputImageTrait, class InputImageTrait>
 typename OutputImageTrait::PixelType PixelConvert(
@@ -92,7 +114,11 @@ typename Rgb8u::PixelType PixelConvert<Rgb8u, Depth32f>(
 template <>
 typename Gray8u::PixelType PixelConvert<Gray8u, Gray32f>(
     const typename Gray32f::PixelType& pix) {
-  return std::clamp(pix, 0.0f, 255.0f / 256.0f) * 256.0f;
+  if (std::isnan(pix)) {
+    return 0;
+  }
+  return static_cast<Gray8u::PixelType>(std::clamp(pix, 0.0f, 255.0f / 256.0f) *
+                                        256.0f);
 }
 
 template <>
@@ -101,8 +127,8 @@ typename Rgb8u::PixelType PixelConvert<Rgb8u, Gray32f>(
   // Encode gray value in [0,1] into r, g and b channel, by encoding the value
   // as 256-decimal number. This results in a precision of <1e-7. This encoding
   // method is purely for storing and webgl rendering.
-  if (pix < 0 || pix > 1) {
-    LOG(ERROR) << "Invalid value for Gray32f: " << pix;
+  if (!std::isfinite(pix) || pix < 0.0f || pix > 1.0f) {
+    LOG_EVERY_N_SEC(ERROR, 5) << "Invalid value for Gray32f: " << pix;
     return Rgb8u::Zero();
   }
   if (pix == 1) {
@@ -146,38 +172,29 @@ typename Rgba8u::PixelType PixelConvert<Rgba8u, Label32i>(
   // encoding the value as 256-decimal number. This encoding method is purely
   // for storing.
   if (pix < -1) {
-    LOG(ERROR) << "Invalid value for Label32i: " << pix;
+    LOG_EVERY_N_SEC(ERROR, 5) << "Invalid value for Label32i: " << pix;
     return Rgba8u::Zero();
   }
-  int pix_value = pix + 1;
-  uint8_t r = pix_value % 256;
-  pix_value = (pix_value - r) / 256;
-  uint8_t g = pix_value % 256;
-  pix_value = (pix_value - g) / 256;
-  uint8_t b = pix_value % 256;
-  pix_value = (pix_value - b) / 256;
-  uint8_t a = pix_value % 256;
+  const uint32_t pix_value = static_cast<uint32_t>(pix) + 1u;
+  const uint8_t r = pix_value & 0xffu;
+  const uint8_t g = (pix_value >> 8) & 0xffu;
+  const uint8_t b = (pix_value >> 16) & 0xffu;
+  const uint8_t a = (pix_value >> 24) & 0xffu;
   return {r, g, b, a};
 }
 
 template <>
 typename Label32i::PixelType PixelConvert<Label32i, Bgra8u>(
     const typename Bgra8u::PixelType& pix) {
-  int32_t pixel_val =
-      (static_cast<int32_t>(pix.z()) + 256 * static_cast<int32_t>(pix.y()) +
-       256 * 256 * static_cast<int32_t>(pix.x()) +
-       256 * 256 * 256 * static_cast<int32_t>(pix.w()));
-  return pixel_val - 1;
+  return DecodeLabel32i(/*r=*/pix.z(), /*g=*/pix.y(), /*b=*/pix.x(),
+                        /*a=*/pix.w());
 }
 
 template <>
 typename Label32i::PixelType PixelConvert<Label32i, Rgba8u>(
     const typename Rgba8u::PixelType& pix) {
-  int32_t pixel_val =
-      (static_cast<int32_t>(pix.x()) + 256 * static_cast<int32_t>(pix.y()) +
-       256 * 256 * static_cast<int32_t>(pix.z()) +
-       256 * 256 * 256 * static_cast<int32_t>(pix.w()));
-  return pixel_val - 1;
+  return DecodeLabel32i(/*r=*/pix.x(), /*g=*/pix.y(), /*b=*/pix.z(),
+                        /*a=*/pix.w());
 }
 
 template <>

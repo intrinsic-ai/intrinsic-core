@@ -49,7 +49,6 @@ from intrinsic.solutions import error_processing
 from intrinsic.solutions import errors as solution_errors
 from intrinsic.solutions import execution
 from intrinsic.solutions import ipython
-from intrinsic.solutions import pbt_registration
 from intrinsic.solutions import pose_estimation
 from intrinsic.solutions import proto_building
 from intrinsic.solutions import providers
@@ -76,7 +75,7 @@ _CSS_FAILURE_STYLE = (
     "padding-left: var(--jp-code-padding);"
 )
 
-logger = logging.getLogger("intrinsic.solutions." + __name__)
+logger = logging.getLogger(__name__)
 
 
 class Solution:
@@ -100,7 +99,6 @@ class Solution:
     errors: Exposes error reports from executions.
     pose_estimators: Optional. Wrapper to access pose estimators.
     world: The execute belief world from the world service.
-    pbt_registry: gRPC wrapper to sideload PBTs
     proto_builder: service to build proto FileDescriptorSets from proto schemas
     code_execution_info: Provides access to information about code execution for
       PythonScript nodes.
@@ -132,7 +130,6 @@ class Solution:
   _skill_registry: skill_registry_client.SkillRegistryClient
   _resource_registry: resource_registry_client.ResourceRegistryClient
   code_execution_info: code_execution_client.InfoClient
-  pbt_registry: pbt_registration.BehaviorTreeRegistry | None
   proto_builder: proto_building.ProtoBuilder
   _proto_registry: proto_registry_client.ProtoRegistryClient
 
@@ -152,7 +149,6 @@ class Solution:
       asset_config_client: asset_configuration_client.AssetConfigurationClient,
       code_execution_info: code_execution_client.InfoClient,
       proto_builder: proto_building.ProtoBuilder,
-      pbt_registry: pbt_registration.BehaviorTreeRegistry | None = None,
       proto_registry: proto_registry_client.ProtoRegistryClient | None = None,
   ):
     self.grpc_channel: grpc.Channel = grpc_channel
@@ -182,7 +178,6 @@ class Solution:
     self.pose_estimators = pose_estimators
     self.errors = errors
     self.code_execution_info = code_execution_info
-    self.pbt_registry = pbt_registry
     self.proto_builder = proto_builder
     self._proto_registry = proto_registry
 
@@ -201,7 +196,7 @@ class Solution:
       A fully initialized Workcell instance.
     """
 
-    logger.debug("Connecting to deployed solution...")
+    print("Connecting to deployed solution...")
 
     solution_service = solution_service_pb2_grpc.SolutionServiceStub(
         grpc_channel
@@ -255,15 +250,13 @@ class Solution:
         installed_assets,
     )
 
-    pbt_registry = pbt_registration.BehaviorTreeRegistry.connect(grpc_channel)
     proto_builder = proto_building.ProtoBuilder.connect(grpc_channel)
     code_execution_info = code_execution_client.InfoClient.connect(grpc_channel)
 
-    logger.info(
-        "Connected successfully to %s (%s) at %s.",
-        solution_status.display_name,
-        solution_status.platform_version,
-        solution_status.cluster_name,
+    print(
+        f"Connected successfully to {solution_status.display_name}"
+        f" ({solution_status.platform_version}) at"
+        f" {solution_status.cluster_name}."
     )
     return cls(
         grpc_channel,
@@ -280,8 +273,7 @@ class Solution:
         asset_config_client,
         code_execution_info,
         proto_builder,
-        pbt_registry,
-        proto_registry,
+        proto_registry=proto_registry,
     )
 
   @property
@@ -359,7 +351,28 @@ class Solution:
       if with_doc:
         print(f"\n{inspect.getdoc(skill)}\n")
 
+  def update(self) -> None:
+    """Updates all locally cached data of the solution.
+
+    This includes the available skills and the types known to the proto builder.
+    Call this, e.g., after installing, updating or removing assets in the
+    solution.
+
+    All objects and classes provided through 'solution.skills' and
+    'solution.proto_builder' might be re-created, so anything obtained through
+    'solution.skills' and 'solution.proto_builder' should not be used anymore
+    after this method is called.
+    """
+    self.skills.update()
+    self.proto_builder.update()
+
   def update_skills(self) -> None:
+    """Updates all locally cached skill data of the solution.
+
+    All objects and classes provided through 'solution.skills' might be
+    re-created, so anything obtained through 'solution.skills' should not be
+    used anymore after this method is called.
+    """
     self.skills.update()
 
   def generate_stubs(self, output_path: str) -> None:

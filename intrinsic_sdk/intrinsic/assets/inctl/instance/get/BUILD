@@ -12,21 +12,19 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:go_macros.bzl", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 go_library(
     name = "get",
     srcs = ["get.go"],
     importpath = "intrinsic/assets/inctl/instance/get",
-    visibility = [
-        "//intrinsic/assets:__subpackages__",
-        "//intrinsic_sdk/intrinsic/assets:__subpackages__",
-    ],
+    visibility = ["//intrinsic_sdk/intrinsic/assets:__subpackages__"],
     deps = [
         "//intrinsic_sdk/intrinsic/assets:clientutils",
         "//intrinsic_sdk/intrinsic/assets:cmdutils",
         "//intrinsic_sdk/intrinsic/assets:typeutils",
         "//intrinsic_sdk/intrinsic/assets/inctl/instance/common",
+        "//intrinsic_sdk/intrinsic/assets/inctl/resolvingmessage",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd:root",
         "//intrinsic_sdk/intrinsic/tools/inctl/util:printer",
         "//intrinsic_sdk/intrinsic/util/proto:protoio",

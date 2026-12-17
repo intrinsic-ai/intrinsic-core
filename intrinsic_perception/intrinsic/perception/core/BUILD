@@ -72,13 +72,14 @@ cc_library(
     srcs = ["compute_normals_least_sqr.cc"],
     hdrs = ["compute_normals_least_sqr.h"],
     copts = [
-        "-mavx",
-        "-msse2",
-        "-mssse3",
-        "-msse3",
-        "-msse4.1",
-        "-msse4.2",
-    ],
+        "-fno-math-errno",
+    ] + select({
+        "@platforms//cpu:x86_64": [
+            "-mavx2",
+            "-mfma",
+        ],
+        "//conditions:default": [],
+    }),
     deps = [
         ":image",
         ":image_traits",
@@ -168,6 +169,7 @@ cc_library(
     hdrs = ["dimensions.h"],
     deps = [
         "//intrinsic_sdk/intrinsic/util/status:status_builder",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/log:absl_check",
         "@abseil-cpp//absl/status:statusor",
     ],
@@ -219,6 +221,7 @@ cc_library(
         ":image_traits",
         ":io_conversions",
         ":opencv_wrapper",
+        "@abseil-cpp//absl/container:flat_hash_map",
         "@abseil-cpp//absl/log:check",
         "@opencv//:core",
         "@opencv//:imgcodecs",
@@ -376,7 +379,6 @@ cc_library(
         ":intrinsic_params",
         ":rectangle",
         "//intrinsic_sdk/intrinsic/math:pose3",
-        "@abseil-cpp//absl/cleanup",
         "@abseil-cpp//absl/functional:function_ref",
         "@abseil-cpp//absl/log:absl_check",
         "@abseil-cpp//absl/status",
@@ -413,8 +415,10 @@ cc_library(
 
 cc_library(
     name = "parallel",
+    srcs = ["parallel.cc"],
     hdrs = ["parallel.h"],
     deps = [
+        "@abseil-cpp//absl/base:no_destructor",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/synchronization",
         "@onetbb//:tbb",
@@ -452,7 +456,10 @@ cc_library(
     name = "post_processing",
     srcs = ["post_processing.cc"],
     hdrs = ["post_processing.h"],
-    deps = [":rectangle"],
+    deps = [
+        ":rectangle",
+        "@abseil-cpp//absl/container:flat_hash_map",
+    ],
 )
 
 cc_library(
@@ -468,6 +475,7 @@ cc_library(
         ":coordinate",
         ":dimensions",
         ":eigen_types",
+        "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/log:absl_check",
     ],
 )
@@ -503,9 +511,12 @@ cc_library(
         ":intrinsic_params",
         ":opencv_wrapper",
         "//intrinsic_sdk/intrinsic/util/status:ret_check",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "@abseil-cpp//absl/algorithm:container",
         "@abseil-cpp//absl/container:flat_hash_map",
+        "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
-        "@opencv//:calib3d",
+        "@abseil-cpp//absl/strings",
         "@opencv//:core",
         "@opencv//:imgproc",
     ],

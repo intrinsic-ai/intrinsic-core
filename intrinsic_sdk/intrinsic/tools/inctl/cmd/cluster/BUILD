@@ -12,12 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:go_macros.bzl", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 package(default_visibility = [
     "//intrinsic/tools:__subpackages__",
     "//intrinsic/tools/inctl:__subpackages__",
-    "//intrinsic/tools/inctl/cmd/cluster:__pkg__",
     "//intrinsic_sdk/intrinsic/tools:__subpackages__",
 ])
 
@@ -27,24 +26,23 @@ go_library(
         "cluster.go",
         "delete.go",
         "list.go",
+        "migrate.go",
         "mode.go",
         "poweroff.go",
+        "reboot.go",
+        "syslog.go",
         "upgrade.go",
         "ups.go",
-        "//intrinsic/tools/inctl/cmd/cluster:syslog.go",
     ],
     importpath = "intrinsic/tools/inctl/cmd/cluster/cluster",
     visibility = [
         "//intrinsic/tools:__subpackages__",
         "//intrinsic/tools/inctl:__subpackages__",
-        "//intrinsic/tools/inctl/cmd/cluster:__pkg__",
         "//intrinsic_sdk/intrinsic/tools:__subpackages__",
     ],
     deps = [
-        "//incode/cloud/devicemanager/version",
-        "//incode/frontend/cloud/api/v1:clustermanager_api_go_proto",
         "//intrinsic_sdk/intrinsic/assets:clientutils",
-        "//intrinsic_sdk/intrinsic/assets/catalog/proto/v1:asset_catalog_go_proto",
+        "//intrinsic_sdk/intrinsic/cloud/devicemanager/version",
         "//intrinsic_sdk/intrinsic/skills/tools/skill/cmd:dialerutil",
         "//intrinsic_sdk/intrinsic/tools/inctl/auth",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd:root",
@@ -55,8 +53,12 @@ go_library(
         "@com_github_pkg_errors//:go_default_library",
         "@com_github_spf13_cobra//:go_default_library",
         "@com_github_spf13_viper//:go_default_library",
+        "@com_google_cloud_go_longrunning//autogen/longrunningpb",
+        "@intrinsic_apis//intrinsic/assets/catalog/proto/v1:asset_catalog_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto:id_go_proto",
         "@intrinsic_apis//intrinsic/frontend/cloud/api/v1:clusterdiscovery_api_go_proto",
+        "@intrinsic_apis//intrinsic/frontend/cloud/api/v1:clustermanager_api_go_proto",
+        "@intrinsic_apis//intrinsic/frontend/cloud/api/v1:clustermigration_api_go_proto",
         "@intrinsic_apis//intrinsic/frontend/cloud/api/v1alpha1:clustermanager_api_go_proto",
         "@intrinsic_apis//intrinsic/kubernetes/inversion/v1:inversion_go_proto",
         "@intrinsic_apis//intrinsic/kubernetes/workcellmode/proto:workcellmode_service_go_proto",

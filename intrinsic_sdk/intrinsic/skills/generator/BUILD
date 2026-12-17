@@ -14,12 +14,12 @@
 
 # Provides generators for creating skill source code.
 
-load("//bazel:go_macros.bzl", "go_binary", "go_library")
 load("//bazel:python.bzl", "py_library")
 load(
     "//intrinsic_sdk/intrinsic/util/proto/build_defs:descriptor_set.bzl",
     "proto_source_code_info_transitive_descriptor_set",
 )
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_binary", "go_library")
 
 package(
     default_visibility = [
@@ -37,17 +37,19 @@ go_library(
     ],
     importpath = "intrinsic/skills/generator/gen",
     visibility = [
-        "//intrinsic/skills:__subpackages__",
         "//intrinsic_sdk/intrinsic/skills:__subpackages__",
         "//intrinsic_sdk/intrinsic/tools/inbuild:__subpackages__",
     ],
-    deps = ["@intrinsic_apis//intrinsic/skills/proto:skill_manifest_go_proto"],
+    deps = [
+        "//intrinsic_sdk/intrinsic/assets:idutils",
+        "@intrinsic_apis//intrinsic/skills/proto:skill_manifest_go_proto",
+    ],
 )
 
 proto_source_code_info_transitive_descriptor_set(
     name = "skill_services_provided_to_platform",
     visibility = ["//intrinsic:intrinsic_internal"],
-    deps = ["//intrinsic_sdk/intrinsic/skills/proto:skill_service_proto"],
+    deps = ["@intrinsic_apis//intrinsic/skills/proto:skill_service_proto"],
 )
 
 go_binary(

@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:go_macros.bzl", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -39,10 +39,11 @@ go_library(
         "//intrinsic_sdk/intrinsic/assets:cmdutils",
         "//intrinsic_sdk/intrinsic/assets:idutils",
         "//intrinsic_sdk/intrinsic/assets:version",
-        "//intrinsic_sdk/intrinsic/assets/proto:installed_assets_go_proto",
+        "//intrinsic_sdk/intrinsic/util/grpc:lroutil",
         "@com_github_spf13_cobra//:go_default_library",
         "@com_google_cloud_go_longrunning//autogen/longrunningpb",
         "@intrinsic_apis//intrinsic/assets/proto:asset_deployment_go_proto",
+        "@intrinsic_apis//intrinsic/assets/proto:installed_assets_go_proto",
         "@org_golang_google_protobuf//proto",
         "@org_golang_google_protobuf//types/known/anypb",
     ],
@@ -55,12 +56,14 @@ go_library(
     deps = [
         "//intrinsic_sdk/intrinsic/assets:clientutils",
         "//intrinsic_sdk/intrinsic/assets:cmdutils",
+        "//intrinsic_sdk/intrinsic/assets/errors:report",
         "//intrinsic_sdk/intrinsic/tools/inctl/util:agents",
         "//intrinsic_sdk/intrinsic/tools/inctl/util:color",
+        "//intrinsic_sdk/intrinsic/util/grpc:lroutil",
         "//intrinsic_sdk/intrinsic/util/status:extstatus",
         "@com_github_spf13_cobra//:go_default_library",
         "@com_google_cloud_go_longrunning//autogen/longrunningpb",
         "@intrinsic_apis//intrinsic/assets/proto:asset_deployment_go_proto",
-        "@intrinsic_apis//intrinsic/util/status:extended_status_go_proto",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:solution_validation_policy_go_proto",
     ],
 )

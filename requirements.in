@@ -13,14 +13,12 @@
 # limitations under the License.
 
 # Add requirements you need for bazel py_* rules here.
+# SDK Python requirements live in intrinsic_sdk/requirements.in and are
+# included via -r below.
 #
-# Generate requirements.txt with:
-
-# To update the associated requirements.txt files, run:
-#   bazel run //:requirements.update && bazel run //:requirements_sdk.update && bazel run //:gazelle_python_manifest.update
+# To update the associated requirements.txt file, run:
+#   bazel run //:requirements.update && bazel run //:gazelle_python_manifest.update
 # NOTE: this should be run from an insrc checkout.
-
-
 #
 # Reference the dependencies with:
 #
@@ -31,25 +29,7 @@
 #   ],
 # )
 
-black==25.12.0
-graphviz==0.21
-google-re2==1.1.20240702
-grpcio==1.81.1
-grpcio-status==1.81.1
-hypothesis==6.135.14
-ipywidgets==8.1.7
-matplotlib==3.10.7
-numpy==1.26.4
-# TODO: b/491438285 - Remove 0.5 pixel offset in charuco pattern detection on
-# opencv >= 4.14 update.
-opencv-python-headless==4.11.0.86
-pandas==2.3.0
-pillow==11.2.1
-retrying==1.4.2
-typing-extensions==4.15.0
-
-
-
+-r intrinsic_sdk/requirements.in
 
 a2a-sdk[grpc,http-server]==0.3.25
 a2ui-agent-sdk==0.2.4
@@ -65,6 +45,7 @@ beautifulsoup4==4.13.4
 blender-headless @ https://us-central1-python.pkg.dev/intrinsic-mirror/intrinsic-public-python/blender-headless/blender_headless-4.2.6-cp311-cp311-manylinux_2_28_x86_64.whl
 cachetools==5.5.2
 cadexchanger==3.20.0.17379
+crc32c==2.7.1
 cryptography==45.0.7
 chex==0.1.89
 clu==0.0.12
@@ -111,9 +92,10 @@ kornia==0.7.3
 klampt==0.10.1.post1
 kubernetes==33.1.0
 l2p==0.4.1
-langchain==1.2.10
-langchain-community==0.4.1
+langchain-community==0.4.2
+langchain-core==1.9.4
 langchain-google-genai==4.2.4
+langchain-text-splitters==1.2.0
 libtpu==0.0.11.4
 # The libtpu version needs to be matched with the jax version as seen in
 # https://github.com/jax-ml/jax/blob/main/setup.py
@@ -129,12 +111,13 @@ mcap-protobuf-support==0.5.3
 mcp==1.27.2
 mmh3==5.1.0
 ml-collections==1.1.0
-mlflow==3.13.0
-mujoco==3.2.7
+mlflow==3.17.2
+mujoco==3.17.0
+mujoco-warp==3.17.0
 natsort==7.1.1
 nbconvert==7.16.6
 nbformat==5.10.4
-nlopt==2.7.1
+nlopt==2.11.0
 notebook==7.6.3
 onnx==1.18.0
 OpenEXR==3.3.4
@@ -180,6 +163,7 @@ rich==14.2.0
 # NOTE later versions require libspatialindex: https://toblerity.org/rtree/install.html#nix
 rtree==1.0.1
 safetensors==0.6.2
+scalpl==0.4.2
 # TODO(b/465356132): Remove or use the public version of SERL once we contributed our changes.
 serl_launcher @ https://github.com/moritzknaust/serl/archive/4705fd6a8c4102ac534bbfa8febce2b1f11ee7b9.zip#subdirectory=serl_launcher
 scikit-learn==1.7.0
@@ -211,7 +195,7 @@ up-aries==0.5.0
 urllib3==2.5.0
 uvicorn==0.50.2
 waitress==3.0.2
-warp-lang==1.0.0
+warp-lang==1.17.0
 wasmtime==47.0.1
 yamllint==1.37.1
 
@@ -238,4 +222,3 @@ types-tensorflow
 types-tqdm
 types-waitress
 pandas-stubs
-

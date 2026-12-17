@@ -19,7 +19,7 @@
 #include <vector>
 
 #include "absl/status/statusor.h"
-#include "intrinsic/geometry/internal/mesh/mesh.h"
+#include "intrinsic/geometry/mesh/mesh.h"
 #include "intrinsic/geometry/shapes/shape_base.h"
 #include "intrinsic/geometry/shapes/shape_ptrs.h"
 

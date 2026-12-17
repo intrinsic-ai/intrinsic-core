@@ -62,13 +62,6 @@ class ObjectWorld {
   // fixed.
   static absl::Status VerifyWorldIsCompatible(const World& world);
 
-  // Checks whether the given intrinsic::World could be automatically converted
-  // to support the ObjectWorld view and whether it can safely be passed to the
-  // non const version of CreateView() (see above). In the case of
-  // incompatibility, returns an error explaining how the given world could be
-  // fixed.
-  static absl::Status VerifyWorldCouldBeCompatible(const World& world);
-
   // Returns the object with the given id. Returns an error if no matching
   // object can be found.
   absl::StatusOr<WorldObject*> GetObject(

@@ -21,34 +21,40 @@ load("@bazel_tools//tools/build_defs/repo:http.bzl", "http_archive", "http_file"
 # TODO(b/572956581): Remove NVIDIA Pose Estimator out of insrc
 load("//bazel:nvidia_pose_estimator_models.bzl", "nvidia_pose_estimator_models")  
 
-# Module extension function signatures include a ctx variable, which should not be removed.
-def _non_module_deps_impl(
-        ctx):  # @unused
-
-
-
-    # Download and extract GLVND EGL/GL stubs from the sysroot.
-    # Needed for tests that require OpenGL/EGL
+def _non_module_deps_impl(ctx):
     http_archive(
-        name = "sysroot_glvnd_stubs",
-        build_file = Label("//intrinsic/production/external:sysroot_glvnd_stubs.BUILD.bazel"),
-        urls = ["https://storage.googleapis.com/chrome-linux-sysroot/toolchain/4f611ec025be98214164d4bf9fbe8843f58533f7/debian_bullseye_amd64_sysroot.tar.xz"],
-        sha256 = "5df5be9357b425cdd70d92d4697d07e7d55d7a923f037c22dc80a78e85842d2c",
-        type = "tar.xz",
+        name = "coal",
+        build_file = Label("//intrinsic_sdk/third_party/coal:coal.BUILD.bazel"),
+        sha256 = "136d7f809fccd0027265dead58abb57798fc7631f1a3331f139a74bed92066cc",
+        strip_prefix = "coal-1.0.1",
+        urls = ["https://github.com/torresl-google/coal/archive/refs/tags/v1.0.1.tar.gz"],
     )
+
+    # Chrome for Testing Headless Shell, used for frontend unit tests.
+    # Find new versions at https://googlechromelabs.github.io/chrome-for-testing/
+    http_archive(
+        name = "chrome_headless_shell_linux",
+        build_file_content = """exports_files(["chrome-headless-shell"])
+
+filegroup(
+    name = "all",
+    srcs = glob(["**"], exclude = ["**/*.log"]),
+    visibility = ["//visibility:public"],
+)""",
+        sha256 = "175781202ddace36fc99c5f7ea3d610bb43a6e0bebe318ac61fd4480b0d3f693",
+        strip_prefix = "chrome-headless-shell-linux64",
+        urls = [
+            "https://storage.googleapis.com/chrome-for-testing-public/159.0.8154.59/linux64/chrome-headless-shell-linux64.zip",
+        ],
+    )
+
+
+
 
     http_jar(
         name = "firestore_emulator",
         sha256 = "9d43599ed6151199e8d604dc87fac51218e49e5f3a48519b1ae560bbe5e3382d",
         urls = ["https://storage.googleapis.com/firebase-preview-drop/emulator/cloud-firestore-emulator-v1.19.8.jar"],
-    )
-
-    http_archive(
-        name = "coal",
-        build_file = Label("//intrinsic/production/external:coal.BUILD.bazel"),
-        sha256 = "136d7f809fccd0027265dead58abb57798fc7631f1a3331f139a74bed92066cc",
-        strip_prefix = "coal-1.0.1",
-        urls = ["https://github.com/torresl-google/coal/archive/refs/tags/v1.0.1.tar.gz"],
     )
 
     http_archive(
@@ -186,6 +192,40 @@ def _non_module_deps_impl(
         urls = ["https://github.com/UniversalRobots/Universal_Robots_ROS2_Driver/archive/refs/tags/4.1.0.tar.gz"],
     )
 
+    franka_description_commit = "7aeeddc449edf8d62b594f9e36a81da53e7796f9"
+    http_archive(
+        name = "franka_description",
+        build_file_content = """load("@rules_license//rules:license.bzl", "license")
+
+package(
+    default_applicable_licenses = [":license"],
+    default_visibility = ["//visibility:public"],
+)
+
+license(
+    name = "license",
+    license_kinds = [
+        "@rules_license//licenses/spdx:Apache-2.0",
+    ],
+    license_text = "LICENSE",
+    package_name = "franka_description",
+)
+
+filegroup(
+    name = "fr3_resources",
+    srcs = [
+        "LICENSE",
+    ] + glob([
+        "meshes/robots/fr3/collision/*.stl",
+        "meshes/robots/fr3/visual/*.dae",
+    ]),
+)
+""",
+        sha256 = "cf625af64ea29a03358d6adc049accc60e622d02a6f6434f33beeb703cf308c2",
+        strip_prefix = "franka_description-" + franka_description_commit,
+        urls = ["https://github.com/frankarobotics/franka_description/archive/" + franka_description_commit + ".tar.gz"],
+    )
+
     # TODO build kubectl from source (go package "k8s.io/kubernetes/cmd/kubectl")
     # - https://github.com/bazel-contrib/bazel-gazelle/issues/1392#issuecomment-2642983316
     http_archive(
@@ -229,20 +269,6 @@ filegroup(
         urls = ["https://storage.googleapis.com/intrinsic-mirror/bazel/helmlint/schemas-b3d60bb6a5c10815dcfb1ee592b4e5b6f10cef29.tar.gz"],
     )
 
-    S2GEOMETRY_COMMIT = "418c55893f6123b90f2768ed2ec9f5f47fa512de"  # 2024-05-12
-    http_file(
-        name = "com_google_s2geometry_bit_interleave_h",
-        downloaded_file_path = "bit-interleave.h",
-        urls = ["https://raw.githubusercontent.com/google/s2geometry/%s/src/s2/util/bits/bit-interleave.h" % S2GEOMETRY_COMMIT],
-        sha256 = "9090fb46e735b396cbda71546d7fdd2d66fb06bc224233ac05db2c8d58c9bf0a",
-    )
-    http_file(
-        name = "com_google_s2geometry_bit_interleave_cc",
-        downloaded_file_path = "bit-interleave.cc",
-        urls = ["https://raw.githubusercontent.com/google/s2geometry/%s/src/s2/util/bits/bit-interleave.cc" % S2GEOMETRY_COMMIT],
-        sha256 = "44fa1fb4f8db3f305f08ddf46367f93e1c3b1364779e4bf888771de11447d8c0",
-    )
-
     GLOG_COMMIT = "7b134a5c82c0c0b5698bb6bf7a835b230c5638e4"  # v0.7.1
     http_file(
         name = "com_google_glog_googleinit_h",
@@ -273,17 +299,11 @@ filegroup(
         sha256 = "7022570bc17af774bdf42c5214e3b270c9250ace8f3df1d6377583c5efb785df",  # OSS_LICENSES_SHA256
     )
 
-    http_file(
-        name = "libkmsp11",
-        downloaded_file_path = "libkmsp11-1.1-linux-amd64.tar.gz",
-        urls = ["https://github.com/GoogleCloudPlatform/kms-integrations/releases/download/v1.1/libkmsp11-1.1-linux-amd64.tar.gz"],
-        sha256 = "d75c991cbf3fa391b1b95b95358feaa41894a608c8ded21028cdfa6fc5f0c378",
-    )
 
 
-
-    # The pass below ensures that if copybara strips everything out of this function
-    # it still produces a valid function (functions without content are invalid).
-    pass
+    # The set of generated repos is deterministic and does not depend on the environment, so
+    # there is no need to store this extension in the lockfile. This statement also ensures
+    # that the function stays valid if copybara strips everything else out of it.
+    return ctx.extension_metadata(reproducible = True)
 
 non_module_deps_ext = module_extension(implementation = _non_module_deps_impl)

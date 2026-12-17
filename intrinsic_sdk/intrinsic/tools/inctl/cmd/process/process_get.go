@@ -20,7 +20,6 @@ import (
 	"os"
 
 	"intrinsic/assets/idutils"
-	"intrinsic/assets/platformlevelswitch"
 	"intrinsic/assets/processes/processbundle"
 	installedassetspb "intrinsic/assets/proto/installed_assets_go_proto"
 	viewpb "intrinsic/assets/proto/view_go_proto"
@@ -113,6 +112,7 @@ type getProcessParams struct {
 	format          string
 	clearTreeID     bool
 	clearNodeIDs    bool
+	clearElementIDs bool 
 }
 
 func downloadProcess(ctx context.Context, params *getProcessParams) (messageWithBT, error) {
@@ -190,12 +190,17 @@ func getProcess(ctx context.Context, params *getProcessParams) ([]byte, error) {
 		return nil, errors.Wrap(err, "could not download process")
 	}
 
-	clearTree(outputMsg.behaviorTree, params.clearTreeID, params.clearNodeIDs)
+	clearTree(
+		outputMsg.behaviorTree,
+		params.clearTreeID,
+		params.clearNodeIDs,
+		params.clearElementIDs, 
+	)
 
 	return serializeMessage(ctx, params.protoRegistry, outputMsg, params.format)
 }
 
-var processGetCmd = platformlevelswitch.WrapCmd(
+var processGetCmd = orgutil.WrapCmdOptional(
 	&cobra.Command{
 		Use:   "get [asset_id]",
 		Short: "Get a process from a solution.",
@@ -235,6 +240,7 @@ $ inctl process get --org my_org --solution my_solution_id [--output_file /tmp/p
 				format:          flagProcessFormat,
 				clearTreeID:     flagClearTreeID,
 				clearNodeIDs:    flagClearNodeIDs,
+				clearElementIDs: flagClearElementIDs, 
 			})
 			if err != nil {
 				return errors.Wrapf(err, "could not get process")

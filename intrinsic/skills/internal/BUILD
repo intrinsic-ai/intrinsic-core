@@ -17,31 +17,20 @@
 # not needed to be included directly when authoring a Skill.
 
 load("//bazel:cc_macros.bzl", "cc_library")
-load("//bazel:go_macros.bzl", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 package(default_visibility = [
-    "//intrinsic/apps:__subpackages__",
     "//intrinsic/assets/services:__subpackages__",
-    "//intrinsic/executive:__subpackages__",
-    "//intrinsic/frontend:__subpackages__",
-    "//intrinsic/manipulation:__subpackages__",
     "//intrinsic/resources:__subpackages__",
     "//intrinsic/skills:__subpackages__",
-    "//intrinsic/testing:__subpackages__",
     "//intrinsic_control/intrinsic/icon/skills:__subpackages__",
     "//intrinsic_motion_planning/intrinsic/motion_planning/skills:__pkg__",
+    "//intrinsic_runtime/intrinsic/executive:__subpackages__",
     "//intrinsic_runtime/intrinsic/proto_tools/registry:__subpackages__",
     "//intrinsic_sdk/intrinsic/executive:__subpackages__",
     "//intrinsic_sdk/intrinsic/skills:__subpackages__",
     "//intrinsic_sdk/intrinsic/tools/inbuild:__subpackages__",
-    "//incode/motion_planning/skills:__subpackages__",
 ])
-
-alias(
-    name = "error_utils",
-    actual = "//intrinsic_sdk/intrinsic/skills/internal:error_utils",
-    tags = ["go/intrinsic-ioc-transition-tdd"],
-)
 
 cc_library(
     name = "conflicts",
@@ -68,7 +57,6 @@ cc_library(
     name = "skill_service_client_interface",
     hdrs = ["skill_service_client_interface.h"],
     deps = [
-        "//intrinsic_sdk/intrinsic/skills/proto:skill_service_cc_proto",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
@@ -77,6 +65,7 @@ cc_library(
         "@com_google_protobuf//:protobuf",
         "@intrinsic_apis//intrinsic/logging/proto:context_cc_proto",
         "@intrinsic_apis//intrinsic/skills/proto:footprint_cc_proto",
+        "@intrinsic_apis//intrinsic/skills/proto:skill_service_cc_proto",
         "@intrinsic_apis//intrinsic/skills/proto:skills_cc_proto",
     ],
 )
@@ -86,7 +75,6 @@ cc_library(
     srcs = ["skill_service_client.cc"],
     hdrs = ["skill_service_client.h"],
     deps = [
-        ":error_utils",
         ":skill_service_client_interface",
         "//intrinsic/logging/utils:logger_labels",
         "//intrinsic/stats:scoped_span",
@@ -95,8 +83,7 @@ cc_library(
         "//intrinsic_sdk/intrinsic/logging:data_logger_client",
         "//intrinsic_sdk/intrinsic/logging/proto:log_item_cc_proto",
         "//intrinsic_sdk/intrinsic/skills/cc:client_common",
-        "//intrinsic_sdk/intrinsic/skills/proto:skill_service_cc_grpc_proto",
-        "//intrinsic_sdk/intrinsic/skills/proto:skill_service_cc_proto",
+        "//intrinsic_sdk/intrinsic/skills/internal:error_utils",
         "//intrinsic_sdk/intrinsic/util:proto_time",
         "//intrinsic_sdk/intrinsic/util/grpc",
         "//intrinsic_sdk/intrinsic/util/proto:any",
@@ -120,59 +107,10 @@ cc_library(
         "@intrinsic_apis//intrinsic/logging/errors/proto:error_report_cc_proto",
         "@intrinsic_apis//intrinsic/logging/proto:context_cc_proto",
         "@intrinsic_apis//intrinsic/skills/proto:footprint_cc_proto",
+        "@intrinsic_apis//intrinsic/skills/proto:skill_service_cc_grpc_proto",
+        "@intrinsic_apis//intrinsic/skills/proto:skill_service_cc_proto",
         "@intrinsic_apis//intrinsic/skills/proto:skills_cc_proto",
         "@io_opentelemetry_cpp//api",
-    ],
-)
-
-cc_library(
-    name = "kinematic_object_for_position_part",
-    srcs = ["kinematic_object_for_position_part.cc"],
-    hdrs = ["kinematic_object_for_position_part.h"],
-    deps = [
-        "//intrinsic_control/intrinsic/icon/equipment:equipment_utils",
-        "//intrinsic_sdk/intrinsic/skills/cc:equipment_pack",
-        "//intrinsic_sdk/intrinsic/util/status:status_macros",
-        "//intrinsic_sdk/intrinsic/world/objects:kinematic_object",
-        "//intrinsic_sdk/intrinsic/world/objects:object_world_client",
-        "//intrinsic_sdk/intrinsic/world/objects:object_world_ids",
-        "@abseil-cpp//absl/log",
-        "@abseil-cpp//absl/status",
-        "@abseil-cpp//absl/status:statusor",
-        "@abseil-cpp//absl/strings",
-        "@abseil-cpp//absl/strings:string_view",
-        "@intrinsic_apis//intrinsic/icon/equipment:icon_equipment_cc_proto",
-        "@intrinsic_apis//intrinsic/logging/proto:context_cc_proto",
-        "@intrinsic_apis//intrinsic/resources/proto:resource_handle_cc_proto",
-    ],
-)
-
-alias(
-    name = "skill_registry_client",
-    actual = "//intrinsic_sdk/intrinsic/skills/internal:skill_registry_client",
-    tags = ["go/intrinsic-ioc-transition-tdd"],
-)
-
-alias(
-    name = "skill_registry_client_interface",
-    actual = "//intrinsic_sdk/intrinsic/skills/internal:skill_registry_client_interface",
-    tags = ["go/intrinsic-ioc-transition-tdd"],
-    visibility = [
-        "//intrinsic/apps:__subpackages__",
-        "//intrinsic/assets/services:__subpackages__",
-        "//intrinsic/executive:__subpackages__",
-        "//intrinsic/frontend:__subpackages__",
-        "//intrinsic/manipulation:__subpackages__",
-        "//intrinsic/resources:__subpackages__",
-        "//intrinsic/skills:__subpackages__",
-        "//intrinsic/testing:__subpackages__",
-        "//intrinsic_control/intrinsic/icon/skills:__subpackages__",
-        "//intrinsic_motion_planning/intrinsic/motion_planning/skills:__pkg__",
-        "//intrinsic_runtime/intrinsic/proto_tools/registry:__subpackages__",
-        "//intrinsic_sdk/intrinsic/skills:__subpackages__",
-        "//intrinsic_sdk/intrinsic/skills/cc:__pkg__",
-        "//intrinsic_sdk/intrinsic/tools/inbuild:__subpackages__",
-        "//incode/motion_planning/skills:__subpackages__",
     ],
 )
 
@@ -218,7 +156,6 @@ go_library(
     deps = [
         "@io_k8s_api//core/v1:go_default_library",
         "@io_k8s_apimachinery//pkg/apis/meta/v1:go_default_library",
-        "@io_k8s_apimachinery//pkg/fields:go_default_library",
         "@io_k8s_apimachinery//pkg/labels:go_default_library",
         "@io_k8s_client_go//informers:go_default_library",
         "@io_k8s_client_go//kubernetes:go_default_library",
@@ -234,24 +171,20 @@ go_library(
         ":skillcomposer",
         ":skillfilter",
         ":skillruntime",
-        "//intrinsic/skills/internal/proto:behavior_tree_registry_internal_go_proto",
-        "//intrinsic/skills/internal/proto:skill_registry_internal_go_proto",
-        "//intrinsic/skills/proto:skill_runtime_go_proto",
         "//intrinsic/util/pagination:pagetoken",
         "//intrinsic/util/proto:descriptorcompatibility",
         "//intrinsic_sdk/intrinsic/assets:idutils",
-        "//intrinsic_sdk/intrinsic/skills/proto:behavior_tree_registry_go_proto",
-        "//intrinsic_sdk/intrinsic/skills/proto:skill_registry_config_go_proto",
-        "//intrinsic_sdk/intrinsic/skills/proto:skill_service_go_proto",
         "@com_github_golang_glog//:go_default_library",
         "@com_github_pborman_uuid//:go_default_library",
-        "@intrinsic_apis//intrinsic/resources/proto:resource_handle_go_proto",
+        "@intrinsic_apis//intrinsic/skills/internal/proto:behavior_tree_registry_internal_go_proto",
+        "@intrinsic_apis//intrinsic/skills/internal/proto:skill_registry_internal_go_proto",
+        "@intrinsic_apis//intrinsic/skills/proto:behavior_tree_registry_go_proto",
         "@intrinsic_apis//intrinsic/skills/proto:equipment_go_proto",
+        "@intrinsic_apis//intrinsic/skills/proto:skill_registry_config_go_proto",
         "@intrinsic_apis//intrinsic/skills/proto:skill_registry_go_proto",
         "@intrinsic_apis//intrinsic/skills/proto:skills_go_proto",
         "@org_golang_google_grpc//:go_default_library",
         "@org_golang_google_grpc//codes:go_default_library",
-        "@org_golang_google_grpc//credentials/insecure:go_default_library",
         "@org_golang_google_grpc//status:go_default_library",
         "@org_golang_google_protobuf//proto",
         "@org_golang_google_protobuf//types/known/emptypb",
@@ -263,7 +196,7 @@ go_library(
     srcs = ["skillinfo.go"],
     importpath = "intrinsic/skills/internal/skillinfo",
     deps = [
-        "//intrinsic_sdk/intrinsic/skills/proto:skill_service_go_proto",
+        "@intrinsic_apis//intrinsic/skills/proto:skill_service_go_proto",
         "@intrinsic_apis//intrinsic/skills/proto:skills_go_proto",
         "@org_golang_google_grpc//:go_default_library",
         "@org_golang_google_grpc//codes:go_default_library",

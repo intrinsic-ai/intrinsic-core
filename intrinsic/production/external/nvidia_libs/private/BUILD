@@ -15,27 +15,13 @@
 load("@bazel_skylib//:bzl_library.bzl", "bzl_library")
 
 bzl_library(
-    name = "fetch_nvidia_libs_bzl",
-    srcs = ["fetch_nvidia_libs.bzl"],
-    visibility = ["//intrinsic/production/external/nvidia_libs:__subpackages__"],
-)
-
-bzl_library(
-    name = "cuda_from_redist_bzl",
-    srcs = ["cuda_from_redist.bzl"],
-    visibility = ["//intrinsic/production/external/nvidia_libs:__subpackages__"],
-    deps = [":fetch_nvidia_libs_bzl"],
-)
-
-bzl_library(
-    name = "cudnn_from_redist_bzl",
-    srcs = ["cudnn_from_redist.bzl"],
-    visibility = ["//intrinsic/production/external/nvidia_libs:__subpackages__"],
-    deps = [":fetch_nvidia_libs_bzl"],
-)
-
-bzl_library(
     name = "nccl_from_redist_bzl",
     srcs = ["nccl_from_redist.bzl"],
+    visibility = ["//intrinsic/production/external/nvidia_libs:__subpackages__"],
+)
+
+bzl_library(
+    name = "nvidia_redist_component_bzl",
+    srcs = ["nvidia_redist_component.bzl"],
     visibility = ["//intrinsic/production/external/nvidia_libs:__subpackages__"],
 )

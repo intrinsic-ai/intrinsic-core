@@ -74,6 +74,7 @@ proto_library(
     name = "simulator_world_sync_proto",
     srcs = ["simulator_world_sync.proto"],
     deps = [
+        "//intrinsic/math/proto:pose_proto",
         "@com_google_googleapis//google/rpc:status_proto",
     ],
 )
@@ -89,4 +90,18 @@ cc_grpc_library(
     generate_mocks = True,
     grpc_only = True,
     deps = [":simulator_world_sync_cc_proto"],
+)
+
+go_proto_library(
+    name = "simulator_world_sync_go_proto",
+    compilers = [
+        "@io_bazel_rules_go//proto:go_grpc_v2",
+        "@io_bazel_rules_go//proto:go_proto",
+    ],
+    importpath = "intrinsic/simulation/service/proto/v1/simulator_world_sync_go_proto",
+    protos = [":simulator_world_sync_proto"],
+    deps = [
+        "//intrinsic/math/proto:pose_go_proto",
+        "@org_golang_google_genproto_googleapis_rpc//status",
+    ],
 )

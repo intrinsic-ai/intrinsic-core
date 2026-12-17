@@ -24,10 +24,10 @@ import (
 
 	"intrinsic/assets/deploy/render"
 	"intrinsic/assets/syncutils"
+	"intrinsic/stats/go/telemetry"
 	"intrinsic/util/status/extstatus"
 
 	log "github.com/golang/glog"
-	"go.opencensus.io/plugin/ocgrpc"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -38,6 +38,7 @@ import (
 	"k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
 	corelisters "k8s.io/client-go/listers/core/v1"
+	"k8s.io/client-go/tools/cache"
 
 	servicestatepb "intrinsic/assets/services/proto/v1/service_state_go_proto"
 	systemservicestatepb "intrinsic/assets/services/proto/v1/system_service_state_go_proto"
@@ -117,16 +118,23 @@ type Options struct {
 	reportedStateTimeout time.Duration
 }
 
-// New creates a new system service state server.
+// New creates a new system service state server that uses informers from opts.Factory.
 //
-// The server will also start running the kubernetes informers to watch over specific k8s resources.
-func New(ctx context.Context, opts *Options) (systemservicestatepb.SystemServiceStateServer, error) {
+// It registers the informers it needs with the factory, but does not start it. The returned
+// function reports whether both the Pods informer cache and ConfigMap handler registrations have
+// synced with the initial cluster state. Callers should start the factory and pass the returned
+// function to cache.WaitForCacheSync before serving requests, so that existing service instances
+// and their pod states are reported immediately.
+func New(ctx context.Context, opts *Options) (systemservicestatepb.SystemServiceStateServer, cache.InformerSynced, error) {
 	if opts.Factory == nil {
-		return nil, fmt.Errorf("opts.Factory is required")
+		return nil, nil, fmt.Errorf("opts.Factory is required")
 	}
 
+	podInformer := opts.Factory.Core().V1().Pods()
+	podsSynced := podInformer.Informer().HasSynced
+
 	s := &server{
-		podLister:            opts.Factory.Core().V1().Pods().Lister(),
+		podLister:            podInformer.Lister(),
 		k8sClient:            opts.K8sClient,
 		reportedStateTimeout: defaultReportedStateTimeout,
 	}
@@ -135,7 +143,7 @@ func New(ctx context.Context, opts *Options) (systemservicestatepb.SystemService
 		s.reportedStateTimeout = opts.reportedStateTimeout
 	}
 
-	configmapwatcher.StartConfigMapWatcher(
+	cmHandlersSynced, err := configmapwatcher.StartConfigMapWatcher(
 		opts.Factory,
 		configmapwatcher.WithNamespace(serviceNamespace),
 		configmapwatcher.WithLabelSelector(instanceNameServiceLabel),
@@ -152,8 +160,13 @@ func New(ctx context.Context, opts *Options) (systemservicestatepb.SystemService
 			}
 		}),
 	)
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to start ConfigMap watcher: %w", err)
+	}
 
-	return s, nil
+	return s, func() bool {
+		return podsSynced() && cmHandlersSynced()
+	}, nil
 }
 
 func (s *server) GetInstanceState(ctx context.Context, req *systemservicestatepb.GetInstanceStateRequest) (*systemservicestatepb.InstanceState, error) {
@@ -180,13 +193,10 @@ func (s *server) GetInstanceState(ctx context.Context, req *systemservicestatepb
 		}, nil
 	}
 
-	containerName := render.ResourceContainerName(req.GetName())
-	cs, err := s.k8sContainerState(containerName)
+	state, err := s.containerState(req.GetName())
 	if err != nil {
 		return nil, err
 	}
-
-	state := stateFromContainerState(cs, req.GetName())
 	if state.StateCode == systemservicestatepb.State_STATE_CODE_ENABLED && serviceHandler.supportsServiceState {
 		timeoutCtx, cancel := context.WithTimeout(ctx, s.reportedStateTimeout)
 		defer cancel()
@@ -248,12 +258,10 @@ func (s *server) EnableService(ctx context.Context, req *systemservicestatepb.En
 		return nil, status.Errorf(codes.FailedPrecondition, "service state gRPC client could not be created")
 	}
 
-	containerName := render.ResourceContainerName(req.GetName())
-	cs, err := s.k8sContainerState(containerName)
+	state, err := s.containerState(req.GetName())
 	if err != nil {
 		return nil, status.Errorf(status.Code(err), "failed to get k8s container state: %v", err)
 	}
-	state := stateFromContainerState(cs, req.GetName())
 	if state.StateCode == systemservicestatepb.State_STATE_CODE_STOPPED {
 		return nil, status.Errorf(codes.FailedPrecondition, "service cannot be enabled from stopped state")
 	}
@@ -285,12 +293,10 @@ func (s *server) DisableService(ctx context.Context, req *systemservicestatepb.D
 		return nil, status.Errorf(codes.FailedPrecondition, "service state gRPC client could not be created")
 	}
 
-	containerName := render.ResourceContainerName(req.GetName())
-	cs, err := s.k8sContainerState(containerName)
+	state, err := s.containerState(req.GetName())
 	if err != nil {
 		return nil, status.Errorf(status.Code(err), "failed to get k8s container state: %v", err)
 	}
-	state := stateFromContainerState(cs, req.GetName())
 	if state.StateCode == systemservicestatepb.State_STATE_CODE_STOPPED {
 		return nil, status.Errorf(codes.FailedPrecondition, "service cannot be disabled from stopped state")
 	}
@@ -400,10 +406,12 @@ func (s *server) upsertServiceHandler(ctx context.Context, cm *corev1.ConfigMap)
 		return
 	}
 
+	opts := append(telemetry.NewOtelGRPCClientOptions(),
+		grpc.WithTransportCredentials(insecure.NewCredentials()),
+	)
 	clientConn, err := grpc.NewClient(
 		serverAddress(render.ResourceContainerName(instanceName), servicePort),
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithStatsHandler(new(ocgrpc.ClientHandler)),
+		opts...,
 	)
 	if err != nil {
 		sh.registrationErrorMessage = fmt.Sprintf("failed to create ServiceState client for %q: %v.", instanceName, err.Error())
@@ -427,6 +435,23 @@ func (s *server) removeServiceHandler(cm *corev1.ConfigMap) {
 			sh.clientConn.Close()
 		}
 	}
+}
+
+// containerState returns the state of the k8s container that runs the registered Service instance
+// with the provided name. An instance without a pod or container counts as stopped, e.g. while its
+// pod is being scheduled.
+//
+// Callers must check that the instance is registered (has a service handler) before calling this,
+// since a NotFound error from k8s is only a stopped instance if the instance itself exists.
+func (s *server) containerState(instanceName string) (*systemservicestatepb.State, error) {
+	cs, err := s.k8sContainerState(render.ResourceContainerName(instanceName))
+	if status.Code(err) == codes.NotFound {
+		return &systemservicestatepb.State{StateCode: systemservicestatepb.State_STATE_CODE_STOPPED}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return stateFromContainerState(cs, instanceName), nil
 }
 
 // k8sContainerState is a helper for getting the state of the k8s container that is running the

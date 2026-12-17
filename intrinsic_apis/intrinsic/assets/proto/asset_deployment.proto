@@ -16,9 +16,11 @@ syntax = "proto3";
 
 package intrinsic_proto.assets;
 
+import "google/api/annotations.proto";
 import "google/longrunning/operations.proto";
 import "google/protobuf/any.proto";
 import "intrinsic/assets/proto/id.proto";
+import "intrinsic/assets/proto/v1/solution_validation_policy.proto";
 import "intrinsic/config/proto/data_files.proto"; 
 import "intrinsic/kubernetes/generator/proto/auth_options.proto";
 import "intrinsic/math/proto/pose.proto";
@@ -42,7 +44,12 @@ service AssetDeploymentService {
   // `CreateResourceFromCatalogResponse`.
   // On failure, any changes applied to the workcell are reverted.
   rpc CreateResourceFromCatalog(CreateResourceFromCatalogRequest)
-      returns (google.longrunning.Operation) {}
+      returns (google.longrunning.Operation) {
+    option (google.api.http) = {
+      post: "/assetDeployment/v0/resources"
+      body: "*"
+    };
+  }
 
   // Deletes a previously added resource.
   // The world object corresponding to the resource instance is also deleted
@@ -52,6 +59,9 @@ service AssetDeploymentService {
     option (google.longrunning.operation_info) = {
       response_type: "google.protobuf.Empty"
       metadata_type: "DeleteResourceMetadata"
+    };
+    option (google.api.http) = {
+      delete: "/assetDeployment/v0/resources/{name}"
     };
   }
 
@@ -63,6 +73,10 @@ service AssetDeploymentService {
       returns (google.longrunning.Operation) {
     option (google.longrunning.operation_info) = {
       response_type: "Resource"
+    };
+    option (google.api.http) = {
+      patch: "/assetDeployment/v0/resources/{resource.name}"
+      body: "resource"
     };
   }
 }
@@ -159,6 +173,19 @@ message DeleteResourceRequest {
   // unspecified to get default world behavior.  All other values likely
   // consitute an error.
   string world_id = 3 [deprecated = true];
+
+  // Policy that sets which Solution validation issues fail this deletion and
+  // which only produce warnings.
+  //
+  // Issues treated as errors fail the request and the resource instance
+  // is not deleted. Issues treated as warnings are returned in
+  // `DeleteResourceMetadata.warnings`.
+  //
+  // Use `SOLUTION_VALIDATION_POLICY_STRICT` to catch any validation errors
+  // before the deletion.
+  //
+  // If unspecified, defaults to `SOLUTION_VALIDATION_POLICY_RECOVERABLE`.
+  intrinsic_proto.assets.v1.SolutionValidationPolicy validation_policy = 4;
 
   reserved 2;
   reserved "deletion_strategy";

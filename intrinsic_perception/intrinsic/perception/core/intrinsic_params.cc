@@ -35,6 +35,10 @@ namespace perception {
 absl::StatusOr<IntrinsicParams> Crop(const IntrinsicParams& intrinsic_params,
                                      const Rectangle& roi,
                                      bool allow_out_of_bounds) {
+  if (!Rectangle::IsValid(roi)) {
+    return ::intrinsic::InvalidArgumentErrorBuilder()
+           << "Cropped roi must have positive dimensions: " << roi;
+  }
   if (!allow_out_of_bounds &&
       !Contains(Rectangle(intrinsic_params.dimensions()), roi)) {
     return ::intrinsic::InvalidArgumentErrorBuilder()
@@ -95,7 +99,7 @@ IntrinsicParams ReplaceDimensions(const IntrinsicParams& intrinsics,
 absl::Status IntrinsicParamsNear(const IntrinsicParams& observed,
                                  const IntrinsicParams& expected, double eps,
                                  IntrinsicParamsCheckOptions check_options) {
-  if (eps < 0) {
+  if (!(eps >= 0)) {
     return ::intrinsic::InvalidArgumentErrorBuilder()
            << "Threshold 'eps' must be greater or equal to zero.";
   }
@@ -107,7 +111,8 @@ absl::Status IntrinsicParamsNear(const IntrinsicParams& observed,
            << "\n\tExpected: " << expected.dimensions();
   }
   if (check_options.check_focal_length) {
-    if (std::abs(observed.focal_length_x() - expected.focal_length_x()) > eps) {
+    if (!(std::abs(observed.focal_length_x() - expected.focal_length_x()) <=
+          eps)) {
       return ::intrinsic::InvalidArgumentErrorBuilder()
              << std::setprecision(std::numeric_limits<double>::max_digits10)
              << "Focal length x is not near."
@@ -115,7 +120,8 @@ absl::Status IntrinsicParamsNear(const IntrinsicParams& observed,
              << "\n\tExpected: " << expected.focal_length_x() << "\n\tError: "
              << std::abs(observed.focal_length_x() - expected.focal_length_x());
     }
-    if (std::abs(observed.focal_length_y() - expected.focal_length_y()) > eps) {
+    if (!(std::abs(observed.focal_length_y() - expected.focal_length_y()) <=
+          eps)) {
       return ::intrinsic::InvalidArgumentErrorBuilder()
              << std::setprecision(std::numeric_limits<double>::max_digits10)
              << "Focal length y is not near."
@@ -125,8 +131,8 @@ absl::Status IntrinsicParamsNear(const IntrinsicParams& observed,
     }
   }
   if (check_options.check_principal_point) {
-    if (std::abs(observed.principal_point_x() - expected.principal_point_x()) >
-        eps) {
+    if (!(std::abs(observed.principal_point_x() -
+                   expected.principal_point_x()) <= eps)) {
       return ::intrinsic::InvalidArgumentErrorBuilder()
              << "Principal point x is not near."
              << std::setprecision(std::numeric_limits<double>::max_digits10)
@@ -136,8 +142,8 @@ absl::Status IntrinsicParamsNear(const IntrinsicParams& observed,
              << std::abs(observed.principal_point_x() -
                          expected.principal_point_x());
     }
-    if (std::abs(observed.principal_point_y() - expected.principal_point_y()) >
-        eps) {
+    if (!(std::abs(observed.principal_point_y() -
+                   expected.principal_point_y()) <= eps)) {
       return ::intrinsic::InvalidArgumentErrorBuilder()
              << std::setprecision(std::numeric_limits<double>::max_digits10)
              << "Principal point y is not near."

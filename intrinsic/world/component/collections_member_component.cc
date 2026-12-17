@@ -47,19 +47,20 @@ class CollectionsMemberComponentImpl : public CollectionsMemberComponent {
           parent_ids_to_types);
   absl::StatusOr<intrinsic_proto::world::CollectionsMemberComponent> ToProto()
       const override;
-  std::unique_ptr<CollectionsMemberComponent> Clone() const override;
-  bool IsMemberOfCollection(
+  [[nodiscard]] std::unique_ptr<CollectionsMemberComponent> Clone()
+      const override;
+  [[nodiscard]] bool IsMemberOfCollection(
       CollectionsEntityId parent_collections_id,
       intrinsic_proto::world::CollectionsComponent::CollectionType type)
       const override;
-  bool IsMemberOfCollection(
+  [[nodiscard]] bool IsMemberOfCollection(
       CollectionsEntityId parent_collections_id) const override;
   absl::StatusOr<const WorldHashSet<
       intrinsic_proto::world::CollectionsComponent::CollectionType>*>
   GetCollectionTypesByParentId(
       CollectionsEntityId parent_collections_id) const override;
-  const absl::node_hash_map<CollectionsEntityId,
-                            WorldHashSet<CollectionsComponent::CollectionType>>&
+  [[nodiscard]] const absl::node_hash_map<
+      CollectionsEntityId, WorldHashSet<CollectionsComponent::CollectionType>>&
   GetParentCollectionsIdToTypesMap() const override {
     return parent_ids_to_types_;
   }
@@ -105,14 +106,15 @@ CollectionsMemberComponentImpl::ToProto() const {
   for (auto parent_id : std::views::keys(parent_ids_to_types_)) {
     parent_ids.push_back(parent_id.value());
   }
-  std::sort(parent_ids.begin(), parent_ids.end());
+  std::ranges::sort(parent_ids);
   for (auto parent_id : parent_ids) {
     // Output the types in order.
     const auto& types = parent_ids_to_types_.at(CollectionsEntityId(parent_id));
     std::vector<CollectionsComponent::CollectionType> sorted_types(
         types.begin(), types.end());
-    std::sort(sorted_types.begin(), sorted_types.end());
-    auto& types_proto = (*ret.mutable_parent_uids_to_types())[parent_id];
+    std::ranges::sort(sorted_types);
+    auto& types_proto =
+        (*ret.mutable_parent_uids_to_types())[static_cast<int32_t>(parent_id)];
     for (auto type : sorted_types) {
       types_proto.add_types(type);
     }
@@ -220,7 +222,7 @@ absl::Status CollectionsMemberComponentImpl::UpdateFromProto(
       updated_parent_ids_to_types;
 
   for (const auto& [raw_parent_id, raw_types] : proto.parent_uids_to_types()) {
-    CollectionsEntityId parent_id(raw_parent_id);
+    const CollectionsEntityId parent_id(raw_parent_id);
 
     for (auto raw_type : raw_types.types()) {
       const auto type = CollectionsComponent::CollectionType(raw_type);

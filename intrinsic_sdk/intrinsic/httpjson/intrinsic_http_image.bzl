@@ -18,7 +18,7 @@ load("@bazel_lib//lib:copy_file.bzl", "copy_file")
 load("@rules_oci//oci:defs.bzl", "oci_image", "oci_load")
 load("@rules_pkg//:mappings.bzl", "pkg_attributes", "pkg_files", "strip_prefix")
 load("@rules_pkg//:pkg.bzl", "pkg_tar")
-load("//bazel:go_macros.bzl", "go_binary")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_binary")
 load("//intrinsic_sdk/intrinsic/httpjson/openapi:protoc_gen_openapi.bzl", "protoc_gen_openapi")
 load("//intrinsic_sdk/intrinsic/httpjson/private:gen_http_bridge.bzl", _gen_http_bridge = "gen_http_bridge")
 
@@ -33,6 +33,7 @@ _attrs = {
         doc = "The fully qualified name of an annotated gRPC service (deprecated - use services)",
         configurable = False,
     ),
+    "openapi_path": None,
     "openapi_yaml": attr.label(
         default = None,
         allow_single_file = True,
@@ -58,7 +59,9 @@ def _intrinsic_http_image_impl(
         proto,
         go_proto,
         services,
-        openapi_yaml):
+        openapi_yaml,
+        incompatible_disallow_installed_assets_resolver = None,
+        **_kwargs):
     # Backwards compatibility normalization
     if grpc_service and go_proto:
         services = {go_proto: grpc_service}
@@ -86,8 +89,9 @@ def _intrinsic_http_image_impl(
     # Generate main.go using `inbuild httpservice generate`
     _gen_http_bridge(
         name = gen_name,
-        services = services,
+        incompatible_disallow_installed_assets_resolver = incompatible_disallow_installed_assets_resolver,
         openapi_path = openapi_yaml,
+        services = services,
     )
 
     go_binary(
@@ -97,6 +101,7 @@ def _intrinsic_http_image_impl(
         deps = list(services.keys()) + [
             Label("//intrinsic_sdk/intrinsic/httpjson/openapi:handlers"),
             Label("//intrinsic_sdk/intrinsic/httpjson/any"),
+            Label("//intrinsic_sdk/intrinsic/httpjson/cachecontrol"),
             Label("//intrinsic_sdk/intrinsic/httpjson/serialization"),
             Label("@intrinsic_apis//intrinsic/resources/proto:runtime_context_go_proto"),
             Label("@org_golang_google_grpc//credentials/insecure"),
@@ -118,7 +123,7 @@ def _intrinsic_http_image_impl(
     pkg_tar(
         name = tarbin_name,
         srcs = [":" + binfiles_name],
-        compressor = Label("//bazel:zstd"),
+        compressor = Label("//intrinsic_sdk/bazel:zstd"),
         compressor_args = "-3 -q",
         extension = "tar.zst",
     )
@@ -155,4 +160,5 @@ intrinsic_http_image = macro(
     doc = "Generate an OCI image that offers HTTP/JSON endpoints for one or more gRPC services in the same Service Asset.",
     implementation = _intrinsic_http_image_impl,
     attrs = _attrs,
+    inherit_attrs = _gen_http_bridge,
 )

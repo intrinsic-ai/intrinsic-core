@@ -16,6 +16,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <exception>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -58,8 +59,14 @@ namespace simulation {
 absl::StatusOr<std::unique_ptr<GazeboRunner>> GazeboRunner::Create(
     const gz::sim::ServerConfig& config, PubSub* pubsub,
     absl::Duration step_size, absl::Duration heartbeat_interval) {
-  auto server = absl::WrapUnique(
-      new GazeboRunner(config, pubsub, heartbeat_interval, step_size));
+  std::unique_ptr<GazeboRunner> server;
+  try {
+    server = absl::WrapUnique(
+        new GazeboRunner(config, pubsub, heartbeat_interval, step_size));
+  } catch (const std::exception& e) {
+    return UnavailableErrorBuilder()
+           << "Failed to initialize Gazebo server transport: " << e.what();
+  }
   INTR_RETURN_IF_ERROR(server->InitStatus());
   return server;
 }

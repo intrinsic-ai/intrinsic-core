@@ -15,18 +15,17 @@
 #ifndef INTRINSIC_GEOMETRY_INTERNAL_LEGACY_POINT_CLOUD_PTS_TO_POINT_CLOUD_H_
 #define INTRINSIC_GEOMETRY_INTERNAL_LEGACY_POINT_CLOUD_PTS_TO_POINT_CLOUD_H_
 
-#include <string>
-
 #include "absl/status/statusor.h"
+#include "absl/strings/string_view.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/geometry/shapes/point_cloud.h"
 
 namespace intrinsic::geo {
 
-absl::StatusOr<PointCloud> PtsFileToPointCloud(const std::string& file_content);
+absl::StatusOr<PointCloud> PtsFileToPointCloud(absl::string_view file_content);
 
 absl::StatusOr<PointCloud> PtsFileToPointCloud(
-    const std::string& file_content, const eigenmath::Vector3d& scale);
+    absl::string_view file_content, const eigenmath::Vector3d& scale);
 
 }  // namespace intrinsic::geo
 #endif  // INTRINSIC_GEOMETRY_INTERNAL_LEGACY_POINT_CLOUD_PTS_TO_POINT_CLOUD_H_

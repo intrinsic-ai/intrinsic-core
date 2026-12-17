@@ -21,8 +21,8 @@
 #include "intrinsic/geometry/api/axis_aligned_bounding_box_3d.h"
 #include "intrinsic/geometry/api/exact_geometry.h"
 #include "intrinsic/geometry/api/geometry.h"
-#include "intrinsic/geometry/internal/mesh/mesh.h"
 #include "intrinsic/geometry/internal/point_cloud/get_bounding_box_from_point_cloud.h"
+#include "intrinsic/geometry/mesh/mesh.h"
 #include "intrinsic/geometry/shapes/point_cloud.h"
 #include "intrinsic/math/pose3.h"
 #include "intrinsic/util/object_store/object_ref.h"
@@ -34,7 +34,8 @@ namespace {
 class ComputeAxisAlignedBoundingBox3dFunctor {
  public:
   template <typename Geo>
-  absl::StatusOr<AxisAlignedBoundingBox3d> operator()(const Geo& geo) const {
+  absl::StatusOr<AxisAlignedBoundingBox3d> operator()(
+      const Geo& /*geo*/) const {
     LOG(WARNING)
         << "WARNING: intrinsic::ComputeAxisAlignedBoundingBox3dFunctor "
            "does not support\n"
@@ -49,8 +50,8 @@ class ComputeAxisAlignedBoundingBox3dFunctor {
   absl::StatusOr<AxisAlignedBoundingBox3d> operator()(
       const ObjectRef<Mesh>& geo) const {
     AxisAlignedBoundingBox3d result;
-    for (const auto& v : geo.Value().vertices()) {
-      result.ExtendBy(v);
+    for (const auto& vertex : geo.Value().vertices()) {
+      result.ExtendBy(vertex);
     }
     return result;
   }

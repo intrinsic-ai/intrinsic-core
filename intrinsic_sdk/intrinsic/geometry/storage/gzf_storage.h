@@ -19,7 +19,7 @@
 
 #include "absl/base/attributes.h"
 #include "intrinsic/geometry/storage/geometry_library.h"
-#include "intrinsic/world/gzfile/gzfile.h"
+#include "intrinsic/scene/gzfile/gzfile.h"
 
 namespace intrinsic::geo {
 

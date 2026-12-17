@@ -17,7 +17,6 @@
 #include <memory>
 #include <optional>
 
-#include "absl/log/log.h"
 #include "absl/status/statusor.h"
 #include "gz/math/Inertial.hh"
 #include "intrinsic/eigenmath/types.h"
@@ -26,13 +25,11 @@
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/world/component/physics_component.h"
 #include "intrinsic/world/conversion/sdf/collision_surface_conversion.h"
-#include "intrinsic/world/proto/physics_component.pb.h"
 #include "sdf/Collision.hh"
 #include "sdf/Link.hh"
 #include "sdf/Surface.hh"
 
-namespace intrinsic {
-namespace sdf {
+namespace intrinsic::sdf {
 
 namespace {
 
@@ -67,7 +64,7 @@ absl::StatusOr<std::unique_ptr<PhysicsComponent>> PhysicsComponentFromSdfLink(
   std::unique_ptr<PhysicsComponent> physics_component =
       PhysicsComponent::Create();
 
-  ParseInertialResult parse_inertial_result =
+  const ParseInertialResult parse_inertial_result =
       ParseInertial(sdf_link.Inertial());
   physics_component->SetMassKg(parse_inertial_result.mass_kg);
   physics_component->SetThisTCenterOfMass(
@@ -86,13 +83,16 @@ absl::StatusOr<std::unique_ptr<PhysicsComponent>> PhysicsComponentFromSdfLink(
     physics_component->SetSurfaceFriction(
         parse_surface_result.friction.surface_friction.value_or(
             PhysicsComponent::DefaultSurfaceFriction()));
-    physics_component->SetContactKp(parse_surface_result.contact.kp.value_or(
-        PhysicsComponent::DefaultContactKp()));
-    physics_component->SetContactKd(parse_surface_result.contact.kd.value_or(
-        PhysicsComponent::DefaultContactKd()));
+    physics_component->SetContactKp(parse_surface_result.contact.kp);
+    physics_component->SetContactKd(parse_surface_result.contact.kd);
+  }
+
+  // Sets kinematic only if provided, to default to simulator's behavior.
+  if (sdf_link.Element() != nullptr &&
+      sdf_link.Element()->HasElement("kinematic")) {
+    physics_component->SetKinematic(sdf_link.Kinematic());
   }
   return physics_component;
 }
 
-}  // namespace sdf
-}  // namespace intrinsic
+}  // namespace intrinsic::sdf

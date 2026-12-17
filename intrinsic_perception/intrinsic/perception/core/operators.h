@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <type_traits>
 #include <utility>
@@ -63,6 +64,45 @@ struct OperatorTraits<NormalTrait<T>> {
   // since this is a normal.
   static constexpr bool kIsVector = false;
 };
+
+template <typename ImageTrait>
+absl::Status ValidateImageAllocationSize(const Dimensions& dimensions) {
+  const int64_t area = static_cast<int64_t>(dimensions.cols) * dimensions.rows;
+  if (area > std::numeric_limits<int32_t>::max() /
+                 static_cast<int64_t>(sizeof(typename ImageTrait::PixelType))) {
+    return ::intrinsic::InvalidArgumentErrorBuilder()
+           << "Image dimensions overflow maximum supported byte size: "
+           << dimensions;
+  }
+  return absl::OkStatus();
+}
+
+template <typename ImageTrait>
+absl::StatusOr<Dimensions> ComputeResizedDimensions(
+    const Dimensions& image_dimensions, std::optional<int32_t> cols,
+    std::optional<int32_t> rows) {
+  INTR_ASSIGN_OR_RETURN(const Dimensions resized_dimensions,
+                        Resize(image_dimensions, cols, rows));
+  if (resized_dimensions.cols <= 0 || resized_dimensions.rows <= 0) {
+    return absl::InvalidArgumentError(
+        absl::StrFormat("Both rows and cols need to be positive after "
+                        "resizing, but got (%d, %d)",
+                        resized_dimensions.rows, resized_dimensions.cols));
+  }
+  INTR_RETURN_IF_ERROR(
+      ValidateImageAllocationSize<ImageTrait>(resized_dimensions));
+  return resized_dimensions;
+}
+
+template <typename ImageTrait>
+Image<ImageTrait> ResizeCvMat(const cv::Mat& src,
+                              const Dimensions& resized_dimensions,
+                              int interpolation_method) {
+  Image<ImageTrait> resized(resized_dimensions);
+  cv::resize(src, ToCvMat(resized), DimensionsToCvSize(resized.dimensions()), 0,
+             0, interpolation_method);
+  return resized;
+}
 
 }  // namespace details
 
@@ -240,9 +280,7 @@ template <typename ImageTrait>
 void FillRoi(Image<ImageTrait>* image, const Rectangle& roi,
              typename ImageTrait::PixelType value) {
   CHECK(image != nullptr) << "image is nullptr.";
-  CHECK(roi.TopLeft().col >= 0 && roi.TopLeft().row >= 0 &&
-        roi.BottomRight().col < image->dimensions().cols &&
-        roi.BottomRight().row < image->dimensions().rows)
+  CHECK(Contains(Rectangle(image->dimensions()), roi))
       << "Roi is out of bounds.";
   ToCvMat(image)(RectangleToCvRect(roi)).setTo(PixelToCvScalar(value));
 }
@@ -264,9 +302,7 @@ template <typename ImageTrait>
 void CopyRoi(const Image<ImageTrait>& lhs, Image<ImageTrait>* rhs,
              const Rectangle& roi) {
   CHECK(rhs != nullptr) << "rhs is nullptr.";
-  CHECK(roi.TopLeft().col >= 0 && roi.TopLeft().row >= 0 &&
-        roi.BottomRight().col < lhs.dimensions().cols &&
-        roi.BottomRight().row < lhs.dimensions().rows &&
+  CHECK(Contains(Rectangle(lhs.dimensions()), roi) &&
         lhs.dimensions() == rhs->dimensions())
       << "Roi is out of bounds.";
   auto rect = RectangleToCvRect(roi);
@@ -277,9 +313,7 @@ void CopyRoi(const Image<ImageTrait>& lhs, Image<ImageTrait>* rhs,
 template <typename ImageTrait>
 void CopyFromRoi(const Image<ImageTrait>& lhs, Image<ImageTrait>& rhs,
                  const Rectangle& roi) {
-  CHECK(roi.TopLeft().col >= 0 && roi.TopLeft().row >= 0 &&
-        roi.BottomRight().col < lhs.dimensions().cols &&
-        roi.BottomRight().row < lhs.dimensions().rows &&
+  CHECK(Contains(Rectangle(lhs.dimensions()), roi) &&
         roi.dimensions == rhs.dimensions())
       << "Roi is out of bounds.";
   auto rect = RectangleToCvRect(roi);
@@ -290,9 +324,7 @@ void CopyFromRoi(const Image<ImageTrait>& lhs, Image<ImageTrait>& rhs,
 template <typename ImageTrait>
 void CopyToRoi(const Image<ImageTrait>& lhs, Image<ImageTrait>& rhs,
                const Rectangle& roi) {
-  CHECK(roi.TopLeft().col >= 0 && roi.TopLeft().row >= 0 &&
-        roi.BottomRight().col < rhs.dimensions().cols &&
-        roi.BottomRight().row < rhs.dimensions().rows &&
+  CHECK(Contains(Rectangle(rhs.dimensions()), roi) &&
         roi.dimensions == lhs.dimensions())
       << "Roi is out of bounds.";
   auto rect = RectangleToCvRect(roi);
@@ -318,9 +350,7 @@ void FillIf(Image<ImageTrait>& image, const Image<Bool8u>& mask,
 template <typename ImageTrait>
 void FillRoi(Image<ImageTrait>& image, const Rectangle& roi,
              typename ImageTrait::PixelType value) {
-  CHECK(roi.TopLeft().col >= 0 && roi.TopLeft().row >= 0 &&
-        roi.BottomRight().col < image.dimensions().cols &&
-        roi.BottomRight().row < image.dimensions().rows)
+  CHECK(Contains(Rectangle(image.dimensions()), roi))
       << "Roi is out of bounds.";
   ToCvMat(image)(RectangleToCvRect(roi)).setTo(PixelToCvScalar(value));
 }
@@ -344,11 +374,11 @@ absl::StatusOr<Image<ImageTrait>> ExtractRoi(const Image<ImageTrait>& lhs,
   if (!Rectangle::IsValid(roi)) {
     return InvalidArgumentErrorBuilder() << "Roi is invalid: " << roi;
   }
-  if (!(roi.TopLeft().col >= 0 && roi.TopLeft().row >= 0 &&
-        roi.BottomRight().col < lhs.dimensions().cols &&
-        roi.BottomRight().row < lhs.dimensions().rows)) {
+  if (!Contains(Rectangle(lhs.dimensions()), roi)) {
     return absl::OutOfRangeError("Roi is out of bounds.");
   }
+  INTR_RETURN_IF_ERROR(
+      details::ValidateImageAllocationSize<ImageTrait>(roi.dimensions));
   Image<ImageTrait> roi_image(roi.dimensions);
   auto rect = RectangleToCvRect(roi);
   UnsafeConstCastCvMat(lhs)(rect).copyTo(ToCvMat(&roi_image));
@@ -366,23 +396,26 @@ absl::StatusOr<Image<ImageTrait>> ExtractRoi(
   if (!Rectangle::IsValid(roi)) {
     return InvalidArgumentErrorBuilder() << "Roi is invalid: " << roi;
   }
+  INTR_RETURN_IF_ERROR(
+      details::ValidateImageAllocationSize<ImageTrait>(roi.dimensions));
   Image<ImageTrait> roi_image(roi.dimensions, fill_value);
-  const cv::Rect rect = RectangleToCvRect(roi);
-  // `in_frame_rect` is the rectangle in `lhs` that contains all the data that
-  // is needed for the resulting image.
-  const cv::Rect in_frame_rect = rect & cv::Rect(0, 0, lhs.cols(), lhs.rows());
-  if (in_frame_rect.empty()) {
+  // `in_frame` is the rectangle in `lhs` that contains all the data that is
+  // needed for the resulting image.
+  const Rectangle in_frame = Intersected(roi, Rectangle(lhs.dimensions()));
+  if (in_frame.Empty()) {
     // Return the image filled with `fill_value`.
     return roi_image;
   }
-  // `in_crop_frame_rect` is the rectangle in the resulting image that contains
-  // all the data extracted from original image `lhs`. The values outside of
-  // this rectangle is filled by `fill_value`.
-  cv::Rect in_crop_frame_rect = in_frame_rect;
-  in_crop_frame_rect.x = std::max(0, -rect.x);
-  in_crop_frame_rect.y = std::max(0, -rect.y);
-  UnsafeConstCastCvMat(lhs)(in_frame_rect)
-      .copyTo(ToCvMat(&roi_image)(in_crop_frame_rect));
+  // `in_crop` is the rectangle in the resulting image that contains all the
+  // data extracted from original image `lhs`. Pixels outside are `fill_value`.
+  const Rectangle in_crop(
+      static_cast<int32_t>(static_cast<int64_t>(in_frame.origin.col) -
+                           roi.origin.col),
+      static_cast<int32_t>(static_cast<int64_t>(in_frame.origin.row) -
+                           roi.origin.row),
+      in_frame.dimensions.cols, in_frame.dimensions.rows);
+  UnsafeConstCastCvMat(lhs)(RectangleToCvRect(in_frame))
+      .copyTo(ToCvMat(&roi_image)(RectangleToCvRect(in_crop)));
   return roi_image;
 }
 
@@ -471,40 +504,34 @@ absl::StatusOr<Image<ImageTrait>> CropAndResize(
     return image;
   }
   const Rectangle image_rect(image.dimensions());
-  if (crop_region.has_value() && !fill_value.has_value() &&
-      !Contains(image_rect, crop_region.value())) {
+  const Rectangle crop_rect = crop_region.value_or(image_rect);
+  if (!Rectangle::IsValid(crop_rect)) {
     return ::intrinsic::InvalidArgumentErrorBuilder()
-           << "crop region outside of image: " << crop_region.value()
-           << " not in " << image.dimensions();
+           << "crop region must have positive dimensions: " << crop_rect;
+  }
+  if (crop_region.has_value() && !fill_value.has_value() &&
+      !Contains(image_rect, crop_rect)) {
+    return ::intrinsic::InvalidArgumentErrorBuilder()
+           << "crop region outside of image: " << crop_rect << " not in "
+           << image.dimensions();
   }
   if (!cols.has_value() && !rows.has_value()) {
     INTR_RET_CHECK(crop_region.has_value());
-    return ExtractRoi(image, crop_region.value(), fill_value);
+    return ExtractRoi(image, crop_rect, fill_value);
   }
-  const Rectangle crop_rect = crop_region.value_or(image_rect);
   INTR_ASSIGN_OR_RETURN(const Dimensions resized_dimensions,
-                        Resize(image.dimensions(), cols, rows));
-  if (resized_dimensions.cols <= 0 || resized_dimensions.rows <= 0) {
-    return absl::InvalidArgumentError(
-        absl::StrFormat("Both rows and cols need to be positive after "
-                        "resizing, but got (%d, %d)",
-                        resized_dimensions.rows, resized_dimensions.cols));
-  }
-  Image<ImageTrait> resized(resized_dimensions);
+                        details::ComputeResizedDimensions<ImageTrait>(
+                            image.dimensions(), cols, rows));
   if (fill_value.has_value() && !Contains(image_rect, crop_rect)) {
     // We have to copy the crop to a temporary image, because of padding.
     INTR_ASSIGN_OR_RETURN(const Image<ImageTrait> crop,
                           ExtractRoi(image, crop_rect, fill_value));
-    cv::resize(UnsafeConstCastCvMat(crop), ToCvMat(resized),
-               DimensionsToCvSize(resized.dimensions()), 0, 0,
-               interpolation_method);
-    return resized;
+    return details::ResizeCvMat<ImageTrait>(
+        UnsafeConstCastCvMat(crop), resized_dimensions, interpolation_method);
   }
-  const auto rect = RectangleToCvRect(crop_rect);
-  cv::resize(UnsafeConstCastCvMat(image)(rect), ToCvMat(resized),
-             DimensionsToCvSize(resized.dimensions()), 0, 0,
-             interpolation_method);
-  return resized;
+  return details::ResizeCvMat<ImageTrait>(
+      UnsafeConstCastCvMat(image)(RectangleToCvRect(crop_rect)),
+      resized_dimensions, interpolation_method);
 }
 
 }  // namespace perception

@@ -19,7 +19,6 @@
 from intrinsic.geometry.proto import geometry_service_pb2_grpc
 
 # isort: on
-from intrinsic.motion_planning import motion_planner_client
 from intrinsic.resources.proto import resource_handle_pb2
 from intrinsic.skills.python import get_footprint_context
 from intrinsic.world.python import object_world_client
@@ -37,7 +36,6 @@ class GetFootprintContextImpl(get_footprint_context.GetFootprintContext):
     context_id: A unique identifier shared across all interactions with the
       Skill for a single activation of a Skill node in a Process (including any
       preparation, planning, or execution calls).
-    motion_planner: A client for the motion planning service.
     object_world: A client for interacting with the object world.
   """
 
@@ -53,10 +51,6 @@ class GetFootprintContextImpl(get_footprint_context.GetFootprintContext):
     return self._context_id
 
   @property
-  def motion_planner(self) -> motion_planner_client.MotionPlannerClient:
-    return self._motion_planner
-
-  @property
   def object_world(self) -> object_world_client.ObjectWorldClient:
     return self._object_world
 
@@ -65,13 +59,11 @@ class GetFootprintContextImpl(get_footprint_context.GetFootprintContext):
 
       geometry_service: geometry_service_pb2_grpc.GeometryServiceStub,
 
-      motion_planner: motion_planner_client.MotionPlannerClient,
       object_world: object_world_client.ObjectWorldClient,
       resource_handles: dict[str, resource_handle_pb2.ResourceHandle],
       context_id: str,
   ):
     self._geometry_service = geometry_service  
-    self._motion_planner = motion_planner
     self._object_world = object_world
     self._resource_handles = resource_handles
     self._context_id = context_id

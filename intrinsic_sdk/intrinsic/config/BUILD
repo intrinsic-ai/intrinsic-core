@@ -12,51 +12,23 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:cc_macros.bzl", "cc_library")
-load("//bazel:go_macros.bzl", "go_library")
-load("//bazel:python.bzl", "py_library")
+load("//intrinsic_sdk/intrinsic/assets/build_defs:solution.bzl", "intrinsic_solution")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 # Application, process and resource set describe all user-accessible configuration of a
 # solution.
 
 package(default_visibility = ["//visibility:public"])
 
-cc_library(
-    name = "environments_cc",
-    srcs = ["environments.cc"],
-    hdrs = ["environments.h"],
-    visibility = [
-        "//visibility:public",
-    ],
-    deps = [
-        "@abseil-cpp//absl/status",
-        "@abseil-cpp//absl/status:statusor",
-        "@abseil-cpp//absl/strings",
-        "@abseil-cpp//absl/strings:string_view",
-        "@abseil-cpp//absl/types:span",
-    ],
-)
-
-py_library(
-    name = "environments_py",
-    srcs = ["environments.py"],
-    visibility = [
-        "//visibility:public",
-    ],
-)
-
-go_library(
-    name = "environments",
-    srcs = ["environments.go"],
-    importpath = "intrinsic/config/environments",
-    visibility = [
-        "//visibility:public",
-    ],
-)
-
 go_library(
     name = "operationmode",
     srcs = ["operation_mode.go"],
     importpath = "intrinsic/config/operationmode",
     deps = ["@intrinsic_apis//intrinsic/config/proto:operation_mode_go_proto"],
+)
+
+intrinsic_solution(
+    name = "empty_application",
+    display_name = "Empty solution",
+    visibility = ["//intrinsic:intrinsic_internal"],
 )

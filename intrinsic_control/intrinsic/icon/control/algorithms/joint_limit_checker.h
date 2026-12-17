@@ -41,9 +41,11 @@ class JointLimitChecker {
                     std::optional<JointStatePVA> initial_state = std::nullopt);
 
   // Call `Check` once every cycle to check that the `position` command is
-  // within limits.
+  // within limits. When `log_violations` is true (default), limit violations
+  // are logged.
   RealtimeStatus Check(absl::Span<const double> position,
-                       const JointLimits& joint_limits);
+                       const JointLimits& joint_limits,
+                       bool log_violations = true);
 
   // Resets the internal state. If `initial_state` is not set, the first 3
   // cycles after reset are used for the initialization.

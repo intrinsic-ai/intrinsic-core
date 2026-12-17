@@ -94,7 +94,7 @@ Once compilation completes, Bazel packages the geometry, metadata, and container
 This section uses the `inctl` tool to interact with the cluster.
 
 You can install it as described in the [robot bringup tutorial](/developer_resources/learn/tutorials/interactive_tutorials/icon/robot_bringup.md) using [env.sh](/developer_resources/learn/tutorials/interactive_tutorials/icon/files/env.sh).
-Alternatively, you can replace the `inctl` calls below with `bazel run //intrinsic/tools/inctl:inctl_external --`.
+Alternatively, you can replace the `inctl` calls below with `bazel run //intrinsic_sdk/intrinsic/tools/inctl:inctl --`.
 
 > [!IMPORTANT]
 > **Operation Mode: Real vs. Simulation**

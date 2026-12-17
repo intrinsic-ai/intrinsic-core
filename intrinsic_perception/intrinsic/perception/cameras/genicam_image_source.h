@@ -43,6 +43,7 @@
 #include "intrinsic/perception/cameras/camera_setting_access.h"
 #include "intrinsic/perception/cameras/camera_setting_properties.h"
 #include "intrinsic/perception/cameras/capture_result.h"
+#include "intrinsic/perception/cameras/effective_camera_settings.h"
 #include "intrinsic/perception/cameras/image_source.h"
 #include "intrinsic/perception/cameras/sensor_information.h"
 #include "intrinsic/perception/cameras/software_hdr.h"
@@ -50,6 +51,8 @@
 #include "intrinsic/perception/core/dimensions.h"
 #include "intrinsic/perception/core/hdr_utils.h"
 #include "intrinsic/stats/scoped_span.h"
+#include "intrinsic/util/thread/stop_token.h"
+#include "intrinsic/util/thread/thread.h"
 
 namespace intrinsic::perception {
 
@@ -77,19 +80,24 @@ class GenicamImageSource : public ImageSource {
 
   absl::Status ClearFaults() final;
 
-  absl::Status StartStream(const CaptureArgs& params) override;
-  absl::Status StopStream() override;
-
  protected:
-  explicit GenicamImageSource(std::string_view device_id);
-
-  absl::Status Init(bool requires_device_reset);
-
- private:
   struct CaptureResultWithExposureTime {
     CaptureResult capture_result;
     std::optional<absl::Duration> exposure_time;
   };
+
+  explicit GenicamImageSource(std::string_view device_id);
+
+  absl::Status Init(bool requires_device_reset);
+
+  absl::StatusOr<CaptureResult> CaptureImpl(
+      absl::Duration timeout,
+      const absl::flat_hash_set<int64_t>& sensor_ids) override;
+
+  EffectiveCameraSettings::SelectorMap GetSelectorsBySelectedFeature()
+      const final ABSL_LOCKS_EXCLUDED(mutex_);
+
+ private:
   struct StreamingHdrState {
     std::vector<absl::Duration> exposure_times;
     std::vector<CameraSetting> auto_settings_to_restore;
@@ -97,13 +105,72 @@ class GenicamImageSource : public ImageSource {
     HdrOperator hdr_operator = HdrOperator::kMertens;
     std::vector<CaptureResult> ldr_frames;
   };
+  // Payload queued for `stream_dispatch_thread_`. Held in a single-slot buffer
+  // (`StreamingState::pending_frame`) where the latest frame overwrites any
+  // undispatched frame ("latest frame wins").
+  struct PendingStreamFrame {
+    std::vector<CaptureResult> frames;
+    std::optional<HdrOperator> hdr_operator;
+    absl::flat_hash_set<int64_t> captured_sensor_ids;
+  };
   struct StreamingState {
-    CaptureArgs params;
     // True once StartStream() has finished configuring the camera and while
     // streaming acquisition is active; false while StartStream() is setting up
     // or StopStream() is tearing down the stream.
     bool is_active = false;
     std::optional<StreamingHdrState> hdr;
+    // Single-slot handoff buffer to `stream_dispatch_thread_`; latest frame
+    // wins when the dispatch thread is still busy with an earlier frame.
+    std::optional<PendingStreamFrame> pending_frame;
+    int64_t dropped_frames = 0;
+  };
+
+  // Owns the `ArvStream`, its `"new-buffer"` signal connection, buffer pool,
+  // and active camera acquisition state.
+  class AcquisitionStream {
+   public:
+    AcquisitionStream(GenicamImageSource& source,
+                      GObjectPtr<ArvStream> arv_stream);
+    AcquisitionStream(const AcquisitionStream&) = delete;
+    AcquisitionStream& operator=(const AcquisitionStream&) = delete;
+    ~AcquisitionStream();
+
+    // Ensures stream buffers match the current payload size and starts camera
+    // acquisition if not already active.
+    absl::Status Start();
+
+    // Stops camera acquisition if active, keeping the ArvStream and its buffer
+    // pool allocated for subsequent Start() calls.
+    absl::Status Stop();
+
+    // Pauses/resumes the host ArvStream receiving thread if acquisition is
+    // active; no-op otherwise.
+    absl::Status Pause();
+    absl::Status Resume();
+
+   private:
+    // RAII guard for an active arv_camera_start_acquisition() session.
+    class ScopedAcquisition {
+     public:
+      explicit ScopedAcquisition(GenicamImageSource& source);
+      ScopedAcquisition(const ScopedAcquisition&) = delete;
+      ScopedAcquisition& operator=(const ScopedAcquisition&) = delete;
+      ~ScopedAcquisition();
+
+      absl::Status Stop();
+
+     private:
+      GenicamImageSource* source_ = nullptr;
+    };
+
+    GenicamImageSource& source_;
+    GObjectPtr<ArvStream> arv_stream_;
+    ScopedGSignalHandler new_buffer_handler_;
+    int payload_size_ = 0;
+    // Declared last so it is destroyed first in ~AcquisitionStream(), stopping
+    // camera acquisition before disconnecting the signal handler and finalizing
+    // arv_stream_.
+    std::optional<ScopedAcquisition> active_acquisition_;
   };
 
   absl::StatusOr<std::vector<CameraSetting>> GetActiveAutoSettings() const;
@@ -134,18 +201,36 @@ class GenicamImageSource : public ImageSource {
   absl::StatusOr<std::vector<CaptureResult>> GetLdrCaptureResults(
       absl::Duration timeout);
 
-  // Processes a newly captured frame during streaming, advancing the HDR
-  // exposure bracket and updating the camera's ExposureTime when streaming HDR
-  // is active. Returns `std::nullopt` if the stream has stopped, the frame's
-  // exposure time does not match the current bracket step, or the frame was
-  // buffered as an intermediate LDR bracket frame. Returns a populated
-  // `CaptureResult` containing the fused HDR image once all bracket exposures
-  // are collected, or the unmodified `capture_result` when streaming HDR is
-  // inactive.
-  absl::StatusOr<std::optional<CaptureResult>> ProcessStreamingHdrFrame(
+  // Called from `OnNewBuffer` on Aravis's stream thread to hand off a decoded
+  // frame to `stream_dispatch_thread_` without blocking packet reception.
+  // - When software HDR is inactive, immediately queues `capture_result` in
+  //   `streaming_state_->pending_frame`.
+  // - When software HDR is active, delegates to `QueueHdrStreamingFrame`.
+  absl::Status QueueStreamingFrame(
       CaptureResult capture_result,
-      std::optional<absl::Duration> received_exposure, int64_t frame_id)
+      std::optional<absl::Duration> received_exposure, int64_t frame_id,
+      absl::flat_hash_set<int64_t> captured_sensor_ids)
       ABSL_LOCKS_EXCLUDED(mutex_, camera_mutex_);
+
+  // Advances the streaming software HDR state machine (`streaming_state_->hdr`)
+  // for a newly captured LDR frame: verifies that `received_exposure` matches
+  // the current bracket target (skipping stale in-flight frames), programs the
+  // next bracket `ExposureTime` on the camera, and—once all bracket exposures
+  // are collected—queues the full LDR bracket in
+  // `streaming_state_->pending_frame` so `stream_dispatch_thread_` can fuse and
+  // dispatch the HDR image off the Aravis packet thread.
+  absl::Status QueueHdrStreamingFrame(
+      CaptureResult capture_result,
+      std::optional<absl::Duration> received_exposure, int64_t frame_id,
+      absl::flat_hash_set<int64_t> captured_sensor_ids)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex_) ABSL_LOCKS_EXCLUDED(camera_mutex_);
+
+  // Writes `pending_frame` into the single-slot
+  // `streaming_state_->pending_frame` buffer (overwriting any undispatched
+  // frame and incrementing `dropped_frames` if the consumer is slower than
+  // acquisition).
+  void StorePendingStreamFrame(PendingStreamFrame pending_frame)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
 
   // Retries the passed function until write permission is granted or the device
   // is ready again (after a timeout or being busy). Waiting for permission is
@@ -163,8 +248,6 @@ class GenicamImageSource : public ImageSource {
   // to guarantee that we have a chance of successfully acquiring an image
   // frame.
   absl::Duration MimimalAcquisitionTimeout(absl::Duration exposure_time) const;
-
-  absl::StatusOr<CaptureResult> CaptureImpl(absl::Duration timeout) override;
 
   // Reads the access to a camera setting.
   absl::StatusOr<CameraSettingAccess> ReadCameraSettingAccessImpl(
@@ -192,33 +275,51 @@ class GenicamImageSource : public ImageSource {
   absl::Status UpdateCameraSettingImpl(
       const CameraSetting& camera_setting) override;
 
-  // Internal helper to update a camera setting during stream startup/teardown
-  // while `streaming_state_` is populated.
+  // Internal helper for applying settings during stream startup/teardown
+  // without triggering the external streaming-state guard.
   absl::Status UpdateCameraSettingInternal(const CameraSetting& camera_setting);
+
+  // Updates `streaming_state_->hdr` when `ExposureTime` or a `SoftwareHdr`
+  // setting is modified during an active stream.
+  absl::Status RefreshStreamingHdrState()
+      ABSL_LOCKS_EXCLUDED(mutex_, camera_mutex_);
+
+  // Reconfigures the streaming trigger (including PTP sync) and restarts
+  // asynchronous acquisition when `streaming_state_->is_active` is true after
+  // acquisition was stopped or `stream_` was reset.
+  absl::Status RecoverActiveStreamAcquisition()
+      ABSL_LOCKS_EXCLUDED(mutex_, camera_mutex_);
 
   // Sets a value of the specified camera setting.
   // The name in the camera setting specifies the exact feature which is updated
   // and it must refer to a feature listed in the Standard Feature Naming
   // Convention (SFNC) from the GenICam standard.
-  absl::Status UpdateCameraSettingOnce(const CameraSetting& camera_setting);
+  absl::Status UpdateCameraSettingOnce(const CameraSetting& camera_setting)
+      ABSL_LOCKS_EXCLUDED(mutex_, camera_mutex_);
 
   // Performs the actual setting update while the acquisition stream is paused.
   absl::Status UpdateCameraSettingOnceWithPausedStream(
-      const CameraSetting& camera_setting);
+      const CameraSetting& camera_setting)
+      ABSL_LOCKS_EXCLUDED(mutex_, camera_mutex_);
 
   absl::StatusOr<std::vector<SensorInformation>> DescribeCameraSensorsImpl()
       const override;
 
-  absl::StatusOr<CaptureResultWithExposureTime> GetCaptureResultAsync(
+  absl::Status StartStreamImpl(const CaptureArgs& params) override;
+  absl::Status StopStreamImpl() override;
+
+  // virtual for unit testing.
+  virtual absl::StatusOr<CaptureResultWithExposureTime> GetCaptureResultAsync(
       absl::Time deadline) ABSL_LOCKS_EXCLUDED(mutex_);
 
   // Creates a stream w/ buffers and starts the camera acquisition.
-  // Post-condition: stream_ != nullptr.
+  // Post-condition: stream_.has_value().
   absl::Status StartAsyncAcquisition();
 
   // Stops the camera acquisition while keeping the current stream and its
   // buffers allocated.
-  absl::Status StopAsyncAcquisition();
+  // virtual for unit testing.
+  virtual absl::Status StopAsyncAcquisition();
 
   // Temporarily stops a stream to quickly change camera parameters.
   // virtual for unit testing.
@@ -232,8 +333,12 @@ class GenicamImageSource : public ImageSource {
   static void OnNewBuffer(ArvStream* arv_stream, void* data);
   static void OnControlLost(ArvDevice* arv_device, void* data);
 
+  void RunStreamDispatchLoop(intrinsic::StopToken stop_token,
+                             const CaptureArgs& streaming_params)
+      ABSL_LOCKS_EXCLUDED(mutex_);
+  void StopStreamDispatchThread() ABSL_LOCKS_EXCLUDED(mutex_);
+
   GObjectPtr<ArvCamera> camera_;
-  GObjectPtr<ArvStream> stream_;
   BufferHelper buffer_helper_;
 
   mutable absl::Mutex mutex_;
@@ -250,16 +355,6 @@ class GenicamImageSource : public ImageSource {
 
   std::optional<StreamingState> streaming_state_ ABSL_GUARDED_BY(mutex_);
 
-  // Stores the id of the lost control callback handler.
-  uint32_t lost_control_handler_id_ = 0;
-
-  // Tracks the acquisition state.
-  struct AcquisitionState {
-    bool is_started = false;
-    int payload_size = 0;
-  };
-  AcquisitionState acquisition_state_;
-
   absl::flat_hash_set<int64_t> all_sensor_ids_;
 
   absl::flat_hash_map<int64_t, std::string> component_selector_by_sensor_id_;
@@ -274,6 +369,9 @@ class GenicamImageSource : public ImageSource {
     absl::flat_hash_map<int64_t, Dimensions> dimensions_by_sensor_id;
     absl::flat_hash_map<int64_t, ArvPixelFormat> pixel_format_by_sensor_id;
     absl::flat_hash_map<int64_t, bool> disabled_by_sensor_id;
+    // Non-empty only during non-HDR `CaptureImpl` calls; empty means decode all
+    // sensors.
+    absl::flat_hash_set<int64_t> requested_sensor_ids;
     int packet_size = 0;
     bool lost_control = false;
   };
@@ -311,12 +409,24 @@ class GenicamImageSource : public ImageSource {
   // All settings and functionality required to create HDR images.
   std::optional<SoftwareHdr> software_hdr_;
 
+  EffectiveCameraSettings::SelectorMap selectors_by_selected_feature_
+      ABSL_GUARDED_BY(mutex_);
+
   struct AcquisitionMeasurement {
     absl::Duration acquisition_time;
     int num_retries = 0;
   };
   std::map<absl::Duration, AcquisitionMeasurement>
       acquisition_measurements_per_exposure_time_;
+
+  // Declared last so `stream_`, `control_lost_handler_`, and
+  // `stream_dispatch_thread_` are destroyed before `mutex_`, `state_`,
+  // `capture_result_`, and `device_id_` (which `OnNewBuffer`, `OnControlLost`,
+  // and `~AcquisitionStream` access).
+  std::optional<AcquisitionStream> stream_;
+  std::optional<ScopedGSignalHandler> control_lost_handler_;
+  std::optional<intrinsic::Thread> stream_dispatch_thread_
+      ABSL_GUARDED_BY(mutex_);
 };
 
 }  // namespace intrinsic::perception

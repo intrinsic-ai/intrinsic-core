@@ -225,11 +225,17 @@ class TcpClient : public TcpConnection {
 };
 class TcpServer {
  public:
-  // The server will listens on `port` after calling `OpenPort()`.
+  // The server will listen on `port` after calling `OpenPort()`. Pass `0` to
+  // let the OS assign an ephemeral port, which can then be read via
+  // `GetPort()`. Set `reuse_address` to enable `SO_REUSEADDR` (disabled by
+  // default).
   // `connection_name` should be a short (ideally <16 characters) and
   // descriptive name for this connection.
-  TcpServer(uint32_t port, absl::string_view connection_name)
-      : port_(port), connection_name_(connection_name) {}
+  TcpServer(uint32_t port, absl::string_view connection_name,
+            bool reuse_address = false)
+      : port_(port),
+        connection_name_(connection_name),
+        reuse_address_(reuse_address) {}
 
   // Closes the server connection. Client connections remain open.
   ~TcpServer() {
@@ -255,6 +261,7 @@ class TcpServer {
   uint16_t port_ = 0;
   int sockfd_ = -1;
   std::string connection_name_;
+  bool reuse_address_ = false;
 };
 
 }  // namespace intrinsic::icon

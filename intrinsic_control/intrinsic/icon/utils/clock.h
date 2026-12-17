@@ -15,12 +15,15 @@
 #ifndef INTRINSIC_ICON_UTILS_CLOCK_H_
 #define INTRINSIC_ICON_UTILS_CLOCK_H_
 
+#include <atomic>
 #include <memory>
 #include <ostream>
 #include <ratio>
 
+#include "intrinsic/icon/testing/realtime_annotations.h"
 #include "intrinsic/icon/utils/clock_base.h"
 #include "intrinsic/icon/utils/duration.h"
+#include "intrinsic/icon/utils/realtime_status.h"
 
 namespace intrinsic {
 
@@ -209,6 +212,26 @@ namespace intrinsic::icon {
 // previous cycle. Returns the smallest Time greater than now and end that
 // verifies: result = end + period * N.
 Time FindNextCycleEnd(Time now, Time end, Duration period);
+
+// Sleeps until the absolute `deadline` on `CLOCK_MONOTONIC` (`TIMER_ABSTIME`).
+//
+// Assumes `deadline` uses the `CLOCK_MONOTONIC` epoch (the default `Clock`
+// implementation). Retries when interrupted by a signal (`EINTR`), unless
+// `stop_requested` is non-null and holds `true`. Setting `*stop_requested`
+// stops `EINTR` retries; it does not wake an active sleep by itself.
+//
+// Returns:
+// - `OkStatus()` when the clock reaches `deadline` (including past
+//   non-negative deadlines).
+// - `CancelledError` if `stop_requested` is non-null and already `true` on
+//   entry (without calling `clock_nanosleep`), or if a signal interrupts the
+//   sleep while `*stop_requested` is `true`.
+// - `InvalidArgumentError` if `deadline < Clock::Zero()` or
+//   `clock_nanosleep` returns `EINVAL`.
+// - `InternalError` if `clock_nanosleep` fails with any other error.
+RealtimeStatus SleepUntil(Time deadline,
+                          const std::atomic<bool>* stop_requested = nullptr)
+    INTRINSIC_CHECK_REALTIME_SAFE;
 
 }  // namespace intrinsic::icon
 

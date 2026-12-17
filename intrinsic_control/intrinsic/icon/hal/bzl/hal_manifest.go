@@ -47,6 +47,7 @@ var (
 	output                    = flag.String("output", "-", "Output file name")
 	providesServiceInspection = flag.Bool("provides_service_inspection", false, "Whether or not the hardware module provides service inspection")
 	serviceProtoPrefixes      = intrinsicflag.MultiString("service_proto_prefix", nil, "Output file name")
+	requiresEtherlab          = flag.Bool("requires_etherlab", false, "Whether or not the hardware module requires an EtherLab main-device from ethercat-device-plugin")
 	requiresRTPCNode          = flag.Bool("requires_rtpc_node", false, "Whether or not the hardware module requires an RTPC Node")
 	runningEthercatOss        = flag.Bool("running_ethercat_oss", false, "Whether or not the hardware module is running ethercat oss")
 	//go:embed hal_service_manifest.textproto.tmpl
@@ -97,6 +98,15 @@ func fileBaseLeaveEmpty(filename string) string {
 	return filepath.Base(filename)
 }
 
+// validateEtherCATFlags rejects combining direct hostPath EtherLab access with device-plugin
+// allocation.
+func validateEtherCATFlags(runningOss, ethercatPlugin bool) error {
+	if runningOss && ethercatPlugin {
+		return fmt.Errorf("--running_ethercat_oss and --requires_etherlab cannot both be true")
+	}
+	return nil
+}
+
 func halManifest() error {
 	if *image == "" {
 		return fmt.Errorf("image file not specified")
@@ -106,6 +116,9 @@ func halManifest() error {
 	}
 	if *output == "" {
 		return fmt.Errorf("output file not specified")
+	}
+	if err := validateEtherCATFlags(*runningEthercatOss, *requiresEtherlab); err != nil {
+		return err
 	}
 
 	partialManifest, err := os.ReadFile(*manifest)
@@ -133,6 +146,7 @@ func halManifest() error {
 		Image                     string
 		ImageSim                  string
 		ProvidesServiceInspection bool
+		RequiresEtherlab          bool
 		RequiresRTPC              bool
 		RunningEthercatOss        bool
 		ServiceProtoPrefixes      []string
@@ -144,6 +158,7 @@ func halManifest() error {
 		ImageSim:                  fileBaseLeaveEmpty(*imageSim),
 		PartialManifest:           string(partialManifest),
 		ProvidesServiceInspection: *providesServiceInspection,
+		RequiresEtherlab:          *requiresEtherlab,
 		RequiresRTPC:              *requiresRTPCNode,
 		RunningEthercatOss:        *runningEthercatOss,
 		ServiceProtoPrefixes:      *serviceProtoPrefixes,

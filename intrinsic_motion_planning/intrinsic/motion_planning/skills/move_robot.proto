@@ -20,6 +20,7 @@ import "intrinsic/assets/proto/field_metadata.proto";
 import "intrinsic/assets/proto/v1/resolved_dependency.proto";
 import "intrinsic/icon/proto/joint_space.proto";
 import "intrinsic/icon/proto/v1/condition_types.proto";
+import "intrinsic/icon/proto/v1/field_metadata.proto";
 
 import "intrinsic/icon/proto/v1/motion_event_types.proto";
 
@@ -31,7 +32,6 @@ import "intrinsic/motion_planning/proto/v1/motion_events.proto";
 
 import "intrinsic/motion_planning/proto/v1/motion_planner_config.proto";
 import "intrinsic/motion_planning/proto/v1/motion_planning_limits.proto";
-import "intrinsic/skills/proto/skill_parameter_metadata.proto";
 import "intrinsic/world/proto/collision_checker_config.proto";
 import "intrinsic/world/proto/collision_settings.proto";
 import "intrinsic/world/proto/object_world_refs.proto";
@@ -244,6 +244,31 @@ message MotionSegment {
 }
 
 message MoveRobotParams {
+  // TODO(b/591658065): Rename to `real_time_control_service`.
+
+  // The robot ICON service to use.
+  intrinsic_proto.assets.v1.ResolvedDependency robot = 14
+      [(intrinsic_proto.assets.field_metadata).dependency = {
+        requires: "grpc://intrinsic_proto.icon.v1.IconApi",
+        skill_annotations: {
+          // Lets `get_footprint` and `preview` query the ICON config to resolve
+          // the arm's kinematic object if `arm_part` is not set. This is safe
+          // because `get_footprint` and `preview` only read the ICON config and
+          // never command the robot.
+          always_provide_connection_info: true
+          fallback_manifest_dependency_key: "robot"
+        }
+      }];
+
+  // Optional robot arm part to control. If not provided, the single arm part in
+  // the ICON instance will be used. Must be specified if the ICON instance has
+  // multiple arm parts. When set, `get_footprint` and `preview` look up the arm
+  // part in the world instead of connecting to ICON.
+  intrinsic_proto.world.ObjectReference arm_part = 9 [
+    (intrinsic_proto.assets.field_metadata) = { is_icon2_position_part: true },
+    (intrinsic_proto.icon.v1.field_metadata) = { resolved_at_runtime: "robot" }
+  ];
+
   // The `MotionPlannerService` (MPS) Asset specification.
   intrinsic_proto.assets.v1.ResolvedDependency
       motion_planner_service = 12 [(intrinsic_proto.assets.field_metadata)
@@ -273,13 +298,6 @@ message MoveRobotParams {
   optional PlanningParameters planning_parameters = 2;
   // General parameters that apply to motion execution (as opposed to planning).
   optional ExecutionParameters execution_parameters = 3;
-
-  // Name of the ICON arm part to control. If not provided but only a single
-  // arm part is present in the ICON instance, that part will be used.
-  intrinsic_proto.world.ObjectReference arm_part = 9
-      [(intrinsic_proto.skills.skill_parameter_metadata) = {
-        is_icon2_position_part: true
-      }];
 
   // If true, planning uses the last commanded position instead of the last
   // sensed position. This improves cache matching for sequentially planned

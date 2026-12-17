@@ -36,6 +36,9 @@
 #include "absl/strings/str_join.h"
 #include "absl/strings/string_view.h"
 #include "absl/time/time.h"
+#include "grpcpp/channel.h"
+#include "grpcpp/create_channel.h"
+#include "grpcpp/security/credentials.h"
 #include "grpcpp/security/server_credentials.h"
 #include "grpcpp/server.h"
 #include "grpcpp/server_builder.h"
@@ -45,6 +48,7 @@
 #include "gz/sim/Util.hh"
 #include "intrinsic/assets/dependencies/utils.h"
 #include "intrinsic/assets/interface_utils.h"
+#include "intrinsic/assets/proto/v1/asset_instances.grpc.pb.h"
 #include "intrinsic/assets/proto/v1/resolved_dependency.pb.h"
 #include "intrinsic/connect/cc/grpc/channel.h"
 #include "intrinsic/geometry/proto/geometry_service.grpc.pb.h"
@@ -59,15 +63,19 @@
 #include "intrinsic/icon/release/file_helpers.h"
 #include "intrinsic/icon/release/portable/init_intrinsic.h"
 #include "intrinsic/logging/data_logger_client.h"
+#include "intrinsic/logging/proto/logger_service.grpc.pb.h"
 #include "intrinsic/perception/proto/v1/camera_config.pb.h"
 #include "intrinsic/platform/pubsub/pubsub.h"
 #include "intrinsic/resources/proto/runtime_context.pb.h"
 #include "intrinsic/scene/sdf/separators.h"
 #include "intrinsic/simulation/gazebo/asset/gazebo_simulator_config.pb.h"
 #include "intrinsic/simulation/gazebo/asset_instances_client.h"
+#include "intrinsic/simulation/gazebo/asset_instances_service_address_flag.h"
 #include "intrinsic/simulation/gazebo/gazebo_performance_logger.h"
 #include "intrinsic/simulation/gazebo/gazebo_runner.h"
 #include "intrinsic/simulation/gazebo/gazebo_service.h"
+#include "intrinsic/simulation/gazebo/gazebo_service_state.h"
+#include "intrinsic/simulation/gazebo/gz_transport_env.h"
 #include "intrinsic/simulation/gazebo/outfeed/outfeed_manager.h"
 #include "intrinsic/simulation/gazebo/plugins/cameras/camera_services.h"
 #include "intrinsic/simulation/gazebo/plugins/gpio/gpio_service.h"
@@ -127,9 +135,23 @@ ABSL_FLAG(bool, use_dart, false,
           "If true, Gazebo will use the Dart physics engine. "
           "By default, it will use Bullet Featherstone physics engine.");
 
+ABSL_FLAG(std::string, physics_mode, "",
+          "(optional) Overrides the physics mode of the simulation: one of "
+          "'hybrid', 'kinematic' or 'dynamic'. See "
+          "intrinsic_proto.simulation.gazebo.v1.GazeboConfig.SimulationOptions"
+          ".PhysicsMode. Kinematic links are only supported by the Bullet "
+          "Featherstone physics engine. If empty, the mode from the service "
+          "config is used.");
+
 ABSL_FLAG(std::string, data_logger_grpc_service_address, "",
           "(optional) Address of the gRPC service to send logs to, in the form "
-          "'host:port'.");
+          "'host:port'. If empty and running as an Asset, the DataLogger "
+          "provided by the Intrinsic runtime is used.");
+
+ABSL_FLAG(
+    bool, skip_asset_instances_lookup_testonly, false,
+    "If true, skip querying Asset instances service for hardware module and "
+    "gripper plugin specs");
 
 ABSL_FLAG(std::string, simulator_world_id_testonly, "",
           "Sets the simulator world id directly, bypassing the simulation "
@@ -185,6 +207,54 @@ using simulation::GazeboRunner;
 constexpr int kNumRetriesToGetWorldAtInit = 5;
 constexpr int kNumRetriesToGetWorldAtReset = 0;
 
+using PhysicsMode =
+    simulation::WorldSdfAdapter::WorldTemplateOverrides::PhysicsMode;
+using GazeboPhysicsMode = intrinsic_proto::simulation::gazebo::v1::
+    GazeboConfig::SimulationOptions::PhysicsMode;
+
+absl::StatusOr<PhysicsMode> PhysicsModeFromConfig(GazeboPhysicsMode mode) {
+  switch (mode) {
+    case intrinsic_proto::simulation::gazebo::v1::GazeboConfig::
+        SimulationOptions::PHYSICS_MODE_UNSPECIFIED:
+      return PhysicsMode::kUnspecified;
+    case intrinsic_proto::simulation::gazebo::v1::GazeboConfig::
+        SimulationOptions::PHYSICS_MODE_HYBRID:
+      return PhysicsMode::kHybrid;
+    case intrinsic_proto::simulation::gazebo::v1::GazeboConfig::
+        SimulationOptions::PHYSICS_MODE_KINEMATIC:
+      return PhysicsMode::kKinematic;
+    case intrinsic_proto::simulation::gazebo::v1::GazeboConfig::
+        SimulationOptions::PHYSICS_MODE_DYNAMIC:
+      return PhysicsMode::kDynamic;
+    default:
+      return absl::InvalidArgumentError(
+          absl::StrCat("Unknown physics_mode: ", mode));
+  }
+}
+
+absl::StatusOr<PhysicsMode> PhysicsModeFromString(absl::string_view mode) {
+  if (mode == "hybrid") return PhysicsMode::kHybrid;
+  if (mode == "kinematic") return PhysicsMode::kKinematic;
+  if (mode == "dynamic") return PhysicsMode::kDynamic;
+  return absl::InvalidArgumentError(
+      absl::StrCat("Unknown physics mode '", mode,
+                   "', expected one of 'hybrid', 'kinematic' or 'dynamic'."));
+}
+
+absl::string_view PhysicsModeName(PhysicsMode mode) {
+  switch (mode) {
+    case PhysicsMode::kUnspecified:
+      return "unspecified (dynamic)";
+    case PhysicsMode::kHybrid:
+      return "hybrid";
+    case PhysicsMode::kKinematic:
+      return "kinematic";
+    case PhysicsMode::kDynamic:
+      return "dynamic";
+  }
+  return "unknown";
+}
+
 absl::StatusOr<simulation::WorldSdfAdapter::WorldTemplateOverrides>
 WorldTemplateOverridesFromConfig(
     const intrinsic_proto::simulation::gazebo::v1::GazeboConfig&
@@ -201,7 +271,37 @@ WorldTemplateOverridesFromConfig(
     world_template_overrides.physics_step_size =
         absl::Seconds(1.0 / static_cast<double>(rate_hz));
   }
+  INTR_ASSIGN_OR_RETURN(
+      world_template_overrides.physics_mode,
+      PhysicsModeFromConfig(gazebo_config.simulation_options().physics_mode()));
   return world_template_overrides;
+}
+
+// Applies overrides controlled by command-line flags on top of any overrides
+// from the service config.
+absl::Status ApplyFlagWorldTemplateOverrides(
+    simulation::WorldSdfAdapter::WorldTemplateOverrides&
+        world_template_overrides) {
+  if (const std::string mode = absl::GetFlag(FLAGS_physics_mode);
+      !mode.empty()) {
+    INTR_ASSIGN_OR_RETURN(world_template_overrides.physics_mode,
+                          PhysicsModeFromString(mode),
+                          _ << "Invalid --physics_mode flag.");
+  }
+  if (world_template_overrides.physics_mode.has_value()) {
+    LOG(INFO) << "Simulation physics mode: "
+              << PhysicsModeName(*world_template_overrides.physics_mode);
+    if (*world_template_overrides.physics_mode != PhysicsMode::kDynamic &&
+        *world_template_overrides.physics_mode != PhysicsMode::kUnspecified &&
+        absl::GetFlag(FLAGS_use_dart)) {
+      LOG(WARNING) << "Physics mode '"
+                   << PhysicsModeName(*world_template_overrides.physics_mode)
+                   << "' requires kinematic links, which are only supported "
+                      "by the Bullet Featherstone physics engine, but "
+                      "--use_dart is set. All links will be dynamic.";
+    }
+  }
+  return absl::OkStatus();
 }
 
 simulation::WorldSdfAdapter::Options WorldAdapterOptions(
@@ -301,17 +401,17 @@ absl::StatusOr<std::unique_ptr<GazeboRunner>> InitGazeboWithSdfPath(
 
 absl::StatusOr<WorldObjectPlugin::AllPluginSpecs>
 GetPluginSpecOverridesFromAssetInstances(
-    const World& world, std::string_view asset_instances_service_address) {
+    const World& world,
+    const std::shared_ptr<AssetInstancesClient>& asset_instances_client) {
   WorldObjectPlugin::AllPluginSpecs empty_result;
-  if (asset_instances_service_address.empty()) {
+  if (asset_instances_client == nullptr) {
     return empty_result;
   }
 
-  INTR_ASSIGN_OR_RETURN(
-      auto client,
-      AssetInstancesClient::Create(asset_instances_service_address,
-                                   /*connection_timeout=*/absl::Seconds(60)));
-  INTR_ASSIGN_OR_RETURN(auto asset_instances, client->ListHardwareDevices());
+  INTR_RETURN_IF_ERROR(
+      asset_instances_client->WaitForReady(/*timeout=*/absl::Seconds(60)));
+  INTR_ASSIGN_OR_RETURN(auto asset_instances,
+                        asset_instances_client->ListHardwareDevices());
 
   simulation::WorldObjectPlugin world_object_plugin(world);
   std::vector<std::string> error_messages;
@@ -457,6 +557,7 @@ absl::StatusOr<std::unique_ptr<GazeboRunner>> InitGazeboWithWorldService(
     std::shared_ptr<ObjectWorldService::StubInterface>
         object_world_service_stub,
     std::unique_ptr<GeometryLibrary> geom_service_library,
+    const std::shared_ptr<AssetInstancesClient>& asset_instances_client,
     std::string_view simulation_service_address,
     std::string_view simulator_name,
     simulation::WorldSdfAdapter::WorldTemplateOverrides
@@ -478,8 +579,7 @@ absl::StatusOr<std::unique_ptr<GazeboRunner>> InitGazeboWithWorldService(
 
   INTR_ASSIGN_OR_RETURN(
       auto plugin_spec_overrides,
-      GetPluginSpecOverridesFromAssetInstances(
-          world, init_params.asset_instances_service_address_flag));
+      GetPluginSpecOverridesFromAssetInstances(world, asset_instances_client));
   adapter_options.collection_entity_local_name_to_gripper_spec =
       std::move(plugin_spec_overrides.gripper_specs);
   adapter_options.collection_entity_local_name_to_gz_plugins_spec =
@@ -552,6 +652,7 @@ absl::StatusOr<std::unique_ptr<GazeboRunner>> InitGazeboWithWorldService(
 absl::StatusOr<std::unique_ptr<GazeboRunner>> InitGazeboWithWorldService(
     std::string_view world_service_address,
     std::string_view geometry_service_address,
+    const std::shared_ptr<AssetInstancesClient>& asset_instances_client,
     std::string_view simulation_service_address,
     std::string_view simulator_name,
     simulation::WorldSdfAdapter::WorldTemplateOverrides
@@ -567,8 +668,19 @@ absl::StatusOr<std::unique_ptr<GazeboRunner>> InitGazeboWithWorldService(
 
   return InitGazeboWithWorldService(
       std::move(object_world_service_stub), std::move(geom_service_library),
-      simulation_service_address, simulator_name,
+      asset_instances_client, simulation_service_address, simulator_name,
       std::move(world_template_overrides), gazebo_service, pubsub, init_params);
+}
+
+std::string AssetInstancesReaderInterfaceUri() {
+  return absl::StrCat(
+      assets::kGrpcUriPrefix,
+      intrinsic_proto::assets::v1::AssetInstancesReader::service_full_name());
+}
+
+std::string ObjectWorldServiceInterfaceUri() {
+  return absl::StrCat(assets::kGrpcUriPrefix,
+                      ObjectWorldService::service_full_name());
 }
 
 std::string GeometryServiceInterfaceUri() {
@@ -580,6 +692,7 @@ std::string GeometryServiceInterfaceUri() {
 absl::StatusOr<std::unique_ptr<GazeboRunner>> InitGazeboWithWorldService(
     const intrinsic_proto::assets::v1::ResolvedDependency&
         intrinsic_runtime_dep,
+    const std::shared_ptr<AssetInstancesClient>& asset_instances_client,
     std::string_view simulation_service_address,
     std::string_view simulator_name,
     simulation::WorldSdfAdapter::WorldTemplateOverrides
@@ -588,23 +701,25 @@ absl::StatusOr<std::unique_ptr<GazeboRunner>> InitGazeboWithWorldService(
     const simulation::SimulatorControlService::GazeboRunnerInitParams&
         init_params) {
   INTR_ASSIGN_OR_RETURN(
-      std::shared_ptr<ObjectWorldService::Stub> object_world_service_stub,
-      simulation::details::GetObjectWorldServiceStub(intrinsic_runtime_dep));
-  INTR_ASSIGN_OR_RETURN(
-      std::shared_ptr<grpc::Channel> geometry_service_channel,
+      (auto [geometry_service_channel, object_world_service_channel]),
       assets::dependencies::
-          ConnectWithRuntimeAssetFallbackForAssetMigrationOnly(
-              intrinsic_runtime_dep, GeometryServiceInterfaceUri(),
+          ConnectManyWithRuntimeAssetFallbackForAssetMigrationOnly(
+              intrinsic_runtime_dep,
+              {GeometryServiceInterfaceUri(), ObjectWorldServiceInterfaceUri()},
               connect::UnlimitedMessageSizeGrpcChannelArgs()));
   INTR_RETURN_IF_ERROR(connect::WaitForChannelReady(
       geometry_service_channel, kGeometryServiceConnectTimeout));
+  INTR_RETURN_IF_ERROR(connect::WaitForChannelReady(
+      object_world_service_channel, kGeometryServiceConnectTimeout));
+  std::shared_ptr<ObjectWorldService::Stub> object_world_service_stub =
+      ObjectWorldService::NewStub(std::move(object_world_service_channel));
   auto geom_service_library = GetGeometryServiceGeometryLibrary(
       intrinsic_proto::geometry::GeometryService::NewStub(
           std::move(geometry_service_channel)));
 
   return InitGazeboWithWorldService(
       std::move(object_world_service_stub), std::move(geom_service_library),
-      simulation_service_address, simulator_name,
+      asset_instances_client, simulation_service_address, simulator_name,
       std::move(world_template_overrides), gazebo_service, pubsub, init_params);
 }
 
@@ -654,6 +769,64 @@ absl::StatusOr<std::string> GetSimulatorWorldIdFromSimulationService(
   return response.simulator_world_id();
 }
 
+// Starts the data logger client using the DataLogger provided by the Intrinsic
+// Runtime.
+absl::Status StartUpIntrinsicLoggerViaDependency(
+    const intrinsic_proto::assets::v1::ResolvedDependency&
+        intrinsic_runtime_dep) {
+  INTR_ASSIGN_OR_RETURN(
+      std::shared_ptr<grpc::Channel> data_logger_channel,
+      assets::dependencies::
+          ConnectWithRuntimeAssetFallbackForAssetMigrationOnly(
+              intrinsic_runtime_dep,
+              "grpc://intrinsic_proto.data_logger.DataLogger",
+              connect::UnlimitedMessageSizeGrpcChannelArgs()));
+  INTR_RETURN_IF_ERROR(connect::WaitForChannelReady(data_logger_channel));
+  return data_logger::StartUpIntrinsicLoggerViaStub(
+      intrinsic_proto::data_logger::DataLogger::NewStub(
+          std::move(data_logger_channel)));
+}
+
+// Returns a client for the AssetInstancesReader service, or nullptr if the
+// Asset Instances lookup should be skipped. Returns a shared_ptr because the
+// thread-safe client is shared across the Gazebo runner factory,
+// SimulatorControlService, and Gazebo hardware module launcher plugins.
+//
+// --skip_asset_instances_lookup_testonly disables the lookup. Otherwise,
+// --asset_instances_service_address takes precedence (e.g., for the non-Asset
+// gzserver deployment), and when running as an Asset, the AssetInstancesReader
+// provided by the Intrinsic runtime is used.
+//
+// Does not wait for the channel to become ready, so that an unavailable service
+// is handled like other Gazebo runner errors (see
+// --ignore_server_create_error_at_startup).
+absl::StatusOr<std::shared_ptr<AssetInstancesClient>>
+CreateAssetInstancesClient(
+    const std::optional<intrinsic_proto::simulation::gazebo::v1::GazeboConfig>&
+        gazebo_config) {
+  if (absl::GetFlag(FLAGS_skip_asset_instances_lookup_testonly)) {
+    return nullptr;
+  }
+  std::shared_ptr<grpc::Channel> channel;
+  if (const std::string address =
+          absl::GetFlag(FLAGS_asset_instances_service_address);
+      !address.empty()) {
+    channel = grpc::CreateCustomChannel(
+        address, grpc::InsecureChannelCredentials(),  // NOLINT(insecure)
+        connect::DefaultGrpcChannelArgs());
+  } else if (gazebo_config.has_value()) {
+    INTR_ASSIGN_OR_RETURN(
+        channel, assets::dependencies::
+                     ConnectWithRuntimeAssetFallbackForAssetMigrationOnly(
+                         gazebo_config->intrinsic_runtime(),
+                         AssetInstancesReaderInterfaceUri(),
+                         connect::DefaultGrpcChannelArgs()));
+  } else {
+    return nullptr;
+  }
+  return AssetInstancesClient::Create(std::move(channel));
+}
+
 std::unique_ptr<GazeboService> CreateGazeboServiceFromEnv() {
   const char* gz_partition_env = getenv("GZ_PARTITION");
   std::string gz_transport_partition =
@@ -666,9 +839,25 @@ std::unique_ptr<GazeboService> CreateGazeboServiceFromEnv() {
 int RunGazeboSimulationServerWithServices(int argc, char* argv[]) {
   InitIntrinsic(argv[0], argc, argv);
 
+  // Must be called before any Gz Transport node is initialized.
+  InitGzTransportEnvironment();
+
   const absl::StatusOr<intrinsic_proto::config::RuntimeContext>
       runtime_context = GetBinaryProto<intrinsic_proto::config::RuntimeContext>(
           absl::GetFlag(FLAGS_runtime_context_file));
+
+  // The service config. Only set if running as an Asset (i.e., if the runtime
+  // context could be read).
+  std::optional<intrinsic_proto::simulation::gazebo::v1::GazeboConfig>
+      gazebo_config;
+  if (runtime_context.ok()) {
+    gazebo_config.emplace();
+    if (runtime_context->has_config()) {
+      QCHECK(runtime_context->config().UnpackTo(&*gazebo_config))
+          << "Failed to unpack RuntimeContext config of type "
+          << runtime_context->config().type_url() << " to GazeboConfig.";
+    }
+  }
 
   // Block SIGINT and SIGTERM in this thread and all created threads. This
   // ensures that only the sigwait below will catch the signal and cleanly
@@ -685,8 +874,7 @@ int RunGazeboSimulationServerWithServices(int argc, char* argv[]) {
         << "Failed to block signals. Program may exit without cleaning up.";
   }
 
-  intrinsic::OpenCensusPlugin opencensus(/*service_name=*/"simulation-server",
-                                         /*use_otel_metrics=*/true);
+  intrinsic::OpenCensusPlugin opencensus(/*service_name=*/"gazebo_simulator");
 
   // Always start the gripper, camera, GPIO and SetSimulatedInputs singletons so
   // that their services are available independent of whether or not grippers or
@@ -740,32 +928,33 @@ int RunGazeboSimulationServerWithServices(int argc, char* argv[]) {
     simulator_world_id = absl::GetFlag(FLAGS_simulator_world_id_testonly);
   }
 
+  ASSIGN_OR_DIE(std::shared_ptr<AssetInstancesClient> asset_instances_client,
+                CreateAssetInstancesClient(gazebo_config));
+
   if (!simulator_world_id.empty()) {
     std::string simulator_name = "gazebo";
-    simulation::WorldSdfAdapter::WorldTemplateOverrides
-        world_template_overrides;
     if (runtime_context.ok()) {
       if (!runtime_context->name().empty()) {
         simulator_name = runtime_context->name();
       }
-      intrinsic_proto::simulation::gazebo::v1::GazeboConfig gazebo_config;
-      if (runtime_context->has_config()) {
-        QCHECK(runtime_context->config().UnpackTo(&gazebo_config))
-            << "Failed to unpack RuntimeContext config of type "
-            << runtime_context->config().type_url() << " to GazeboConfig.";
-        ASSIGN_OR_DIE(world_template_overrides,
-                      WorldTemplateOverridesFromConfig(gazebo_config));
-      }
       factory_fn =
-          [intrinsic_runtime = gazebo_config.intrinsic_runtime(),
-           simulation_service_address, simulator_name, world_template_overrides,
-           &gazebo_service, &pubsub](
+          [gazebo_config = *gazebo_config, asset_instances_client,
+           simulation_service_address, simulator_name, &gazebo_service,
+           &pubsub](
               const simulation::SimulatorControlService::GazeboRunnerInitParams&
-                  init_params) {
-            return InitGazeboWithWorldService(
-                intrinsic_runtime, simulation_service_address, simulator_name,
-                world_template_overrides, *gazebo_service, pubsub, init_params);
-          };
+                  init_params)
+          -> absl::StatusOr<std::unique_ptr<GazeboRunner>> {
+        INTR_ASSIGN_OR_RETURN(
+            simulation::WorldSdfAdapter::WorldTemplateOverrides
+                world_template_overrides,
+            WorldTemplateOverridesFromConfig(gazebo_config));
+        INTR_RETURN_IF_ERROR(
+            ApplyFlagWorldTemplateOverrides(world_template_overrides));
+        return InitGazeboWithWorldService(
+            gazebo_config.intrinsic_runtime(), asset_instances_client,
+            simulation_service_address, simulator_name,
+            world_template_overrides, *gazebo_service, pubsub, init_params);
+      };
     } else {
       const char* world_service_address_env = getenv("WORLD_SERVICE_ADDRESS");
       CHECK_NE(world_service_address_env, nullptr)
@@ -781,15 +970,20 @@ int RunGazeboSimulationServerWithServices(int argc, char* argv[]) {
       factory_fn =
           [world_service_address = std::string(world_service_address_env),
            geometry_service_address = std::string(geometry_service_address_env),
-           simulation_service_address, simulator_name, world_template_overrides,
+           asset_instances_client, simulation_service_address, simulator_name,
            &gazebo_service, &pubsub](
               const simulation::SimulatorControlService::GazeboRunnerInitParams&
-                  init_params) {
-            return InitGazeboWithWorldService(
-                world_service_address, geometry_service_address,
-                simulation_service_address, simulator_name,
-                world_template_overrides, *gazebo_service, pubsub, init_params);
-          };
+                  init_params)
+          -> absl::StatusOr<std::unique_ptr<GazeboRunner>> {
+        simulation::WorldSdfAdapter::WorldTemplateOverrides
+            world_template_overrides;
+        INTR_RETURN_IF_ERROR(
+            ApplyFlagWorldTemplateOverrides(world_template_overrides));
+        return InitGazeboWithWorldService(
+            world_service_address, geometry_service_address,
+            asset_instances_client, simulation_service_address, simulator_name,
+            world_template_overrides, *gazebo_service, pubsub, init_params);
+      };
     }
   } else {
     // Initialize with path from cmd-line flag.
@@ -802,19 +996,30 @@ int RunGazeboSimulationServerWithServices(int argc, char* argv[]) {
       .ignore_server_create_error_at_startup =
           absl::GetFlag(FLAGS_ignore_server_create_error_at_startup),
       .measure_performance = absl::GetFlag(FLAGS_measure_performance),
-      .simulator_world_id = simulator_world_id};
+      .simulator_world_id = simulator_world_id,
+      .asset_instances_client = std::move(asset_instances_client)};
   ASSIGN_OR_DIE(std::unique_ptr<simulation::SimulatorControlService> service,
                 simulation::SimulatorControlService::Create(
                     factory_fn, simulator_control_service_config));
 
-  std::unique_ptr<simulation::GazeboPerformanceLogger> performance_logger;
+  // Start the data logger. --data_logger_grpc_service_address takes precedence
+  // (e.g., for the non-Asset gzserver deployment). Otherwise, if running as an
+  // Asset, use the DataLogger provided by the Intrinsic runtime. Do not fail if
+  // the data logger is unavailable.
+  std::optional<absl::Status> start_logger_status;
   if (const std::string data_logger_address =
           absl::GetFlag(FLAGS_data_logger_grpc_service_address);
       !data_logger_address.empty()) {
-    if (absl::Status start_logger_status =
-            intrinsic::data_logger::StartUpIntrinsicLoggerViaGrpc(
-                data_logger_address);
-        start_logger_status.ok()) {
+    start_logger_status = intrinsic::data_logger::StartUpIntrinsicLoggerViaGrpc(
+        data_logger_address);
+  } else if (gazebo_config.has_value()) {
+    start_logger_status =
+        StartUpIntrinsicLoggerViaDependency(gazebo_config->intrinsic_runtime());
+  }
+
+  std::unique_ptr<simulation::GazeboPerformanceLogger> performance_logger;
+  if (start_logger_status.has_value()) {
+    if (start_logger_status->ok()) {
       absl::StatusOr<std::unique_ptr<simulation::GazeboPerformanceLogger>>
           logger_or = simulation::GazeboPerformanceLogger::CreateAndStart(
               &pubsub, /*config=*/{});
@@ -825,7 +1030,8 @@ int RunGazeboSimulationServerWithServices(int argc, char* argv[]) {
                    << logger_or.status();
       }
     } else {
-      LOG(ERROR) << "Failed to connect to data logger: " << start_logger_status;
+      LOG(ERROR) << "Failed to connect to data logger: "
+                 << *start_logger_status;
     }
   }
 
@@ -848,6 +1054,10 @@ int RunGazeboSimulationServerWithServices(int argc, char* argv[]) {
 
   LOG(INFO) << "Registering Gazebo service";
   builder.RegisterService(gazebo_service.get());
+
+  LOG(INFO) << "Registering ServiceState service";
+  GazeboServiceState service_state(service.get());
+  builder.RegisterService(&service_state);
   std::unique_ptr<grpc::Server> sim_control_server(builder.BuildAndStart());
 
   // Wait for SIGINT or SIGTERM signals to exit.

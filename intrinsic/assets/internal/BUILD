@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:go_macros.bzl", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 go_library(
     name = "assetinfointernal",
@@ -30,9 +30,11 @@ go_library(
         "//intrinsic/storage/hot_shared_state/proto:application_service_go_proto",
         "//intrinsic_sdk/intrinsic/assets:idutils",
         "//intrinsic_sdk/intrinsic/assets/errors:report",
-        "//intrinsic_sdk/intrinsic/world/proto:object_world_updates_go_proto",
+        "@intrinsic_apis//intrinsic/resources/proto:resource_handle_go_proto",
+        "@intrinsic_apis//intrinsic/resources/proto:resource_instance_go_proto",
         "@intrinsic_apis//intrinsic/resources/proto:resource_registry_go_proto",
         "@intrinsic_apis//intrinsic/util/status:extended_status_go_proto",
+        "@intrinsic_apis//intrinsic/world/proto:object_world_updates_go_proto",
         "@io_opencensus_go//trace:go_default_library",
         "@org_golang_google_grpc//codes:go_default_library",
         "@org_golang_google_grpc//status:go_default_library",

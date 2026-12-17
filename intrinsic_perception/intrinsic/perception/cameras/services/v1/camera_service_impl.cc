@@ -15,25 +15,24 @@
 #include "intrinsic/perception/cameras/services/v1/camera_service_impl.h"
 
 #include <algorithm>
-#include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
+#include "absl/algorithm/container.h"
 #include "absl/base/nullability.h"
+#include "absl/cleanup/cleanup.h"
 #include "absl/flags/flag.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/strings/str_cat.h"
-#include "absl/strings/str_join.h"
 #include "absl/strings/string_view.h"
 #include "absl/synchronization/mutex.h"
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
-#include "google/protobuf/repeated_ptr_field.h"
-#include "google/protobuf/util/message_differencer.h"
 #include "grpcpp/server_context.h"
 #include "intrinsic/perception/cameras/camera.h"
 #include "intrinsic/perception/cameras/camera_identifier.h"
@@ -44,26 +43,15 @@
 #include "intrinsic/perception/cameras/image_source_interface.h"
 #include "intrinsic/perception/cameras/sensor_information.h"
 #include "intrinsic/perception/cameras/services/v1/camera_service_utils.h"
+#include "intrinsic/perception/core/encoding.h"
 #include "intrinsic/perception/logging/sensor_image.h"
-#include "intrinsic/perception/proto/v1/camera_config.pb.h"
-#include "intrinsic/perception/proto/v1/camera_drivers.pb.h"
-#include "intrinsic/perception/proto/v1/camera_identifier.pb.h"
 #include "intrinsic/perception/proto/v1/camera_service.pb.h"
-#include "intrinsic/perception/proto/v1/capture_result.pb.h"
-#include "intrinsic/perception/proto/v1/image_buffer.pb.h"
-#include "intrinsic/perception/proto/v1/post_processing.pb.h"
-#include "intrinsic/perception/proto_conversion/v1/camera_config.h"
 #include "intrinsic/perception/proto_conversion/v1/camera_identifier.h"
 #include "intrinsic/perception/proto_conversion/v1/camera_service.h"
 #include "intrinsic/perception/proto_conversion/v1/camera_settings.h"
-#include "intrinsic/perception/proto_conversion/v1/capture_result.h"
-#include "intrinsic/perception/proto_conversion/v1/post_processing.h"
-#include "intrinsic/platform/pubsub/publisher.h"
 #include "intrinsic/platform/pubsub/pubsub.h"
 #include "intrinsic/stats/metrics_utils.h"
 #include "intrinsic/stats/scoped_span.h"
-#include "intrinsic/util/proto_time.h"
-#include "intrinsic/util/status/ret_check.h"
 #include "intrinsic/util/status/status_builder_grpc.h"
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/util/status/status_macros_grpc.h"
@@ -74,8 +62,7 @@ ABSL_FLAG(
     bool, camera_service_enable_streaming_debug_stats, false,
     "Whether to enable camera streaming debug stat collection and printing.");
 
-namespace intrinsic {
-namespace perception {
+namespace intrinsic::perception {
 
 namespace metrics_logging {
 namespace {
@@ -187,38 +174,19 @@ grpc::Status CameraServiceImpl::Capture(
     const intrinsic_proto::perception::v1::CaptureRequest* absl_nonnull request,
     intrinsic_proto::perception::v1::CaptureResponse* absl_nonnull response) {
   LOG(INFO) << "Capture: " << request->ShortDebugString();
-  if (!request->camera_config().has_identifier()) {
-    return InvalidArgumentErrorBuilderGrpc()
-           << "Capture() requires a config with a camera identifier.";
-  }
-
   const absl::Time capture_start_time = absl::Now();
-  INTR_ASSIGN_OR_RETURN_GRPC(
-      (const auto [camera_config, camera_identifier]),
-      intrinsic_proto::perception::v1::FromProto(request->camera_config()));
+  INTR_ASSIGN_OR_RETURN_GRPC(const ParsedCaptureRequest parsed_request,
+                             ParseCaptureRequest(*request));
+  INTR_RETURN_IF_ERROR_GRPC(ValidateCaptureRequestStorage(*request));
+  const CameraIdentifier& camera_identifier = parsed_request.camera_identifier;
   CaptureResult capture;
   {
     // Measure time to grab a frame from the camera.
     const stats::ScopedSpan span("Camera::Capture", context);
-
-    absl::Duration timeout = absl::Milliseconds(500);
-    if (request->has_timeout()) {
-      if (const auto status_or_timeout = ToAbslDuration(request->timeout());
-          status_or_timeout.ok()) {
-        timeout = status_or_timeout.value();
-      }
-    }
-    const CaptureArgs capture_args{
-        .timeout = timeout,
-        .sensor_ids = {request->sensor_ids().begin(),
-                       request->sensor_ids().end()},
-        .camera_config = camera_config,
-        .post_processing_by_sensor_id =
-            FromProto(request->post_processing_by_sensor_id()).first};
     INTR_ASSIGN_OR_RETURN_GRPC(const std::shared_ptr<ConcurrentCamera> camera,
                                camera_manager_->Get(camera_identifier));
-    INTR_ASSIGN_OR_RETURN_GRPC(capture,
-                               camera->Call(&Camera::Capture, capture_args));
+    INTR_ASSIGN_OR_RETURN_GRPC(
+        capture, camera->Call(&Camera::Capture, parsed_request.capture_args));
   }
   const absl::Time capture_at = capture.capture_at;
   if (request->has_context()) {
@@ -241,75 +209,24 @@ grpc::Status CameraServiceImpl::Capture(
   return grpc::Status::OK;
 }
 
-absl::StatusOr<std::shared_ptr<Publisher>>
-CameraServiceImpl::GetOrCreatePublisher(absl::string_view topic_name) {
-  absl::MutexLock lock(publisher_mutex_);
-  auto& weak_publisher_ptr = publisher_;
-  auto publisher_ptr = weak_publisher_ptr.lock();
+namespace {
 
-  if (publisher_ptr == nullptr) {
-    INTR_ASSIGN_OR_RETURN(
-        Publisher publisher,
-        pubsub_.CreatePublisher(topic_name,
-                                TopicConfig{.topic_qos = TopicConfig::Sensor}));
-    publisher_ptr = std::make_shared<Publisher>(std::move(publisher));
-    weak_publisher_ptr = publisher_ptr;
-  }
-
-  return publisher_ptr;
-}
-
-absl::StatusOr<ImageSourceInterface::CaptureCallback>
-CameraServiceImpl::GetPublishingCallback(
-    const CameraIdentifier& camera_identifier, std::string topic_name) {
-  INTR_ASSIGN_OR_RETURN(std::shared_ptr<Publisher> publisher,
-                        GetOrCreatePublisher(topic_name),
-                        _.LogError() << "Failed to create publisher.");
-  INTR_RET_CHECK(publisher != nullptr) << "Publisher is null.";
-
-  LOG(INFO) << "Generating publishing capture callback.";
-  return [publisher = std::move(publisher), topic_name = std::move(topic_name),
-          camera_identifier](const CaptureResult& capture) -> absl::Status {
-    INTR_ASSIGN_OR_RETURN(
-        intrinsic_proto::perception::v1::CaptureResult capture_result_proto,
-        intrinsic_proto::perception::v1::ToProto(capture), _.LogError());
-
-    // Do the actual publishing.
-    LOG_EVERY_N_SEC(INFO, 10)
-        << "Publishing images for camera id: " << camera_identifier
-        << " on topic: " << topic_name;
-    if (auto status =
-            publisher->Publish(capture_result_proto, capture.capture_at);
-        !status.ok()) {
-      LOG(WARNING) << "Failed to publish image for camera id: "
-                   << camera_identifier << " with error: " << status;
-    }
-
-    return absl::OkStatus();
-  };
-}
-
-absl::StatusOr<ImageSourceInterface::CaptureCallback>
-CameraServiceImpl::GetMetricsCallback(
-    const CameraIdentifier& camera_identifier) {
+ImageSourceInterface::CaptureCallback CreateMetricsCaptureCallback() {
   struct SessionStats {
     bool is_started = false;
     absl::Time last_capture_time;
   };
 
-  std::shared_ptr<SessionStats> session_stats =
-      std::make_shared<SessionStats>();
-
   LOG(INFO) << "Generating capture callback to track metrics.";
-  return [camera_identifier, session_stats = session_stats](
-             const CaptureResult& capture) -> absl::Status {
-    if (!session_stats->is_started) {
-      session_stats->last_capture_time = capture.capture_at;
-      session_stats->is_started = true;
+  return [session_stats = SessionStats{}](
+             const CaptureResult& capture) mutable -> absl::Status {
+    if (!session_stats.is_started) {
+      session_stats.last_capture_time = capture.capture_at;
+      session_stats.is_started = true;
     } else {
       absl::Duration last_capture_duration =
-          capture.capture_at - session_stats->last_capture_time;
-      session_stats->last_capture_time = capture.capture_at;
+          capture.capture_at - session_stats.last_capture_time;
+      session_stats.last_capture_time = capture.capture_at;
 
       // Record the instant rate to the OpenTelemetry metrics.
       // TODO(b/442910605): The metrics are not currently propagated to pantheon
@@ -326,60 +243,278 @@ CameraServiceImpl::GetMetricsCallback(
   };
 }
 
-absl::StatusOr<ImageSourceInterface::CaptureCallback>
-CameraServiceImpl::GetDebugLogsCallback(
-    const CameraIdentifier& camera_identifier) {
-  if (!absl::GetFlag(FLAGS_camera_service_enable_streaming_debug_stats)) {
-    return [](const CaptureResult& capture) { return absl::OkStatus(); };
-  }
-
-  struct SessionStats {
-    size_t num_frames = 0;
-    absl::Time start_time = absl::InfinitePast();
-    absl::Time last_capture_time = absl::InfinitePast();
-  };
-
-  std::shared_ptr<SessionStats> session_stats =
-      std::make_shared<SessionStats>();
-
-  LOG(INFO) << "Generating debug capture callback to track stats.";
-  return [camera_identifier, session_stats = session_stats](
-             const CaptureResult& capture) -> absl::Status {
-    if (session_stats->start_time == absl::InfinitePast()) {
-      session_stats->start_time = capture.capture_at;
-      session_stats->last_capture_time = capture.capture_at;
-    } else {
-      session_stats->num_frames++;
-      absl::Duration last_capture_duration =
-          capture.capture_at - session_stats->last_capture_time;
-      session_stats->last_capture_time = capture.capture_at;
-
-      LOG_EVERY_N_SEC(INFO, 5)
-          << "\nCamera: " << camera_identifier << "\n\tRate: "
-          << (session_stats->num_frames /
-              absl::ToDoubleSeconds(session_stats->last_capture_time -
-                                    session_stats->start_time))
-          << "Hz\n\tInstant Rate: "
-          << (1 / absl::ToDoubleSeconds(last_capture_duration))
-          << "Hz\n\tFrame count: " << session_stats->num_frames
-          << "\n\tLast capture time: " << session_stats->last_capture_time
-          << "\n\tDimensions[" << capture.sensor_images.size() << "]: "
-          << absl::StrJoin(
-                 capture.sensor_images, "\n\t\t",
-                 [](std::string* out, const auto& sensor_image) {
-                   absl::StrAppend(
-                       out, "[", sensor_image.sensor_id(),
-                       "]: ", sensor_image.Dimensions().cols, "x",
-                       sensor_image.Dimensions().rows, " => ",
-                       sensor_image.Dimensions().area(), " pixels (",
-                       (sensor_image.Dimensions().area() / 10000) / 100.0,
-                       "MP)");
-                 });
-      ;
+std::function<void()> MakeCaptureCallbackRemover(
+    std::shared_ptr<ConcurrentCamera> camera,
+    ImageSourceInterface::CallbackToken token, absl::string_view label) {
+  return [camera = std::move(camera), token = std::move(token),
+          label = std::string(label)]() {
+    if (absl::Status status = camera->Call</*error_on_disabled=*/false>(
+            &Camera::RemoveCaptureCallback, token);
+        !status.ok()) {
+      LOG(WARNING) << "Failed to remove " << label
+                   << " capture callback: " << status;
     }
+  };
+}
 
+// Applies any changed camera settings from `consumer_capture_args` to the
+// active stream and replaces an existing consumer's post-processing, sensor
+// IDs, and encoding wholesale.
+absl::Status UpdateStreamConsumer(ConcurrentCamera& camera,
+                                  CaptureArgs consumer_capture_args,
+                                  EncodingBySensorId encoding_by_sensor_id,
+                                  ConsumerStreamState& consumer_state) {
+  INTR_RETURN_IF_ERROR(
+      camera.Call(&Camera::ApplyCameraSettings,
+                  consumer_capture_args.camera_config.camera_settings));
+  INTR_RETURN_IF_ERROR(camera.Call(
+      &Camera::UpdateCaptureCallbackOptions, consumer_state.callback_token(),
+      CaptureCallbackOptions{
+          .post_processing_by_sensor_id =
+              std::move(consumer_capture_args.post_processing_by_sensor_id),
+          .sensor_ids = std::move(consumer_capture_args.sensor_ids),
+      }));
+  consumer_state.UpdateEncodingBySensorId(std::move(encoding_by_sensor_id));
+  return absl::OkStatus();
+}
+
+}  // namespace
+
+absl::StatusOr<std::function<void()>> CameraServiceImpl::StartCameraStream(
+    const StreamingSession& session, const CaptureArgs& stream_capture_args) {
+  const CameraIdentifier& camera_identifier = session.camera_identifier;
+  const std::shared_ptr<ConcurrentCamera>& camera = session.camera;
+  LOG(INFO) << "Starting streaming for camera: " << camera_identifier;
+
+  // Get the callback for uploading metrics.
+  // TODO(b/442910605): The metrics are not currently propagated to pantheon
+  ImageSourceInterface::CaptureCallback metrics_callback =
+      CreateMetricsCaptureCallback();
+  INTR_ASSIGN_OR_RETURN(
+      ImageSourceInterface::CaptureCallback base_publishing_callback,
+      CreateBaseTopicPublishingCaptureCallback(pubsub_, streaming_topic_name_));
+
+  ImageSourceInterface::CaptureCallback debug_callback;
+  if (absl::GetFlag(FLAGS_camera_service_enable_streaming_debug_stats)) {
+    debug_callback =
+        CreateDebugLogsCaptureCallback(CanonicalString(camera_identifier));
+  }
+  ImageSourceInterface::CaptureCallback session_callback =
+      [base_publishing_callback = std::move(base_publishing_callback),
+       metrics_callback = std::move(metrics_callback),
+       debug_callback = std::move(debug_callback)](
+          const CaptureResult& capture) mutable -> absl::Status {
+    INTR_RETURN_IF_ERROR(base_publishing_callback(capture));
+    INTR_RETURN_IF_ERROR(metrics_callback(capture));
+    if (debug_callback) {
+      INTR_RETURN_IF_ERROR(debug_callback(capture));
+    }
     return absl::OkStatus();
   };
+
+  INTR_ASSIGN_OR_RETURN(
+      ImageSourceInterface::CallbackToken session_callback_token,
+      camera->Call(&Camera::AddCaptureCallback, std::move(session_callback),
+                   /*options=*/std::nullopt));
+
+  std::function<void()> cleanup_session_callbacks =
+      MakeCaptureCallbackRemover(camera, session_callback_token, "session");
+
+  if (absl::Status status =
+          camera->Call(&Camera::StartStream, stream_capture_args);
+      !status.ok()) {
+    // If we failed to start the stream, remove the added session callback
+    // before returning the error.
+    cleanup_session_callbacks();
+    return status;
+  }
+
+  return
+      [camera, cleanup_session_callbacks = std::move(cleanup_session_callbacks),
+       camera_identifier]() {
+        LOG(INFO) << "Closing stream for camera: " << camera_identifier;
+        if (absl::Status status =
+                camera->Call</*error_on_disabled=*/false>(&Camera::StopStream);
+            !status.ok()) {
+          LOG(ERROR) << "Failed to stop stream: " << status;
+        }
+        cleanup_session_callbacks();
+        LOG(INFO) << "Stream closed for camera: " << camera_identifier;
+      };
+}
+
+absl::StatusOr<std::unique_ptr<ConsumerStreamState>>
+CameraServiceImpl::RegisterStreamConsumer(
+    const CameraIdentifier& camera_identifier,
+    const std::shared_ptr<ConcurrentCamera>& camera,
+    CaptureArgs consumer_capture_args,
+    EncodingBySensorId encoding_by_sensor_id) {
+  absl::MutexLock lock(streaming_mutex_);
+  if (streaming_session_.has_value() &&
+      streaming_session_->camera_identifier != camera_identifier) {
+    return absl::FailedPreconditionError(
+        "CaptureStream() with a different camera identifier is not allowed "
+        "while already streaming.");
+  }
+  if (!streaming_session_.has_value()) {
+    streaming_session_.emplace(StreamingSession{
+        .camera_identifier = camera_identifier,
+        .camera = camera,
+    });
+  } else if (streaming_session_->cleanup) {
+    INTR_RETURN_IF_ERROR(streaming_session_->camera->Call(
+        &Camera::CheckStreamSettingsCompatibility,
+        consumer_capture_args.camera_config.camera_settings));
+  }
+  const absl::Cleanup cleanup_unstarted_session =
+      [&]() ABSL_EXCLUSIVE_LOCKS_REQUIRED(streaming_mutex_) {
+        if (streaming_session_.has_value() && !streaming_session_->cleanup) {
+          streaming_session_.reset();
+        }
+      };
+
+  std::unique_ptr<ConsumerStreamState> consumer_state =
+      AllocateConsumerStreamState(streaming_topic_name_,
+                                  std::move(encoding_by_sensor_id),
+                                  streaming_session_->occupied_consumer_slots);
+  const size_t slot_index = consumer_state->slot_index();
+  absl::Cleanup release_slot_on_error =
+      [&]() ABSL_EXCLUSIVE_LOCKS_REQUIRED(streaming_mutex_) {
+        if (streaming_session_.has_value() &&
+            slot_index < streaming_session_->occupied_consumer_slots.size()) {
+          streaming_session_->occupied_consumer_slots[slot_index] = false;
+        }
+      };
+
+  INTR_ASSIGN_OR_RETURN(
+      ImageSourceInterface::CaptureCallback publishing_callback,
+      CreatePublishingCaptureCallback(pubsub_, *consumer_state));
+  INTR_ASSIGN_OR_RETURN(
+      ImageSourceInterface::CallbackToken callback_token,
+      streaming_session_->camera->Call(
+          &Camera::AddCaptureCallback, std::move(publishing_callback),
+          CaptureCallbackOptions{
+              .post_processing_by_sensor_id =
+                  std::move(consumer_capture_args.post_processing_by_sensor_id),
+              .sensor_ids = std::move(consumer_capture_args.sensor_ids),
+          }));
+  consumer_state->set_callback_token(std::move(callback_token));
+  std::function<void()> remove_consumer_callback = MakeCaptureCallbackRemover(
+      streaming_session_->camera, consumer_state->callback_token(), "consumer");
+
+  if (!streaming_session_->cleanup) {
+    CaptureArgs stream_capture_args{
+        .timeout = consumer_capture_args.timeout,
+        .sensor_ids = {},
+        .camera_config = std::move(consumer_capture_args.camera_config),
+        .post_processing_by_sensor_id = {},
+    };
+    absl::StatusOr<std::function<void()>> session_cleanup =
+        StartCameraStream(*streaming_session_, stream_capture_args);
+    if (!session_cleanup.ok()) {
+      remove_consumer_callback();
+      return session_cleanup.status();
+    }
+    streaming_session_->cleanup = *std::move(session_cleanup);
+  }
+
+  std::move(release_slot_on_error).Cancel();
+  consumer_state->set_cleanup(
+      [this, slot_index,
+       remove_consumer_callback = std::move(remove_consumer_callback)]() {
+        absl::MutexLock lock(streaming_mutex_);
+        remove_consumer_callback();
+        if (streaming_session_.has_value()) {
+          if (slot_index < streaming_session_->occupied_consumer_slots.size()) {
+            streaming_session_->occupied_consumer_slots[slot_index] = false;
+          }
+          if (!absl::c_any_of(streaming_session_->occupied_consumer_slots,
+                              [](bool occupied) { return occupied; })) {
+            streaming_session_.reset();
+          }
+        }
+      });
+
+  return consumer_state;
+}
+
+grpc::Status CameraServiceImpl::CaptureStream(
+    grpc::ServerContext* absl_nonnull context,
+    grpc::ServerReaderWriter<
+        intrinsic_proto::perception::v1::CaptureStreamResponse,
+        intrinsic_proto::perception::v1::CaptureRequest>* absl_nonnull stream) {
+  intrinsic_proto::perception::v1::CaptureRequest initial_request;
+  if (!stream->Read(&initial_request)) {
+    LOG(WARNING) << "Failed to read initial CaptureStream request.";
+    return grpc::Status::CANCELLED;
+  }
+
+  LOG(INFO) << "CaptureStream: " << initial_request.ShortDebugString();
+  if (streaming_topic_name_.empty()) {
+    return FailedPreconditionErrorBuilderGrpc().LogError()
+           << "Failed to get the instance name for the camera.";
+  }
+
+  INTR_ASSIGN_OR_RETURN_GRPC(ParsedCaptureRequest parsed_request,
+                             ParseCaptureRequest(initial_request),
+                             _.LogError());
+  WarnOnUnusedCaptureStreamFields(initial_request);
+  const CameraIdentifier& camera_identifier = parsed_request.camera_identifier;
+  INTR_ASSIGN_OR_RETURN_GRPC(const std::shared_ptr<ConcurrentCamera> camera,
+                             camera_manager_->Get(camera_identifier));
+
+  INTR_ASSIGN_OR_RETURN_GRPC(
+      std::unique_ptr<ConsumerStreamState> consumer_state,
+      RegisterStreamConsumer(camera_identifier, camera,
+                             std::move(parsed_request.capture_args),
+                             std::move(parsed_request.encoding_by_sensor_id)),
+      _.LogError());
+
+  intrinsic_proto::perception::v1::CaptureStreamResponse response_proto;
+  response_proto.set_topic_name(consumer_state->topic_name());
+
+  if (!stream->Write(response_proto)) {
+    LOG(WARNING) << "Failed to write initial response proto.";
+    return grpc::Status::CANCELLED;
+  }
+
+  intrinsic_proto::perception::v1::CaptureRequest updated_request;
+  while (stream->Read(&updated_request)) {
+    LOG(INFO) << "CaptureStream update: " << updated_request.ShortDebugString();
+    INTR_ASSIGN_OR_RETURN_GRPC(ParsedCaptureRequest parsed_update,
+                               ParseCaptureRequest(updated_request),
+                               _.LogError());
+    WarnOnUnusedCaptureStreamFields(updated_request);
+    if (parsed_update.camera_identifier != camera_identifier) {
+      return FailedPreconditionErrorBuilderGrpc().LogError()
+             << "CaptureStream() update cannot change camera identifier.";
+    }
+    INTR_RETURN_IF_ERROR_GRPC(
+        UpdateStreamConsumer(*camera, std::move(parsed_update.capture_args),
+                             std::move(parsed_update.encoding_by_sensor_id),
+                             *consumer_state))
+            .LogError()
+        << "Failed to update capture callback args";
+
+    if (!stream->Write(response_proto)) {
+      LOG(WARNING) << "Failed to write updated response proto.";
+      return grpc::Status::CANCELLED;
+    }
+  }
+
+  while (!context->IsCancelled() && stream->Write(response_proto)) {
+    // TODO(b/415118180): Keep the stream alive for legacy clients that
+    // half-close their write stream via WritesDone() after sending the initial
+    // CaptureRequest.
+    absl::SleepFor(absl::Milliseconds(100));
+  }
+
+  // When we get here, we are done with the streaming session as far as this
+  // caller is concerned. Destroying `consumer_state` removes this caller's
+  // publishing callback, and if it is the last active consumer, stops the
+  // hardware stream and resets `streaming_session_`.
+
+  return grpc::Status::OK;
 }
 
 grpc::Status CameraServiceImpl::ReadCameraSettingAccess(
@@ -468,5 +603,4 @@ grpc::Status CameraServiceImpl::UpdateCameraSetting(
   return grpc::Status::OK;
 }
 
-}  // namespace perception
-}  // namespace intrinsic
+}  // namespace intrinsic::perception

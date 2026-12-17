@@ -79,15 +79,6 @@ def _is_generated_signature(signature: Signature) -> bool:
   return False
 
 
-def _partition_message_full_name(full_name: str) -> tuple[str, str]:
-  package, _, name = full_name.rpartition(".")
-  if not package:
-    raise ValueError(f"{full_name} has an empty package")
-  if not name:
-    raise ValueError(f"{full_name} has an empty name")
-  return package, name
-
-
 @dataclasses.dataclass(kw_only=True, frozen=True)
 class FieldSpecBase:
   """Base class for all field specs.
@@ -125,7 +116,7 @@ class FieldSpec(FieldSpecBase):
       the full name of a well-known message type (see
       ProtoBuilder.get_well_known_types()).
     repeated: True if the field should be repeated (cannot be combined with
-      'optional').
+      'optional'). Do not set explicitly when using 'type=TYPE_FROM_ARG'.
     optional: True if the field should be optional (cannot be combined with
       'repeated').
     unit: Unit of the field (e.g., "m" for meters or "rad" for radian). If
@@ -160,9 +151,9 @@ class FieldSpec(FieldSpecBase):
       raise ValueError(
           "A field cannot be repeated and optional at the same time"
       )
-    if any(c.isspace() for c in self.type):
+    if any(c.isspace() for c in str(self.type)):
       raise ValueError(f"Field type '{self.type}' cannot contain whitespace")
-    if self.type.startswith("map<"):
+    if str(self.type).startswith("map<"):
       raise ValueError(
           f"FieldSpec cannot be used for map type '{self.type}'. "
           "Use MapFieldSpec instead."
@@ -214,9 +205,9 @@ class MapFieldSpec(FieldSpecBase):
 
   def __post_init__(self):
     super().__post_init__()
-    if any(c.isspace() for c in self.key_type):
+    if any(c.isspace() for c in str(self.key_type)):
       raise ValueError(f"Key type '{self.key_type}' cannot contain whitespace")
-    if any(c.isspace() for c in self.value_type):
+    if any(c.isspace() for c in str(self.value_type)):
       raise ValueError(
           f"Value type '{self.value_type}' cannot contain whitespace"
       )
@@ -350,9 +341,7 @@ class Signature:
     unconsumed = set(kwargs) - set(consumed)
     if unconsumed:
       # A TypeError on unsupported kwargs is idiomatic Python.
-      raise TypeError(
-          f"Unexpected keyword arguments: {', '.join(sorted(unconsumed))}"
-      )
+      raise TypeError(f"Unexpected keyword arguments: {sorted(unconsumed)}")
 
     return SignatureWithArgs(
         signature=self,
@@ -412,9 +401,7 @@ class Signature:
     unconsumed = set(kwargs) - set(consumed)
     if unconsumed:
       # A TypeError on unsupported kwargs is idiomatic Python.
-      raise TypeError(
-          f"Unexpected keyword arguments: {', '.join(sorted(unconsumed))}"
-      )
+      raise TypeError(f"Unexpected keyword arguments: {sorted(unconsumed)}")
 
     if blackboard_params:
       param_assignment_types = " or ".join(
@@ -423,7 +410,7 @@ class Signature:
       raise ValueError(
           f"Dynamic parameter assignments ({param_assignment_types}) cannot be"
           " used to create a fixed params message. Got parameter assignments"
-          f" for paths: {', '.join(sorted(blackboard_params))}"
+          f" for paths {sorted(blackboard_params)}"
       )
 
     return params_message
@@ -476,12 +463,14 @@ class Signature:
       raise ValueError("Signature has no return value message")
 
     pool = descriptors.create_descriptor_pool(self.file_descriptor_set)
-    descriptor = pool.FindMessageTypeByName(self.return_value_message_full_name)
-    unexpected = set(kwargs) - set(descriptor.fields_by_name)
+    msg_descriptor = pool.FindMessageTypeByName(
+        self.return_value_message_full_name
+    )
+    unexpected = set(kwargs) - set(msg_descriptor.fields_by_name)
     if unexpected:
       raise TypeError(
           "Unexpected keyword arguments (not matching field names in the"
-          f" return value message): {', '.join(sorted(unexpected))}"
+          f" return value message): {sorted(unexpected)}"
       )
 
     # Converts 'value' to a CEL expression, recursing into lists.
@@ -491,19 +480,19 @@ class Signature:
       ):
         return str(value)
       elif isinstance(value, list):
-        return f"[{', '.join(to_expr(item, key) for item in value)}]"
+        expressions = ", ".join(to_expr(item, key) for item in value)
+        return f"[{expressions}]"
       else:
         raise TypeError(
             "Expected BlackboardValue, CelExpression, str, or list thereof,"
             f" got {type(value).__name__} for '{key}'"
         )
 
-    field_exprs = [
+    field_exprs = ", ".join(
         f"{key}: {to_expr(value, key)}" for key, value in kwargs.items()
-    ]
-
+    )
     return cel.CelExpression(
-        f"{self.return_value_message_full_name}{{{', '.join(field_exprs)}}}"
+        f"{self.return_value_message_full_name}{{{field_exprs}}}"
     )
 
 
@@ -556,9 +545,7 @@ class ProtoBuilder:
       stub: The gRPC stub to be used for communication with the service.
     """
     self._stub = stub
-    self._well_known_types_loaded = False
-    self._well_known_types = proto_builder_pb2.GetWellKnownTypesResponse()
-    self._well_known_types_imports = {}
+    self.update()
 
   @classmethod
   def connect(cls, grpc_channel: grpc.Channel) -> ProtoBuilder:
@@ -658,6 +645,17 @@ class ProtoBuilder:
     """
     self._load_well_known_types()
     return list(self._well_known_types.type_names)
+
+  def update(self) -> None:
+    """Clears all locally cached types.
+
+    The types are fetched again from the proto builder service when they are
+    needed next. Call this, e.g., after installing, updating or removing assets
+    in the solution.
+    """
+    self._well_known_types_loaded = False
+    self._well_known_types = proto_builder_pb2.GetWellKnownTypesResponse()
+    self._well_known_types_imports = {}
 
   def create_message(
       self,
@@ -764,19 +762,20 @@ class ProtoBuilder:
           if isinstance(field, FieldSpec):
             if field.has_field_metadata:
               imports_to_add.add(_FIELD_METADATA_FILE)
-            used_types.add(field.type)
+            used_types.add(str(field.type))
           elif isinstance(field, MapFieldSpec):
-            used_types.add(field.value_type)
+            used_types.add(str(field.value_type))
           elif isinstance(field, DependencySpec):
             imports_to_add.add(_RESOLVED_DEPENDENCY_FILE)
             imports_to_add.add(_FIELD_METADATA_FILE)
 
     if used_types:
       self._load_well_known_types()
+      type_files = self._well_known_types_imports
 
       for used_type in used_types:
-        if used_type in self._well_known_types_imports:
-          imports_to_add.add(self._well_known_types_imports[used_type])
+        if used_type in type_files:
+          imports_to_add.add(type_files[used_type])
 
     return [f'import "{imp}";' for imp in sorted(imports_to_add)]
 
@@ -889,8 +888,9 @@ class ProtoBuilder:
       A Signature object containing the compiled descriptors and message names.
 
     Raises:
-      ValueError: If the field specs contained in the given message specs
-        do specify any args.
+      ValueError: If any field specs contained in the given message specs have
+        'arg' set, or if any field specs use types which are classified as
+        unsupported (see list_types()).
     """
 
     # Check that the passed specs do not define any args
@@ -966,8 +966,9 @@ class ProtoBuilder:
       corresponding parameter assignments.
 
     Raises:
-      ValueError: If the field specs contained in the return_value message spec
-        do specify any args.
+      ValueError: If any field specs contained in the 'return_value' message
+        spec have 'arg' set, or if any field specs use types which are
+        classified as unsupported (see list_types()).
     """
     # Create a copy of 'parameters' without args, create_signature() does not
     # accept any field specs with args.

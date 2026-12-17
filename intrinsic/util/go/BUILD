@@ -14,21 +14,7 @@
 
 # Generic language utilities for golang.
 
-load("//bazel:go_macros.bzl", "go_library")
-
-alias(
-    name = "pointer",
-    actual = "//intrinsic_sdk/intrinsic/util/go:pointer",
-    tags = ["go/intrinsic-ioc-transition-tdd"],
-    visibility = ["//intrinsic:internal_api_users"],
-)
-
-alias(
-    name = "set",
-    actual = "//intrinsic_sdk/intrinsic/util/go:set",
-    tags = ["go/intrinsic-ioc-transition-tdd"],
-    visibility = ["//intrinsic:internal_api_users"],
-)
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 go_library(
     name = "build",

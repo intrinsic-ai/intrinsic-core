@@ -16,15 +16,18 @@ package cluster
 
 import (
 	"bufio"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"text/tabwriter"
 
 	"intrinsic/assets/clientutils"
+	"intrinsic/cloud/devicemanager/version"
 	"intrinsic/skills/tools/skill/cmd/dialerutil"
 	"intrinsic/tools/inctl/auth/auth"
 	"intrinsic/tools/inctl/util/orgutil"
@@ -36,16 +39,14 @@ import (
 	grpcstatus "google.golang.org/grpc/status"
 	fmpb "google.golang.org/protobuf/types/known/fieldmaskpb"
 
-	"github.com/intrinsic-ai/insrc/incode/cloud/devicemanager/version"
-
 	assetCataloggrpcpb "intrinsic/assets/catalog/proto/v1/asset_catalog_go_proto"
 	assetCatalogpb "intrinsic/assets/catalog/proto/v1/asset_catalog_go_proto"
 	assetIDpb "intrinsic/assets/proto/id_go_proto"
 	inversiongrpcpb "intrinsic/kubernetes/inversion/v1/inversion_go_proto"
 	inversionpb "intrinsic/kubernetes/inversion/v1/inversion_go_proto"
 
-	clustermanagergrpcpb "github.com/intrinsic-ai/insrc/incode/frontend/cloud/api/v1/clustermanager_api_go_proto"
-	clustermanagerpb "github.com/intrinsic-ai/insrc/incode/frontend/cloud/api/v1/clustermanager_api_go_proto"
+	clustermanagergrpcpb "intrinsic/frontend/cloud/api/v1/clustermanager_api_go_proto"
+	clustermanagerpb "intrinsic/frontend/cloud/api/v1/clustermanager_api_go_proto"
 	clustermanageralphagrpcpb "intrinsic/frontend/cloud/api/v1alpha1/clustermanager_api_go_proto"
 )
 
@@ -70,12 +71,47 @@ type client struct {
 	alphaClient clustermanageralphagrpcpb.ClustersServiceClient
 }
 
+type pendingReplacementInfo struct {
+	SourceClusterID     string `json:"sourceClusterId,omitempty"`
+	SolutionBranchID    string `json:"solutionBranchId,omitempty"`
+	SolutionDisplayName string `json:"solutionDisplayName,omitempty"`
+	Phase               string `json:"phase"`
+	ErrorMessage        string `json:"errorMessage,omitempty"`
+}
+
 type clusterInfo struct {
-	rollback    bool
-	mode        string
-	state       string
-	currentBase string
-	currentOS   string
+	rollback           bool
+	mode               string
+	state              string
+	currentBase        string
+	currentOS          string
+	pendingReplacement *pendingReplacementInfo
+}
+
+func decodePendingReplacementPhase(phase clustermanagerpb.PendingReplacement_Phase) string {
+	switch phase {
+	case clustermanagerpb.PendingReplacement_PHASE_WAITING_FOR_CLUSTER:
+		return "WaitingForCluster"
+	case clustermanagerpb.PendingReplacement_PHASE_DEPLOYING_SOLUTION:
+		return "DeployingSolution"
+	case clustermanagerpb.PendingReplacement_PHASE_FAILED:
+		return "Failed"
+	default:
+		return "Unknown"
+	}
+}
+
+func pendingReplacementFromProto(pr *clustermanagerpb.PendingReplacement) *pendingReplacementInfo {
+	if pr == nil {
+		return nil
+	}
+	return &pendingReplacementInfo{
+		SourceClusterID:     pr.GetSourceClusterId(),
+		SolutionBranchID:    pr.GetSolutionBranchId(),
+		SolutionDisplayName: pr.GetSolutionDisplayName(),
+		Phase:               decodePendingReplacementPhase(pr.GetPhase()),
+		ErrorMessage:        pr.GetErrorMessage(),
+	}
 }
 
 // status queries the update status of a cluster
@@ -98,11 +134,12 @@ func (c *client) status(ctx context.Context) (*clusterInfo, error) {
 		return nil, fmt.Errorf("control plane not found in cluster list: %q", c.cluster)
 	}
 	info := &clusterInfo{
-		rollback:    cluster.GetRollbackAvailable(),
-		mode:        decodeUpdateMode(cluster.GetUpdateMode()),
-		state:       decodeUpdateState(cluster.GetUpdateState()),
-		currentBase: cluster.GetPlatformVersion(),
-		currentOS:   cp.GetOsVersion(),
+		rollback:           cluster.GetRollbackAvailable(),
+		mode:               decodeUpdateMode(cluster.GetUpdateMode()),
+		state:              decodeUpdateState(cluster.GetUpdateState()),
+		currentBase:        cluster.GetPlatformVersion(),
+		currentOS:          cp.GetOsVersion(),
+		pendingReplacement: pendingReplacementFromProto(cluster.GetPendingReplacement()),
 	}
 	return info, nil
 }
@@ -240,11 +277,8 @@ func (c *client) run(ctx context.Context) error {
 
 		if !skipAssetVerificationFlag {
 			_, conn, err := clientutils.DialCatalog(ctx, clientutils.DialCatalogOptions{
-				// DialCatalog is broken and wants the qualified org name
-				// Internally it's not requried due to some defaulting logic.
-				// Externally it's not required when customers can avoid using the `@` logic.
-				// But the way the code is written, it'll always work when the `@` is provided here.
-				Org: c.org + "@" + c.project,
+				Org:     c.org,
+				Project: c.project,
 			})
 			if err != nil {
 				return fmt.Errorf("dial catalog: %w", err)
@@ -473,8 +507,10 @@ runtime versions to use an older or newer build.
 Warning: Depending on the mode of the cluster (inctl cluster upgrade mode),
 the update will:
 
--   mode=automatic: be ignored, as the cluster will automatically return to the
-    latest available version.
+-   mode=automatic / automatic+accept: switch to mode=on / on+accept when
+    specific --os or --runtime versions differing from the release target (or
+    --rollback) are provided, and execute the update (or await approval in
+    on+accept).
 -   mode=on: execute right away. Make sure the cluster is safe and ready to
     upgrade. It might reboot in the process.
 -   mode=on+accept: not execute until approved by the operator or with
@@ -533,13 +569,55 @@ inctl cluster upgrade --org my_org@my-project --cluster node-fc66c2ab-5770-43b8-
 `
 
 type upgradeStatusInfo struct {
-	Project           string `json:"project"`
-	Cluster           string `json:"cluster"`
-	Mode              string `json:"mode"`
-	State             string `json:"state"`
-	RollbackAvailable bool   `json:"rollbackAvailable"`
-	Runtime           string `json:"runtime"`
-	OS                string `json:"os"`
+	Project            string                  `json:"project"`
+	Cluster            string                  `json:"cluster"`
+	Mode               string                  `json:"mode"`
+	State              string                  `json:"state"`
+	RollbackAvailable  bool                    `json:"rollbackAvailable"`
+	Runtime            string                  `json:"runtime"`
+	OS                 string                  `json:"os"`
+	PendingReplacement *pendingReplacementInfo `json:"pendingReplacement,omitempty"`
+}
+
+func formatUpgradeStatus(out io.Writer, outputType printer.OutputType, projectName, clusterName string, ui *clusterInfo) error {
+	osVer := version.TranslateOSAPIToUI(ui.currentOS)
+	runtime := ui.currentBase
+	if strings.HasPrefix(runtime, "0.0.1") {
+		// assume this is old format and needs translation
+		runtime = version.TranslateBaseAPIToUI(runtime)
+	}
+
+	if outputType == printer.OutputTypeJSON {
+		b, err := json.Marshal(upgradeStatusInfo{
+			Project:            projectName,
+			Cluster:            clusterName,
+			Mode:               ui.mode,
+			State:              ui.state,
+			RollbackAvailable:  ui.rollback,
+			Runtime:            runtime,
+			OS:                 osVer,
+			PendingReplacement: ui.pendingReplacement,
+		})
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(out, string(b))
+		return nil
+	}
+
+	w := tabwriter.NewWriter(out, 0, 0, 3, ' ', 0)
+	fmt.Fprintf(w, "project\tcluster\tmode\tstate\trollback available\truntime\tos\n")
+	fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%v\t%s\t%s\n", projectName, clusterName, ui.mode, ui.state, ui.rollback, runtime, osVer)
+	w.Flush()
+	if pr := ui.pendingReplacement; pr != nil {
+		sol := cmp.Or(pr.SolutionDisplayName, pr.SolutionBranchID)
+		if pr.ErrorMessage != "" {
+			fmt.Fprintf(out, "pending replacement: phase=%s source=%s solution=%s error=%q\n", pr.Phase, pr.SourceClusterID, sol, pr.ErrorMessage)
+		} else {
+			fmt.Fprintf(out, "pending replacement: phase=%s source=%s solution=%s\n", pr.Phase, pr.SourceClusterID, sol)
+		}
+	}
+	return nil
 }
 
 // clusterUpgradeCmd is the base command to query the upgrade state
@@ -562,35 +640,7 @@ var clusterUpgradeCmd = &cobra.Command{
 		if err != nil {
 			return fmt.Errorf("cluster status:\n%w", err)
 		}
-		osVer := version.TranslateOSAPIToUI(ui.currentOS)
-		runtime := ui.currentBase
-		if strings.HasPrefix(runtime, "0.0.1") {
-			// assume this is old format and needs translation
-			runtime = version.TranslateBaseAPIToUI(runtime)
-		}
-
-		ot := printer.GetFlagOutputType(cmd)
-		if ot == printer.OutputTypeJSON {
-			b, err := json.Marshal(upgradeStatusInfo{
-				Project:           projectName,
-				Cluster:           clusterName,
-				Mode:              ui.mode,
-				State:             ui.state,
-				RollbackAvailable: ui.rollback,
-				Runtime:           runtime,
-				OS:                osVer,
-			})
-			if err != nil {
-				return err
-			}
-			fmt.Fprintln(cmd.OutOrStdout(), string(b))
-		} else {
-			w := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
-			fmt.Fprintf(w, "project\tcluster\tmode\tstate\trollback available\truntime\tos\n")
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%v\t%s\t%s\n", projectName, clusterName, ui.mode, ui.state, ui.rollback, runtime, osVer)
-			w.Flush()
-		}
-		return nil
+		return formatUpgradeStatus(cmd.OutOrStdout(), printer.GetFlagOutputType(cmd), projectName, clusterName, ui)
 	},
 }
 
@@ -758,10 +808,11 @@ var reportCmd = &cobra.Command{
 }
 
 const clearFaultsCmdDesc = `
-Clear a platform update fault state for a specific cluster.
+Clear a platform update fault or failed pending replacement state for a specific cluster.
 
 If the cluster's update_state is 'Fault', this command will clear the fault,
-allowing further update operations.
+allowing further update operations. If the cluster has a failed pending solution
+replacement from IPC replacement, this command also dismisses that failure state.
 
 Note: If the cluster's update_mode is enabled (e.g. 'on', 'automatic'),
 clearing the fault may trigger an immediate retry of the last failed update attempt.
@@ -769,7 +820,7 @@ clearing the fault may trigger an immediate retry of the last failed update atte
 
 var clearFaultsCmd = &cobra.Command{
 	Use:   "clear-faults",
-	Short: "Clear a platform update fault state for a specific cluster",
+	Short: "Clear a platform update fault or failed replacement state for a specific cluster",
 	Long:  clearFaultsCmdDesc,
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {

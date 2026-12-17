@@ -95,6 +95,7 @@
 #include "intrinsic/motion_planning/service/motion_planner_service_utils.h"
 #include "intrinsic/motion_planning/service/nonvolatile_cache/motion_planner_nonvolatile_cache.h"
 #include "intrinsic/motion_planning/service/nonvolatile_cache/motion_planner_nonvolatile_cache_utils.h"
+#include "intrinsic/motion_planning/service/performance_core_affinity.h"
 #include "intrinsic/platform/pubsub/pubsub.h"
 #include "intrinsic/skills/internal/world_service_utils.h"
 #include "intrinsic/stats/scoped_span.h"
@@ -112,6 +113,7 @@
 #include "intrinsic/world/collision/util/make_collision_settings.h"
 #include "intrinsic/world/collision/util/make_rule_set.h"
 #include "intrinsic/world/entity_id.h"
+#include "intrinsic/world/geometry_types.h"
 #include "intrinsic/world/objects/kinematic_object_internal.h"
 #include "intrinsic/world/objects/object_world.h"
 #include "intrinsic/world/objects/object_world_proto_utils.h"
@@ -119,6 +121,7 @@
 #include "intrinsic/world/proto/collision_checker_config.pb.h"
 #include "intrinsic/world/proto/object_world_updates.pb.h"
 #include "intrinsic/world/service/objects/object_world_converter.h"
+#include "intrinsic/world/util/download_world_util.h"
 #include "intrinsic/world/world.h"
 #include "opentelemetry/common/attribute_value.h"
 #include "opentelemetry/context/runtime_context.h"
@@ -127,8 +130,6 @@
 namespace intrinsic {
 namespace {
 
-constexpr absl::Duration kStopCheckInterval = absl::Milliseconds(100);
-constexpr absl::Duration kContextRetryDelay = absl::Seconds(5);
 static const auto* const kConfigFormatString =
     new absl::ParsedFormat<'s', 's', 'f'>(
         "Cache <%s> and <%s> has a max starting robot configuration "
@@ -153,6 +154,14 @@ static const auto* const failed_plan_cache_format_string =
 static constexpr char kPubSubName[] = "motion_planning";
 static constexpr char kPlannedTrajectoryTopicName[] = "planned_trajectory";
 
+// Default maximum number of inverse kinematics solutions to compute if
+// `max_num_solutions` is not set (or set to 0) in an IK request.
+constexpr int kDefaultMaxNumIkSolutions = 8;
+using intrinsic_proto::motion_planning::v1::BatchCheckRequest;
+using intrinsic_proto::motion_planning::v1::BatchCollisionQuery;
+using intrinsic_proto::motion_planning::v1::BatchCollisionQueryResult;
+using intrinsic_proto::motion_planning::v1::BatchIkQuery;
+using intrinsic_proto::motion_planning::v1::BatchIkQueryResult;
 using intrinsic_proto::motion_planning::v1::MotionPlanningRequest;
 using intrinsic_proto::world::CreateWorldRequest;
 using intrinsic_proto::world::Objects;
@@ -293,19 +302,232 @@ absl::Status MaybeInsertMotionPlanningRequestCacheHit(
   return absl::OkStatus();
 }
 
-// Sleeps for `duration` in `kStopCheckInterval` increments, returning early if
-// `stop_token.stop_requested()` becomes true.
-void SleepForWithStopCheck(const absl::Duration duration,
-                           const StopToken& stop_token) {
-  const absl::Time deadline = absl::Now() + duration;
-  while (!stop_token.stop_requested()) {
-    const absl::Duration remaining = deadline - absl::Now();
-    if (remaining <= absl::ZeroDuration()) {
-      break;
+// Verifies that swept volume computation is permitted for the given request.
+absl::Status CheckSweptVolumeRequestAllowed(
+    const MotionPlanningRequest& request,
+    const bool enable_motion_planner_service_swept_volumes) {
+  if (request.compute_swept_volume() &&
+      !enable_motion_planner_service_swept_volumes) {
+    return absl::FailedPreconditionError(
+        "Swept volume computation is not enabled for this "
+        "MotionPlannerService instance. Unset `compute_swept_volume` in the "
+        "request.");
+  }
+  return absl::OkStatus();
+}
+// Validates the top-level arguments of a BatchCheckRequest.
+absl::Status ValidateBatchCheckRequest(const BatchCheckRequest& request) {
+  if (request.ik_queries().empty() && request.collision_queries().empty()) {
+    return absl::InvalidArgumentError(
+        "BatchCheckRequest must contain at least one IK query or collision "
+        "query.");
+  }
+  for (const auto& query : request.collision_queries()) {
+    if (query.has_collision_check_spacing() &&
+        query.collision_check_spacing() <= 0.0) {
+      return absl::InvalidArgumentError(
+          absl::StrCat("collision_check_spacing must be positive. Got ",
+                       query.collision_check_spacing()));
     }
-    absl::SleepFor(std::min(remaining, kStopCheckInterval));
+  }
+  return absl::OkStatus();
+}
+
+// Evaluates a single inverse kinematics query statelessly against the proxy and
+// robot without mutating the robot's joint positions in the object world.
+BatchIkQueryResult ExecuteSingleIkQuery(
+    const object_world::ObjectWorld& object_world,
+    const KinematicsSystemProxy& proxy,
+    const object_world::KinematicObject& robot, const BatchIkQuery& query) {
+  BatchIkQueryResult result;
+
+  if (query.max_num_solutions() < 0) {
+    result.set_success(false);
+    result.set_error_message(
+        absl::StrCat("max_num_solutions must be non-negative. Got ",
+                     query.max_num_solutions()));
+    return result;
+  }
+
+  const int max_num_solutions = query.max_num_solutions() == 0
+                                    ? kDefaultMaxNumIkSolutions
+                                    : query.max_num_solutions();
+
+  ComputeIkOptions options;
+  options.max_num_solutions = max_num_solutions;
+  options.ensure_same_branch = query.ensure_same_branch();
+  options.prefer_same_branch = query.prefer_same_branch();
+  options.disable_error_on_collisions = query.disable_error_on_collisions();
+
+  if (query.has_starting_joints()) {
+    options.seed_configuration =
+        RepeatedDoubleToVectorXd(query.starting_joints().joints());
+  }
+
+  ComputeIkDebugInformation ik_debug_info;
+  const auto ik_status_or_solutions = GetCollisionFreeIkSolutions(
+      object_world, proxy, robot, query.target(), options, &ik_debug_info);
+
+  if (!ik_status_or_solutions.ok()) {
+    result.set_success(false);
+    // The free-text message is set unconditionally, and remains the fallback
+    // for callers that hit a failure carrying no structured payload.
+    result.set_error_message(
+        std::string(ik_status_or_solutions.status().message()));
+    // Additionally surface the structured failure reason that
+    // `GetCollisionFreeIkSolutions` attaches to its status as a payload (see
+    // `CreateStatusWithIKError` / `CreateStatusWithCollisionError` in
+    // motion_planning_error_utils.h). Without this, batched callers can only
+    // classify failures by matching on `error_message`, whereas single-query
+    // `ComputeIk` callers receive this same proto as a gRPC status detail.
+    if (std::optional<intrinsic_proto::motion_planning::v1::MotionPlanningError>
+            motion_planning_error =
+                GetMotionPlanningErrorPayload(ik_status_or_solutions.status());
+        motion_planning_error.has_value()) {
+      *result.mutable_error() = std::move(*motion_planning_error);
+    }
+    return result;
+  }
+
+  result.set_success(true);
+  for (const auto& solution : ik_status_or_solutions.value()) {
+    auto* const solution_proto = result.add_solutions();
+    VectorXdToRepeatedDouble(solution, solution_proto->mutable_joints());
+  }
+
+  return result;
+}
+
+// Executes a batch of inverse kinematics queries statelessly against the
+// provided proxy and robot.
+void ExecuteBatchIkQueries(
+    const object_world::ObjectWorld& object_world,
+    const KinematicsSystemProxy& proxy,
+    const object_world::KinematicObject& robot,
+    const google::protobuf::RepeatedPtrField<BatchIkQuery>& ik_queries,
+    google::protobuf::RepeatedPtrField<BatchIkQueryResult>* const ik_results) {
+  ik_results->Reserve(ik_queries.size());
+  for (const auto& query : ik_queries) {
+    *ik_results->Add() =
+        ExecuteSingleIkQuery(object_world, proxy, robot, query);
   }
 }
+
+// Evaluates a single collision query against the proxy and robot.
+BatchCollisionQueryResult ExecuteSingleCollisionQuery(
+    const KinematicsSystemProxy& proxy,
+    const object_world::KinematicObject& robot,
+    const double default_collision_check_spacing,
+    const BatchCollisionQuery& query) {
+  BatchCollisionQueryResult result;
+
+  if (query.waypoints().empty()) {
+    result.set_success(false);
+    result.set_error_message(
+        "The input path must contain at least one joint configuration.");
+    return result;
+  }
+
+  const auto joint_positions = robot.GetJointPositions();
+  const int expected_dofs = joint_positions.ok() ? joint_positions->size()
+                                                 : proxy.GetDofLabels().size();
+  for (int i = 0; i < query.waypoints_size(); ++i) {
+    const int actual_dofs = query.waypoints(i).joints_size();
+    if (actual_dofs != expected_dofs) {
+      result.set_success(false);
+      result.set_error_message(absl::StrCat(
+          "Waypoint ", i, " has ", actual_dofs, " joints, but robot expects ",
+          expected_dofs, " joints."));
+      return result;
+    }
+  }
+
+  // A non-positive spacing is rejected for the whole request by
+  // `ValidateBatchCheckRequest` before any query is executed.
+  const double spacing = query.has_collision_check_spacing()
+                             ? query.collision_check_spacing()
+                             : default_collision_check_spacing;
+
+  if (query.waypoints_size() == 1) {
+    const auto check_status_or = CheckLimitsAndCollisionsForConfiguration(
+        proxy, RepeatedDoubleToVectorXd(query.waypoints(0).joints()));
+    if (!check_status_or.ok()) {
+      result.set_success(false);
+      result.set_error_message(std::string(check_status_or.status().message()));
+      return result;
+    }
+    result.set_success(true);
+    result.set_has_collision(!check_status_or->is_valid);
+    if (!check_status_or->is_valid) {
+      result.set_collision_debug_msg(check_status_or->debug_message);
+      if (check_status_or->error.has_value()) {
+        *result.mutable_error() = *check_status_or->error;
+      }
+    }
+  } else {
+    const auto check_status_or = CheckLimitsAndCollisionsForPointPath(
+        proxy, ToVectorXds(query.waypoints()), spacing);
+    if (!check_status_or.ok()) {
+      result.set_success(false);
+      result.set_error_message(std::string(check_status_or.status().message()));
+      return result;
+    }
+    result.set_success(true);
+    result.set_has_collision(!check_status_or->is_valid);
+    if (!check_status_or->is_valid) {
+      result.set_collision_debug_msg(check_status_or->debug_message);
+      if (check_status_or->error.has_value()) {
+        *result.mutable_error() = *check_status_or->error;
+      }
+    }
+  }
+
+  return result;
+}
+
+// Executes a batch of collision checking queries against the provided proxy.
+// Queries with 1 waypoint are evaluated as static configurations, and queries
+// with more than 1 waypoint are evaluated as linearly interpolated joint paths.
+void ExecuteBatchCollisionQueries(
+    const KinematicsSystemProxy& proxy,
+    const object_world::KinematicObject& robot,
+    const double default_collision_check_spacing,
+    const google::protobuf::RepeatedPtrField<BatchCollisionQuery>&
+        collision_queries,
+    google::protobuf::RepeatedPtrField<BatchCollisionQueryResult>* const
+        collision_results) {
+  collision_results->Reserve(collision_queries.size());
+  for (const auto& query : collision_queries) {
+    *collision_results->Add() = ExecuteSingleCollisionQuery(
+        proxy, robot, default_collision_check_spacing, query);
+  }
+}
+// LINT.IfChange(mps_asset_prod_defaults)
+// Returns the production default asset runtime configuration matching
+// `motion_planner_service_prod_config.textproto`. Returned from a function
+// rather than stored as a namespace-scope constant because
+// `MotionPlannerServiceConfig` has a non-trivial destructor.
+MotionPlannerServiceAssetRuntimeConfig DefaultProdAssetRuntimeConfig() {
+  return MotionPlannerServiceAssetRuntimeConfig{
+      .service_config =
+          MotionPlannerServiceConfig{
+              .enable_motion_planner_service_caching_fuzzy_check = true,
+              .enable_motion_planner_service_swept_volumes = false,
+              .max_diff_in_rad_for_starting_robot_configuration_threshold =
+                  0.001,
+              .flags = DefaultProdMotionPlannerFlags(),
+          },
+      .enable_motion_planner_service_caching = true,
+      .cache_size = 200,
+      .joint_tolerance_in_rad = 0.001,
+      .pose_linear_tolerance_in_m = 0.001,
+      .pose_angular_tolerance_in_rad = 0.001,
+      .enable_motion_planner_service_nonvolatile_cache = true,
+      .geometry_service_cache_size = 1000,
+  };
+}
+// LINT.ThenChange(//intrinsic_motion_planning/intrinsic/motion_planning/service/motion_planner_service_prod_config.textproto:mps_asset_prod_feature_flags)
+
 }  // namespace
 
 void FromProto(
@@ -315,13 +537,66 @@ void FromProto(
   if (proto_config.has_flags()) {
     FromProto(proto_config.flags(), config.flags);
   }
-  config.enable_motion_planner_service_caching_fuzzy_check =
-      proto_config.enable_motion_planner_service_caching_fuzzy_check();
-  config.max_diff_in_rad_for_starting_robot_configuration_threshold =
-      proto_config.joint_tolerance_in_rad();
-  if (proto_config.has_log_all_recordings()) {
-    config.log_all_recordings = proto_config.log_all_recordings();
+  if (proto_config.has_enable_motion_planner_service_caching_fuzzy_check()) {
+    config.enable_motion_planner_service_caching_fuzzy_check =
+        proto_config.enable_motion_planner_service_caching_fuzzy_check();
   }
+  if (proto_config.has_enable_motion_planner_service_swept_volumes()) {
+    config.enable_motion_planner_service_swept_volumes =
+        proto_config.enable_motion_planner_service_swept_volumes();
+  }
+  if (proto_config.has_joint_tolerance_in_rad()) {
+    config.max_diff_in_rad_for_starting_robot_configuration_threshold =
+        proto_config.joint_tolerance_in_rad();
+  }
+  if (proto_config.has_pin_to_performance_cores()) {
+    config.pin_to_performance_cores = proto_config.pin_to_performance_cores();
+  }
+}
+
+MotionPlannerServiceAssetRuntimeConfig ResolveAssetRuntimeConfig(
+    const intrinsic_proto::motion_planning::v1::MotionPlannerServiceConfig&
+        proto_config) {
+  // Start from production defaults; only fields explicitly set in
+  // `proto_config` override them below.
+  MotionPlannerServiceAssetRuntimeConfig resolved =
+      DefaultProdAssetRuntimeConfig();
+
+  FromProto(proto_config, resolved.service_config);
+  if (proto_config.has_enable_motion_planner_service_caching()) {
+    resolved.enable_motion_planner_service_caching =
+        proto_config.enable_motion_planner_service_caching();
+  }
+  if (proto_config.has_cache_size()) {
+    resolved.cache_size = proto_config.cache_size();
+  }
+  if (proto_config.has_joint_tolerance_in_rad()) {
+    resolved.joint_tolerance_in_rad = proto_config.joint_tolerance_in_rad();
+  }
+  if (proto_config.has_pose_linear_tolerance_in_m()) {
+    resolved.pose_linear_tolerance_in_m =
+        proto_config.pose_linear_tolerance_in_m();
+  }
+  if (proto_config.has_pose_angular_tolerance_in_rad()) {
+    resolved.pose_angular_tolerance_in_rad =
+        proto_config.pose_angular_tolerance_in_rad();
+  }
+  if (proto_config.has_enable_motion_planner_service_nonvolatile_cache()) {
+    resolved.enable_motion_planner_service_nonvolatile_cache =
+        proto_config.enable_motion_planner_service_nonvolatile_cache();
+  }
+  if (proto_config.has_geometry_service_cache_size()) {
+    if (proto_config.geometry_service_cache_size() > 0) {
+      resolved.geometry_service_cache_size =
+          proto_config.geometry_service_cache_size();
+    } else {
+      LOG(WARNING) << "Ignoring non-positive geometry_service_cache_size ("
+                   << proto_config.geometry_service_cache_size()
+                   << "); using default "
+                   << resolved.geometry_service_cache_size << ".";
+    }
+  }
+  return resolved;
 }
 
 absl::StatusOr<WorldAndProto>
@@ -335,16 +610,48 @@ MotionPlannerService::GetInitialWorldFromWorldService(
       World initial_world,
       skills::DownloadWorldFromObjectWorldService(
           world_id, *object_world_service_, /*geolib=*/nullptr));
+  return MakeWorldAndProto(std::move(initial_world));
+}
+
+absl::StatusOr<WorldAndProto> MotionPlannerService::MakeWorldAndProto(
+    World world) {
   LOG(INFO) << "Serializing initial world proto...";
-  INTR_ASSIGN_OR_RETURN(
-      intrinsic_proto::world::internal::World initial_world_proto,
-      initial_world.Serialize());
+  INTR_ASSIGN_OR_RETURN(intrinsic_proto::world::internal::World world_proto,
+                        world.Serialize());
   if (geometry_library_ != nullptr) {
-    INTR_RETURN_IF_ERROR(skills::DeserializeWorldGeometries(
-        initial_world, geometry_library_->Deserializer()));
+    INTR_RETURN_IF_ERROR(intrinsic::DeserializeWorldGeometries(
+        world, geometry_library_->Deserializer(), kKindCollisionGeometry));
   }
-  return WorldAndProto{.world = std::move(initial_world),
-                       .world_proto = std::move(initial_world_proto)};
+  return WorldAndProto{.world = std::move(world),
+                       .world_proto = std::move(world_proto)};
+}
+
+absl::StatusOr<WorldAndProto>
+MotionPlannerService::GetWorldAndProtoForBatchCheck(
+    const BatchCheckRequest& request) {
+  switch (request.world_source_case()) {
+    case BatchCheckRequest::kWorldSnapshot: {
+      // The snapshot is provided by the caller, so failing to construct a
+      // world from it is an invalid argument, whatever the underlying error
+      // code.
+      absl::StatusOr<World> world = skills::CreateWorldFromObjectWorldProto(
+          request.world_snapshot(), /*geolib=*/nullptr);
+      if (!world.ok()) {
+        return absl::InvalidArgumentError(
+            absl::StrCat("Invalid world_snapshot: ", world.status().message()));
+      }
+      return MakeWorldAndProto(*std::move(world));
+    }
+    case BatchCheckRequest::kWorldId:
+      if (request.world_id().empty()) {
+        return absl::InvalidArgumentError("world_id must not be empty.");
+      }
+      return GetInitialWorldFromWorldService(request.world_id());
+    case BatchCheckRequest::WORLD_SOURCE_NOT_SET:
+      break;
+  }
+  return absl::InvalidArgumentError(
+      "One of world_id or world_snapshot must be set.");
 }
 
 absl::Status
@@ -399,57 +706,18 @@ MotionPlannerService::Create(
         plan_trajectory_nonvolatile_cache,
     const MotionPlannerServiceConfig& mps_config,
     std::optional<std::string> mps_asset_version,
-    const StructuredLoggingClient* logger_client) {
-  INTR_ASSIGN_OR_RETURN(auto motion_planner,
+    const StructuredLoggingClient* logger_client
+) {
+  INTR_ASSIGN_OR_RETURN(std::unique_ptr<MotionPlanner> motion_planner,
                         MotionPlanner::Create(mps_config.flags));
-
-  MotionPlannerServiceConfig actual_config = mps_config;
-  // Tracks if the logger context was successfully retrieved synchronously.
-  // If false and a logger client is provided, we will start a background
-  // thread in the constructor to retry context resolution asynchronously.
-  bool context_resolved = false;
-  if (logger_client != nullptr) {
-    auto context_or = logger_client->GetLoggerContext();
-    if (context_or.ok()) {
-      actual_config.organization_id = context_or->organization_id();
-      actual_config.workcell_name = context_or->workcell_name();
-      LOG(INFO) << "Using organization ID " << actual_config.organization_id
-                << " and workcell name " << actual_config.workcell_name
-                << " from logger context"
-                << (mps_asset_version.has_value()
-                        ? absl::StrCat(" and asset version ",
-                                       *mps_asset_version)
-                        : "")
-                << ".";
-      context_resolved = true;
-    } else {
-      // TODO (b/533110833) Remove the static flags for organization ID and
-      // workcell in MPS config Fallback to static config values if dynamic
-      // query fails.
-      actual_config.organization_id = mps_config.organization_id;
-      actual_config.workcell_name = mps_config.workcell_name;
-      LOG(WARNING)
-          << "Failed to retrieve organization ID and workcell name from logger "
-          << "context. Using static values from MPS config"
-          << (mps_asset_version.has_value()
-                  ? absl::StrCat(" (asset version: ", *mps_asset_version, ")")
-                  : "")
-          << ".";
-    }
-  }
-
-  if (actual_config.organization_id.empty()) {
-    LOG(WARNING) << "Organization ID is empty; logging will be disabled.";
-  }
-  if (actual_config.workcell_name.empty()) {
-    LOG(WARNING) << "Workcell Name is empty; logging will be disabled.";
-  }
 
   return absl::WrapUnique(new MotionPlannerService(
       object_world_service, geometry_library, std::move(motion_planner),
       mps_asset_id_name, std::move(plan_trajectory_cache),
-      std::move(plan_trajectory_nonvolatile_cache), actual_config,
-      mps_asset_version, logger_client, context_resolved));
+      std::move(plan_trajectory_nonvolatile_cache), mps_config,
+      mps_asset_version,
+      logger_client
+      ));
 }
 
 MotionPlannerService::MotionPlannerService(
@@ -463,7 +731,8 @@ MotionPlannerService::MotionPlannerService(
         plan_trajectory_nonvolatile_cache,
     const MotionPlannerServiceConfig& mps_config,
     std::optional<std::string> mps_asset_version,
-    const StructuredLoggingClient* logger_client, bool context_resolved)
+    const StructuredLoggingClient* logger_client
+    )
     : object_world_service_(object_world_service),
       geometry_library_(geometry_library),
       mps_config_(mps_config),
@@ -476,33 +745,14 @@ MotionPlannerService::MotionPlannerService(
           pubsub_.CreatePublisher(kPlannedTrajectoryTopicName, TopicConfig())
               .value()),
       mps_asset_version_(mps_asset_version),
-      mps_asset_id_name_(std::string(mps_asset_id_name)),
-      organization_id_(mps_config.organization_id),
-      workcell_name_(mps_config.workcell_name) {
+      mps_asset_id_name_(std::string(mps_asset_id_name))
+{
   LOG(INFO) << "enable_motion_planner_service_caching_fuzzy_check: "
             << mps_config.enable_motion_planner_service_caching_fuzzy_check;
+  LOG(INFO) << "enable_motion_planner_service_swept_volumes: "
+            << mps_config.enable_motion_planner_service_swept_volumes;
   LOG(INFO) << "publishing trajectories on topic: "
             << kPlannedTrajectoryTopicName;
-
-  if (logger_client != nullptr && !context_resolved) {
-    context_fetcher_thread_ =
-        std::make_unique<Thread>([this, logger_client](StopToken stop_token) {
-          while (!stop_token.stop_requested()) {
-            auto context_or = logger_client->GetLoggerContext();
-            if (context_or.ok()) {
-              absl::WriterMutexLock lock(&context_mutex_);
-              organization_id_ = context_or->organization_id();
-              workcell_name_ = context_or->workcell_name();
-              LOG(INFO) << "Dynamically resolved logger context: org_id="
-                        << organization_id_ << ", workcell=" << workcell_name_;
-              break;
-            }
-            // Sleep in `kStopCheckInterval` increments to ensure the thread
-            // exits immediately during service shutdown.
-            SleepForWithStopCheck(kContextRetryDelay, stop_token);
-          }
-        });
-  }
 }
 absl::Status MotionPlannerService::ComputeSweptVolumeAndAssignToResponse(
     const World& world, const RobotCollectionsEntityId& robot_id,
@@ -548,10 +798,26 @@ MotionPlannerService::ConvertPlanTrajectoryResultToTrajectoryPlanningResponse(
   return absl::OkStatus();
 }
 
+void MotionPlannerService::ConditionallyPinCurrentThreadToPerformanceCores()
+    const {
+  if (!mps_config_.pin_to_performance_cores) {
+    return;
+  }
+  thread_local bool has_attempted_pinning = false;
+  if (has_attempted_pinning) {
+    return;
+  }
+  has_attempted_pinning = true;
+  TryPinCurrentThreadToPerformanceCores();
+}
+
 ::grpc::Status MotionPlannerService::PlanTrajectoryInternal(
     grpc::ServerContext* context, const MotionPlanningRequest* request,
     intrinsic_proto::motion_planning::v1::TrajectoryPlanningResponse* response,
     std::optional<RunTimeMotionPlannerFlags> run_time_flags) {
+  ConditionallyPinCurrentThreadToPerformanceCores();
+  INTR_RETURN_IF_ERROR_GRPC(CheckSweptVolumeRequestAllowed(
+      *request, mps_config_.enable_motion_planner_service_swept_volumes));
   TimingDebugLogger logger("PlanTrajectoryInternal");
   std::string cache_hit = "no";
   std::optional<std::string> optional_mps_asset_version = std::nullopt;
@@ -751,7 +1017,10 @@ MotionPlannerService::ConvertPlanTrajectoryResultToTrajectoryPlanningResponse(
 ::grpc::Status MotionPlannerService::PlanPath(
     ::grpc::ServerContext* context, const MotionPlanningRequest* request,
     intrinsic_proto::motion_planning::v1::PathPlanningResponse* response) {
+  ConditionallyPinCurrentThreadToPerformanceCores();
   const stats::ScopedSpan span("MotionPlannerService/PlanPath", context);
+  INTR_RETURN_IF_ERROR_GRPC(CheckSweptVolumeRequestAllowed(
+      *request, mps_config_.enable_motion_planner_service_swept_volumes));
   TimingDebugLogger logger("MotionPlannerService::PlanPath");
   std::string cache_hit = "no";
 
@@ -831,93 +1100,104 @@ MotionPlannerService::ConvertPlanTrajectoryResultToTrajectoryPlanningResponse(
     ::grpc::ServerContext* context,
     const intrinsic_proto::motion_planning::v1::IkRequest* request,
     intrinsic_proto::motion_planning::v1::IkResponse* response) {
+  ConditionallyPinCurrentThreadToPerformanceCores();
   const stats::ScopedSpan span("MotionPlannerService/ComputeIk", context);
-  // Return error early for invalid max_num_solutions before doing any further
-  // computations.
-  if (request->max_num_solutions() < 0) {
-    return ToGrpcStatus(absl::InvalidArgumentError(
-        absl::StrCat("max_num_solutions must be non-negative. Got ",
-                     request->max_num_solutions())));
-  }
+  const absl::Status status = ComputeIkInternal(
+      *request,
+      *response);
+
+  return ToGrpcStatus(AddTypeUrlPrefixToPayload(status));
+}
+
+absl::Status MotionPlannerService::ComputeIkInternal(
+    const intrinsic_proto::motion_planning::v1::IkRequest& request,
+    intrinsic_proto::motion_planning::v1::IkResponse& response) {
+  // Download the world from the world service if `max_num_solutions` is valid.
+  absl::StatusOr<WorldAndProto> initial_world_and_proto =
+      (request.max_num_solutions() >= 0)
+          ? GetInitialWorldFromWorldService(request.world_id())
+          : absl::InvalidArgumentError(
+                absl::StrCat("max_num_solutions must be non-negative. Got ",
+                             request.max_num_solutions()));
+
+  INTR_RETURN_IF_ERROR(initial_world_and_proto.status());
+
   // Get maximum number of IK solutions that should be sampled for each pose
-  // from the request. Defaults to 8 if not provided.
-  const int max_num_solutions =
-      request->max_num_solutions() == 0 ? 8 : request->max_num_solutions();
+  // from the request. Defaults to `kDefaultMaxNumIkSolutions` if not provided.
+  const int max_num_solutions = request.max_num_solutions() == 0
+                                    ? kDefaultMaxNumIkSolutions
+                                    : request.max_num_solutions();
 
-  // Download the world from the world service.
-  INTR_ASSIGN_OR_RETURN_GRPC(
-      WorldAndProto initial_world_and_proto,
-      GetInitialWorldFromWorldService(request->world_id()));
-
-  INTR_ASSIGN_OR_RETURN_GRPC(
-      std::unique_ptr<object_world::ObjectWorld> object_world,
-      GetObjectWorldView(initial_world_and_proto.world));
+  INTR_ASSIGN_OR_RETURN(std::unique_ptr<object_world::ObjectWorld> object_world,
+                        GetObjectWorldView(initial_world_and_proto->world));
 
   // Unpack the robot information from the request.
-  INTR_ASSIGN_OR_RETURN_GRPC(
-      object_world::KinematicObject * robot,
-      GetRobot(request->robot_reference(), object_world.get()));
+  INTR_ASSIGN_OR_RETURN(
+      object_world::KinematicObject* const robot,
+      GetRobot(request.robot_reference(), object_world.get()));
 
   // Set dof values for the robot if provided.
-  if (request->has_starting_joints()) {
-    eigenmath::VectorXd starting_joints =
-        RepeatedDoubleToVectorXd(request->starting_joints().joints());
-    INTR_RETURN_IF_ERROR_GRPC(robot->SetJointPositions(starting_joints));
+  if (request.has_starting_joints()) {
+    const eigenmath::VectorXd starting_joints =
+        RepeatedDoubleToVectorXd(request.starting_joints().joints());
+    INTR_RETURN_IF_ERROR(robot->SetJointPositions(starting_joints));
   }
 
   // Keep proxy construction and usage within this block so that we don't
   // incur the cost of setting up the proxy if collision checking is not going
   // to be used.
   const bool collision_checking_enabled =
-      request->has_collision_settings()
-          ? !request->collision_settings().disable_collision_checking()
+      request.has_collision_settings()
+          ? !request.collision_settings().disable_collision_checking()
           : false;
 
   intrinsic_proto::RuleSet rule_set;
   if (collision_checking_enabled) {
-    INTR_ASSIGN_OR_RETURN_GRPC(
-        rule_set, MakeRuleSet(request->collision_settings(), *object_world));
+    INTR_ASSIGN_OR_RETURN(
+        rule_set, MakeRuleSet(request.collision_settings(), *object_world));
   }
   // TODO(b/338108549): We only use the proxy for validation, not FK/IK. It
   // should not be necessary to require non branching structures.
-  INTR_ASSIGN_OR_RETURN_GRPC(
+  INTR_ASSIGN_OR_RETURN(
       std::unique_ptr<KinematicsSystemProxy> proxy,
       GetProxyForPathPlanning(
-          *object_world, *robot, request->collision_checker_config(), rule_set,
+          *object_world, *robot, request.collision_checker_config(), rule_set,
           /*require_ik_and_fk=*/true, !collision_checking_enabled));
   if (!proxy) {
-    return ToGrpcStatus(absl::InternalError(
+    return absl::InternalError(
         "An unexpected error occurred during ComputeIk. No "
         "validation proxy available for inverse kinematic solution "
-        "validation."));
+        "validation.");
   }
   ComputeIkDebugInformation ik_debug_info;
-  auto request_result = GetCollisionFreeIkSolutions(
-      *object_world, *proxy, *robot, request->target(),
-      {
-          .max_num_solutions = max_num_solutions,
-          .ensure_same_branch = request->ensure_same_branch(),
-          .prefer_same_branch = request->prefer_same_branch(),
-          .disable_error_on_collisions = request->disable_error_on_collisions(),
-      },
-      &ik_debug_info);
+  const absl::StatusOr<std::vector<eigenmath::VectorXd>> request_result =
+      GetCollisionFreeIkSolutions(
+          *object_world, *proxy, *robot, request.target(),
+          {
+              .max_num_solutions = max_num_solutions,
+              .ensure_same_branch = request.ensure_same_branch(),
+              .prefer_same_branch = request.prefer_same_branch(),
+              .disable_error_on_collisions =
+                  request.disable_error_on_collisions(),
+          },
+          &ik_debug_info);
+  INTR_ASSIGN_OR_RETURN(const std::vector<eigenmath::VectorXd>& ik_solutions,
+                        request_result);
 
-  if (!request_result.ok()) {
-    return ToGrpcStatus(AddTypeUrlPrefixToPayload(request_result.status()));
-  }
-  std::vector<eigenmath::VectorXd> ik_solutions = request_result.value();
-
-  for (const auto& solution : ik_solutions) {
-    auto* solution_proto = response->add_solutions();
+  for (const eigenmath::VectorXd& solution : ik_solutions) {
+    intrinsic_proto::icon::JointVec* const solution_proto =
+        response.add_solutions();
     VectorXdToRepeatedDouble(solution, solution_proto->mutable_joints());
   }
-  return grpc::Status::OK;
+
+  return absl::OkStatus();
 }
 
 ::grpc::Status MotionPlannerService::ComputeFk(
     ::grpc::ServerContext* context,
     const intrinsic_proto::motion_planning::v1::FkRequest* request,
     intrinsic_proto::motion_planning::v1::FkResponse* response) {
+  ConditionallyPinCurrentThreadToPerformanceCores();
   const stats::ScopedSpan span("MotionPlannerService/ComputeFk", context);
   // Download the world from the world service.
   INTR_ASSIGN_OR_RETURN_GRPC(
@@ -961,6 +1241,7 @@ MotionPlannerService::ConvertPlanTrajectoryResultToTrajectoryPlanningResponse(
     ::grpc::ServerContext* context,
     const intrinsic_proto::motion_planning::v1::CheckCollisionsRequest* request,
     intrinsic_proto::motion_planning::v1::CheckCollisionsResponse* response) {
+  ConditionallyPinCurrentThreadToPerformanceCores();
   const stats::ScopedSpan span("MotionPlannerService/CheckCollisions", context);
   // Download the world from the world service.
   INTR_ASSIGN_OR_RETURN_GRPC(
@@ -1000,6 +1281,9 @@ MotionPlannerService::ConvertPlanTrajectoryResultToTrajectoryPlanningResponse(
                          *proxy, ToVectorXds(request->waypoint()).front()));
     response->set_has_collision(!result.is_valid);
     response->set_collision_debug_msg(result.debug_message);
+    if (!result.is_valid && result.error.has_value()) {
+      *response->mutable_error() = *result.error;
+    }
   } else {
     // Path validation
     INTR_ASSIGN_OR_RETURN_GRPC(
@@ -1008,6 +1292,67 @@ MotionPlannerService::ConvertPlanTrajectoryResultToTrajectoryPlanningResponse(
                          mps_config_.flags.default_collision_check_spacing));
     response->set_has_collision(!result.is_valid);
     response->set_collision_debug_msg(result.debug_message);
+    if (!result.is_valid && result.error.has_value()) {
+      *response->mutable_error() = *result.error;
+    }
+  }
+
+  return grpc::Status::OK;
+}
+
+::grpc::Status MotionPlannerService::BatchCheck(
+    ::grpc::ServerContext* context,
+    const intrinsic_proto::motion_planning::v1::BatchCheckRequest* request,
+    intrinsic_proto::motion_planning::v1::BatchCheckResponse* response) {
+  ConditionallyPinCurrentThreadToPerformanceCores();
+  const stats::ScopedSpan span("MotionPlannerService/BatchCheck", context);
+
+  INTR_RETURN_IF_ERROR_GRPC(ValidateBatchCheckRequest(*request));
+
+  // Load the world, the object world view and the robot once for the whole
+  // batch; all queries are evaluated against them.
+  INTR_ASSIGN_OR_RETURN_GRPC(WorldAndProto initial_world_and_proto,
+                             GetWorldAndProtoForBatchCheck(*request));
+
+  INTR_ASSIGN_OR_RETURN_GRPC(
+      const std::unique_ptr<object_world::ObjectWorld> object_world,
+      GetObjectWorldView(initial_world_and_proto.world));
+
+  INTR_ASSIGN_OR_RETURN_GRPC(
+      const object_world::KinematicObject* const robot,
+      GetRobot(request->robot_reference(), object_world.get()));
+
+  const bool collision_checking_enabled =
+      !request->collision_settings().disable_collision_checking();
+
+  intrinsic_proto::RuleSet rule_set;
+  if (collision_checking_enabled) {
+    INTR_ASSIGN_OR_RETURN_GRPC(
+        rule_set, MakeRuleSet(request->collision_settings(), *object_world));
+  }
+
+  // The proxy is only required to support IK/FK if there are IK queries.
+  const bool require_ik_and_fk = request->ik_queries_size() > 0;
+  INTR_ASSIGN_OR_RETURN_GRPC(
+      const std::unique_ptr<KinematicsSystemProxy> proxy,
+      GetProxyForPathPlanning(*object_world, *robot,
+                              request->collision_checker_config(), rule_set,
+                              require_ik_and_fk, !collision_checking_enabled));
+  if (proxy == nullptr) {
+    return ToGrpcStatus(absl::InternalError(
+        "An unexpected error occurred during BatchCheck. No validation proxy "
+        "available."));
+  }
+
+  if (request->ik_queries_size() > 0) {
+    ExecuteBatchIkQueries(*object_world, *proxy, *robot, request->ik_queries(),
+                          response->mutable_ik_results());
+  }
+
+  if (request->collision_queries_size() > 0) {
+    ExecuteBatchCollisionQueries(
+        *proxy, *robot, mps_config_.flags.default_collision_check_spacing,
+        request->collision_queries(), response->mutable_collision_results());
   }
 
   return grpc::Status::OK;

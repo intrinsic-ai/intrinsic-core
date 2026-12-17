@@ -63,7 +63,8 @@
   if (ABSL_PREDICT_FALSE(!statusor.ok())) {                                  \
     ::intrinsic::StatusBuilderGrpc _(::intrinsic::StatusBuilder(             \
         std::move(statusor).status(), INTRINSIC_LOC));                       \
-    (void)_; /* error_expression is allowed to not use this variable */      \
+    /* error_expression is allowed to not use or mutate `_`. */              \
+    ::intrinsic::status_macro_grpc_internal::IgnoreStatusBuilderGrpc(_);     \
     return (error_expression);                                               \
   }                                                                          \
   {                                                                          \
@@ -79,6 +80,8 @@
 
 namespace intrinsic {
 namespace status_macro_grpc_internal {
+
+inline void IgnoreStatusBuilderGrpc(StatusBuilderGrpc& /*builder*/) {}
 
 // Provides a conversion to bool so that it can be used inside an if
 // statement that declares a variable.

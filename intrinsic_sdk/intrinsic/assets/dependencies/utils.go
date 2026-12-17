@@ -37,7 +37,7 @@ import (
 	dasgrpcpb "intrinsic/assets/data/proto/v1/data_assets_go_proto"
 	daspb "intrinsic/assets/data/proto/v1/data_assets_go_proto"
 	fieldmetadatapb "intrinsic/assets/proto/field_metadata_go_proto"
-	gcpb "intrinsic/assets/proto/v1/grpc_connection_go_proto" 
+	gcpb "intrinsic/assets/proto/v1/grpc_connection_go_proto"
 	rdpb "intrinsic/assets/proto/v1/resolved_dependency_go_proto"
 )
 
@@ -53,17 +53,16 @@ var (
 
 // Connect creates a gRPC connection for communicating with the provider of the specified interface.
 //
-// It also returns a new context that includes any needed metadata for communicating with the
-// provider. Insecure transport credentials are configured by default and can be overridden by
+// Connection metadata headers are injected into every unary and streaming RPC on the returned
+// *grpc.ClientConn via client interceptors, overwriting any colliding outgoing metadata keys from
+// per-RPC contexts or caller interceptors while preserving unrelated keys. The provided ctx is
+// used only for logging during connection setup and does not govern the connection lifetime or
+// outgoing RPCs. Insecure transport credentials are configured by default and can be overridden by
 // passing additional grpc.DialOption values in opts.
-func Connect(ctx context.Context, dep *rdpb.ResolvedDependency, iface string, opts ...grpc.DialOption) (*grpc.ClientConn, context.Context, error) {
-	ifaceProto, err := findInterface(dep, iface)
+func Connect(ctx context.Context, dep *rdpb.ResolvedDependency, iface string, opts ...grpc.DialOption) (*grpc.ClientConn, error) {
+	connection, err := getGRPCConnection(dep, iface)
 	if err != nil {
-		return nil, nil, err
-	}
-	connection := ifaceProto.GetGrpc().GetConnection()
-	if connection == nil {
-		return nil, nil, fmt.Errorf("%w: %q", errNotGRPC, iface)
+		return nil, err
 	}
 
 	log.InfoContextf(ctx, "Connecting to interface %q", iface)
@@ -78,9 +77,9 @@ func Connect(ctx context.Context, dep *rdpb.ResolvedDependency, iface string, op
 // it falls back to using the runtime asset instance connection details. Insecure transport
 // credentials are configured by default and can be overridden by passing additional
 // grpc.DialOption values in opts.
-func ConnectWithRuntimeAssetFallbackForAssetMigrationOnly(ctx context.Context, dep *rdpb.ResolvedDependency, iface string, opts ...grpc.DialOption) (*grpc.ClientConn, context.Context, error) {
+func ConnectWithRuntimeAssetFallbackForAssetMigrationOnly(ctx context.Context, dep *rdpb.ResolvedDependency, iface string, opts ...grpc.DialOption) (*grpc.ClientConn, error) {
 	// Proceed with the standard Connect if no error occurred and connection info is populated.
-	if ifaceProto, err := findInterface(dep, iface); err == nil && ifaceProto.GetGrpc().GetConnection() != nil {
+	if _, err := getGRPCConnection(dep, iface); err == nil {
 		return Connect(ctx, dep, iface, opts...)
 	}
 
@@ -179,6 +178,23 @@ func findInterface(dep *rdpb.ResolvedDependency, iface string) (*rdpb.ResolvedDe
 		return nil, fmt.Errorf("%w: (want %q, %s)", errMissingInterface, iface, explanation)
 	}
 	return ifaceProto, nil
+}
+
+// getGRPCConnection returns the GrpcConnection for the specified gRPC interface.
+//
+// Returns errMissingInterface if iface is not present in dep, and errNotGRPC if it is not a gRPC
+// interface with connection information. The returned message is owned by dep; clone it before
+// modifying.
+func getGRPCConnection(dep *rdpb.ResolvedDependency, iface string) (*gcpb.GrpcConnection, error) {
+	ifaceProto, err := findInterface(dep, iface)
+	if err != nil {
+		return nil, err
+	}
+	connection := ifaceProto.GetGrpc().GetConnection()
+	if connection == nil {
+		return nil, fmt.Errorf("%w: %q", errNotGRPC, iface)
+	}
+	return connection, nil
 }
 
 func makeDefaultDataAssetsClient() (dasgrpcpb.DataAssetsClient, *grpc.ClientConn, error) {

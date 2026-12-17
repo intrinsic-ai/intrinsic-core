@@ -13,7 +13,7 @@
 # limitations under the License.
 
 load("//bazel:cc_macros.bzl", "cc_binary", "cc_library")
-load("//bazel:cc_oci_image.bzl", "cc_oci_image")
+load("//intrinsic_sdk/bazel:cc_oci_image.bzl", "cc_oci_image")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -39,7 +39,6 @@ cc_binary(
         "//intrinsic_sdk/intrinsic/platform/pubsub/zenoh_util:zenoh_handle",
         "@abseil-cpp//absl/flags:flag",
         "@abseil-cpp//absl/log",
-        "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/strings:string_view",
         "@com_github_nlohmann_json//:json",

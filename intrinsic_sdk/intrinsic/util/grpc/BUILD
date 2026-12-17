@@ -15,8 +15,8 @@
 """Helper utilities for applications using grpc."""
 
 load("//bazel:cc_macros.bzl", "cc_library")
-load("//bazel:go_macros.bzl", "go_library")
 load("//bazel:python.bzl", "py_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 package(
     default_visibility = ["//visibility:public"],
@@ -37,7 +37,6 @@ cc_library(
     srcs = ["auth.cc"],
     hdrs = ["auth.h"],
     deps = [
-        "//intrinsic_sdk/intrinsic/config:environments_cc",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
@@ -50,7 +49,6 @@ py_library(
     srcs = ["auth.py"],
     deps = [
         ":userconfig",
-        "//intrinsic_sdk/intrinsic/config:environments_py",
         "//intrinsic_sdk/intrinsic/kubernetes/acl/py:jwt",
         "@ai_intrinsic_sdks_pip_deps//retrying",
         "@com_github_grpc_grpc//src/python/grpcio/grpc:grpcio",
@@ -62,7 +60,6 @@ py_library(
     srcs = ["dialerutil.py"],
     deps = [
         ":auth_py",
-        "//intrinsic_sdk/intrinsic/config:environments_py",
         "//intrinsic_sdk/intrinsic/kubernetes/acl/py:identity",
         "//intrinsic_sdk/intrinsic/kubernetes/acl/py:jwt",
         "@com_github_grpc_grpc//src/python/grpcio/grpc:grpcio",
@@ -105,16 +102,35 @@ cc_library(
 )
 
 cc_library(
-    name = "connection_cache",
-    hdrs = ["connection_cache.h"],
+    name = "generic_channel_cache",
+    hdrs = ["generic_channel_cache.h"],
+    visibility = [
+        "//intrinsic_sdk/intrinsic/assets/dependencies:__pkg__",
+        "//intrinsic_sdk/intrinsic/util/grpc:__pkg__",
+    ],
+    deps = [
+        "//intrinsic_sdk/third_party/simple_lru_cache",
+        "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/hash",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/synchronization",
+        "@abseil-cpp//absl/time",
+        "@com_github_grpc_grpc//:grpc++",
+    ],
+)
+
+cc_library(
+    name = "channel_cache",
+    srcs = ["channel_cache.cc"],
+    hdrs = ["channel_cache.h"],
     deps = [
         ":channel",
         ":connection_params",
-        "//intrinsic_sdk/intrinsic/util/status:status_macros",
-        "@abseil-cpp//absl/base:core_headers",
-        "@abseil-cpp//absl/container:flat_hash_map",
+        ":generic_channel_cache",
+        "//intrinsic_sdk/intrinsic/connect/cc/grpc:channel",
         "@abseil-cpp//absl/status:statusor",
-        "@abseil-cpp//absl/synchronization",
+        "@abseil-cpp//absl/time",
+        "@com_github_grpc_grpc//:grpc++",
     ],
 )
 
@@ -195,6 +211,18 @@ go_library(
         "@com_github_golang_glog//:go_default_library",
         "@org_golang_google_grpc//codes:go_default_library",
         "@org_golang_google_grpc//status:go_default_library",
+    ],
+)
+
+go_library(
+    name = "lroutil",
+    srcs = ["lro_util.go"],
+    importpath = "intrinsic/util/grpc/lroutil",
+    deps = [
+        "@com_google_cloud_go_longrunning//autogen/longrunningpb",
+        "@org_golang_google_grpc//:go_default_library",
+        "@org_golang_google_grpc//status:go_default_library",
+        "@org_golang_google_protobuf//types/known/durationpb",
     ],
 )
 

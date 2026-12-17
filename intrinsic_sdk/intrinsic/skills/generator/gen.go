@@ -23,12 +23,14 @@ import (
 	"strings"
 	"text/template"
 
+	"intrinsic/assets/idutils"
 	manifestpb "intrinsic/skills/proto/skill_manifest_go_proto"
 )
 
 type templateCCParameters struct {
 	CCHeaderPaths     []string
 	CreateSkillMethod string
+	SkillID           string
 }
 
 type templatePyParameters struct {
@@ -113,6 +115,7 @@ func WriteSkillServiceCC(manifest *manifestpb.SkillManifest, ccHeaderPaths []str
 		templateCCParameters{
 			CCHeaderPaths:     ccHeaderPaths,
 			CreateSkillMethod: manifest.GetOptions().GetCcConfig().GetCreateSkill(),
+			SkillID:           idutils.IDFromProtoUnchecked(manifest.GetId()),
 		},
 		out,
 	)

@@ -49,7 +49,6 @@ import (
 )
 
 const (
-	pollInterval         = 3 * time.Second
 	minConditionAge      = 30 * time.Second
 	containerTimeToCrash = 5 * time.Second
 	jobPodWarningTimeout = 60 * time.Second
@@ -68,8 +67,12 @@ var virtualServiceGVR = schema.GroupVersionResource{
 	Resource: "virtualservices",
 }
 
-// timeNow allows stubbing time.Now() in tests.
-var timeNow = time.Now
+// timeNow, pollInterval, and inspectNamespace allow stubbing in tests.
+var (
+	timeNow          = time.Now
+	pollInterval     = 3 * time.Second
+	inspectNamespace = InspectNamespace
+)
 
 // Stubbed out for testing since the basic fake client does not allow overriding of "fake logs" as
 // as the return.
@@ -1052,7 +1055,7 @@ func StatApp(ctx context.Context, client KubeInterface, options *Options) error 
 	defer span.End()
 
 	if options.Oneshot {
-		diagnostics, err := InspectNamespace(client, options.Namespace)
+		diagnostics, err := inspectNamespace(client, options.Namespace)
 		if err != nil {
 			log.ErrorContextf(ctx, "Failed to inspect namespace %s: %v", options.Namespace, err)
 		}
@@ -1060,14 +1063,21 @@ func StatApp(ctx context.Context, client KubeInterface, options *Options) error 
 		return nil
 	}
 
-	// TODO(rodrigoq): test the looping logic.
-	tick := time.Tick(pollInterval)
+	ticker := time.NewTicker(pollInterval)
+	defer ticker.Stop()
 	var numPrintedLines int
 	spansTracker := pollingspans.New()
+	defer spansTracker.End()
 	for {
-		diagnostics, err := InspectNamespace(client, options.Namespace)
+		diagnostics, err := inspectNamespace(client, options.Namespace)
 		if err != nil {
 			log.ErrorContextf(ctx, "Failed to inspect namespace %s: %v", options.Namespace, err)
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-ticker.C:
+				continue
+			}
 		}
 
 		spansTracker.BeforeRegistration()
@@ -1092,9 +1102,12 @@ func StatApp(ctx context.Context, client KubeInterface, options *Options) error 
 		}
 
 		numPrintedLines = PrintAppStatus(diagnostics)
-		<-tick
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
 	}
-	spansTracker.End()
 
 	PrintAppStatus(
 		[]*Diagnostic{{

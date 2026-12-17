@@ -40,11 +40,22 @@ service GazeboService {
 message GetIPRequest {}
 
 message GetIPResponse {
+  // The Gz Transport implementation used by the Gazebo server.
+  enum TransportImplementation {
+    // Unspecified; clients fall back to their default implementation.
+    TRANSPORT_IMPLEMENTATION_UNSPECIFIED = 0;
+    TRANSPORT_IMPLEMENTATION_ZEROMQ = 1;
+    TRANSPORT_IMPLEMENTATION_ZENOH = 2;
+  }
+
   // The IP address of the Gazebo node in the cluster.
   string ip_address = 1;
 
   // The Gz Transport partition on which Gazebo is publishing.
   string partition = 2;
+
+  // The Gz Transport implementation used by the Gazebo server.
+  TransportImplementation transport_implementation = 3;
 }
 
 enum TopicEntityTypeFilter {

@@ -35,9 +35,7 @@
 #include "absl/time/time.h"
 #include "absl/types/span.h"
 #include "grpcpp/channel.h"
-#include "intrinsic/connect/cc/grpc/channel.h"
 #include "intrinsic/eigenmath/types.h"
-#include "intrinsic/geometry/proto/geometry_service.grpc.pb.h"
 #include "intrinsic/geometry/storage/geometry_library.h"
 #include "intrinsic/kinematics/types/joint_trajectories.h"
 #include "intrinsic/logging/structured_logging_client.h"
@@ -54,7 +52,6 @@
 #include "intrinsic/world/objects/object_world.h"
 #include "intrinsic/world/proto/object_world_service.grpc.pb.h"
 #include "intrinsic/world/proto/object_world_service.pb.h"
-#include "intrinsic/world/service/world_service.grpc.pb.h"
 #include "intrinsic/world/world.h"
 
 namespace intrinsic {
@@ -120,60 +117,6 @@ CreateMotionPlanningRequestFromPointPath(
                                                 ->mutable_joints());
   }
   return request;
-}
-
-absl::StatusOr<
-    std::unique_ptr<intrinsic_proto::world::ObjectWorldService::Stub>>
-CreateObjectWorldServiceStub(const std::string& world_service_address,
-                             const absl::Duration& grpc_connect_timeout) {
-  INTR_ASSIGN_OR_RETURN(
-      const std::shared_ptr<grpc::Channel> channel,
-      connect::CreateClientChannel(world_service_address,
-                                   absl::Now() + grpc_connect_timeout));
-  return intrinsic_proto::world::ObjectWorldService::NewStub(channel);
-}
-
-absl::StatusOr<
-    std::unique_ptr<intrinsic_proto::world::internal::WorldService::Stub>>
-CreateWorldServiceStub(const std::string& world_service_address,
-                       const absl::Duration& grpc_connect_timeout) {
-  INTR_ASSIGN_OR_RETURN(
-      const std::shared_ptr<grpc::Channel> world_service_channel,
-      connect::CreateClientChannel(world_service_address,
-                                   absl::Now() + grpc_connect_timeout));
-  return intrinsic_proto::world::internal::WorldService::NewStub(
-      world_service_channel);
-}
-
-absl::StatusOr<
-    std::unique_ptr<intrinsic_proto::geometry::GeometryService::Stub>>
-CreateGeometryServiceStub(const std::string& geometry_service_address,
-                          const absl::Duration& grpc_connect_timeout) {
-  INTR_ASSIGN_OR_RETURN(
-      const std::shared_ptr<grpc::Channel> channel,
-      connect::CreateClientChannel(
-          geometry_service_address, absl::Now() + grpc_connect_timeout,
-          connect::UnlimitedMessageSizeGrpcChannelArgs()));
-  return intrinsic_proto::geometry::GeometryService::NewStub(channel);
-}
-
-StructuredLoggingClientAndStub CreateStructuredLoggingClient(
-    const std::string& data_logger_service_address,
-    const absl::Duration& grpc_connect_timeout) {
-  StructuredLoggingClientAndStub result{nullptr, nullptr};
-  if (data_logger_service_address.empty()) {
-    return result;
-  }
-  auto channel_or = connect::CreateClientChannel(
-      data_logger_service_address, absl::Now() + grpc_connect_timeout,
-      connect::UnlimitedMessageSizeGrpcChannelArgs());
-  if (!channel_or.ok()) {
-    LOG(WARNING) << "Failed to connect to data logger: " << channel_or.status();
-    return result;
-  }
-  result.client = std::make_unique<StructuredLoggingClient>(*channel_or);
-  result.stub = intrinsic_proto::data_logger::DataLogger::NewStub(*channel_or);
-  return result;
 }
 
 StructuredLoggingClientAndStub CreateStructuredLoggingClient(
@@ -292,5 +235,21 @@ intrinsic_proto::motion_planning::v1::MotionPlannerFlags ToProto(
       flags.default_collision_check_spacing);
   return proto_flags;
 }
+
+// LINT.IfChange(mps_asset_prod_default_flags)
+MotionPlannerFlags DefaultProdMotionPlannerFlags() {
+  return MotionPlannerFlags{
+      .enable_path_refinement_validation_step = true,
+      .path_refinement_validation_margin_relative_factor = 0.9,
+      .path_refinement_validation_margin_absolute_factor = 0.005,
+      .enable_distance_check_statistics = false,
+      .enable_concurrent_collision_checking = true,
+      .concurrent_collision_checking_thread_count = 4,
+      .enable_fallback_trajectory = true,
+      .enable_fallback_trajectory_local_adjust = true,
+      .default_collision_check_spacing = 0.01,
+  };
+}
+// LINT.ThenChange(//intrinsic_motion_planning/intrinsic/motion_planning/service/motion_planner_service_prod_config.textproto:mps_asset_prod_feature_flags)
 
 }  // namespace intrinsic

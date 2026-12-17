@@ -17,12 +17,12 @@
 
 #include <cstdint>
 #include <optional>
-#include <span>
 
 #include "absl/status/status.h"
+#include "absl/types/span.h"
 #include "assimp/scene.h"
 #include "intrinsic/geometry/api/material.h"
-#include "intrinsic/geometry/internal/mesh/mesh.h"
+#include "intrinsic/geometry/mesh/mesh.h"
 
 namespace intrinsic::geo {
 
@@ -40,7 +40,7 @@ namespace intrinsic::geo {
 //
 // Returns InvalidArgumentError if pre-conditions fail.
 absl::Status MeshToAiScene(const Mesh& mesh, const Material& material,
-                           std::optional<std::span<const uint8_t>> colors,
+                           std::optional<absl::Span<const uint8_t>> colors,
                            aiScene& aiscene);
 
 }  // namespace intrinsic::geo

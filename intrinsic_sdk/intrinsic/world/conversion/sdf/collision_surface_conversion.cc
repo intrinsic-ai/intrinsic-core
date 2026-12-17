@@ -14,15 +14,13 @@
 
 #include "intrinsic/world/conversion/sdf/collision_surface_conversion.h"
 
+#include <cstdint>
 #include <optional>
 #include <string>
 
-#include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/substitute.h"
-#include "gz/math/Vector3.hh"
-#include "intrinsic/eigenmath/types.h"
 #include "intrinsic/math/proto_conversion.h"
 #include "intrinsic/scene/sdf/sdf_util.h"
 #include "intrinsic/scene/sdf/xml_utils.h"
@@ -34,8 +32,7 @@
 #include "sdf/Link.hh"
 #include "sdf/Surface.hh"
 
-namespace intrinsic {
-namespace sdf {
+namespace intrinsic::sdf {
 
 namespace {
 
@@ -122,15 +119,16 @@ absl::StatusOr<ParseContactResult> ParseContact(const ::sdf::Contact& contact) {
     return contact_result;
   }
   // TODO(b/184168467) TODO(b/168049879): Handle collision masks.
-  if (contact.Element()->HasElement("ode")) {
-    INTR_ASSIGN_OR_RETURN(auto ode, GetChildWithTag(contact.Element(), "ode"));
+  if (contact.Element()->HasElement("bullet")) {
+    INTR_ASSIGN_OR_RETURN(auto bullet,
+                          GetChildWithTag(contact.Element(), "bullet"));
 
-    if (auto kp = ParseChildAs<double>(ode, "kp"); kp.ok()) {
-      contact_result.kp = *kp;
+    if (auto contact_kp = ParseChildAs<double>(bullet, "kp"); contact_kp.ok()) {
+      contact_result.kp = *contact_kp;
     }
 
-    if (auto kd = ParseChildAs<double>(ode, "kd"); kd.ok()) {
-      contact_result.kd = *kd;
+    if (auto contact_kd = ParseChildAs<double>(bullet, "kd"); contact_kd.ok()) {
+      contact_result.kd = *contact_kd;
     }
   }
 
@@ -181,7 +179,7 @@ absl::StatusOr<const ::sdf::Surface*> GetSingleSurface(
   std::optional<std::string> compact_surface_xml;
   const ::sdf::Surface* result = nullptr;
   const auto collision_count = sdf_link.CollisionCount();
-  for (auto i = 0; i < collision_count; ++i) {
+  for (uint64_t i = 0; i < collision_count; ++i) {
     const auto& collision = *sdf_link.CollisionByIndex(i);
     const auto* surface = collision.Surface();
     if (surface->Element() == nullptr) {
@@ -203,5 +201,4 @@ absl::StatusOr<const ::sdf::Surface*> GetSingleSurface(
   return result;
 }
 
-}  // namespace sdf
-}  // namespace intrinsic
+}  // namespace intrinsic::sdf

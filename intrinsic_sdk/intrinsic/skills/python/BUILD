@@ -26,10 +26,10 @@ py_library(
         ":get_footprint_request",
         ":preview_context",
         ":preview_request",
-        "//intrinsic_sdk/intrinsic/skills/proto:skill_service_py_pb2",
         "//intrinsic_sdk/intrinsic/util/status:status_exception",
         "@com_google_protobuf//:protobuf_python",
         "@intrinsic_apis//intrinsic/skills/proto:footprint_py_pb2",
+        "@intrinsic_apis//intrinsic/skills/proto:skill_service_py_pb2",
     ],
 )
 
@@ -48,11 +48,10 @@ py_library(
     name = "get_footprint_context",
     srcs = ["get_footprint_context.py"],
     deps = [
-        "//intrinsic_sdk/intrinsic/geometry/proto:geometry_service_py_pb2_grpc",
-        "//intrinsic_sdk/intrinsic/motion_planning:motion_planner_client_py",
         "//intrinsic_sdk/intrinsic/world/python:object_world_client",
         "//intrinsic_sdk/intrinsic/world/python:object_world_ids",
         "//intrinsic_sdk/intrinsic/world/python:object_world_resources",
+        "@intrinsic_apis//intrinsic/geometry/proto:geometry_service_py_pb2_grpc",
     ],
 )
 
@@ -68,9 +67,8 @@ py_library(
     deps = [
         ":skill_canceller",
         ":skill_logging_context",
-        "//intrinsic_sdk/intrinsic/geometry/proto:geometry_service_py_pb2_grpc",
-        "//intrinsic_sdk/intrinsic/motion_planning:motion_planner_client_py",
         "//intrinsic_sdk/intrinsic/world/python:object_world_client",
+        "@intrinsic_apis//intrinsic/geometry/proto:geometry_service_py_pb2_grpc",
         "@intrinsic_apis//intrinsic/resources/proto:resource_handle_py_pb2",
     ],
 )
@@ -87,12 +85,11 @@ py_library(
     deps = [
         ":skill_canceller",
         ":skill_logging_context",
-        "//intrinsic_sdk/intrinsic/geometry/proto:geometry_service_py_pb2_grpc",
-        "//intrinsic_sdk/intrinsic/motion_planning:motion_planner_client_py",
-        "//intrinsic_sdk/intrinsic/world/proto:object_world_updates_py_pb2",
         "//intrinsic_sdk/intrinsic/world/python:object_world_client",
         "//intrinsic_sdk/intrinsic/world/python:object_world_ids",
         "//intrinsic_sdk/intrinsic/world/python:object_world_resources",
+        "@intrinsic_apis//intrinsic/geometry/proto:geometry_service_py_pb2_grpc",
+        "@intrinsic_apis//intrinsic/world/proto:object_world_updates_py_pb2",
     ],
 )
 

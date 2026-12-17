@@ -46,10 +46,10 @@ import (
 	socpb "intrinsic/scene/proto/v1/scene_object_config_go_proto"
 	asgrpcpb "intrinsic/storage/hot_shared_state/proto/application_service_go_proto"
 	aspb "intrinsic/storage/hot_shared_state/proto/application_service_go_proto"
-	owrpb "intrinsic/world/public/proto/object_world_refs_go_proto"
-	grpcowspb "intrinsic/world/public/proto/object_world_service_go_proto"
-	owspb "intrinsic/world/public/proto/object_world_service_go_proto"
-	owupb "intrinsic/world/public/proto/object_world_updates_go_proto"
+	owrpb "intrinsic/world/proto/object_world_refs_go_proto"
+	grpcowspb "intrinsic/world/proto/object_world_service_go_proto"
+	owspb "intrinsic/world/proto/object_world_service_go_proto"
+	owupb "intrinsic/world/proto/object_world_updates_go_proto"
 
 	apb "google.golang.org/protobuf/types/known/anypb"
 )
@@ -68,6 +68,9 @@ var (
 	// ErrParentSetMissingWorldFragment occurs when a resource's parent was set
 	// but the resource is missing geometry.
 	ErrParentSetMissingWorldFragment = errors.New("parent was set but resource type doesn't contain a world fragment")
+	// ErrInvalidParentReference occurs when a resource's parent was set without
+	// a valid object reference.
+	ErrInvalidParentReference = errors.New("invalid parent reference")
 	// ErrResourceInstanceAlreadyExists occurs when trying to add a resource whose
 	// name already exists.
 	ErrResourceInstanceAlreadyExists = errors.New("resource instance already exists")
@@ -130,7 +133,7 @@ func makeReparentUpdate(name string, parent *owrpb.ObjectReferenceWithEntityFilt
 
 func makeTransformUpdate(name string, parent *owrpb.ObjectReferenceWithEntityFilter, parentTThis *ppb.Pose) (*owupb.ObjectWorldUpdate, error) {
 	var parentTransformReference *owrpb.TransformNodeReference
-	switch x := parent.Reference.ObjectReference.(type) {
+	switch x := parent.GetReference().GetObjectReference().(type) {
 	case *owrpb.ObjectReference_Id:
 		parentTransformReference = &owrpb.TransformNodeReference{
 			TransformNodeReference: &owrpb.TransformNodeReference_Id{Id: x.Id},
@@ -143,6 +146,8 @@ func makeTransformUpdate(name string, parent *owrpb.ObjectReferenceWithEntityFil
 				},
 			},
 		}
+	case nil:
+		return nil, fmt.Errorf("%w: object reference must be set", ErrInvalidParentReference)
 	default:
 		return nil, errors.New(fmt.Errorf("Object reference case is not supported: %T", x).Error())
 	}
@@ -178,52 +183,6 @@ func makeDeleteUpdate(objectID string, force bool) *owupb.ObjectWorldUpdate {
 	}
 }
 
-// applyWorldUpdates applies the given updates to the given world.
-// This exists as a standalone function so that it can be called from different contexts without
-// having to create an instance of `Client` first.
-// TODO(b/204178012): Replace clone -> edit -> clone (w/replace) -> delete workflow with atomic
-// updates to the given world once they are supported.
-func applyWorldUpdates(ctx context.Context, owc grpcowspb.ObjectWorldServiceClient, localWorldID string, updates []*owupb.ObjectWorldUpdate) error {
-	// Clone the current world and let the world service choose a unique id.
-	clonedWorld, err := owc.CloneWorld(ctx, &owspb.CloneWorldRequest{WorldId: localWorldID})
-	if err != nil {
-		return errors.Wrap(err, "CloneWorld")
-	}
-
-	// Delete the cloned world when the function returns since it won't be needed.
-	defer func() {
-		worldID := clonedWorld.GetId()
-		_, delErr := owc.DeleteWorld(ctx, &owspb.DeleteWorldRequest{WorldId: worldID})
-		if delErr != nil {
-			log.ErrorContextf(ctx, "DeleteWorld for %q failed: %v", worldID, delErr)
-			// Propagate the error to the caller.
-			// Not sure if propagating deletion error to the caller is the best strategy  :shrug:. But
-			// ignoring the error is not great either.
-			err = errors.Wrap(delErr, "DeleteWorld")
-		}
-	}()
-
-	// Apply the required updates to the cloned world.
-	if _, err := owc.UpdateWorldResources(ctx, &owspb.UpdateWorldResourcesRequest{
-		WorldId:      clonedWorld.GetId(),
-		WorldUpdates: &owupb.ObjectWorldUpdates{Updates: updates},
-		View:         owupb.ObjectView_BASIC,
-	}); err != nil {
-		return errors.Wrap(err, "UpdateWorldResources")
-	}
-
-	// Finally, replace the current world with the cloned world.
-	if _, err := owc.CloneWorld(ctx, &owspb.CloneWorldRequest{
-		WorldId:        clonedWorld.GetId(),
-		ClonedWorldId:  localWorldID,
-		AllowOverwrite: true, // Overwrite localWorldID with clonedWorld.
-	}); err != nil {
-		return errors.Wrap(err, "CloneWorld")
-	}
-
-	return nil
-}
-
 // CreateResourceInstanceOpts holds options for CreateResourceInstance.
 type CreateResourceInstanceOpts struct {
 	Name          string
@@ -244,6 +203,7 @@ type CreateResourceInstanceOpts struct {
 //
 // ErrInvalidResourceTypeID
 // ErrParentSetMissingWorldFragment
+// ErrInvalidParentReference
 // ErrResourceInstanceAlreadyExists
 // ErrResourceTypeNotFound
 // ErrInvalidWorldFragmentUpdate
@@ -262,7 +222,7 @@ func (c *Client) CreateResourceInstance(ctx context.Context, opts *CreateResourc
 	// user request for a specific version with an installed version of the
 	// same id.
 	targetIDV := reqIDV
-	if idvs, err := c.rtrClient.List(ctx); err != nil {
+	if idvs, _, err := c.rtrClient.List(ctx); err != nil {
 		return false, fmt.Errorf("unable to list id versions: %w", err)
 	} else {
 		for _, idv := range idvs {
@@ -500,8 +460,12 @@ func (c *Client) DeleteResourceInstance(ctx context.Context, name string, worldI
 		updates = append(updates, delUpdate)
 
 		// Apply batch updates.
-		if err := applyWorldUpdates(ctx, c.owsClient, worldID, updates); err != nil {
-			return false, errors.Wrap(err, "applyWorldUpdates")
+		if _, err := c.owsClient.UpdateWorldResources(ctx, &owspb.UpdateWorldResourcesRequest{
+			WorldId:      worldID,
+			WorldUpdates: &owupb.ObjectWorldUpdates{Updates: updates},
+			View:         owupb.ObjectView_BASIC,
+		}); err != nil {
+			return false, errors.Wrap(err, "UpdateWorldResources")
 		}
 	}
 

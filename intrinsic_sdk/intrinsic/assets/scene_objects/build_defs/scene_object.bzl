@@ -96,9 +96,6 @@ def _intrinsic_scene_object_impl(ctx):
     return [
         DefaultInfo(
             executable = bundle_output,
-            runfiles = ctx.runfiles(
-                transitive_files = depset(inputs, transitive = []),
-            ),
         ),
         SceneObjectTypeInfo(
             bundle_tar = bundle_output,
@@ -116,11 +113,21 @@ intrinsic_scene_object = rule(
     implementation = _intrinsic_scene_object_impl,
     attrs = {
         "deps": attr.label_list(
-            providers = [ProtoInfo],
+            providers = [
+                [ProtoInfo],
+                [ProtoSourceCodeInfo],
+            ],
             aspects = [gen_source_code_info_descriptor_set],
+            doc = (
+                "Optional proto dependencies for the scene object's " +
+                "FileDescriptorSet. Use either one or more proto_library " +
+                "targets from a consistent source, or a single " +
+                "self-consistent file descriptor set target (e.g., " +
+                "binary_file_descriptor_set)."
+            ),
         ),
         "manifest": attr.label(
-            allow_single_file = [".textproto"],
+            allow_single_file = [".textproto", ".txtpb"],
             mandatory = True,
             doc = (
                 "A manifest that can be used to provide the scene object metadata."

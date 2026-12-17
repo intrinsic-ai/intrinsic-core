@@ -16,10 +16,35 @@ syntax = "proto3";
 
 package intrinsic_proto.skills;
 
+import "intrinsic/assets/proto/field_metadata.proto";
+import "intrinsic/assets/proto/v1/resolved_dependency.proto";
+import "intrinsic/icon/proto/v1/field_metadata.proto";
+import "intrinsic/world/proto/object_world_refs.proto";
 import "intrinsic/world/proto/robot_payload.proto";
 
 option go_package = "intrinsic/icon/skills/set_payload_go_proto";
 
 message SetPayloadParams {
+  // The robot ICON service to use.
+  intrinsic_proto.assets.v1.ResolvedDependency robot = 2
+      [(intrinsic_proto.assets.field_metadata).dependency = {
+        requires: "grpc://intrinsic_proto.icon.v1.IconApi",
+        skill_annotations: {
+          // Needed because `GetFootprint` and `Preview` connect to ICON to find
+          // the robot's kinematic object when `arm_part` is not set. This is
+          // safe because they only read the ICON config and never command the
+          // robot.
+          always_provide_connection_info: true
+          fallback_manifest_dependency_key: "robot"
+        }
+      }];
+
+  // Name of the ICON arm part to set the payload for. If not provided, the
+  // single arm part in the ICON instance is used.
+  optional intrinsic_proto.world.ObjectReference arm_part = 3 [
+    (intrinsic_proto.assets.field_metadata) = { is_icon2_position_part: true },
+    (intrinsic_proto.icon.v1.field_metadata) = { resolved_at_runtime: "robot" }
+  ];
+
   world.RobotPayload mounted_payload = 1;
 }

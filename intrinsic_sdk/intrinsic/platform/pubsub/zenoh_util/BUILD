@@ -31,11 +31,13 @@ cc_library(
     hdrs = ["zenoh_handle.h"],
     visibility = [
         "//intrinsic/platform/pubsub:__subpackages__",
+        "//intrinsic/tools/introspect:__subpackages__",
         "//intrinsic_sdk/intrinsic/platform/pubsub:__subpackages__",
     ],
     deps = [
         ":liveliness_get_context",
         ":zenoh_helpers",
+        "//intrinsic_sdk/intrinsic/middleware:imw_interface",
         "//intrinsic_sdk/intrinsic/middleware/zenoh:imw_zenoh",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/status",
@@ -63,11 +65,10 @@ cc_library(
     visibility = [
         "//intrinsic/platform/pubsub:__subpackages__",
         "//intrinsic_sdk/intrinsic/platform/pubsub:__subpackages__",
+        "//intrinsic_sdk/intrinsic/simulation/gazebo:__pkg__",
     ],
     deps = [
-        "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/status",
-        "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:string_view",
     ],
 )
@@ -79,6 +80,7 @@ cc_library(
     visibility = [
         "//intrinsic/platform/pubsub:__subpackages__",
         "//intrinsic_sdk/intrinsic/platform/pubsub:__subpackages__",
+        "//intrinsic_sdk/intrinsic/simulation/gazebo:__pkg__",
     ],
     deps = [
         ":zenoh_helpers",

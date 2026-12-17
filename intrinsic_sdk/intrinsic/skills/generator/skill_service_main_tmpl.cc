@@ -14,7 +14,9 @@
 
 // Server with single-skill based services.
 
+#include <csignal>
 #include <cstdint>
+#include <cstdlib>
 #include <string>
 
 #include "absl/flags/flag.h"
@@ -51,10 +53,11 @@ ABSL_FLAG(std::string, world_service_address,
 ABSL_FLAG(std::string, geometry_service_address,
           "geomservice.app-intrinsic-base.svc.cluster.local:8080",
           "gRpc target for the geometry service");
-ABSL_FLAG(std::string, motion_planner_service_address,
-          "motion-planner-service.app-intrinsic-app-chart.svc.cluster.local:"
-          "8080",
-          "gRpc target for the motion planner service");
+// Deprecated: gRPC target for the motion planner service.
+// This flag is a no-op and only kept to maintain compatibility with deployment
+// templates that still pass it.
+ABSL_FLAG(std::string, motion_planner_service_address, "",
+          "gRPC target for the motion planner service (deprecated/no-op)");
 // Deprecated: gRPC target for the skill registry service.
 // This flag is a no-op and only kept to maintain compatibility with deployment
 // templates that still pass it.
@@ -85,7 +88,14 @@ using ::intrinsic_proto::skills::SkillServiceConfig;
 
 int main(int argc, char** argv) {
   InitIntrinsic(argv[0], argc, argv);
-  intrinsic::OpenCensusPlugin open_census;  
+  // Handle SIGTERM/SIGINT during startup when running as PID 1; SkillInit
+  // replaces these with graceful gRPC shutdown once the server starts.
+  std::signal(SIGTERM, [](int) { std::_Exit(0); });
+  std::signal(SIGINT, [](int) { std::_Exit(0); });
+
+  intrinsic::OpenCensusPlugin open_census(
+      /*service_name=*/"{{.SkillID}}");
+
 
   absl::StatusOr<SkillServiceConfig> service_config =
       GetSkillServiceConfig(absl::GetFlag(FLAGS_skill_service_config_filename));
@@ -111,9 +121,7 @@ int main(int argc, char** argv) {
   QCHECK_OK(SkillInit(
       *service_config, absl::GetFlag(FLAGS_data_logger_grpc_service_address),
       absl::GetFlag(FLAGS_world_service_address),
-      absl::GetFlag(FLAGS_geometry_service_address),
-      absl::GetFlag(FLAGS_motion_planner_service_address),
-      absl::GetFlag(FLAGS_port),
+      absl::GetFlag(FLAGS_geometry_service_address), absl::GetFlag(FLAGS_port),
       absl::Seconds(absl::GetFlag(FLAGS_grpc_connect_timeout_secs)),
       skill_factory))
       << "Initializing skill service failed.";

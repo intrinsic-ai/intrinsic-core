@@ -118,6 +118,12 @@ class ActuatedGripperPlugin final : public ::gz::sim::System,
   // joint position in SI units.
   double PluginToCommandPosition(double plugin_position) const;
 
+  absl::Status SetCommandInternal(
+      const PinchGripperCommand& command,
+      std::optional<
+          intrinsic_proto::simulation::gazebo::GripperCommand::Command>
+          explicit_gpio_command);
+
   // We consider the joint goal to be reached if we are 1 mm or close to it.
   static constexpr double kDefaultJointEpsilon = 0.001;  // 1mm
 
@@ -161,8 +167,19 @@ class ActuatedGripperPlugin final : public ::gz::sim::System,
     Entity joint_entity;
     ::gz::math::PID pid;
     std::unique_ptr<GravityCompensator> gravity_compensator;
+    std::string joint_name;
+    bool auto_compute_gains = false;
   };
   std::vector<ControlledJoint> joints_;
+
+  // Recomputes auto-computed PID gains when the rigid-attachment topology or
+  // physics step size changes (e.g., when custom fingers are dynamically
+  // attached or detached at runtime).
+  void MaybeUpdateAutoComputedPIDGains(const UpdateInfo& info,
+                                       const EntityComponentManager& ecm);
+  std::vector<Entity> pid_topology_signature_;
+  double last_pid_dt_sec_ = -1.0;
+  bool pid_gains_initialized_ = false;
 
   // Called to configure joints_ in `Configure(...)`.
   static absl::StatusOr<std::vector<ControlledJoint>> ConfigureJoints(
@@ -201,13 +218,18 @@ class ActuatedGripperPlugin final : public ::gz::sim::System,
   // the gripper has been successfully commanded or when for some reason the
   // gripper does not settle in the specified time kDefaultFallbackTimeout.
   std::optional<PinchGripperCommand> command_ ABSL_GUARDED_BY(command_mutex_);
+  std::optional<intrinsic_proto::simulation::gazebo::GripperCommand::Command>
+      explicit_gpio_command_ ABSL_GUARDED_BY(command_mutex_);
   double desired_position_ ABSL_GUARDED_BY(command_mutex_) = 0.0;
 
-  // This parameter is set during each PostUpdate(). The parameter is cleared
-  // when SetCommand() is called.
+  // Set during PostUpdate() and cleared when a new command is received.
   std::optional<double> last_command_position_;
+  // Captured in PreUpdate() (before physics moves the jaws) or PostUpdate()
+  // and cleared when a new command is received or completes.
+  std::optional<double> command_start_position_ ABSL_GUARDED_BY(command_mutex_);
 
   double sticky_grip_threshold_;
+  bool has_explicit_sticky_threshold_ = false;
 
   ::gz::transport::Node node_;
   ::gz::transport::Node::Publisher output_pub_;
@@ -216,9 +238,17 @@ class ActuatedGripperPlugin final : public ::gz::sim::System,
   std::unique_ptr<FixedJointGripper> fixed_joint_gripper_;
 
   FRIEND_TEST(ActuatedGripperPluginTest, ValidConfigure);
+  FRIEND_TEST(ActuatedGripperPluginTest, ConfigureUsesJointPositionReset);
   FRIEND_TEST(ActuatedGripperPluginTest, InvalidConfigure);
   FRIEND_TEST(ActuatedGripperPluginTest, GraspWithoutContact);
   FRIEND_TEST(ActuatedGripperPluginTest, GraspAndRelease);
+  FRIEND_TEST(ActuatedGripperPluginTest, ShortStrokeGpioReleaseDoesNotGrasp);
+  FRIEND_TEST(ActuatedGripperPluginTest, ShortStrokePositionOpenDoesNotGrasp);
+  FRIEND_TEST(ActuatedGripperPluginTest, ClosingStallAboveThresholdGrasps);
+  FRIEND_TEST(ActuatedGripperPluginTest,
+              HoldCommandWhileGraspingAboveThresholdDoesNotRelease);
+  FRIEND_TEST(ActuatedGripperPluginTest,
+              AutoComputedGainsUpdateOnFingerAttachAndIgnoreGraspedPayload);
 };
 
 }  // namespace simulation

@@ -19,10 +19,11 @@ package kvstore
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"path"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"intrinsic/platform/pubsub/golang/pubsubinterface"
 
@@ -32,12 +33,143 @@ import (
 )
 
 // MakeKey creates a key from an arbitrary number of strings, removing leading and
-// trailing slashes, and joining them with a slash delimiter.
+// trailing slashes from each part and joining non-empty parts with a slash
+// delimiter (matching C++ KeyValueStore::MakeKey without POSIX path cleaning).
 func MakeKey(parts ...string) string {
-	// path.Join correctly removes leading and trailing slashes from all parts,
-	// except the leading slash in the first part. TrimPrefix removes that
-	// leading slash.
-	return strings.TrimPrefix(path.Join(parts...), "/")
+	totalLen := 0
+	nonEmpty := 0
+	for _, part := range parts {
+		trimmed := strings.Trim(part, "/")
+		if trimmed == "" {
+			continue
+		}
+		totalLen += len(trimmed)
+		nonEmpty++
+	}
+	if nonEmpty == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.Grow(totalLen + nonEmpty - 1)
+	for _, part := range parts {
+		trimmed := strings.Trim(part, "/")
+		if trimmed == "" {
+			continue
+		}
+		if b.Len() > 0 {
+			b.WriteByte('/')
+		}
+		b.WriteString(trimmed)
+	}
+	return b.String()
+}
+
+// ValidZenohKey returns an error if key does not satisfy the Zenoh key format
+// (non-empty valid UTF-8, no leading/trailing '/', no empty segments, and no
+// NUL, '*', '$', '?', or '#' bytes).
+func ValidZenohKey(key string) error {
+	return validateZenohKey(key, false)
+}
+
+// ValidZenohKeyexpr returns an error if keyexpr does not satisfy the Zenoh
+// key expression format (non-empty valid UTF-8, no leading/trailing '/', no
+// empty segments, no NUL, '?' or '#', and wildcards restricted to full '*' or
+// '**' segments or '$*' subsegment wildcards).
+func ValidZenohKeyexpr(keyexpr string) error {
+	return validateZenohKey(keyexpr, true)
+}
+
+func validateKeyexprWildcards(part string) error {
+	for i := 0; i < len(part); i++ {
+		if part[i] == '$' {
+			if i+1 >= len(part) || part[i+1] != '*' {
+				return errors.New("Keyexpr may only use $ as part of $*")
+			}
+			i++ // Consume '*' in "$*".
+			continue
+		}
+		if part[i] == '*' {
+			return errors.New("Keyexpr may only use * as a full * or ** segment, or as $*")
+		}
+	}
+	return nil
+}
+
+type segmentScanFlags struct {
+	hasNonASCII bool
+	hasWildcard bool
+}
+
+func validateSegmentBytes(part string, allowWildcards bool) (segmentScanFlags, error) {
+	var flags segmentScanFlags
+	for i := 0; i < len(part); i++ {
+		c := part[i]
+		if c == 0 {
+			return flags, errors.New("Keyexpr must not contain NUL bytes")
+		}
+		if c == '?' || c == '#' {
+			return flags, errors.New("Keyexpr must not contain ? or #")
+		}
+		if c == '*' || c == '$' {
+			if !allowWildcards {
+				return flags, errors.New("Key must not contain *, $, ?, or #")
+			}
+			flags.hasWildcard = true
+		}
+		if c >= utf8.RuneSelf {
+			flags.hasNonASCII = true
+		}
+	}
+	return flags, nil
+}
+
+func validateZenohSegment(part string, allowWildcards bool) error {
+	if len(part) == 0 {
+		return errors.New("Keyexpr must not contain empty parts")
+	}
+	if allowWildcards && (part == "*" || part == "**") {
+		return nil
+	}
+	flags, err := validateSegmentBytes(part, allowWildcards)
+	if err != nil {
+		return err
+	}
+	if flags.hasWildcard {
+		if err := validateKeyexprWildcards(part); err != nil {
+			return err
+		}
+	}
+	if flags.hasNonASCII && !utf8.ValidString(part) {
+		return errors.New("Keyexpr must be valid UTF-8")
+	}
+	return nil
+}
+
+func validateZenohKey(input string, allowWildcards bool) error {
+	if len(input) == 0 {
+		return errors.New("Keyexpr must not be empty")
+	}
+	if input[0] == '/' {
+		return errors.New("Keyexpr must not start with /")
+	}
+	if input[len(input)-1] == '/' {
+		return errors.New("Keyexpr must not end with /")
+	}
+	for start := 0; start <= len(input); {
+		slash := strings.IndexByte(input[start:], '/')
+		end := len(input)
+		if slash >= 0 {
+			end = start + slash
+		}
+		if err := validateZenohSegment(input[start:end], allowWildcards); err != nil {
+			return err
+		}
+		if slash < 0 {
+			break
+		}
+		start = end + 1
+	}
+	return nil
 }
 
 // VerificationMode defines the verification strategy for SetWithVerification.
@@ -74,9 +206,9 @@ type KVStore interface {
 	// Set sets the value for the given key. The value is wrapped into anypb.Any
 	// before it's written to the KV store.
 	//
-	// A key can't include any of the
-	// following characters: /, *, ?, #, [ and ]. It will be namespaced according
-	// to the settings provided in the NamespaceConfig.
+	// A key must be a valid non-empty UTF-8 Zenoh key without leading/trailing '/',
+	// empty segments, NUL bytes, or any of *, $, ?, #. It will be namespaced
+	// according to the settings provided in the NamespaceConfig.
 	//
 	// Passing highConsistency is deprecated: use SetWithVerification for verified writes,
 	// or call Set with two arguments for unverified writes.
@@ -90,14 +222,17 @@ type KVStore interface {
 	// verification timeout is applied.
 	// Returns [ErrDeadlineExceeded] if the timeout expires.
 	// Under HighConsistency mode, returns [ErrAborted] if concurrent modification is detected.
+	// Concurrent raw-byte (APPLICATION_OCTET_STREAM) writes to an unset or Protobuf key also abort
+	// HighConsistency with [ErrAborted] (while overwriting a pre-existing raw-byte entry cannot
+	// detect concurrent raw-to-raw mutations without reading raw payloads).
 	SetWithVerification(ctx context.Context, key string, value proto.Message, opts ...SetWithVerificationOption) error
 
 	// SetAny sets the value for the given key. The value is expected to be Any proto,
 	// and it's written to the KV store as is.
 	//
-	// A key can't include any of the
-	// following characters: /, *, ?, #, [ and ]. It will be namespaced according
-	// to the settings provided in the NamespaceConfig.
+	// A key must be a valid non-empty UTF-8 Zenoh key without leading/trailing '/',
+	// empty segments, NUL bytes, or any of *, $, ?, #. It will be namespaced
+	// according to the settings provided in the NamespaceConfig.
 	//
 	// Passing highConsistency is deprecated: use SetAnyWithVerification for verified writes,
 	// or call SetAny with two arguments for unverified writes.
@@ -111,30 +246,42 @@ type KVStore interface {
 	// verification timeout is applied.
 	// Returns [ErrDeadlineExceeded] if the timeout expires.
 	// Under HighConsistency mode, returns [ErrAborted] if concurrent modification is detected.
+	// Concurrent raw-byte (APPLICATION_OCTET_STREAM) writes to an unset or Protobuf key also abort
+	// HighConsistency with [ErrAborted] (while overwriting a pre-existing raw-byte entry cannot
+	// detect concurrent raw-to-raw mutations without reading raw payloads).
 	SetAnyWithVerification(ctx context.Context, key string, valueAny *anypb.Any, opts ...SetWithVerificationOption) error
 
 	// Get returns the value for the given key. Wildcard queries are not supported
 	// with this method, use the GetAll method instead. If wildcard values are
 	// sent as part of the config, an error is returned. Timeout may be nil.
+	// Non-Protobuf entries (such as raw-byte APPLICATION_OCTET_STREAM values) return [ErrWrongEncoding].
 	Get(key string, timeout *time.Duration) (*anypb.Any, error)
 
 	// GetAll invokes the valueCallback for a given key that matches the expression.
+	// Raw-byte (APPLICATION_OCTET_STREAM) entries and malformed non-Any payloads are skipped.
+	// ondoneCallback may be invoked synchronously before GetAll returns, so callers sending to
+	// a channel inside ondoneCallback on the same goroutine must use a buffered channel or close.
 	GetAll(key string, valueCallback func(*anypb.Any), ondoneCallback func(string)) (KVQuery, error)
 
 	// ListAllKeys invokes the keyCallback for a given key that matches the expression.
+	// It lists all live keys matching key (including both Protobuf and raw-byte entries) without
+	// copying payload bytes. ondoneCallback may run synchronously before ListAllKeys returns.
 	ListAllKeys(key string, keyCallback func(string), ondoneCallback func(string)) (KVQuery, error)
 
 	// Delete removes a value from the store for the given key.
 	Delete(key string) error
 
 	// AdminCloudCopy copies local key-value pairs to the cloud key value
-	// store.
+	// store. It transfers anypb.Any Protobuf values only, so copying a raw-byte
+	// key returns [ErrWrongEncoding].
 	AdminCloudCopy(sourceKey string, targetKey string, timeout time.Duration) error
 
 	// Subscribe creates a subscription to changes in the KV store.
 	//
 	// It assumes that all values whose keys match the given key expression have
-	// the same type.
+	// the same type. Raw-byte (APPLICATION_OCTET_STREAM) PUT updates are ignored, whereas
+	// Zenoh DELETE tombstones carry no prior encoding so deletionCallback still fires when a
+	// raw-byte key matching keyExpression is deleted.
 	//
 	// Parameters:
 	// - keyExpression - key expression to subscribe to.
@@ -155,6 +302,10 @@ type KVStore interface {
 	// It doesn't make any assumptions about types of values that match the given
 	// key expression. The calling code is responsible for extracting those values
 	// from `anypb.Any` protos and checking their type.
+	// Despite the name, SubscribeToRawValues delivers unmarshaled anypb.Any Protobuf values
+	// and ignores APPLICATION_OCTET_STREAM raw-byte PUT updates, whereas Zenoh DELETE tombstones
+	// carry no prior encoding so deletionCallback still fires when a raw-byte key matching
+	// keyExpression is deleted.
 	//
 	// Parameters:
 	// - keyExpression - key expression to subscribe to.
@@ -182,10 +333,11 @@ type KVStore interface {
 	GetGlobalReplicationNamespace() string
 }
 
-// KVQuery is a handle for a GetALl KVStore query. Keep the handle alive to
-// continue the query.
+// KVQuery is a handle for a GetAll or ListAllKeys KVStore query. Keep the handle
+// alive to continue the query.
 type KVQuery interface {
-	// Close closes out the query
+	// Close suppresses subsequent query callbacks; any callback already in flight
+	// may still finish, and CGo handle state is released once the query completes.
 	Close()
 }
 
@@ -198,4 +350,7 @@ var (
 
 	// ErrAborted is returned if the set operation was aborted due to a write race.
 	ErrAborted = fmt.Errorf("aborted")
+
+	// ErrWrongEncoding is returned by Get when a key exists with a non-Protobuf encoding.
+	ErrWrongEncoding = fmt.Errorf("wrong encoding")
 )

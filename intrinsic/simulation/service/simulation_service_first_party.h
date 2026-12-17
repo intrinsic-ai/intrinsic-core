@@ -91,6 +91,13 @@ class SimulationServiceFirstParty final
           VisualizeWorldUpdatesRequest* request,
       google::protobuf::Empty* response) final;
 
+  ::grpc::Status UpdateSimulator(
+      ::grpc::ServerContext* context,
+      const intrinsic_proto::simulation::first_party::UpdateSimulatorRequest*
+          request,
+      intrinsic_proto::simulation::first_party::UpdateSimulatorResponse*
+          response) final;
+
  private:
   // Externally owned.
   SimulationServiceImpl* impl_;

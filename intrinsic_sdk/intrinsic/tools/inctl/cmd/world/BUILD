@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:go_macros.bzl", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 go_library(
     name = "world",
@@ -30,13 +30,13 @@ go_library(
     deps = [
         "//intrinsic_sdk/intrinsic/assets:clientutils",
         "//intrinsic_sdk/intrinsic/assets:cmdutils",
-        "//intrinsic_sdk/intrinsic/conductor/proto:conductor_go_proto",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd:root",
         "//intrinsic_sdk/intrinsic/tools/inctl/util:cobrautil",
         "//intrinsic_sdk/intrinsic/tools/inctl/util:printer",
         "//intrinsic_sdk/intrinsic/world/proto:object_world_service_go_proto",
         "@com_github_pkg_errors//:go_default_library",
         "@com_github_spf13_cobra//:go_default_library",
+        "@intrinsic_apis//intrinsic/conductor/proto:conductor_go_proto",
         "@org_golang_google_grpc//:go_default_library",
         "@org_golang_google_protobuf//encoding/protojson:go_default_library",
         "@org_golang_google_protobuf//encoding/prototext:go_default_library",

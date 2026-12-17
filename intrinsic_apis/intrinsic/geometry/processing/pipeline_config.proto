@@ -1,0 +1,132 @@
+// Copyright 2026 Intrinsic Innovation LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto3";
+
+package intrinsic_proto.geometry;
+import "google/protobuf/duration.proto";
+option go_package = "intrinsic/geometry/processing/pipeline_config_go_proto";
+
+// Configuration for a single step
+// Next tag: 10
+message PipelineStep {
+  // Field 5 was `IsotropicRemeshingProcessorConfig isotropic_remeshing`,
+  // replaced by `voxel_remeshing`.
+  reserved 5;
+  reserved "isotropic_remeshing";
+
+  // Configuration that specifies which processor to use for this step.
+  oneof config {
+    // NoOpGeometryProcessor is for illustration only, please remove once we
+    // have 3 or more other processors available.
+    NoOpProcessorConfig no_op = 1;
+
+    // Config for Alpha Wrap
+    AlphaWrapProcessorConfig alpha_wrap = 2;
+
+    // Config for Convex Hull
+    ConvexHullProcessorConfig convex_hull = 3;
+
+    // Config for Mesh Simplification
+    MeshSimplificationProcessorConfig mesh_simplification = 4;
+
+    // Config for Scaling
+    ScaleProcessorConfig scale = 6;
+
+    // Config for CoACD
+    CoacdProcessorConfig coacd = 7;
+
+    // Config for Voxel Remeshing (meshoptimizer)
+    VoxelRemeshingProcessorConfig voxel_remeshing = 8;
+
+    // Config for appearance-preserving simplification of visual geometry.
+    VisualSimplificationProcessorConfig visual_simplification = 9;
+
+    // TODO(stoyang): Add more processors, e.g. make primitive in b/210496736.
+  }
+}
+
+// Configuration for a geometry processing pipeline.
+message PipelineConfiguration {
+  // The set of in order steps to perform during the pipeline processing.
+  repeated PipelineStep steps = 1;
+}
+
+// Configuration data for the NoOpGeometryProcessor
+message NoOpProcessorConfig {
+  // Nothing here.
+}
+
+// Configuration data for the AlphaWrapGeometryProcessor
+message AlphaWrapProcessorConfig {
+  // The alpha value to use when processing the geometry, should be positive.
+  double alpha = 1;
+}
+
+// Configuration data for the MeshSimplificationGeometryProcessor
+message MeshSimplificationProcessorConfig {
+  // The maximum Hausdorff distance to use when processing the geometry. The
+  // units for this is meters.
+  double max_hausdorff_distance = 1;
+  // Optional timeout length for the process. We default to 2 minutes
+  // internally if not specified
+  optional google.protobuf.Duration timeout = 2;
+}
+
+// Configuration data for the VisualSimplificationGeometryProcessor, for visual
+// geometry. Simplifies the geometry once on its renderable GLB, preserving
+// textures, UVs, vertex colors and materials, and rebuilds the exact mesh from
+// the result. Use MeshSimplificationProcessorConfig for collision geometry.
+message VisualSimplificationProcessorConfig {
+  // Fraction of each mesh primitive's triangles to keep, in (0, 1] (e.g.
+  // 0.25 = a quarter of the triangles). Primitives can keep more: open edges
+  // and UV seams are kept, and every primitive keeps a few triangles. Must be
+  // set: 0 (unset) is rejected.
+  double target_triangle_ratio = 1;
+}
+
+// Configuration data for the ConvexHullGeometryProcessor
+message ConvexHullProcessorConfig {
+  // Nothing here.
+}
+
+// Configuration data for the ScaleGeometryProcessor
+message ScaleProcessorConfig {
+  // Scale factor to apply to the geometry, should be positive.
+  oneof scale {
+    // A uniform scale factor to apply to the geometry.
+    double scale_factor = 1;
+  }
+}
+
+// Configuration data for the CoacdGeometryProcessor
+message CoacdProcessorConfig {
+  // The threshold value to use for CoACD decomposition which controls how
+  // accurate the convex hulls must be.
+  double threshold = 1;
+  // The max number of convex hulls to generate in the decomposition.
+  int32 max_convex_hull = 2;
+}
+
+// Configuration data for the VoxelRemeshingGeometryProcessor
+message VoxelRemeshingProcessorConfig {
+  // Dimension of the internal voxel grid used by meshoptimizer's voxel remesher
+  // (`meshopt_remesh`). The largest axis of the input mesh's bounding box spans
+  // `resolution - 2` voxels (one empty padding voxel on each side). Must be in
+  // [4, 256], meshoptimizer's supported range (see `kMinVoxelRemeshResolution`
+  // / `kMaxVoxelRemeshResolution` in intrinsic/geometry/api/remesh_mesh.h);
+  // other values, including unset (0), are rejected. Higher values preserve
+  // finer detail at the cost of more output triangles, memory, and runtime.
+  int32 resolution = 1;
+}

@@ -123,7 +123,7 @@ class Mesh {
   class AxisAlignedBoundingBox axis_aligned_bounding_box_;
 
   // Type of the mesh e.g. lines and triangles.
-  MeshType mesh_type_;
+  MeshType mesh_type_ = MeshType::TRIANGLES;
 };
 
 // Makes coordinate axis for the input mesh. The mesh consists of lines and not

@@ -41,21 +41,21 @@ SimulationServiceCollection::Create(
     std::unique_ptr<intrinsic_proto::hot_shared_state::v1::
                         HotSharedStateApplicationService::Stub>
         hss_application_service_stub,
-    SimulationServiceImpl::ResourceRegistryClientFactory
-        create_resource_registry_client,
+    SimulationServiceImpl::AssetInstancesReaderStubFactory
+        create_asset_instances_reader_stub,
     SimulationServiceImpl::WorldUpdaterClientFactory
         connect_to_world_updater_service,
     absl::Span<const ConnectionParams> manual_application_layer_targets,
     PubSub* pubsub) {
   INTR_ASSIGN_OR_RETURN(
       std::unique_ptr<SimulationServiceImpl> impl,
-      SimulationServiceImpl::Create(std::move(create_simulator_client),
-                                    std::move(create_icon_client),
-                                    std::move(connect_to_object_world_service),
-                                    std::move(hss_application_service_stub),
-                                    std::move(create_resource_registry_client),
-                                    std::move(connect_to_world_updater_service),
-                                    manual_application_layer_targets, pubsub));
+      SimulationServiceImpl::Create(
+          std::move(create_simulator_client), std::move(create_icon_client),
+          std::move(connect_to_object_world_service),
+          std::move(hss_application_service_stub),
+          std::move(create_asset_instances_reader_stub),
+          std::move(connect_to_world_updater_service),
+          manual_application_layer_targets, pubsub));
   auto first_party = std::make_unique<SimulationServiceFirstParty>(impl.get());
   auto v1 = std::make_unique<SimulationServiceV1>(impl.get());
   auto simulator_world_sync =

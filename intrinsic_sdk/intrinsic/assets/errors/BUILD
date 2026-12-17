@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:go_macros.bzl", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 package(default_visibility = ["//intrinsic:public_api_users"])
 
@@ -23,5 +23,6 @@ go_library(
     deps = [
         "//intrinsic_sdk/intrinsic/util/status:extstatus",
         "@intrinsic_apis//intrinsic/util/status:extended_status_go_proto",
+        "@org_golang_google_grpc//codes:go_default_library",
     ],
 )

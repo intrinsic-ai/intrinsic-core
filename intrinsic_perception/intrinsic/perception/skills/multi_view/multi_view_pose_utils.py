@@ -25,13 +25,11 @@ import numpy as np
 from intrinsic.geometry.api.python import conversion_utils
 from intrinsic.geometry.proto import geometry_service_pb2_grpc
 from intrinsic.geometry.proto.v1 import geometry_pb2
-from intrinsic.math.python import proto_conversion
+from intrinsic.perception.client.v1.python.camera import capture_result_storage
 from intrinsic.perception.client.v1.python.camera import data_classes
 from intrinsic.perception.proto.v1 import capture_data_pb2
-from intrinsic.perception.proto.v1 import capture_result_pb2
 from intrinsic.perception.proto.v1 import pose_estimate_in_root_pb2
 from intrinsic.perception.proto.v1 import target_pb2
-from intrinsic.platform.pubsub.python import pubsub
 from intrinsic.skills.proto import footprint_pb2
 from intrinsic.world.proto import object_world_refs_pb2
 from intrinsic.world.python import geometry_component_utils
@@ -173,40 +171,19 @@ def object_reference_to_reservation(
 # TODO(feuer): Add an end-to-end test, similar to cl/730766172.
 def load_capture_results(
     capture_data: Sequence[capture_data_pb2.CaptureData],
-    pub_sub: pubsub.PubSub,
+    pub_sub: capture_result_storage.PubSubLike | None = None,
 ) -> list[data_classes.CaptureResult]:
   """Loads capture results from capture data.
 
   Args:
     capture_data: Protos containing information about the capture result
       locations and camera poses.
-    pub_sub: PubSub instance to use for loading the capture results.
+    pub_sub: Optional PubSub instance to use for loading the capture results
+      (defaults lazily to `pubsub.PubSub()`).
 
   Returns:
     A list of capture results.
   """
-
-  kv_stores = {}
-  capture_results = []
-  for capture_data_entry in capture_data:
-    store = capture_data_entry.capture_result_location.store
-    key = capture_data_entry.capture_result_location.key
-    logging.info("Loading CaptureResult from KV Store %s at key %s", store, key)
-    kv_store = kv_stores.get(store, pub_sub.KeyValueStore(store))
-    # Try v1 first, then unversioned.
-    capture_result = capture_result_pb2.CaptureResult()
-    if not kv_store.Get(key).Unpack(capture_result):
-      raise ValueError(
-          "Incompatible capture result, are you using the latest version of"
-          " capture images?"
-      )
-
-    world_t_camera = proto_conversion.pose_from_proto(
-        capture_data_entry.world_t_camera
-    )
-    capture_results.append(
-        data_classes.CaptureResult(
-            capture_result=capture_result, world_t_camera=world_t_camera
-        )
-    )
-  return capture_results
+  return capture_result_storage.load_capture_results(
+      capture_data, pub_sub=pub_sub
+  )

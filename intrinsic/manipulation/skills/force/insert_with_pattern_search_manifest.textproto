@@ -1,0 +1,169 @@
+# proto-file: intrinsic/skills/proto/skill_manifest.proto
+# proto-message: intrinsic_proto.skills.SkillManifest
+
+# Copyright 2026 Intrinsic Innovation LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+
+id {
+  package: "ai.intrinsic"
+  name: "insert_with_pattern_search"
+}
+display_name: "Insert with pattern search"
+vendor {
+  display_name: "Intrinsic"
+}
+options {
+  supports_cancellation: true
+  cancellation_ready_timeout {
+    seconds: 2
+  }
+  python_config {
+    skill_module: "intrinsic.manipulation.skills.force.insert_with_pattern_search"
+    proto_module: "intrinsic.manipulation.skills.force.insert_with_pattern_search_pb2"
+    create_skill: "intrinsic.manipulation.skills.force.insert_with_pattern_search.InsertWithPatternSearch"
+  }
+}
+parameter {
+  message_full_name: "intrinsic_proto.manipulation.skills.InsertWithPatternSearchParams"
+  default_value {
+    [type.googleapis.com/intrinsic_proto.manipulation.skills.InsertWithPatternSearchParams] {
+      contact_hole_plane: {
+        contact_force: 10.0
+        timeout_sec: 10.0
+        peg_translational_stiffness_in_nullspace: 100.0
+        peg_rotational_stiffness_in_nullspace: 100.0
+      }
+      search_for_hole: {
+        contact_force: 10.0
+        lissajous_params {
+          x_size: 0.01
+          y_size: 0.01
+          max_velocity: 0.005
+        }
+        peg_rotational_stiffness_in_nullspace: 1.0
+        peg_yaw_oscillation_frequency: 1.0
+        peg_yaw_oscillation_amplitude: 0.03
+        peg_z_displacement: 0.0025
+        latch_detection: {
+          bounded_displacement: 0.002
+          duration_sec: 2.0
+        }
+        timeout_sec: 6.0
+        translational_virtual_stiffness_x_y: 10.0
+      }
+      push_peg {
+        push_force: 20.0
+        peg_z_displacement: 0.005
+        timeout_sec: 1.0
+        latch_detection: {
+          bounded_displacement: 0.002
+          duration_sec: 2.0
+        }
+        peg_yaw_oscillation_frequency: 0.0
+        peg_yaw_oscillation_amplitude: 0.0
+        lissajous_params {
+          x_size: 0.0005
+          y_size: 0.0005
+          max_velocity: 0.05
+        }
+      }
+      contact_stiffness: {
+        mechanical_stiffness_at_contact: 80000.0
+      }
+    }
+  }
+}
+documentation: {
+  description:
+    "Skill that moves a peg frame into a hole frame. "
+    "\n\n"
+    "Motion is divided into 3 phases: ContactHolePlane, SearchForHole, and PushPeg. "
+    "Each phase consists of a motion policy, and a set of conditions that will "
+    "have the phase terminate successfully into the next phase, or with failure at "
+    "which point the skill will fail; see corresponding proto for details."
+    "\n\n"
+    "During the SearchForHole phase, the skill performs a searching motion "
+    "following a pattern on the plane perpendicular to the insertion motion "
+    "direction."
+    "\n\n"
+    "A single 'peg' frame and 'hole' frame are used throughout the phases. Note "
+    "that this abstraction can be used even when manipulating an object with "
+    "multiple pegs that need to be placed into a receptacle with multiple holes "
+    "(e.g. a resistor in a circuit board). Frames must be configured such that when "
+    "they are aligned, the peg's z-axis is parallel to the hole's z-axis."
+    "\n\n"
+    "Prior to running this skill, there should be little to no translational "
+    "offset between the peg and hole in the XY plane of the hole. Similarly there "
+    "should be little to no angular offset between the peg's z axis and the hole's "
+    "z-axis. Consider running a free-space motion prior to this skill that will "
+    "align these frames."
+    "\n\n"
+    "WARNING: This is a reactive skill based on a Cartesian admittance controller. "
+    "Robot motions may be highly sensitive to sensed environmental forces based "
+    "on the configuration of the skill (e.g. approach speed, desired forces, "
+    "virtual stiffnesses). Robot motions are not validated to be kinematically "
+    "feasible or collision free. Ensure skill starts from a manipulable start state "
+    "(away from singularities and joint limits). Consider tuning the skill "
+    "conservatively to begin with (slower speeds and lower contact forces) and "
+    "proceed with caution!"
+}
+extended_documentation {
+  prerequisites:
+    "Required assets:\n"
+    "* Robot arm\n"
+    "* Force-torque (FT) sensor specced to the expected contact or process forces.\n"
+    "\n\n"
+    "This skill does not control grippers or other end-effector tooling, "
+    "controlling the grasp is done by separate skills before and after insertion."
+    "Before invoking `insert_with_pattern_search`, make sure the robot is in a "
+    "meaningful, collision-free pre-contact configuration. In most cases, a "
+    "`move_robot` skill will be used right before `insert_with_pattern_search`."
+
+  usage_example:
+    "1. Choose a desired `peg` frame which is part of the end effector assembly. "
+    "This frame does not need to be located _after_ the FT-Sensor. Then, choose "
+    "a desired `hole` frame which marks the target for insertion."
+    "\n\n"
+    "2. Contact hole plane parameters. The desired `contact_force` is the target "
+    "force when making initial contact with the workpiece, it also influences "
+    "the resulting approach velocity. The skill will time out if the resulting "
+    "approach velocity is too low to cover the distance to contact within "
+    "`timeout_sec`.  Always choose a contact force that matches your process. "
+    "Note that very high desired contact forces can lead to slight "
+    "force-overshoot when establishing the contact."
+    "\n\n"
+    "3. Search for hole. This phase offers the possibility to use a different "
+    "`contact_force` during searching. Configure the search pattern, e.g. a "
+    "Lissajous pattern with given `x size` and `y size` in the search plane. "
+    "Some insertion tasks benefit from oscillating slightly around the axis "
+    "perpendicular to the search plane, this can be configured as "
+    "`yaw oscillation`."
+    "Latch detection can be used to identify whether the peg has been bounded "
+    "to a small translational window in the search plane, implying the peg has "
+    "entered the hole. If not specified, latch detection is not used "
+    "as a termination condition."
+    "\n\n"
+    "4. Pushing the peg into the hole. Here a dedicated `push_force` can be "
+    "configured, along with an expected displacement which marks insertion "
+    "success. Latch detection and yaw oscillation can be configured in the "
+    "same way as during the 'Search for hole' phase."
+    "\n\n"
+    "5. It is recommended to choose one of the given presets (default "
+    "contact stiffnesses) for the mechanical stiffness at contact. A very "
+    "stiff contact (e.g. colliding metal surfaces) might require an increase "
+    "of the default parameters. For soft contact, e.g. when using a suction "
+    "gripper, it is recommended to use the preset _low_. In general, lower "
+    "stiffness will also result in higher approach speed."
+}

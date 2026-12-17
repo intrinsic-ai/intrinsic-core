@@ -53,6 +53,7 @@ import (
 	"google.golang.org/grpc"
 	grpccodes "google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/oauth"
+	grpcotel "google.golang.org/grpc/stats/opentelemetry"
 	"google.golang.org/grpc/status"
 )
 
@@ -132,7 +133,7 @@ type metricsConfig struct {
 	Views       []*view.View
 }
 
-// String returns the string representation of the tracing config.
+// String returns the string representation of the metrics config.
 // The Stringer interface improves debuggability in unit tests.
 func (mc *metricsConfig) String() string {
 	if mc == nil {
@@ -140,7 +141,7 @@ func (mc *metricsConfig) String() string {
 	}
 	str := `{
 		Enabled: %t
-		MetricsPath: %t
+		MetricsPath: %q
 		MetricsPort: %d
 	}`
 	return fmt.Sprintf(str, mc.Enabled, mc.MetricsPath, mc.MetricsPort)
@@ -440,6 +441,13 @@ func (t *Telemetry) enableMetrics(c metricsConfig) {
 
 	t.mp = metric.NewMeterProvider(
 		metric.WithReader(pe),
+		// gRPC asks the MeterProvider to set the bucket boundaries of its size metrics.
+		metric.WithView(metric.NewView(
+			metric.Instrument{Name: "grpc.*_total_compressed_message_size"},
+			metric.Stream{Aggregation: metric.AggregationExplicitBucketHistogram{
+				Boundaries: grpcotel.DefaultSizeBounds,
+			}},
+		)),
 	)
 	otel.SetMeterProvider(t.mp)
 
@@ -541,8 +549,8 @@ func TraceID(ctx context.Context) string {
 // No header is added if no tracing context exists.
 func TraceIDHandler(h http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		tid := ""
-		if tid := TraceID(r.Context()); tid != "" {
+		tid := TraceID(r.Context())
+		if tid != "" {
 			// Set tracing header in addition to using TraceIDWriter.
 			// TraceIDWriter does not cover cases where implicit writes are performed.
 			w.Header().Set(IDHeader, tid)

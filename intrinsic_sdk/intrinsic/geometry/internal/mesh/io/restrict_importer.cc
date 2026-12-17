@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <assimp/Importer.hpp>
+#include <cstddef>
 #include <memory>
 #include <ranges>
 #include <set>
@@ -38,7 +39,7 @@ void RestrictImporterToExtension(Assimp::Importer& importer,
   auto to_remove_view =
       std::views::iota(size_t{0}, importer.GetImporterCount()) |
       std::views::transform(
-          [&importer](size_t i) { return importer.GetImporter(i); }) |
+          [&importer](size_t index) { return importer.GetImporter(index); }) |
       std::views::filter(
           [](Assimp::BaseImporter* imp) { return imp != nullptr; }) |
       std::views::filter([&lower_ext](Assimp::BaseImporter* imp) {
@@ -55,7 +56,7 @@ void RestrictImporterToExtension(Assimp::Importer& importer,
     // Manually unregistered loaders are not freed by Assimp's destructor.
     // Wrapping the unregistered pointer in unique_ptr ensures safe RAII
     // cleanup.
-    std::unique_ptr<Assimp::BaseImporter> owned_imp(imp);
+    const std::unique_ptr<Assimp::BaseImporter> owned_imp(imp);
   });
 }
 

@@ -15,6 +15,7 @@
 #include "intrinsic/perception/core/core_io.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>  // NOLINT
 #include <limits>
@@ -25,6 +26,7 @@
 #include <system_error>  // NOLINT
 #include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "absl/container/flat_hash_map.h"
@@ -313,10 +315,23 @@ absl::StatusOr<std::vector<std::string>> FindFilesInGcs(
 template <typename ImageTrait>
 absl::StatusOr<Image<ImageTrait>> ReadImageFromStringCv(
     absl::string_view serialized_image, int flags, int type) {
+  if (serialized_image.empty()) {
+    return absl::InvalidArgumentError("The image buffer is empty.");
+  }
+  if (serialized_image.size() >
+      static_cast<size_t>(std::numeric_limits<int>::max())) {
+    return absl::InvalidArgumentError(
+        "The image buffer exceeds maximum supported size.");
+  }
   // TODO: b/417927632 - Use sandboxed imdecode.
-  cv::Mat mat = cv::imdecode(
-      {serialized_image.data(), static_cast<int>(serialized_image.size())},
-      flags);
+  cv::Mat mat;
+  INTR_RETURN_IF_ERROR(TryCatchCvFunction(
+      [&]() {
+        mat = cv::imdecode({serialized_image.data(),
+                            static_cast<int>(serialized_image.size())},
+                           flags);
+      },
+      absl::StatusCode::kInvalidArgument));
   if (mat.empty()) {
     return absl::Status(absl::StatusCode::kUnknown, "cv::decode failed");
   }
@@ -356,9 +371,8 @@ absl::StatusOr<Image<Bgr8u>> ReadImageFromString(
 template <>
 absl::StatusOr<Image<Rgb8u>> ReadImageFromString(
     absl::string_view serialized_image) {
-  INTR_ASSIGN_OR_RETURN(Image<Bgr8u> bgr_image,
-                        ReadImageFromString<Bgr8u>(serialized_image));
-  return ConvertImage<Rgb8u>(bgr_image);
+  return ReadImageFromStringCv<Rgb8u>(serialized_image, cv::IMREAD_COLOR_RGB,
+                                      CV_8UC3);
 }
 
 template <>
@@ -382,8 +396,7 @@ absl::StatusOr<Image<Bgr8u>> ReadImage(absl::string_view filename) {
 
 template <>
 absl::StatusOr<Image<Rgb8u>> ReadImage(absl::string_view filename) {
-  INTR_ASSIGN_OR_RETURN(Image<Bgr8u> bgr_image, ReadImage<Bgr8u>(filename));
-  return ConvertImage<Rgb8u>(bgr_image);
+  return ReadImageCv<Rgb8u>(filename, cv::IMREAD_COLOR_RGB, CV_8UC3);
 }
 
 template <>
@@ -634,23 +647,18 @@ absl::Status WriteSensorImage(absl::string_view filename,
   // compression times.
   // TODO(mbokeloh): Test effect of compression level 1 to other channels.
   constexpr int kPngCompressionLevel = 1;
-  if (sensor_image.gray32f().has_value()) {
-    INTR_RETURN_IF_ERROR(
-        WriteImage(filename, *sensor_image.gray32f(), kPngCompressionLevel));
-  } else if (sensor_image.gray8u().has_value()) {
-    INTR_RETURN_IF_ERROR(
-        WriteImage(filename, *sensor_image.gray8u(), kPngCompressionLevel));
-  } else if (sensor_image.rgb8u().has_value()) {
-    INTR_RETURN_IF_ERROR(
-        WriteImage(filename, *sensor_image.rgb8u(), kPngCompressionLevel));
-  } else if (sensor_image.depth32f().has_value()) {
-    INTR_RETURN_IF_ERROR(WriteImage(filename, *sensor_image.depth32f()));
-  } else if (sensor_image.point32f().has_value()) {
-    INTR_RETURN_IF_ERROR(WriteImage(filename, *sensor_image.point32f()));
-  } else if (sensor_image.normal32f().has_value()) {
-    INTR_RETURN_IF_ERROR(WriteImage(filename, *sensor_image.normal32f()));
-  }
-  return absl::OkStatus();
+  return std::visit(
+      [&](const auto& img) -> absl::Status {
+        using ImgT = std::decay_t<decltype(img)>;
+        if constexpr (std::is_same_v<ImgT, Image<Gray32f>> ||
+                      std::is_same_v<ImgT, Image<Gray8u>> ||
+                      std::is_same_v<ImgT, Image<Rgb8u>>) {
+          return WriteImage(filename, img, kPngCompressionLevel);
+        } else {
+          return WriteImage(filename, img);
+        }
+      },
+      sensor_image.image());
 }
 
 std::string SensorIdFilenameSuffix(int64_t sensor_id) {

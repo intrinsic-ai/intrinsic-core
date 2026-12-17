@@ -19,6 +19,7 @@
 #include <cmath>
 #include <cstdint>
 #include <istream>
+#include <limits>
 #include <optional>
 #include <ostream>
 #include <sstream>
@@ -27,6 +28,7 @@
 #include "absl/log/absl_check.h"
 #include "absl/status/statusor.h"
 #include "intrinsic/util/status/status_builder.h"
+#include "intrinsic/util/status/status_macros.h"
 
 namespace intrinsic {
 namespace perception {
@@ -107,6 +109,22 @@ inline std::istream& operator>>(std::istream& is, Dimensions& dims) {
   return is;
 }
 
+namespace details {
+
+inline absl::StatusOr<int32_t> ScaleDimension(int32_t target, int32_t numerator,
+                                              int32_t denominator) {
+  const double scaled =
+      std::round(static_cast<double>(target) * numerator / denominator);
+  if (scaled < static_cast<double>(std::numeric_limits<int32_t>::min()) ||
+      scaled > static_cast<double>(std::numeric_limits<int32_t>::max())) {
+    return InvalidArgumentErrorBuilder()
+           << "Resized dimension does not fit into int32: " << scaled;
+  }
+  return static_cast<int32_t>(scaled);
+}
+
+}  // namespace details
+
 inline absl::StatusOr<Dimensions> Resize(Dimensions dimensions,
                                          std::optional<int32_t> width,
                                          std::optional<int32_t> height) {
@@ -118,20 +136,21 @@ inline absl::StatusOr<Dimensions> Resize(Dimensions dimensions,
       return InvalidArgumentErrorBuilder()
              << "Dimensions cols must not be zero.";
     }
-    return Dimensions(
-        width.value(),
-        std::round(width.value() * static_cast<float>(dimensions.rows) /
-                   dimensions.cols));
+    INTR_ASSIGN_OR_RETURN(const int32_t rows,
+                          details::ScaleDimension(
+                              width.value(), dimensions.rows, dimensions.cols));
+    return Dimensions(width.value(), rows);
   }
   if (height.has_value()) {
     if (dimensions.rows == 0) {
       return InvalidArgumentErrorBuilder()
              << "Dimensions rows must not be zero.";
     }
-    return Dimensions(
-        std::round(height.value() * static_cast<float>(dimensions.cols) /
-                   dimensions.rows),
-        height.value());
+    INTR_ASSIGN_OR_RETURN(
+        const int32_t cols,
+        details::ScaleDimension(height.value(), dimensions.cols,
+                                dimensions.rows));
+    return Dimensions(cols, height.value());
   }
   return dimensions;
 }

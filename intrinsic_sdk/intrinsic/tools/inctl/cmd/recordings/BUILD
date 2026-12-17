@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:go_macros.bzl", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -30,7 +30,6 @@ go_library(
     ],
     importpath = "intrinsic/tools/inctl/cmd/recordings/recordings",
     deps = [
-        "//intrinsic_sdk/intrinsic/assets:cmdutils",
         "//intrinsic_sdk/intrinsic/logging/proto:logger_service_go_proto",
         "//intrinsic_sdk/intrinsic/logging/proto:recording_data_categories_go",
         "//intrinsic_sdk/intrinsic/tools/inctl/auth",
@@ -39,7 +38,6 @@ go_library(
         "//intrinsic_sdk/intrinsic/tools/inctl/util:cobrautil",
         "//intrinsic_sdk/intrinsic/tools/inctl/util:color",
         "//intrinsic_sdk/intrinsic/tools/inctl/util:orgutil",
-        "//intrinsic_sdk/intrinsic/tools/inctl/util:printer",
         "//intrinsic_sdk/intrinsic/tools/inctl/util/promptutil",
         "@com_github_cenkalti_backoff_v4//:go_default_library",
         "@com_github_pborman_uuid//:go_default_library",
@@ -49,7 +47,6 @@ go_library(
         "@intrinsic_apis//intrinsic/kubernetes/vmpool/manager/api/v1:lease_api_go_proto",
         "@intrinsic_apis//intrinsic/logging/proto:bag_metadata_go_proto",
         "@intrinsic_apis//intrinsic/logging/proto:bag_packager_service_go_proto",
-        "@intrinsic_apis//intrinsic/logging/proto:recording_data_categories_go_proto",
         "@intrinsic_apis//intrinsic/logging/proto:replay_service_go_proto",
         "@intrinsic_apis//intrinsic/logging/proto:replay_service_options_go_proto",
         "@org_golang_google_grpc//codes:go_default_library",

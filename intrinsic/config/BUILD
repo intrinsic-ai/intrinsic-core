@@ -12,12 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:go_macros.bzl", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 # Application, process and resource set describe all user-accessible configuration of a
 # solution.
-
-load("//intrinsic/assets/build_defs:solution.bzl", "intrinsic_solution")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -48,15 +46,6 @@ go_library(
     ],
 )
 
-alias(
-    name = "environments",
-    actual = "//intrinsic_sdk/intrinsic/config:environments",
-    tags = ["go/intrinsic-ioc-transition-tdd"],
-    visibility = [
-        "//visibility:public",
-    ],
-)
-
 go_library(
     name = "convertrunnables",
     srcs = ["convert_runnables.go"],
@@ -71,39 +60,10 @@ go_library(
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd:__pkg__",
     ],
     deps = [
-        "//intrinsic/config/proto:process_go_proto",
         "//intrinsic/config/proto:process_internal_go_proto",
         "@com_github_pkg_errors//:go_default_library",
+        "@intrinsic_apis//intrinsic/config/proto:process_go_proto",
         "@org_golang_google_protobuf//proto",
-    ],
-)
-
-intrinsic_solution(
-    name = "empty_application",
-    display_name = "Empty solution",
-    visibility = ["//intrinsic:intrinsic_internal"],
-)
-
-go_library(
-    name = "datafiles",
-    srcs = ["data_files.go"],
-    importpath = "intrinsic/config/datafiles",
-    visibility = [
-        "//intrinsic/assets/build_defs:__pkg__",
-        "//intrinsic/assets/install:__pkg__",
-        "//intrinsic/kubernetes/workcell_spec:__pkg__",
-        "//intrinsic/tools/inctl:__subpackages__",
-        "//intrinsic_sdk/intrinsic/tools/inctl:__subpackages__",
-    ],
-    deps = [
-        "//intrinsic/config/proto:application_go_proto",
-        "//intrinsic/resources/proto:resource_type_runtime_go_proto",
-        "//intrinsic_sdk/intrinsic/assets:referenceddata",
-        "//intrinsic_sdk/intrinsic/assets/data:utils",
-        "@com_github_golang_glog//:go_default_library",
-        "@intrinsic_apis//intrinsic/assets/data/proto/v1:data_asset_go_proto",
-        "@intrinsic_apis//intrinsic/kubernetes/workcell_spec/proto:transfer_go_proto",
-        "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_go_proto",
     ],
 )
 
@@ -117,11 +77,11 @@ go_library(
         "//intrinsic/storage/hot_shared_state:__pkg__",
     ],
     deps = [
-        "//intrinsic/config/proto:application_go_proto",
-        "//intrinsic/config/proto:common_go_proto",
-        "//intrinsic/config/proto:process_go_proto",
-        "//intrinsic/config/proto:resource_set_go_proto",
+        "@intrinsic_apis//intrinsic/config/proto:application_go_proto",
+        "@intrinsic_apis//intrinsic/config/proto:common_go_proto",
         "@intrinsic_apis//intrinsic/config/proto:operation_mode_go_proto",
+        "@intrinsic_apis//intrinsic/config/proto:process_go_proto",
+        "@intrinsic_apis//intrinsic/config/proto:resource_set_go_proto",
         "@org_golang_google_protobuf//proto",
     ],
 )

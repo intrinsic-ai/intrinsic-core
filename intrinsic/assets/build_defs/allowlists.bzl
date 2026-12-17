@@ -15,6 +15,13 @@
 """Provides way to define allowlists used in starlark rules"""
 
 _LISTS = {
+    # TODO: b/591551883 - remove exclude_data_from_bundle from intrinsic_data
+    # after the 1.40.20270104 PR cutoff (for 1.41.20270201).
+    "exclude_data_from_bundle": [
+        # keep-sorted start
+        "//intrinsic/assets/data/build_defs/tests:data_test_exclude_file",
+        # keep-sorted end
+    ],
     # TODO: b/402283805 - migrate users of resource_set_shim to other
     # alternatives, such as intrinsic_solution or other offline processing.
     "resource_set_shim": [
@@ -25,21 +32,6 @@ _LISTS = {
     # to the new model where dependencies are declared in the skill's parameter.
     "skill_manifest_deps": [
         # keep-sorted start
-        "//intrinsic/manipulation/skills/force:move_to_contact_manifest",
-        "//intrinsic/skills/apps/icon2:homing_manifest",
-        "//intrinsic/skills/examples:adder_skill_manifest",
-        "//intrinsic_control/intrinsic/icon/skills:aio_read_input_cc_manifest",
-        "//intrinsic_control/intrinsic/icon/skills:aio_set_output_cc_manifest",
-        "//intrinsic_control/intrinsic/icon/skills:dio_read_input_cc_manifest",
-        "//intrinsic_control/intrinsic/icon/skills:dio_set_output_cc_manifest",
-        "//intrinsic_control/intrinsic/icon/skills:dio_wait_for_input_cc_manifest",
-        "//intrinsic_control/intrinsic/icon/skills:enable_realtime_control_manifest",
-        "//intrinsic_control/intrinsic/icon/skills:move_gripper_joints_manifest_cc",
-        "//intrinsic_control/intrinsic/icon/skills:set_payload_manifest",
-        "//intrinsic_control/intrinsic/icon/skills:update_robot_joint_positions_manifest",
-        "//intrinsic_perception/intrinsic/perception/skills/calibration:collect_calibration_data_manifest",
-        "//incode/motion_planning/skills:move_robot_manifest",
-        "//incode/motion_planning/skills:preplan_motion_manifest",
         # keep-sorted end
     ],
 }

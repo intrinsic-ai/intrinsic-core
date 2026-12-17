@@ -1,0 +1,452 @@
+<!--
+Copyright 2026 Intrinsic Innovation LLC
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    https://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+<!-- Franka FR3 base robot SDF macro using meshes from @franka_description. -->
+<sdf version='1.10' xmlns:xacro='http://www.ros.org/wiki/xacro' xmlns:intrinsic='https://intrinsic.ai/'>
+<xacro:include filename='$(cwd)/intrinsic_control/intrinsic/models/robot_definitions/franka_fr3/fr3_ee.xacro'/>
+<xacro:macro name='fr3_base_sdf' params='name **model_options joint_damping_base_joints:=0.1 joint_damping:=0.1 joint_friction:=0.0
+ ee_inertial_file:=${default_fr3_ee_inertial_filename}
+ flange_to_tip_pose_file:=${default_fr3_flange_to_tip_pose_filename}'>
+  <model name='${name}'>
+     <xacro:insert_block name='model_options'/>
+     <link name='fr3_link_base'>
+       <pose>0 0 0 0 0 0</pose>
+       <inertial>
+         <mass>0.001</mass>
+         <inertia>
+           <ixx>0.000001</ixx>
+           <ixy>0</ixy>
+           <ixz>0</ixz>
+           <iyy>0.000001</iyy>
+           <iyz>0</iyz>
+           <izz>0.000001</izz>
+         </inertia>
+       </inertial>
+     </link>
+     <joint name='fr3_base_joint' type='fixed'>
+       <pose relative_to='fr3_link_base'>${fr3_link_base_pose}</pose>
+       <parent>fr3_link_base</parent>
+       <child>fr3_link0</child>
+     </joint>
+    <link name='fr3_link0'>
+           <pose relative_to='fr3_base_joint'>0 0 0 0 0 0</pose>
+      <inertial>
+        <pose>-0.0172 0.00040000000000000002 0.074499999999999997 0 0 0</pose>
+        <mass>2.3965999999999998</mass>
+        <inertia>
+          <ixx>0.0090000000000000011</ixx>
+          <ixy>0</ixy>
+          <ixz>0.002</ixz>
+          <iyy>0.0115</iyy>
+          <iyz>0</iyz>
+          <izz>0.0085000000000000006</izz>
+        </inertia>
+      </inertial>
+      <collision name='base_fixed_joint_lump__fr3_link0_collision_collision'>
+        <pose>0 0 0 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <scale>1 1 1</scale>
+            <uri>model://meshes/robots/fr3/collision/link0.stl</uri>
+          </mesh>
+        </geometry>
+      </collision>
+      <visual name='base_fixed_joint_lump__fr3_link0_visual_visual'>
+        <pose>0 0 0 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <scale>1 1 1</scale>
+            <uri>model://meshes/robots/fr3/visual/link0.dae</uri>
+          </mesh>
+        </geometry>
+      </visual>
+    </link>
+    <joint name='fr3_joint1' type='revolute'>
+      <pose relative_to='fr3_link0'>0 0 0.33300000000000002 0 0 0</pose>
+      <parent>fr3_link0</parent>
+      <child>fr3_link1</child>
+      <axis>
+        <xyz>0 0 1</xyz>
+        <limit>
+          <lower>-2.7437</lower>
+          <upper>2.7437</upper>
+          <effort>87</effort>
+          <velocity>2.6200000000000001</velocity>
+        </limit>
+        <dynamics>
+          <damping>${joint_damping}</damping>
+          <friction>${joint_friction}</friction>
+          <spring_reference>0</spring_reference>
+          <spring_stiffness>0</spring_stiffness>
+        </dynamics>
+      </axis>
+    </joint>
+    <link name='fr3_link1'>
+      <pose relative_to='fr3_joint1'>0 0 0 0 0 0</pose>
+      <inertial>
+        <pose>4.1279999999999999e-07 -0.018125132400000001 -0.038603597000000003 0 0 0</pose>
+        <mass>2.9274653453999999</mass>
+        <inertia>
+          <ixx>0.023927316485107909</ixx>
+          <ixy>1.331790345571408e-05</ixy>
+          <ixz>-0.0001140477491861668</ixz>
+          <iyy>0.022482161327575599</iyy>
+          <iyz>-0.0019950320628240111</iyz>
+          <izz>0.0063500982585300162</izz>
+        </inertia>
+      </inertial>
+      <collision name='fr3_link1_collision_collision'>
+        <pose>0 0 0 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <scale>1 1 1</scale>
+            <uri>model://meshes/robots/fr3/collision/link1.stl</uri>
+          </mesh>
+        </geometry>
+      </collision>
+      <visual name='fr3_link1_visual_visual'>
+        <pose>0 0 0 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <scale>1 1 1</scale>
+            <uri>model://meshes/robots/fr3/visual/link1.dae</uri>
+          </mesh>
+        </geometry>
+      </visual>
+    </link>
+    <joint name='fr3_joint2' type='revolute'>
+      <pose relative_to='fr3_link1'>0 0 0 -1.570796326794897 0 0</pose>
+      <parent>fr3_link1</parent>
+      <child>fr3_link2</child>
+      <axis>
+        <xyz>0 0 1</xyz>
+        <limit>
+          <lower>-1.7837000000000001</lower>
+          <upper>1.7837000000000001</upper>
+          <effort>87</effort>
+          <velocity>2.6200000000000001</velocity>
+        </limit>
+        <dynamics>
+          <damping>${joint_damping}</damping>
+          <friction>${joint_friction}</friction>
+          <spring_reference>0</spring_reference>
+          <spring_stiffness>0</spring_stiffness>
+        </dynamics>
+      </axis>
+    </joint>
+    <link name='fr3_link2'>
+      <pose relative_to='fr3_joint2'>0 0 0 0 0 0</pose>
+      <inertial>
+        <pose>0.0031828863999999999 -0.074322164400000001 0.0088146084 0 0 0</pose>
+        <mass>2.9355370338000002</mass>
+        <inertia>
+          <ixx>0.041938946257609418</ixx>
+          <ixy>0.00020257331521090631</ixy>
+          <ixz>0.0040777842271799243</ixz>
+          <iyy>0.02514514885014724</iyy>
+          <iyz>-0.0042252158006570164</iyz>
+          <izz>0.061702144728888388</izz>
+        </inertia>
+      </inertial>
+      <collision name='fr3_link2_collision_collision'>
+        <pose>0 0 0 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <scale>1 1 1</scale>
+            <uri>model://meshes/robots/fr3/collision/link2.stl</uri>
+          </mesh>
+        </geometry>
+      </collision>
+      <visual name='fr3_link2_visual_visual'>
+        <pose>0 0 0 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <scale>1 1 1</scale>
+            <uri>model://meshes/robots/fr3/visual/link2.dae</uri>
+          </mesh>
+        </geometry>
+      </visual>
+    </link>
+    <joint name='fr3_joint3' type='revolute'>
+      <pose relative_to='fr3_link2'>0 -0.316 0 1.570796326794897 0 0</pose>
+      <parent>fr3_link2</parent>
+      <child>fr3_link3</child>
+      <axis>
+        <xyz>0 0 1</xyz>
+        <limit>
+          <lower>-2.9007000000000001</lower>
+          <upper>2.9007000000000001</upper>
+          <effort>87</effort>
+          <velocity>2.6200000000000001</velocity>
+        </limit>
+        <dynamics>
+          <damping>${joint_damping}</damping>
+          <friction>${joint_friction}</friction>
+          <spring_reference>0</spring_reference>
+          <spring_stiffness>0</spring_stiffness>
+        </dynamics>
+      </axis>
+    </joint>
+    <link name='fr3_link3'>
+      <pose relative_to='fr3_joint3'>0 0 0 0 0 0</pose>
+      <inertial>
+        <pose>0.040701568600000002 -0.0048200565000000003 -0.028973082300000001 0 0 0</pose>
+        <mass>2.2449013699</mass>
+        <inertia>
+          <ixx>0.024101425472408851</ixx>
+          <ixy>0.0024046945590421088</ixy>
+          <ixz>-0.0028562692701143131</ixz>
+          <iyy>0.01974053266708178</iyy>
+          <iyz>-0.002104212683891874</iyz>
+          <izz>0.019044494482244819</izz>
+        </inertia>
+      </inertial>
+      <collision name='fr3_link3_collision_collision'>
+        <pose>0 0 0 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <scale>1 1 1</scale>
+            <uri>model://meshes/robots/fr3/collision/link3.stl</uri>
+          </mesh>
+        </geometry>
+      </collision>
+      <visual name='fr3_link3_visual_visual'>
+        <pose>0 0 0 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <scale>1 1 1</scale>
+            <uri>model://meshes/robots/fr3/visual/link3.dae</uri>
+          </mesh>
+        </geometry>
+      </visual>
+    </link>
+    <joint name='fr3_joint4' type='revolute'>
+      <pose relative_to='fr3_link3'>0.082500000000000004 0 0 1.570796326794897 0 0</pose>
+      <parent>fr3_link3</parent>
+      <child>fr3_link4</child>
+      <axis>
+        <xyz>0 0 1</xyz>
+        <limit>
+          <lower>-3.0421</lower>
+          <upper>-0.15179999999999999</upper>
+          <effort>87</effort>
+          <velocity>2.6200000000000001</velocity>
+        </limit>
+        <dynamics>
+          <damping>${joint_damping}</damping>
+          <friction>${joint_friction}</friction>
+          <spring_reference>0</spring_reference>
+          <spring_stiffness>0</spring_stiffness>
+        </dynamics>
+      </axis>
+    </joint>
+    <link name='fr3_link4'>
+      <pose relative_to='fr3_joint4'>0 0 0 0 0 0</pose>
+      <inertial>
+        <pose>-0.045910096499999997 0.063049296000000005 -0.0085187868000000007 0 0 0</pose>
+        <mass>2.6155955790999998</mass>
+        <inertia>
+          <ixx>0.034529983219132018</ixx>
+          <ixy>0.01322552265982813</ixy>
+          <ixz>0.010151429984841131</ixz>
+          <iyy>0.028881621933049061</iyy>
+          <iyz>-0.00097628338707045521</iyz>
+          <izz>0.041254711711466413</izz>
+        </inertia>
+      </inertial>
+      <collision name='fr3_link4_collision_collision'>
+        <pose>0 0 0 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <scale>1 1 1</scale>
+            <uri>model://meshes/robots/fr3/collision/link4.stl</uri>
+          </mesh>
+        </geometry>
+      </collision>
+      <visual name='fr3_link4_visual_visual'>
+        <pose>0 0 0 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <scale>1 1 1</scale>
+            <uri>model://meshes/robots/fr3/visual/link4.dae</uri>
+          </mesh>
+        </geometry>
+      </visual>
+    </link>
+    <joint name='fr3_joint5' type='revolute'>
+      <pose relative_to='fr3_link4'>-0.082500000000000004 0.38400000000000001 0 -1.570796326794897 0 0</pose>
+      <parent>fr3_link4</parent>
+      <child>fr3_link5</child>
+      <axis>
+        <xyz>0 0 1</xyz>
+        <limit>
+          <lower>-2.8065000000000002</lower>
+          <upper>2.8065000000000002</upper>
+          <effort>12</effort>
+          <velocity>5.2599999999999998</velocity>
+        </limit>
+        <dynamics>
+          <damping>${joint_damping}</damping>
+          <friction>${joint_friction}</friction>
+          <spring_reference>0</spring_reference>
+          <spring_stiffness>0</spring_stiffness>
+        </dynamics>
+      </axis>
+    </joint>
+    <link name='fr3_link5'>
+      <pose relative_to='fr3_joint5'>0 0 0 0 0 0</pose>
+      <inertial>
+        <pose>-0.0016039604999999999 0.029253626200000001 -0.097296598999999998 0 0 0</pose>
+        <mass>2.3271207594000001</mass>
+        <inertia>
+          <ixx>0.051610278463662902</ixx>
+          <ixy>-0.0057151733877834716</ixy>
+          <ixz>-0.0035673167625872131</ixz>
+          <iyy>0.047877297133714809</iyy>
+          <iyz>0.01067398510853599</iyz>
+          <izz>0.01642362557935725</izz>
+        </inertia>
+      </inertial>
+      <collision name='fr3_link5_collision_collision'>
+        <pose>0 0 0 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <scale>1 1 1</scale>
+            <uri>model://meshes/robots/fr3/collision/link5.stl</uri>
+          </mesh>
+        </geometry>
+      </collision>
+      <visual name='fr3_link5_visual_visual'>
+        <pose>0 0 0 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <scale>1 1 1</scale>
+            <uri>model://meshes/robots/fr3/visual/link5.dae</uri>
+          </mesh>
+        </geometry>
+      </visual>
+    </link>
+    <joint name='fr3_joint6' type='revolute'>
+      <pose relative_to='fr3_link5'>0 0 0 1.570796326794897 0 0</pose>
+      <parent>fr3_link5</parent>
+      <child>fr3_link6</child>
+      <axis>
+        <xyz>0 0 1</xyz>
+        <limit>
+          <lower>0.54449999999999998</lower>
+          <upper>4.5168999999999997</upper>
+          <effort>12</effort>
+          <velocity>4.1799999999999997</velocity>
+        </limit>
+        <dynamics>
+          <damping>${joint_damping}</damping>
+          <friction>${joint_friction}</friction>
+          <spring_reference>0</spring_reference>
+          <spring_stiffness>0</spring_stiffness>
+        </dynamics>
+      </axis>
+    </joint>
+    <link name='fr3_link6'>
+      <pose relative_to='fr3_joint6'>0 0 0 0 0 0</pose>
+      <inertial>
+        <pose>0.059713122100000002 -0.041029466600000002 -0.010169272599999999 0 0 0</pose>
+        <mass>1.8170376524</mass>
+        <inertia>
+          <ixx>0.005412333594383447</ixx>
+          <ixy>0.0061934563602858341</ixy>
+          <ixz>0.001421928930611765</ixz>
+          <iyy>0.014058329545509981</iyy>
+          <iyz>-0.0013140753741120029</iyz>
+          <izz>0.016080817924212551</izz>
+        </inertia>
+      </inertial>
+      <collision name='fr3_link6_collision_collision'>
+        <pose>0 0 0 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <scale>1 1 1</scale>
+            <uri>model://meshes/robots/fr3/collision/link6.stl</uri>
+          </mesh>
+        </geometry>
+      </collision>
+      <visual name='fr3_link6_visual_visual'>
+        <pose>0 0 0 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <scale>1 1 1</scale>
+            <uri>model://meshes/robots/fr3/visual/link6.dae</uri>
+          </mesh>
+        </geometry>
+      </visual>
+    </link>
+    <joint name='fr3_joint7' type='revolute'>
+      <pose relative_to='fr3_link6'>0.087999999999999995 0 0 1.570796326794897 0 0</pose>
+      <parent>fr3_link6</parent>
+      <child>fr3_link7</child>
+      <axis>
+        <xyz>0 0 1</xyz>
+        <limit>
+          <lower>-3.0158999999999998</lower>
+          <upper>3.0158999999999998</upper>
+          <effort>12</effort>
+          <velocity>5.2599999999999998</velocity>
+        </limit>
+        <dynamics>
+          <damping>${joint_damping}</damping>
+          <friction>${joint_friction}</friction>
+          <spring_reference>0</spring_reference>
+          <spring_stiffness>0</spring_stiffness>
+        </dynamics>
+      </axis>
+    </joint>
+    <link name='fr3_link7'>
+      <pose relative_to='fr3_joint7'>0 0 0 0 0 0</pose>
+      <inertial>
+        <pose>0.0045225817000000001 0.0086261920999999991 -0.016163325100000001 0 0 0</pose>
+        <mass>0.62714328620000004</mass>
+        <inertia>
+          <ixx>0.00021092389150104721</ixx>
+          <ixy>-2.433299114461931e-05</ixy>
+          <ixz>4.5644803937789833e-05</ixz>
+          <iyy>0.00017718568002411469</iyy>
+          <iyz>8.7440702232264379e-05</iyz>
+          <izz>5.9931905996599709e-05</izz>
+        </inertia>
+      </inertial>
+      <collision name='fr3_link7_collision_collision'>
+        <pose>0 0 0 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <scale>1 1 1</scale>
+            <uri>model://meshes/robots/fr3/collision/link7.stl</uri>
+          </mesh>
+        </geometry>
+      </collision>
+      <visual name='fr3_link7_visual_visual'>
+        <pose>0 0 0 0 0 0</pose>
+        <geometry>
+          <mesh>
+            <scale>1 1 1</scale>
+            <uri>model://meshes/robots/fr3/visual/link7.dae</uri>
+          </mesh>
+        </geometry>
+      </visual>
+    </link>
+    <xacro:add_fr3_endeffector ee_inertial_file='${ee_inertial_file}' flange_to_tip_pose_file='${flange_to_tip_pose_file}'>
+      <pose relative_to='fr3_link7'>0 0 0.107 0 0 0.7854</pose>
+    </xacro:add_fr3_endeffector>
+  </model>
+</xacro:macro>
+</sdf>

@@ -14,10 +14,13 @@
 
 #include "intrinsic/world/objects/user_data_conversion.h"
 
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
+#include "intrinsic/scene/proto/v1/scene_object_updates.pb.h"
+#include "intrinsic/world/proto/user_data.pb.h"
 
-namespace intrinsic {
-namespace object_world {
+namespace intrinsic::object_world {
 
 using WorldUpdateUserData = intrinsic_proto::world::UpdateUserData;
 using SOUpdateUserData = intrinsic_proto::scene_object::v1::UpdateUserData;
@@ -79,5 +82,4 @@ FromSceneObjectUserDataPolicy(const intrinsic_proto::scene_object::v1::
   return absl::InvalidArgumentError(absl::StrCat("Invalid policy: ", policy));
 }
 
-}  // namespace object_world
-}  // namespace intrinsic
+}  // namespace intrinsic::object_world

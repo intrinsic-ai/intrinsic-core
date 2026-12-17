@@ -82,12 +82,11 @@ cc_library(
     hdrs = ["ur_kinematics_calibration_service.h"],
     deps = [
         ":ur_calibration_utils",
-        "//intrinsic/world/service/robot_calibration:robot_calibration_data_service_cc_grpc_proto",
-        "//intrinsic/world/service/robot_calibration:robot_calibration_data_service_cc_proto",
+        "//intrinsic_runtime/intrinsic/world/service/robot_calibration:robot_calibration_data_service_cc_grpc_proto",
+        "//intrinsic_runtime/intrinsic/world/service/robot_calibration:robot_calibration_data_service_cc_proto",
         "//intrinsic_sdk/intrinsic/math:proto_conversion",
         "//intrinsic_sdk/intrinsic/util:invalid_until_set",
         "//intrinsic_sdk/intrinsic/util/status:status_builder_grpc",
-        "//intrinsic_sdk/intrinsic/world/proto:object_world_updates_cc_proto",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/strings:string_view",
@@ -95,6 +94,7 @@ cc_library(
         "@com_github_grpc_grpc//:grpc++",
         "@intrinsic_apis//intrinsic/resources/proto:runtime_context_cc_proto",
         "@intrinsic_apis//intrinsic/scene/proto/v1:object_properties_cc_proto",
+        "@intrinsic_apis//intrinsic/world/proto:object_world_updates_cc_proto",
     ],
 )
 
@@ -337,11 +337,18 @@ ur_hardware_device(
     is_core_variant = True,
 )
 
+ur_hardware_device(
+    name = "ur16e_hardware_module_core",
+    display_name = "UR16e",
+    is_core_variant = True,
+)
+
 filegroup(
     name = "universal_robots_core",
     srcs = [
         "README.md",
         ":ur10e_hardware_module_core",
+        ":ur16e_hardware_module_core",
         ":ur3e_hardware_module_core",
         ":ur5e_hardware_module_core",
     ],

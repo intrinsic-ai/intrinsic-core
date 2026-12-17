@@ -139,6 +139,8 @@ absl::Status CheckForDuplicateBlockNameAndInsert(
   return absl::OkStatus();
 }
 
+// TODO(b/592910800): Remove once ADIO skills specify `part_name` and block
+// names no longer need to be globally unique across all ADIO parts.
 absl::Status ValidateAdioForDuplicateBlockNames(
     const RtclPartsAndConfigs& parts_and_configs) {
   absl::flat_hash_set<std::string> existing_adio_block_names;
@@ -407,6 +409,7 @@ RealtimeControlManager::Create(
               config.parts_by_name().begin(), config.parts_by_name().end()},
           context));
 
+  // TODO(b/592910800): Remove once ADIO skills specify `part_name`.
   INTR_RETURN_IF_ERROR(ValidateAdioForDuplicateBlockNames(parts_and_configs));
 
   SafetyMessageHandlerConfig message_handler_config;

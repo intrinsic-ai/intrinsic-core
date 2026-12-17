@@ -17,8 +17,12 @@
 
 #include <cstdint>
 #include <optional>
+#include <type_traits>
 #include <utility>
+#include <variant>
 
+#include "absl/base/attributes.h"
+#include "absl/base/nullability.h"
 #include "absl/time/time.h"
 #include "intrinsic/math/pose3.h"
 #include "intrinsic/perception/core/camera_params.h"
@@ -28,27 +32,64 @@
 
 namespace intrinsic {
 namespace perception {
+namespace internal {
+
+template <typename T, typename Variant>
+inline constexpr bool kIsVariantAlternative = false;
+
+template <typename T, typename... Ts>
+inline constexpr bool kIsVariantAlternative<T, std::variant<Ts...>> =
+    (std::is_same_v<T, Ts> || ...);
+
+}  // namespace internal
 
 // Data class associated with SensorImage protobuf.
 // Contains an image from a single sensor on a multiframe camera.
 class SensorImage {
  public:
+  // Single source of truth for supported image types.
+  using ImageVariant =
+      std::variant<Image<Rgb8u>, Image<Gray8u>, Image<Gray32f>, Image<Depth32f>,
+                   Image<Point32f>, Image<Normal32f>>;
+
+  template <typename Traits>
+  static constexpr bool kSupportsTrait =
+      internal::kIsVariantAlternative<Image<Traits>, ImageVariant>;
+
   SensorImage() = delete;
 
   // Constructor from a specific image.
-  template <class Traits>
+  template <typename Traits>
+    requires kSupportsTrait<Traits>
   SensorImage(int64_t sensor_id, absl::Time acquisition_time,
               std::optional<CameraParams> camera_params,
               std::optional<Pose> camera_t_sensor, Image<Traits>&& buffer);
+
+  // Constructor from an ImageVariant rvalue.
+  SensorImage(int64_t sensor_id, absl::Time acquisition_time,
+              std::optional<CameraParams> camera_params,
+              std::optional<Pose> camera_t_sensor, ImageVariant&& image);
+
+  // Prevent silent deep copies from lvalue Image<Traits> via implicit
+  // conversion to ImageVariant&&.
+  template <typename Traits>
+    requires kSupportsTrait<Traits>
+  SensorImage(int64_t, absl::Time, std::optional<CameraParams>,
+              std::optional<Pose>, const Image<Traits>&) = delete;
 
   // Special constructor with new pose.
   SensorImage(SensorImage&& image, const Pose& camera_t_sensor);
 
   // Special constructor with new image.
-  template <class Traits>
+  template <typename Traits>
+    requires kSupportsTrait<Traits>
   SensorImage(const SensorImage& image, Image<Traits>&& buffer);
 
-  bool IsEmpty() const;
+  SensorImage(const SensorImage& image, ImageVariant&& image_variant);
+
+  template <typename Traits>
+    requires kSupportsTrait<Traits>
+  SensorImage(const SensorImage&, const Image<Traits>&) = delete;
 
   int64_t sensor_id() const;
   const absl::Time& acquisition_time() const;
@@ -56,19 +97,46 @@ class SensorImage {
 
   const std::optional<CameraParams>& camera_params() const;
 
-  const std::optional<Image<Gray8u>>& gray8u() const&;
-  const std::optional<Image<Rgb8u>>& rgb8u() const&;
-  const std::optional<Image<Gray32f>>& gray32f() const&;
-  const std::optional<Image<Depth32f>>& depth32f() const&;
-  const std::optional<Image<Point32f>>& point32f() const&;
-  const std::optional<Image<Normal32f>>& normal32f() const&;
+  [[nodiscard]] const ImageVariant& image()
+      const& ABSL_ATTRIBUTE_LIFETIME_BOUND {
+    return image_;
+  }
+  [[nodiscard]] ImageVariant&& image() && ABSL_ATTRIBUTE_LIFETIME_BOUND {
+    return std::move(image_);
+  }
 
-  std::optional<Image<Gray8u>> gray8u() &&;
-  std::optional<Image<Rgb8u>> rgb8u() &&;
-  std::optional<Image<Gray32f>> gray32f() &&;
-  std::optional<Image<Depth32f>> depth32f() &&;
-  std::optional<Image<Point32f>> point32f() &&;
-  std::optional<Image<Normal32f>> normal32f() &&;
+  // Returns true if this SensorImage currently holds an image of type `Traits`.
+  template <typename Traits>
+    requires kSupportsTrait<Traits>
+  [[nodiscard]] bool Holds() const {
+    return std::holds_alternative<Image<Traits>>(image_);
+  }
+
+  // Returns a pointer to the stored image if it has type `Traits`, or nullptr
+  // otherwise. The returned pointer must not outlive this SensorImage.
+  template <typename Traits>
+    requires kSupportsTrait<Traits>
+  [[nodiscard]] const Image<Traits>* absl_nullable GetIf()
+      const& ABSL_ATTRIBUTE_LIFETIME_BOUND {
+    return std::get_if<Image<Traits>>(&image_);
+  }
+
+  // Forbid taking a pointer into a temporary SensorImage.
+  template <typename Traits>
+    requires kSupportsTrait<Traits>
+  const Image<Traits>* absl_nullable GetIf() const&& = delete;
+
+  // Moves out and returns the stored image if it has type `Traits` (leaving an
+  // empty `Image<Traits>` inside this SensorImage), or returns `std::nullopt`
+  // without modifying the image on type mismatch.
+  template <typename Traits>
+    requires kSupportsTrait<Traits>
+  [[nodiscard]] std::optional<Image<Traits>> Take() && {
+    if (auto* img = std::get_if<Image<Traits>>(&image_)) {
+      return std::move(*img);
+    }
+    return std::nullopt;
+  }
 
   Dimensions Dimensions() const;
 
@@ -77,48 +145,27 @@ class SensorImage {
   absl::Time acquisition_time_;
   std::optional<CameraParams> camera_params_;
   std::optional<Pose> camera_t_sensor_;
-
-  // Exactly one will be set. Used optionals instead of variant for easy
-  // reference returns
-  std::optional<Image<Rgb8u>> rgb8u_;
-  std::optional<Image<Gray8u>> gray8u_;
-  std::optional<Image<Gray32f>> gray32f_;
-  std::optional<Image<Depth32f>> depth32f_;
-  std::optional<Image<Point32f>> point32f_;
-  std::optional<Image<Normal32f>> normal32f_;
+  ImageVariant image_;
 
   friend class SensorImageBuilder;
 };
 
 // Template definitions.
 
-template <class Traits>
+template <typename Traits>
+  requires SensorImage::kSupportsTrait<Traits>
 SensorImage::SensorImage(int64_t sensor_id, absl::Time acquisition_time,
                          std::optional<CameraParams> camera_params,
                          std::optional<Pose> camera_t_sensor,
                          Image<Traits>&& buffer)
     : sensor_id_(sensor_id),
       acquisition_time_(acquisition_time),
-      camera_params_(camera_params),
-      camera_t_sensor_(camera_t_sensor) {
-  if constexpr (std::is_same_v<Rgb8u, Traits>) {
-    rgb8u_ = std::move(buffer);
-  } else if constexpr (std::is_same_v<Gray8u, Traits>) {
-    gray8u_ = std::move(buffer);
-  } else if constexpr (std::is_same_v<Gray32f, Traits>) {
-    gray32f_ = std::move(buffer);
-  } else if constexpr (std::is_same_v<Depth32f, Traits>) {
-    depth32f_ = std::move(buffer);
-  } else if constexpr (std::is_same_v<Point32f, Traits>) {
-    point32f_ = std::move(buffer);
-  } else if constexpr (std::is_same_v<Normal32f, Traits>) {
-    normal32f_ = std::move(buffer);
-  } else {
-    static_assert(false, "Unsupported image trait.");
-  }
-}
+      camera_params_(std::move(camera_params)),
+      camera_t_sensor_(std::move(camera_t_sensor)),
+      image_(std::move(buffer)) {}
 
-template <class Traits>
+template <typename Traits>
+  requires SensorImage::kSupportsTrait<Traits>
 SensorImage::SensorImage(const SensorImage& image, Image<Traits>&& buffer)
     : SensorImage(image.sensor_id(), image.acquisition_time(),
                   image.camera_params(), image.camera_t_sensor(),
@@ -148,8 +195,18 @@ class SensorImageBuilder {
       std::optional<CameraParams> camera_params);
   SensorImageBuilder& SetCameraTSensor(std::optional<Pose> camera_t_sensor);
 
-  template <class Traits>
-  SensorImageBuilder& SetImage(Image<Traits>&& image);
+  template <typename Traits>
+    requires SensorImage::kSupportsTrait<Traits>
+  SensorImageBuilder& SetImage(Image<Traits>&& image) {
+    image_.image_ = std::move(image);
+    return *this;
+  }
+
+  SensorImageBuilder& SetImage(SensorImage::ImageVariant&& image);
+
+  template <typename Traits>
+    requires SensorImage::kSupportsTrait<Traits>
+  SensorImageBuilder& SetImage(const Image<Traits>&) = delete;
 
   SensorImage Build();
 

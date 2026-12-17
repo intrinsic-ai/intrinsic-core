@@ -63,17 +63,16 @@ class Status;
 //     INTR_RETURN_IF_ERROR(foo.Method(args...));
 //     return absl::OkStatus();
 //   }
-#define INTR_RETURN_IF_ERROR(expr)                                         \
-  INTR_STATUS_MACROS_IMPL_ELSE_BLOCKER_                                    \
-  if (auto status_macro_internal_adaptor =                                 \
-          ::intrinsic::status_macro_internal::StatusAdaptorForMacros(      \
-              (expr), INTRINSIC_LOC)) {                                    \
-    static_assert(                                                         \
-        !std::is_same<typename std::remove_cvref<decltype(expr)>::type,    \
-                      ::grpc::Status>::value,                              \
-        "Use ToAbslStatus if you want to return absl::Status, or "         \
-        "INTR_RETURN_IF_ERROR_GRPC if you want to return a grpc::Status"); \
-  } else /* NOLINT */                                                      \
+#define INTR_RETURN_IF_ERROR(expr)                                            \
+  INTR_STATUS_MACROS_IMPL_ELSE_BLOCKER_                                       \
+  if (auto status_macro_internal_adaptor =                                    \
+          ::intrinsic::status_macro_internal::StatusAdaptorForMacros(         \
+              (expr), INTRINSIC_LOC)) {                                       \
+    static_assert(                                                            \
+        !std::is_same_v<std::remove_cvref_t<decltype(expr)>, ::grpc::Status>, \
+        "Use ToAbslStatus if you want to return absl::Status, or "            \
+        "INTR_RETURN_IF_ERROR_GRPC if you want to return a grpc::Status");    \
+  } else /* NOLINT */                                                         \
     return status_macro_internal_adaptor.Consume()
 
 // Executes an expression `rexpr` that returns a `StatusOr<T>`. On OK, moves its
@@ -167,14 +166,14 @@ class Status;
                                                   error_expression)            \
   auto statusor = (rexpr);                                                     \
   static_assert(                                                               \
-      !std::is_same<                                                           \
-          typename std::remove_cvref<decltype(statusor.status())>::type,       \
-          ::grpc::Status>::value,                                              \
+      !std::is_same_v<std::remove_cvref_t<decltype(statusor.status())>,        \
+                      ::grpc::Status>,                                         \
       "Use ToAbslStatus if you want to return absl::Status, or "               \
       "INTR_ASSIGN_OR_RETURN_GRPC if you want to return a grpc::Status");      \
   if (ABSL_PREDICT_FALSE(!statusor.ok())) {                                    \
     ::intrinsic::StatusBuilder _(std::move(statusor).status(), INTRINSIC_LOC); \
-    (void)_; /* error_expression is allowed to not use this variable */        \
+    /* error_expression is allowed to not use or mutate `_`. */                \
+    ::intrinsic::status_macro_internal::IgnoreStatusBuilder(_);                \
     return (error_expression);                                                 \
   }                                                                            \
   {                                                                            \
@@ -245,6 +244,8 @@ class Status;
 
 namespace intrinsic {
 namespace status_macro_internal {
+
+inline void IgnoreStatusBuilder(StatusBuilder& /*builder*/) {}
 
 // Some builds do not support C++14 fully yet, using C++11 constexpr
 // technique.

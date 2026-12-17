@@ -14,34 +14,46 @@
 
 #include "intrinsic/util/eigen.h"
 
+
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <limits>
+
+#include <sstream>
+
 #include <string>
 #include <type_traits>
+
 #include <utility>
-#include <vector>
+#include <vector>  
+
 
 #include "absl/log/check.h"
 #include "absl/log/log.h"
+
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+
 #include "absl/strings/numbers.h"
 #include "absl/strings/str_format.h"
 #include "absl/strings/str_split.h"
 #include "absl/strings/string_view.h"
+
 #include "absl/strings/substitute.h"
+
 #include "boost/regex.hpp"  // NOLINT
 #include "intrinsic/eigenmath/pose2.h"
 #include "intrinsic/eigenmath/rotation_utils.h"
+
 #include "intrinsic/eigenmath/so3.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/math/pose3.h"
 #include "intrinsic/util/status/status_macros.h"
 
 namespace intrinsic {
+
 
 namespace {
 std::vector<double> toVector(const std::string& pose_string) {
@@ -97,6 +109,7 @@ eigenmath::Matrix4d toScaleMatrix(const eigenmath::Vector3d& scale) {
                               {0, 0, 0, 1}});
 }
 
+
 absl::StatusOr<std::pair<Pose3d, eigenmath::Vector3d>> matrixToPoseAndScale(
     const eigenmath::Matrix4d& affine_transform) {
   // A valid rotation is first extracted from `affine_transform`. This
@@ -113,14 +126,17 @@ absl::StatusOr<std::pair<Pose3d, eigenmath::Vector3d>> matrixToPoseAndScale(
 
   const bool only_scale = maybe_scale_matrix.isDiagonal();
   if (!only_scale) {
+    std::ostringstream os;
+    os << affine_transform;
     return absl::InvalidArgumentError(absl::Substitute(
         "Matrix\n$0\ncan't be decomposed into equivalent pose3d + scale",
-        toString(affine_transform)));
+        os.str()));
   }
   eigenmath::Vector3d scale({maybe_scale_matrix(0, 0), maybe_scale_matrix(1, 1),
                              maybe_scale_matrix(2, 2)});
   return std::make_pair(pose, scale);
 }
+
 
 eigenmath::Quaterniond quatLog(const eigenmath::Quaterniond& quat_in) {
   double r = sqrt(quat_in.x() * quat_in.x() + quat_in.y() * quat_in.y() +
@@ -282,5 +298,6 @@ bool CopyRepeatedDoublesToDoubles(
   std::copy(src.begin(), src.end(), dst.begin());
   return true;
 }
+
 
 }  // namespace intrinsic

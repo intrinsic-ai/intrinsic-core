@@ -34,7 +34,6 @@ cc_library(
         "//intrinsic_kinematics/intrinsic/kinematics/types:joint_limits",
         "//intrinsic_kinematics/intrinsic/kinematics/types:joint_trajectories",
         "//intrinsic_motion_planning/intrinsic/motion_planning/path_planning:path_segment",
-        "//intrinsic_motion_planning/intrinsic/motion_planning/proto/v1:motion_events_cc_proto",
         "//intrinsic_motion_planning/intrinsic/motion_planning/trajectory_planning/topp:path_sample",
         "//intrinsic_motion_planning/intrinsic/motion_planning/trajectory_planning/topp:topp_trajectory_result",
         "//intrinsic_sdk/intrinsic/eigenmath",
@@ -49,6 +48,7 @@ cc_library(
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/time",
         "@abseil-cpp//absl/types:span",
+        "@intrinsic_apis//intrinsic/motion_planning/proto/v1:motion_events_cc_proto",
     ],
 )
 
@@ -68,7 +68,6 @@ cc_library(
         "//intrinsic/math/spline:spline_parameter_converter",
         "//intrinsic/math/spline:spline_parameter_transform_function",
         "//intrinsic_motion_planning/intrinsic/motion_planning/path_planning:path_segment",
-        "//intrinsic_motion_planning/intrinsic/motion_planning/proto/v1:motion_events_cc_proto",
         "//intrinsic_motion_planning/intrinsic/motion_planning/trajectory_planning/topp:path_sample",
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/math:almost_equals",
@@ -79,6 +78,7 @@ cc_library(
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/types:span",
+        "@intrinsic_apis//intrinsic/motion_planning/proto/v1:motion_events_cc_proto",
     ],
 )
 
@@ -88,14 +88,17 @@ cc_library(
     hdrs = ["path_polyline.h"],
     deps = [
         ":path_refinement_utils",
+        "//intrinsic/math:linspace",
         "//intrinsic/math:time_series_utils",
+        "//intrinsic/math/spline:bspline",
+        "//intrinsic/math/spline:bspline_parameter_integral_transform_function",
+        "//intrinsic/math/spline:bspline_parameter_transform_function_integrand",
         "//intrinsic/math/spline:bspline_utils",
         "//intrinsic_control/intrinsic/icon/utils:realtime_status_macro",
         "//intrinsic_kinematics/intrinsic/kinematics/types:cartesian_limits",
         "//intrinsic_kinematics/intrinsic/kinematics/types:check_joint_limits",
         "//intrinsic_kinematics/intrinsic/kinematics/types:joint_limits",
         "//intrinsic_motion_planning/intrinsic/motion_planning/path_planning:path_segment",
-        "//intrinsic_motion_planning/intrinsic/motion_planning/proto/v1:motion_events_cc_proto",
         "//intrinsic_motion_planning/intrinsic/motion_planning/trajectory_planning/topp:path_sample",
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/math:almost_equals",
@@ -109,5 +112,6 @@ cc_library(
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/types:span",
+        "@intrinsic_apis//intrinsic/motion_planning/proto/v1:motion_events_cc_proto",
     ],
 )

@@ -92,6 +92,11 @@ class ForceTorqueSensorFeature : public HalFeatureInterfaceBase,
   RealtimeStatus ApplyCommand(
       RealtimePartInterface::ApplyCommandParameters params) override;
 
+  // Resets the constant-readings counter and clears the wrench stability
+  // monitor (which re-warms over its SDFT window, matching post-tare behavior)
+  // while preserving payload and taring configuration.
+  RealtimeStatus Reset() override;
+
   Wrench WrenchAtSensorUncompensated() const override {
     return force_sensor_variables_.wrench_at_ft_uncompensated;
   }

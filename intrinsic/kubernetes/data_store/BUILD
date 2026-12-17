@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:go_macros.bzl", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 go_library(
     name = "revision",
@@ -22,7 +22,6 @@ go_library(
         "//intrinsic/kubernetes/data_store:__subpackages__",
         "//intrinsic/resources:__pkg__",
         "//intrinsic/resources/catalog:__subpackages__",
-        "//intrinsic/solution_versions:__subpackages__",
         "//intrinsic/storage:__subpackages__",
     ],
     deps = ["@org_golang_google_grpc//codes:go_default_library"],
@@ -44,12 +43,12 @@ go_library(
         "//intrinsic/config:collections",
         "//intrinsic/config:convertrunnables",
         "//intrinsic/config/proto:cluster_go_proto",
-        "//intrinsic/config/proto:common_go_proto",
         "//intrinsic/kubernetes/data_store/bolt_adapter:boltadapter",
         "//intrinsic/kubernetes/data_store/firestore_shim:firestoreshimtypes",
         "//intrinsic/kubernetes/data_store/proto:cluster_service_go_proto",
         "//intrinsic/util/pagination:pagetoken",
         "@com_github_golang_glog//:go_default_library",
+        "@intrinsic_apis//intrinsic/config/proto:common_go_proto",
         "@org_golang_google_grpc//codes:go_default_library",
         "@org_golang_google_grpc//status:go_default_library",
         "@org_golang_google_protobuf//proto",
@@ -68,10 +67,10 @@ go_library(
         ":clusterservice",
         "//intrinsic/kubernetes/data_store/bolt_adapter:boltadapter",
         "//intrinsic/kubernetes/data_store/proto:cluster_service_go_proto",
+        "//intrinsic_sdk/intrinsic/stats/go:telemetry",
         "@com_github_golang_glog//:go_default_library",
         "@com_github_pkg_errors//:go_default_library",
         "@io_etcd_go_bbolt//:go_default_library",
-        "@io_opencensus_go//plugin/ocgrpc:go_default_library",
         "@org_golang_google_grpc//:go_default_library",
         "@org_golang_google_grpc//reflection:go_default_library",
     ],

@@ -14,15 +14,16 @@
 
 #include "intrinsic/util/grpc/auth.h"
 
+#include <array>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <string>
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
-#include "intrinsic/config/environments.h"
 #include "nlohmann/json.hpp"
 
 namespace intrinsic {
@@ -33,38 +34,84 @@ using json = nlohmann::json;
 // LINT.IfChange
 constexpr std::string_view kStoreDirectory = "intrinsic/projects";
 constexpr std::string_view kEnvStoreDirectory = "intrinsic/environments";
+constexpr std::string_view kProjectEnvIndexFile = "projects.json";
 constexpr std::string_view kAuthConfigExtension = ".user-token";
 constexpr std::string_view kAliasDefaultToken = "default";
 // LINT.ThenChange(//intrinsic_sdk/intrinsic/tools/inctl/auth/auth.go,
 // //intrinsic_sdk/intrinsic/util/grpc/auth.py)
 
+namespace {
+
+constexpr std::string_view kEnvProd = "prod";
+constexpr std::string_view kEnvStaging = "staging";
+constexpr std::string_view kEnvDev = "dev";
+
+bool IsValidEnv(std::string_view env) {
+  return env == kEnvProd || env == kEnvStaging || env == kEnvDev;
+}
+
+std::optional<std::string> LookupProjectEnv(
+    const std::filesystem::path& config_dir, std::string_view project_name) {
+  const std::filesystem::path index_path =
+      config_dir / kEnvStoreDirectory / kProjectEnvIndexFile;
+  std::ifstream f(index_path.string());
+  if (!f.is_open()) {
+    return std::nullopt;
+  }
+  json data = json::parse(f, /*cb=*/nullptr, /*allow_exceptions=*/false);
+  if (!data.is_object()) {
+    return std::nullopt;
+  }
+  const std::string key(project_name);
+  if (data.contains(key) && data[key].is_string()) {
+    const std::string env = data[key].get<std::string>();
+    if (IsValidEnv(env)) {
+      return env;
+    }
+  }
+  return std::nullopt;
+}
+
+}  // namespace
+
 // Retrieves the API key for project `project_name`.
-// It first infers the environment of the project from its name and tries to
-// get the API key for the environment.
-// If there's no API key for the environment, it falls back to the project key.
+// When `project_name` is present in the local project-to-environment index,
+// it prefers that environment's API key and falls back to the per-project key.
+// When unindexed, it prefers an existing per-project key before falling back
+// to the "prod" environment API key so non-prod projects do not silently load
+// prod credentials.
 absl::StatusOr<std::string> GetApiKey(std::string_view project_name) {
   const char* home_dir = std::getenv("HOME");
   if (home_dir == nullptr) {
     return absl::NotFoundError("$HOME environment variable not set.");
   }
 
-  std::string file_name;
-  std::ifstream f;
-
-  const std::string resolved_env = environments::FromAnyProject(project_name);
   const std::filesystem::path config_dir =
       std::filesystem::path(home_dir) / ".config";
-  file_name = (config_dir / kEnvStoreDirectory /
-               absl::StrCat(resolved_env, kAuthConfigExtension))
-                  .string();
-  f.open(file_name);
+  const std::filesystem::path project_file =
+      config_dir / kStoreDirectory /
+      absl::StrCat(project_name, kAuthConfigExtension);
+  const std::optional<std::string> indexed_env =
+      LookupProjectEnv(config_dir, project_name);
+  const std::filesystem::path env_file =
+      config_dir / kEnvStoreDirectory /
+      absl::StrCat(indexed_env.value_or(std::string(kEnvProd)),
+                   kAuthConfigExtension);
 
+  // Indexed projects prefer the known env token; unindexed projects prefer an
+  // existing per-project token over guessing "prod".
   // TODO: (b/530456416) remove fallback to project
-  if (!f.is_open()) {
-    file_name = (config_dir / kStoreDirectory /
-                 absl::StrCat(project_name, kAuthConfigExtension))
-                    .string();
-    f.open(file_name);
+  const std::array<std::filesystem::path, 2> candidates =
+      indexed_env.has_value() ? std::array{env_file, project_file}
+                              : std::array{project_file, env_file};
+  std::string file_name;
+  std::ifstream f;
+  for (const auto& candidate : candidates) {
+    f.open(candidate);
+    if (f.is_open()) {
+      file_name = candidate.string();
+      break;
+    }
   }
 
   if (!f.is_open()) {

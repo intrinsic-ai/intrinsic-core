@@ -15,7 +15,7 @@
 #ifndef INTRINSIC_GEOMETRY_INTERNAL_LEGACY_MESH_MEMOIZED_MESH_FROM_TRIANGLE_MESH_H_
 #define INTRINSIC_GEOMETRY_INTERNAL_LEGACY_MESH_MEMOIZED_MESH_FROM_TRIANGLE_MESH_H_
 
-#include "intrinsic/geometry/internal/mesh/mesh.h"
+#include "intrinsic/geometry/mesh/mesh.h"
 #include "intrinsic/geometry/shapes/triangle_mesh.h"
 #include "intrinsic/util/object_store/object_ref.h"
 

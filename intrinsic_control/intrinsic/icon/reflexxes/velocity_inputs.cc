@@ -28,7 +28,8 @@ namespace reflexxes {
 
 std::pair<Inputs::ErrorCodeForInvalidInputValues, int>
 VelocityInputs::CheckForValidity() const {
-  if (GetMinimumSynchronizationTime() > kMaxMinExecutionTime) {
+  const double min_sync_time = GetMinimumSynchronizationTime();
+  if (!std::isfinite(min_sync_time) || min_sync_time > kMaxMinExecutionTime) {
     return {ErrorCodeForInvalidInputValues::kMinimumSyncTime, -1};
   }
 
@@ -37,29 +38,30 @@ VelocityInputs::CheckForValidity() const {
       continue;
     }
 
-    if ((dof.max_position > kMaxPositionalLimit) ||
+    if (!std::isfinite(dof.max_position) || !std::isfinite(dof.min_position) ||
+        (dof.max_position > kMaxPositionalLimit) ||
         (dof.min_position < -kMaxPositionalLimit)) {
       return {ErrorCodeForInvalidInputValues::kPositionLimitTooLarge,
               dof.index};
     }
 
-    if (dof.max_acceleration <= 0.0) {
+    if (!(dof.max_acceleration > 0.0)) {
       return {ErrorCodeForInvalidInputValues::kMaxAcceleration, dof.index};
     }
 
-    if (dof.min_acceleration >= 0.0) {
+    if (!(dof.min_acceleration < 0.0)) {
       return {ErrorCodeForInvalidInputValues::kMinAcceleration, dof.index};
     }
 
-    if (dof.max_jerk <= 0.0) {
+    if (!(dof.max_jerk > 0.0)) {
       return {ErrorCodeForInvalidInputValues::kMaxJerk, dof.index};
     }
 
-    if (dof.min_jerk >= 0.0) {
+    if (!(dof.min_jerk < 0.0)) {
       return {ErrorCodeForInvalidInputValues::kMinJerk, dof.index};
     }
 
-    if ((dof.max_jerk > kMaxJerkLimit) || (dof.min_jerk < -kMaxJerkLimit)) {
+    if (!(dof.max_jerk <= kMaxJerkLimit) || !(dof.min_jerk >= -kMaxJerkLimit)) {
       return {ErrorCodeForInvalidInputValues::kJerkLimitTooLarge, dof.index};
     }
 
@@ -76,6 +78,10 @@ VelocityInputs::CheckForValidity() const {
     std::array<double, 6> test{
         max_order_jerk,     max_order_acceleration, fabs(dof.target_velocity),
         fabs(dof.position), fabs(dof.velocity),     fabs(dof.acceleration)};
+    if (std::any_of(test.begin(), test.end(),
+                    [](double v) { return !std::isfinite(v); })) {
+      return {ErrorCodeForInvalidInputValues::kOrderOfMagnitude, dof.index};
+    }
     double maximum_order_of_magnitude =
         *std::max_element(test.begin(), test.end());
 
@@ -89,8 +95,8 @@ VelocityInputs::CheckForValidity() const {
 
     // The value of minimum_order_of_magnitude is greater than
     // zero:
-    if ((maximum_order_of_magnitude / minimum_order_of_magnitude) >
-        kVelocityValidityMagnitude) {
+    if (!((maximum_order_of_magnitude / minimum_order_of_magnitude) <=
+          kVelocityValidityMagnitude)) {
       return {ErrorCodeForInvalidInputValues::kOrderOfMagnitude, dof.index};
     }
   }

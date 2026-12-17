@@ -24,7 +24,7 @@ from intrinsic.icon.actions import force_primitive_utils
 from intrinsic.icon.actions import stop_utils
 from intrinsic.icon.control.primitives.force_control.proto import controller_params_pb2
 from intrinsic.icon.control.primitives.force_control.proto import force_primitives_pb2
-from intrinsic.icon.equipment import equipment_utils
+from intrinsic.icon.equipment import resolved_dependency_utils
 from intrinsic.icon.python import cancelation
 from intrinsic.icon.python import create_action_utils
 from intrinsic.icon.python import icon_api
@@ -41,9 +41,6 @@ from intrinsic.skills.python import skill_interface
 from intrinsic.util import decorators
 from intrinsic.world.python import object_world_client
 from intrinsic.world.python import object_world_resources
-
-_EQUIPMENT_SLOT: str = "robot"
-
 
 STOP_FORCE_RATIO = 0.5
 MIN_APPROACH_TIME_S = 0.05
@@ -192,6 +189,15 @@ def _get_controller_params(
   return controller_params
 
 
+def _has_arm_part(params: move_to_contact_pb2.MoveToContactParams) -> bool:
+  """Returns whether `params.arm_part` refers to an object.
+
+  Like `IconResolvedDependency.get_position_part_and_kinematic_object`, treats
+  an empty reference as unset.
+  """
+  return bool(params.arm_part.id or params.arm_part.by_name.object_name)
+
+
 class MoveToContact(skill_interface.Skill):
   """A skill that moves the TCP until it makes contact with the environment."""
 
@@ -205,13 +211,32 @@ class MoveToContact(skill_interface.Skill):
       ],
       context: skill_interface.GetFootprintContext,
   ) -> footprint_pb2.Footprint:
-    robot_node = context.get_kinematic_object_for_equipment(_EQUIPMENT_SLOT)
+    params = request.params
+    if _has_arm_part(params):
+      # Avoid connecting to ICON if `arm_part` already refers to the robot's
+      # object, so that footprinting also works if ICON is not running. Unlike
+      # `execute`, this does not check that `arm_part` is an arm part of
+      # `params.robot`.
+      kinematic_object = context.object_world.get_kinematic_object(
+          params.arm_part
+      )
+    else:
+      icon_resolved_dependency = (
+          resolved_dependency_utils.connect_to_icon_resolved_dependency(
+              params.robot
+          )
+      )
+      kinematic_object = (
+          icon_resolved_dependency.get_position_part_and_kinematic_object(
+              context.object_world
+          ).kinematic_object
+      )
 
     return footprint_pb2.Footprint(
         object_reservation=[
             footprint_pb2.ObjectWorldReservation(
                 type=footprint_pb2.ObjectWorldReservation.WRITE,
-                object=robot_node.reference.by_name,
+                object=kinematic_object.reference.by_name,
             ),
         ],
     )
@@ -274,27 +299,40 @@ class MoveToContact(skill_interface.Skill):
     logging.info("Executing MoveToContact skill version 2.")
     params = request.params
 
-    resource_handle = context.resource_handles[_EQUIPMENT_SLOT]
-    force_control_params = utils.ForceControlParams.from_resource_handle(
-        resource_handle
+    icon_resolved_dependency = (
+        resolved_dependency_utils.connect_to_icon_resolved_dependency(
+            params.robot
+        )
+    )
+    world = context.object_world
+    part_with_object = (
+        icon_resolved_dependency.get_position_part_and_kinematic_object(
+            world, params.arm_part if params.HasField("arm_part") else None
+        )
+    )
+    position_part_name: str = part_with_object.part_name
+    robot_object = part_with_object.kinematic_object
+    # Use an explicitly given force-torque sensor part as is. Otherwise, fall
+    # back to the single `HalForceTorqueSensorPart` of the ICON instance.
+    ft_part_name: str = params.force_torque_sensor_part
+    if not ft_part_name:
+      ft_part_name = (
+          icon_resolved_dependency.get_force_torque_sensor_part_name()
+      )
+    logging.info(
+        "Executing on ICON arm part '%s' and force-torque sensor part '%s'.",
+        position_part_name,
+        ft_part_name,
+    )
+    force_control_params = utils.ForceControlParams.from_proto(
+        icon_resolved_dependency.get_force_control_settings(ft_part_name)
     )
 
     self.validate_parameters(
         params, max_force=force_control_params.excessive_force_threshold
     )
 
-    world = context.object_world
-    icon_client: icon_api.Client = equipment_utils.init_icon_client(
-        resource_handle
-    )
-    position_part_name: str = equipment_utils.get_position_part_name(
-        resource_handle
-    )
-    ft_part_name: str = equipment_utils.get_force_torque_sensor_part_name(
-        resource_handle
-    )
-
-    robot_object = world.get_kinematic_object(resource_handle)
+    icon_client: icon_api.Client = icon_resolved_dependency.client
     tool_node = world.get_transform_node(params.tool)
     motion_direction_in_base = _get_motion_direction(
         params, world, robot_object

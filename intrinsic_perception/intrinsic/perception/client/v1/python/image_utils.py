@@ -14,6 +14,8 @@
 
 """Miscellaneous image helper methods."""
 
+from __future__ import annotations
+
 import io
 from typing import Optional
 from typing import Union
@@ -21,6 +23,7 @@ from typing import Union
 import numpy as np
 from PIL import Image
 
+from intrinsic.perception.client.v1.python import _kvstore_utils
 from intrinsic.perception.proto.v1 import dimensions_pb2
 from intrinsic.perception.proto.v1 import image_buffer_pb2
 
@@ -139,53 +142,120 @@ def _get_image_buffer_encoding(
     raise ValueError(f"Encoding not supported: {encoding}.")
 
 
+def _open_readonly_memoryview(
+    raw_bytes: _kvstore_utils.ByteBuffer,
+) -> memoryview:
+  """Validates `raw_bytes` as a C-contiguous, read-only PEP 3118 buffer."""
+  try:
+    view = memoryview(raw_bytes)
+  except TypeError as exc:
+    raise TypeError(
+        "Expected a read-only bytes-like PEP 3118 buffer, got"
+        f" {type(raw_bytes).__name__!r}."
+    ) from exc
+  try:
+    if not view.c_contiguous:
+      raise ValueError("Image buffer must be C-contiguous.")
+    # Unwrap nested views (e.g. `.toreadonly()` inside `PickleBuffer`) to
+    # verify the underlying backing owner is also read-only.
+    owner = view.obj
+    while isinstance(owner, memoryview):
+      owner = owner.obj
+    if not view.readonly or owner is None:
+      owner_readonly = False
+    elif owner is raw_bytes:
+      owner_readonly = True
+    else:
+      try:
+        with memoryview(owner) as owner_view:
+          owner_readonly = owner_view.readonly
+      except TypeError:
+        owner_readonly = False
+    if not owner_readonly:
+      raise TypeError(
+          "Expected a read-only PEP 3118 buffer; convert mutable buffers with"
+          " bytes(...)."
+      )
+  except BaseException:
+    view.release()
+    raise
+  return view
+
+
+def _validate_buffer_nbytes(raw_bytes: _kvstore_utils.ByteBuffer) -> int:
+  """Validates `raw_bytes` as a read-only PEP 3118 buffer and returns size."""
+  with _open_readonly_memoryview(raw_bytes) as view:
+    return view.nbytes
+
+
 def _image_buffer_decoded(
     image_buffer: image_buffer_pb2.ImageBuffer,
+    raw_bytes: _kvstore_utils.ByteBuffer,
 ) -> np.ndarray:
+  """Decodes a validated read-only image buffer into a NumPy array."""
   encoding = image_buffer_encoding(image_buffer)
+  pixel_type = _image_buffer_pixel_type(image_buffer)
   if encoding is None:
     array = np.frombuffer(
-        image_buffer.data, dtype=_image_buffer_data_type(image_buffer)
+        raw_bytes, dtype=_image_buffer_data_type(image_buffer)
     )
   else:
-    array = np.asarray(
-        Image.open(io.BytesIO(image_buffer.data), formats=[encoding])
-    )
-  pixel_type = _image_buffer_pixel_type(image_buffer)
+    with (
+        io.BytesIO(raw_bytes) as stream,
+        Image.open(stream, formats=[encoding]) as pil_image,
+    ):
+      expected_size = (
+          image_buffer.dimensions.cols,
+          image_buffer.dimensions.rows,
+      )
+      if pil_image.size != expected_size:
+        raise ValueError(
+            f"Decoded image dimensions {pil_image.size} do not match"
+            f" ImageBuffer dimensions {expected_size}."
+        )
+      array = np.asarray(pil_image)
   if pixel_type is not None:
     metadata = (
         array.dtype.metadata.copy() if array.dtype.metadata is not None else {}
     )
     metadata[Metadata.Keys.PIXEL_TYPE] = pixel_type
-    array = array.astype(np.dtype(array.dtype, metadata=metadata))
+    array = array.view(np.dtype(array.dtype, metadata=metadata))
   return array
+
+
+def _effective_num_channels(
+    image_buffer: image_buffer_pb2.ImageBuffer,
+) -> int:
+  """Returns the effective channel count (3 for PIXEL_POINT buffers)."""
+  if image_buffer.pixel_type == image_buffer_pb2.PixelType.PIXEL_POINT:
+    return 3
+  return image_buffer.num_channels
 
 
 def _image_buffer_shape(
     image_buffer: image_buffer_pb2.ImageBuffer,
+    num_channels: int,
 ) -> Union[tuple[int, int], tuple[int, int, int]]:
   """Returns the shape of the given image buffer."""
-  if image_buffer.num_channels == 1:
+  if num_channels == 1:
     return (
         image_buffer.dimensions.rows,
         image_buffer.dimensions.cols,
     )
-  else:
-    return (
-        image_buffer.dimensions.rows,
-        image_buffer.dimensions.cols,
-        image_buffer.num_channels,
-    )
+  return (
+      image_buffer.dimensions.rows,
+      image_buffer.dimensions.cols,
+      num_channels,
+  )
 
 
 def _image_buffer_size(
     image_buffer: image_buffer_pb2.ImageBuffer,
+    num_channels: int,
 ) -> int:
   """Returns the number of elements in the given image buffer."""
   return (
-      image_buffer.dimensions.rows
-      * image_buffer.dimensions.cols
-      * image_buffer.num_channels
+      image_buffer.dimensions.rows * image_buffer.dimensions.cols * num_channels
   )
 
 
@@ -251,7 +321,7 @@ def serialize_image_buffer(
   else:
     num_channels = 1
 
-  image_buffer = image_buffer_pb2.ImageBuffer(
+  return image_buffer_pb2.ImageBuffer(
       data=buffer,
       dimensions=dimensions_pb2.Dimensions(
           cols=image_array.shape[1], rows=image_array.shape[0]
@@ -263,40 +333,173 @@ def serialize_image_buffer(
       packing_type=packing_type,
   )
 
-  return image_buffer
+
+def resolve_image_buffer_bytes(
+    image: image_buffer_pb2.ImageBuffer,
+    pub_sub: Optional[_kvstore_utils.PubSubLike] = None,
+    timeout: float = _kvstore_utils.DEFAULT_KVSTORE_READ_TIMEOUT_SEC,
+) -> bytes:
+  """Returns the encoded or raw byte payload for `image` (inline or KVStore).
+
+  Args:
+    image: The `ImageBuffer` proto whose byte payload should be resolved.
+    pub_sub: Optional `PubSub` instance used when reading
+      `image.buffer_storage_location`. When `None`, a default `pubsub.PubSub()`
+      is lazily initialized if needed.
+    timeout: Finite, non-negative timeout in seconds when reading external raw
+      buffers from `KeyValueStore`.
+
+  Returns:
+    The raw or encoded image payload bytes.
+
+  Raises:
+    ValueError: If `buffer_storage_location.key` is empty, if
+      `buffer_storage_location.{store,key}` contains invalid Zenoh path or
+      wildcard/selector characters, if `timeout` is invalid, or if the resolved
+      or inline payload is empty.
+  """
+  if image.HasField("buffer_storage_location"):
+    location = image.buffer_storage_location
+    _kvstore_utils.validate_literal_key(
+        location.key, field_name="buffer_storage_location.key"
+    )
+    _kvstore_utils.validate_timeout(timeout)
+    kv_store = _kvstore_utils.open_kvstore(pub_sub, location.store)
+    raw_bytes = _kvstore_utils.kvstore_get_raw(
+        kv_store, location.key, timeout=timeout
+    )
+    if not raw_bytes:
+      raise ValueError(
+          "No image buffer data found at buffer_storage_location"
+          f" (store={location.store!r}, key={location.key!r})."
+      )
+    return raw_bytes
+
+  if not image.data:
+    raise ValueError("No image buffer data provided.")
+  return image.data
+
+
+def resolve_image_buffer_view(
+    image: image_buffer_pb2.ImageBuffer,
+    pub_sub: _kvstore_utils.PubSubLike | None = None,
+    *,
+    timeout: float,
+) -> _kvstore_utils.ByteBuffer:
+  """Returns a read-only PEP 3118 byte buffer for `image`.
+
+  Uses `KeyValueStore.get_raw_buffer` when reading
+  `image.buffer_storage_location` to avoid copying raw payloads into `bytes`.
+
+  Args:
+    image: The `ImageBuffer` proto whose byte payload should be resolved.
+    pub_sub: Optional `PubSub` instance used when reading
+      `image.buffer_storage_location`. When `None`, a default `pubsub.PubSub()`
+      is lazily initialized if needed.
+    timeout: Finite, non-negative timeout in seconds when reading external raw
+      buffers from `KeyValueStore`.
+
+  Returns:
+    The raw or encoded image payload as a read-only C-contiguous PEP 3118 byte
+    buffer (e.g., `pubsub.RawBuffer`, read-only `memoryview`, or `bytes`).
+
+  Raises:
+    ValueError: If `buffer_storage_location.key` is empty, if
+      `buffer_storage_location.{store,key}` contains invalid Zenoh path or
+      wildcard/selector characters, if `timeout` is invalid, if the resolved
+      buffer is not C-contiguous, or if the resolved or inline payload is empty.
+    TypeError: If the resolved store payload is not a read-only PEP 3118 buffer.
+  """
+  if image.HasField("buffer_storage_location"):
+    location = image.buffer_storage_location
+    _kvstore_utils.validate_literal_key(
+        value=location.key, field_name="buffer_storage_location.key"
+    )
+    _kvstore_utils.validate_timeout(timeout)
+    kv_store = _kvstore_utils.open_kvstore(
+        pub_sub=pub_sub, store=location.store
+    )
+    raw_buffer = _kvstore_utils.kvstore_get_raw_buffer(
+        kv_store=kv_store,
+        key=location.key,
+        timeout=timeout,
+        description="image buffer",
+    )
+    if _validate_buffer_nbytes(raw_buffer) == 0:
+      raise ValueError(
+          "No image buffer data found at buffer_storage_location"
+          f" (store={location.store!r}, key={location.key!r})."
+      )
+    return raw_buffer
+
+  if not image.data:
+    raise ValueError("No image buffer data provided.")
+  return image.data
 
 
 def deserialize_image_buffer(
     image: image_buffer_pb2.ImageBuffer,
+    pub_sub: Optional[_kvstore_utils.PubSubLike] = None,
+    timeout: float = _kvstore_utils.DEFAULT_KVSTORE_READ_TIMEOUT_SEC,
+    *,
+    resolved_bytes: Optional[_kvstore_utils.ByteBuffer] = None,
 ) -> np.ndarray:
   """Deserializes image from proto format.
 
   Computes the number of channels per pixel from the total data size, the
   per-channel data type, and the number of pixels, and returns the decoded
-  image.
+  image without mutating `image`. When `image.buffer_storage_location` is set
+  instead of inline `image.data`, the raw buffer is fetched zero-copy via
+  `resolve_image_buffer_view` from `KeyValueStore`.
 
   Args:
     image: The serialized image.
+    pub_sub: Optional `PubSub` instance used to resolve
+      `buffer_storage_location`. When `None`, a default `pubsub.PubSub()` is
+      lazily initialized if needed.
+    timeout: Timeout in seconds when reading external raw buffers from KVStore.
+    resolved_bytes: Optional pre-fetched read-only C-contiguous PEP 3118 byte
+      buffer for `image` (`bytes`, read-only `memoryview`, or
+      `pubsub.RawBuffer`). When `None`, bytes are resolved from
+      `image.buffer_storage_location` or inline `image.data`.
 
   Returns:
-    The unpacked image of size [height, width, num_channels].
+    The unpacked image of size [height, width, num_channels] (or [height, width]
+    when single-channel). Unencoded arrays are read-only zero-copy views over
+    the backing buffer.
 
   Raises:
-    ValueError if the buffer size is invalid.
+    TypeError: If `resolved_bytes` (or the store payload) is `str`, mutable, or
+      not a read-only PEP 3118 buffer.
+    ValueError: If no buffer data is present, the buffer is not C-contiguous,
+      image dimensions/channels are not positive, external storage
+      location/timeout is invalid, or the buffer size does not match the
+      declared dimensions.
   """
-  if not image.data:
+  if resolved_bytes is not None:
+    if _validate_buffer_nbytes(resolved_bytes) == 0:
+      raise ValueError("No image buffer data provided.")
+  elif not image.HasField("buffer_storage_location") and not image.data:
     raise ValueError("No image buffer data provided.")
 
-  pixel_type = image.pixel_type
-  num_channels = image.num_channels
-  if pixel_type == image_buffer_pb2.PixelType.PIXEL_POINT:
-    num_channels = 3
+  rows = image.dimensions.rows
+  cols = image.dimensions.cols
+  num_channels = _effective_num_channels(image)
+  if rows <= 0 or cols <= 0 or num_channels <= 0:
+    raise ValueError(
+        "Invalid image dimensions:"
+        f" rows={rows}, cols={cols}, num_channels={num_channels}."
+    )
 
-  image.num_channels = num_channels
+  raw_bytes = (
+      resolve_image_buffer_view(image=image, pub_sub=pub_sub, timeout=timeout)
+      if resolved_bytes is None
+      else resolved_bytes
+  )
 
-  buffer = _image_buffer_decoded(image)
-  shape = _image_buffer_shape(image)
-  size = _image_buffer_size(image)
+  buffer = _image_buffer_decoded(image_buffer=image, raw_bytes=raw_bytes)
+  shape = _image_buffer_shape(image, num_channels)
+  size = _image_buffer_size(image, num_channels)
 
   if buffer.size != size:
     raise ValueError(f"Invalid buffer size {buffer.size} != {size}")

@@ -15,11 +15,15 @@
 #include "intrinsic/util/file_helpers.h"
 
 #include <algorithm>
+#include <cerrno>
+#include <cstdlib>
 #include <filesystem>  // NOLINT
 #include <string>
 #include <system_error>  // NOLINT
 
 #include "absl/status/status.h"
+#include "absl/status/statusor.h"
+#include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
 #include "google/protobuf/text_format.h"
@@ -143,6 +147,24 @@ absl::Status CopyFile(absl::string_view source_path,
                      ": ", ec.message()));
   }
   return absl::OkStatus();
+}
+
+absl::StatusOr<std::string> CreateUniqueTempDir(absl::string_view prefix) {
+  if (absl::StrContains(prefix, '/') || absl::StrContains(prefix, '\0')) {
+    return absl::InvalidArgumentError("prefix must not contain '/' or NUL");
+  }
+  std::error_code ec;
+  const std::filesystem::path temp_root =
+      std::filesystem::temp_directory_path(ec);
+  if (ec) {
+    return absl::InternalError(
+        absl::StrCat("Failed to get temp directory path: ", ec.message()));
+  }
+  std::string tmpl = (temp_root / absl::StrCat(prefix, "_XXXXXX")).string();
+  if (mkdtemp(tmpl.data()) == nullptr) {
+    return absl::ErrnoToStatus(errno, "Failed to create temp directory");
+  }
+  return tmpl;
 }
 
 }  // namespace intrinsic

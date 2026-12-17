@@ -272,6 +272,7 @@ RealtimeStatus CartesianImpedanceAction::SetCompleteReference(
     cartesian_impedance::CartesianTarget cartesian_target_without_pose =
         parameters.cartesian_target;
     cartesian_target_without_pose.task_t_tool_reference_pose.reset();
+    cartesian_target_without_pose.tool_reference_pose_offset_in_task.reset();
     INTRINSIC_RT_ASSIGN_OR_RETURN(
         current_cartesian_target_,
         cartesian_impedance::ToRealTimeCartesianTarget(
@@ -381,9 +382,13 @@ RealtimeStatus CartesianImpedanceAction::Sense(SenseParameters params) {
   }
   CartStatePVA cart_state_sensed;
   cart_state_sensed.pose = controller_->GetRobotTaskToTool();
-  cart_state_sensed.velocity = controller_->GetTwist();
+  cart_state_sensed.velocity = cartesian_impedance::RotateCartesianVector(
+      controller_->GetCartesianTarget()
+          ->robot_base_t_task.quaternion()
+          .conjugate(),
+      controller_->GetTwist());
   INTRINSIC_RT_ASSIGN_OR_RETURN(
-      cartesian_impedance::RealTimeCartesianTarget cartesian_target,
+      const cartesian_impedance::RealTimeCartesianTarget cartesian_target,
       impedance_reference_generator_holder_.GetActiveReferenceGenerator()
           .Evaluate(*controller_->GetCartesianTarget(),
                     /*cart_state_sensed*/ cart_state_sensed,

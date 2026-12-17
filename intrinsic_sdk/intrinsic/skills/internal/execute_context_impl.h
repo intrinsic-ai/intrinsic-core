@@ -24,7 +24,6 @@
 #include "grpcpp/channel.h"
 #include "intrinsic/geometry/storage/geometry_library.h"  
 #include "intrinsic/logging/proto/context.pb.h"
-#include "intrinsic/motion_planning/motion_planner_client.h"
 #include "intrinsic/skills/cc/equipment_pack.h"
 #include "intrinsic/skills/cc/skill_canceller.h"
 #include "intrinsic/skills/cc/skill_interface.h"
@@ -40,7 +39,6 @@ class ExecuteContextImpl : public ExecuteContext {
   ExecuteContextImpl(std::shared_ptr<SkillCanceller> canceller,
                      EquipmentPack equipment,
                      SkillLoggingContext logging_context,
-                     motion_planning::MotionPlannerClient motion_planner,
                      world::ObjectWorldClient object_world,
 
                      GeometryLibrary& geometry_library,
@@ -50,7 +48,6 @@ class ExecuteContextImpl : public ExecuteContext {
       : canceller_(canceller),
         equipment_(std::move(equipment)),
         logging_context_(logging_context),
-        motion_planner_(std::move(motion_planner)),
         object_world_(std::move(object_world)),
 
         geometry_library_(geometry_library),
@@ -66,10 +63,6 @@ class ExecuteContextImpl : public ExecuteContext {
 
   const SkillLoggingContext& logging_context() const override {
     return logging_context_;
-  }
-
-  motion_planning::MotionPlannerClient& motion_planner() override {
-    return motion_planner_;
   }
 
   world::ObjectWorldClient& object_world() override { return object_world_; }
@@ -89,7 +82,6 @@ class ExecuteContextImpl : public ExecuteContext {
   std::shared_ptr<SkillCanceller> canceller_;
   EquipmentPack equipment_;
   SkillLoggingContext logging_context_;
-  motion_planning::MotionPlannerClient motion_planner_;
   world::ObjectWorldClient object_world_;
   GeometryLibrary& geometry_library_;  
 

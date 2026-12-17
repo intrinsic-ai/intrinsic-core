@@ -24,38 +24,9 @@ filegroup(
     srcs =
         ["fds_core.yaml"],
     visibility = [
-        "//intrinsic/kubernetes:__subpackages__",
-        "//intrinsic/manipulation:__subpackages__",
-        "//intrinsic/platform/pubsub:__subpackages__",
         "//intrinsic_perception:__subpackages__",
         "//intrinsic_runtime/kubernetes/intrinsic_base:__pkg__",
     ],
-)
-
-# PubSub API library. The user-facing API providing access to
-# publish-subscribe system.
-alias(
-    name = "pubsub",
-    actual = "//intrinsic_sdk/intrinsic/platform/pubsub",
-    tags = ["go/intrinsic-ioc-transition-tdd"],
-)
-
-alias(
-    name = "publisher",
-    actual = "//intrinsic_sdk/intrinsic/platform/pubsub:publisher",
-    tags = ["go/intrinsic-ioc-transition-tdd"],
-)
-
-alias(
-    name = "queryable",
-    actual = "//intrinsic_sdk/intrinsic/platform/pubsub:queryable",
-    tags = ["go/intrinsic-ioc-transition-tdd"],
-)
-
-alias(
-    name = "subscription",
-    actual = "//intrinsic_sdk/intrinsic/platform/pubsub:subscription",
-    tags = ["go/intrinsic-ioc-transition-tdd"],
 )
 
 cc_library(

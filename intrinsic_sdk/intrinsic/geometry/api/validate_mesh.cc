@@ -112,8 +112,7 @@ absl::Status ValidateMeshData(absl::string_view mesh_data,
                               absl::string_view extension,
                               const eigenmath::Vector3d& scale) {
   INTR_ASSIGN_OR_RETURN(auto ai_scene,
-                        LoadAiSceneFromBuffer(std::string(mesh_data),
-                                              std::string(extension), scale));
+                        LoadAiSceneFromBuffer(mesh_data, extension, scale));
   return ValidateAiSceneTextures(*ai_scene, "");
 }
 

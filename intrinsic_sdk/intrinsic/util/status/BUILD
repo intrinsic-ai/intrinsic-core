@@ -15,8 +15,8 @@
 # StatusBuilder to build Intrinsic platform error reports
 
 load("//bazel:cc_macros.bzl", "cc_library")
-load("//bazel:go_macros.bzl", "go_library")
 load("//bazel:python.bzl", "py_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 package(
     default_visibility = ["//visibility:public"],
@@ -249,6 +249,13 @@ py_library(
         "@intrinsic_apis//intrinsic/logging/proto:context_py_pb2",
         "@intrinsic_apis//intrinsic/util/status:extended_status_py_pb2",
     ],
+)
+
+py_library(
+    name = "status_matcher",
+    testonly = True,
+    srcs = ["status_matcher.py"],
+    deps = [":status_exception"],
 )
 
 py_library(

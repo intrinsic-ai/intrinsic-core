@@ -18,8 +18,8 @@
 # gazelle:resolve_regexp proto go (intrinsic/motion_planning/path_planning(?:/.*)?)/(.*)\.proto //intrinsic_motion_planning/${1}:${2}_go_proto
 load("@com_google_protobuf//bazel:cc_proto_library.bzl", "cc_proto_library")
 load("//bazel:cc_macros.bzl", "cc_library")
-load("//bazel:go_macros.bzl", "go_proto_library")
 load("//bazel:protos.bzl", "proto_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_proto_library")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -210,11 +210,12 @@ proto_library(
     strip_import_prefix = "/intrinsic_motion_planning",
     deps = [
         "//intrinsic/world/collision:collision_context_proto",
-        "//intrinsic_motion_planning/intrinsic/motion_planning/proto/v1:motion_events_proto",
+        "//intrinsic_kinematics/intrinsic/kinematics/proto:frame_cartesian_limits_proto",
         "@intrinsic_apis//intrinsic/icon/proto:cart_space_proto",
         "@intrinsic_apis//intrinsic/icon/proto:joint_space_proto",
         "@intrinsic_apis//intrinsic/kinematics/types:joint_limits_proto",
         "@intrinsic_apis//intrinsic/math/proto:pose_proto",
+        "@intrinsic_apis//intrinsic/motion_planning/proto/v1:motion_events_proto",
     ],
 )
 
@@ -229,11 +230,12 @@ go_proto_library(
     proto = ":path_segment_proto",
     deps = [
         "//intrinsic/world/collision:collision_context_go_proto",
-        "//intrinsic_motion_planning/intrinsic/motion_planning/proto/v1:motion_events_go_proto",
+        "//intrinsic_kinematics/intrinsic/kinematics/proto:frame_cartesian_limits_go_proto",
         "@intrinsic_apis//intrinsic/icon/proto:cart_space_go_proto",
         "@intrinsic_apis//intrinsic/icon/proto:joint_space_go_proto",
         "@intrinsic_apis//intrinsic/kinematics/types:joint_limits_go_proto",
         "@intrinsic_apis//intrinsic/math/proto:pose_go_proto",
+        "@intrinsic_apis//intrinsic/motion_planning/proto/v1:motion_events_go_proto",
     ],
 )
 
@@ -391,23 +393,24 @@ cc_library(
     hdrs = ["path_segment.h"],
     deps = [
         ":path_segment_cc_proto",
-        "//intrinsic/util:unique_id",
         "//intrinsic/world/collision:collision_context_cc_proto",
         "//intrinsic/world/collision:rule_matching",
         "//intrinsic_control/intrinsic/icon/proto:cart_space_conversion",
         "//intrinsic_control/intrinsic/icon/proto:eigen_conversion",
+        "//intrinsic_kinematics/intrinsic/kinematics/proto:frame_cartesian_limits_conversion",
         "//intrinsic_kinematics/intrinsic/kinematics/types:cartesian_limits",
         "//intrinsic_kinematics/intrinsic/kinematics/types:joint_limits",
-        "//intrinsic_motion_planning/intrinsic/motion_planning/proto/v1:motion_events_cc_proto",
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/math:pose3",
         "//intrinsic_sdk/intrinsic/math:proto_conversion",
         "//intrinsic_sdk/intrinsic/util:eigen",
+        "//intrinsic_sdk/intrinsic/util:unique_id",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings:string_view",
         "@com_google_protobuf//:protobuf",
         "@intrinsic_apis//intrinsic/icon/proto:joint_space_cc_proto",
+        "@intrinsic_apis//intrinsic/motion_planning/proto/v1:motion_events_cc_proto",
         "@intrinsic_apis//intrinsic/world/proto:collision_action_cc_proto",
     ],
 )

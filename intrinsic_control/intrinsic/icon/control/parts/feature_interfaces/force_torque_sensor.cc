@@ -677,13 +677,14 @@ RealtimeStatus ForceTorqueSensorFeature::ReadStatus(
 
   if (!taring_state_.completed) {
     // Wrench values are unreliable during taring and often contain artificial
-    // impulses that can corrupt the stability index, leading to false
-    // positives. To prevent this, the stability monitor is reset until taring
-    // completes. This reset must occur before setting the "taring completed"
-    // state to catch taring requests that start and finish within the same
-    // cycle.
+    // impulses that can corrupt the stability index or stall the sensor,
+    // leading to false positives. Reset both the stability monitor and the
+    // constant-readings counter until taring completes. This reset must occur
+    // before setting the "taring completed" state to catch taring requests that
+    // start and finish within the same cycle.
     wrench_stability_monitor_->Reset();
     force_sensor_variables_.wrench_stability_index = 0.0;
+    constant_readings_counter_.Reset();
   }
 
   // Store the "taring completed" state if completed.
@@ -723,6 +724,10 @@ RealtimeStatus ForceTorqueSensorFeature::ReadStatus(
             ". This indicates a possible FT-sensor failure, will raise an "
             "error in force_sensor_status."));
       }
+    } else {
+      // Clear any accumulated count while the sensor is disabled so residual
+      // readings do not carry over and trip a fault upon re-enabling.
+      constant_readings_counter_.Reset();
     }
   }
 
@@ -797,6 +802,13 @@ RealtimeStatus ForceTorqueSensorFeature::ApplyCommand(
     force_torque_command_handle_->UpdatedAt(Clock::now());
   }
 
+  return OkStatus();
+}
+
+RealtimeStatus ForceTorqueSensorFeature::Reset() {
+  constant_readings_counter_.Reset();
+  wrench_stability_monitor_->Reset();
+  force_sensor_variables_.wrench_stability_index = 0.0;
   return OkStatus();
 }
 

@@ -17,6 +17,8 @@
 
 #include <cstdint>
 #include <optional>
+#include <type_traits>
+#include <utility>
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/status/statusor.h"
@@ -32,8 +34,20 @@ namespace perception {
 // performance.
 class Undistortion {
  public:
+  template <typename ImageTrait>
+  static constexpr bool kSupportsTrait =
+      std::is_same_v<ImageTrait, Rgb8u> || std::is_same_v<ImageTrait, Gray8u> ||
+      std::is_same_v<ImageTrait, Gray32f> ||
+      std::is_same_v<ImageTrait, Depth32f>;
+
   Undistortion() = default;
-  explicit Undistortion(const CameraParams& camera_params);
+
+  // Creates an Undistortion instance for the given camera parameters.
+  // Returns InvalidArgumentError if the dimensions are non-positive or exceed
+  // OpenCV remap/map limits, focal lengths are non-positive or non-finite,
+  // principal point or distortion coefficients are non-finite, or OpenCV map
+  // initialization fails.
+  static absl::StatusOr<Undistortion> Create(const CameraParams& camera_params);
 
   // Returns the internally used camera params, if set.
   const std::optional<CameraParams>& camera_params() const;
@@ -41,24 +55,39 @@ class Undistortion {
   // This function returns undistorted images and makes the class behave like a
   // function. It can be used as
   // <pre>
-  //   Undistoration undistort{camera_params};
-  //   const Image<Rgb8> undistorted_image = undistort(distorted_image);
+  //   INTR_ASSIGN_OR_RETURN(Undistortion undistort,
+  //                         Undistortion::Create(camera_params));
+  //   INTR_ASSIGN_OR_RETURN(const Image<Rgb8u> undistorted_image,
+  //                         undistort(distorted_image));
   // </pre>
   //
-  // This function is currently specialized for Rgb8 only. It is implemented as
-  // a template function in order to be able to hide the OpenCV implementation
-  // details. If no undistortion is required, this function call will result in
-  // a copy of the input image.
+  // Returns InvalidArgumentError if `distorted_image.dimensions()` does not
+  // match the camera parameters dimensions or if OpenCV remapping fails.
+  // If no undistortion is required, this function call will result in a copy of
+  // the input image.
   template <typename ImageTrait>
-  Image<ImageTrait> operator()(const Image<ImageTrait>& distorted_image) const;
+    requires kSupportsTrait<ImageTrait>
+  absl::StatusOr<Image<ImageTrait>> operator()(
+      const Image<ImageTrait>& distorted_image) const;
 
-  // Returns undistorted images.
+  // Returns undistorted images, or InvalidArgumentError if
+  // `distorted_image.dimensions()` does not match the camera parameters
+  // dimensions or if OpenCV remapping fails.
   // If no undistortion is required, this function returns the input image as is
   // and will trigger no unnecessary copy of the input image.
   template <typename ImageTrait>
-  Image<ImageTrait> operator()(Image<ImageTrait>&& distorted_image) const;
+    requires kSupportsTrait<ImageTrait>
+  absl::StatusOr<Image<ImageTrait>> operator()(
+      Image<ImageTrait>&& distorted_image) const;
 
  private:
+  explicit Undistortion(const CameraParams& camera_params,
+                        Image<Generic16i2> undist_map_xy = {},
+                        Image<Generic16u> undist_interp_tables = {})
+      : camera_params_(camera_params),
+        undist_map_xy_(std::move(undist_map_xy)),
+        undist_interp_tables_(std::move(undist_interp_tables)) {}
+
   std::optional<CameraParams> camera_params_;
   Image<Generic16i2> undist_map_xy_;
   Image<Generic16u> undist_interp_tables_;

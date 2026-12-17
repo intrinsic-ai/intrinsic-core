@@ -15,7 +15,6 @@
 #include "intrinsic/world/component/simulation_component.h"
 
 #include <memory>
-#include <utility>
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -32,10 +31,10 @@ class SimulationComponentImpl : public SimulationComponent {
 
   absl::StatusOr<intrinsic_proto::world::SimulationComponent> ToProto()
       const override;
-  std::unique_ptr<SimulationComponent> Clone() const override;
-  bool IsDisabled() const override { return disabled_; }
+  [[nodiscard]] std::unique_ptr<SimulationComponent> Clone() const override;
+  [[nodiscard]] bool IsDisabled() const override { return disabled_; }
   void SetDisabled(bool disabled) override { disabled_ = disabled; }
-  bool IsStatic() const override { return is_static_; }
+  [[nodiscard]] bool IsStatic() const override { return is_static_; }
   void SetIsStatic(bool is_static) override { is_static_ = is_static; }
 
   absl::Status UpdateFromProto(

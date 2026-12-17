@@ -44,7 +44,7 @@ class PoolTypeFinderByName : public google::protobuf::TextFormat::Finder {
   explicit PoolTypeFinderByName(const google::protobuf::DescriptorPool* pool)
       : pool_(pool) {}
 
-  const google::protobuf::Descriptor* FindAnyType(
+  [[nodiscard]] const google::protobuf::Descriptor* FindAnyType(
       const google::protobuf::Message& /*message*/,
       const std::string& /*prefix*/, const std::string& name) const override {
     return pool_->FindMessageTypeByName(name);
@@ -78,7 +78,8 @@ absl::Status AnyCanBeUnpackedIntoConcreteType(
         "Failed to create message for type `", full_type_name, "`."));
   }
 
-  std::unique_ptr<google::protobuf::Message> concrete_msg(prototype->New());
+  const std::unique_ptr<google::protobuf::Message> concrete_msg(
+      prototype->New());
   if (!any_proto.UnpackTo(concrete_msg.get())) {
     return absl::InvalidArgumentError(absl::StrCat(
         "Failed to unpack Any proto to type `", full_type_name, "`."));
@@ -95,9 +96,10 @@ absl::Status UserDataCanBeParsed(
     return absl::OkStatus();
   }
 
-  google::protobuf::SimpleDescriptorDatabase db;
-  INTR_RETURN_IF_ERROR(intrinsic::PopulateDescriptorDatabase(&db, fds));
-  google::protobuf::DescriptorPool pool(&db);
+  google::protobuf::SimpleDescriptorDatabase descriptor_db;
+  INTR_RETURN_IF_ERROR(
+      intrinsic::PopulateDescriptorDatabase(&descriptor_db, fds));
+  const google::protobuf::DescriptorPool pool(&descriptor_db);
   auto factory = std::make_unique<google::protobuf::DynamicMessageFactory>();
   for (const auto& [key, any_proto] : user_data) {
     INTR_RETURN_IF_ERROR(
@@ -145,10 +147,10 @@ absl::StatusOr<std::string> UserDataToString(
   google::protobuf::TextFormat::Printer printer;
   printer.SetExpandAny(true);
 
-  google::protobuf::SimpleDescriptorDatabase db;
+  google::protobuf::SimpleDescriptorDatabase descriptor_db;
   INTR_RETURN_IF_ERROR(
-      intrinsic::PopulateDescriptorDatabase(&db, combined_fds));
-  google::protobuf::DescriptorPool pool(&db);
+      intrinsic::PopulateDescriptorDatabase(&descriptor_db, combined_fds));
+  const google::protobuf::DescriptorPool pool(&descriptor_db);
   auto finder = std::make_unique<PoolTypeFinderByName>(&pool);
   printer.SetFinder(finder.get());
 

@@ -79,6 +79,12 @@ int FilePathDepth(absl::string_view path);
 absl::Status CopyFile(absl::string_view source_path,
                       absl::string_view target_path);
 
+// Creates a unique directory (mode 0700) under
+// `std::filesystem::temp_directory_path()` whose name starts with `<prefix>_`
+// and returns its path. Returns `InvalidArgumentError` if `prefix` contains
+// '/' or NUL.
+absl::StatusOr<std::string> CreateUniqueTempDir(absl::string_view prefix);
+
 }  // namespace intrinsic
 
 #endif  // INTRINSIC_UTIL_FILE_HELPERS_H_

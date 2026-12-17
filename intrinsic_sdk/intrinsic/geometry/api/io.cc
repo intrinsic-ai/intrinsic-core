@@ -33,8 +33,8 @@
 #include "intrinsic/geometry/api/geometry.h"
 #include "intrinsic/geometry/api/geometry_options.h"
 #include "intrinsic/geometry/api/renderable.h"
-#include "intrinsic/geometry/internal/mesh/mesh.h"
 #include "intrinsic/geometry/internal/point_cloud/point_cloud_riegeli_coder.h"
+#include "intrinsic/geometry/mesh/mesh.h"
 #include "intrinsic/geometry/proto/v1/exact_geometry.pb.h"
 #include "intrinsic/geometry/proto/v1/geometry.pb.h"
 #include "intrinsic/geometry/proto/v1/geometry_options.pb.h"
@@ -221,7 +221,7 @@ absl::StatusOr<intrinsic_proto::geometry::v1::Geometry> ToProto(
                           geometry_details::ToInlineGeometryProto(geo));
   } else {
     INTR_ASSIGN_OR_RETURN(auto geo_storage_refs,
-                          serializer->SaveGeometryV1(geo));
+                          serializer->SaveGeometry(geo, {}));
     *result.mutable_geo_ref() = geo_storage_refs;
   }
 

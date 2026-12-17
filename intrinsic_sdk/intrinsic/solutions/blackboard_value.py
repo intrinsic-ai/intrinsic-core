@@ -12,96 +12,129 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-"""A thin wrapper around the blackboard which can be accessed via the executive."""
+"""Typed references to values on the blackboard."""
 
+from __future__ import annotations
+
+from collections.abc import Mapping
 from typing import Any
-from typing import Dict
-from typing import Optional
+from typing import cast
 from typing import Type
-from typing import Union
 
 from google.protobuf import descriptor
 from google.protobuf import message
 
 
-class BlackboardValue:
-  """Wrapper around values on blackboard.
+def _get_sub_fields(
+    message_type_or_field: Type[message.Message] | descriptor.FieldDescriptor,
+) -> Mapping[str, descriptor.FieldDescriptor]:
+  if isinstance(message_type_or_field, descriptor.FieldDescriptor):
+    if message_type_or_field.message_type is None:
+      return {}
+    return message_type_or_field.message_type.fields_by_name
 
-  Provides access to values and enables auto-completion to parameterize skills
-  with/access parts of the value.
+  return cast(
+      descriptor.Descriptor, message_type_or_field.DESCRIPTOR
+  ).fields_by_name
+
+
+class BlackboardValue:
+  """Reference to a value on the blackboard.
+
+  Can refer to a whole value on the blackboard or to a part of it (a field, or
+  an element of a repeated field). Sub-fields can be accessed as attributes,
+  which enables auto-completion. Can be used to parameterize skills and other
+  nodes with (parts of) blackboard values via CEL expressions.
 
   Attributes:
-    parent: Parent value, if this value refers to a sub-field
-    name: Sub-field name to access this blackboard value in CEL.
-    scope: Blackboard scope, if used for blackboard service lookups.
-    repeated: True, if this is a repeated field.
-    result_type: Fields that this blackboard value has.
-    toplevel_value_type: Message type this value refers to, if it is a toplevel
-      value.
-    fields: Sub-fields of this value.
-    root_value_access_path: If set, refer to this value not via its name or its
-      parents value_access_path, but use this as the root of the
-      value_access_path.
-    is_toplevel_value: True, if this value directly refers to a message.
+    is_toplevel_value: True, if this value refers to a whole value on the
+      blackboard, i.e., it has no parent.
     is_repeated: True, if the value refers to a repeated field.
-    value_type: The type of the underlying message. Only valid for toplevel
+    value_type: The message type of the value. Only valid for top-level
       values.
+    field_descriptor: Descriptor of the field this value refers to (of the
+      repeated field for elements of repeated fields). Only valid for values
+      which are not top-level.
   """
 
-  _parent: Optional["BlackboardValue"]
+  _message_type_or_field: Type[message.Message] | descriptor.FieldDescriptor
+  _parent: BlackboardValue | None
   _name: str
-  _scope: Optional[str]
+  _scope: str | None
   _repeated: bool
-  _result_type: Dict[str, descriptor.FieldDescriptor]
-  _toplevel_value_type: Optional[Type[message.Message]]
-  _fields: Dict[str, descriptor.FieldDescriptor]
-  _root_value_access_path: Optional[str] = None
+  _root_value_access_path: str | None = None
 
   def __init__(
       self,
-      fields: Dict[str, descriptor.FieldDescriptor],
+      *,
       name: str,
-      toplevel_value_type: Optional[Type[message.Message]],
-      parent: Optional["BlackboardValue"],
+      message_type_or_field: Type[message.Message] | descriptor.FieldDescriptor,
+      parent: BlackboardValue | None,
       repeated: bool = False,
-      scope: Optional[str] = None,
+      scope: str | None = None,
   ):
     """Creates a new BlackboardValue object.
 
-    All entries of fields are registered as top level attributes and will be
-    created as soon as they are accessed.
+    Intended for internal use. Use create_toplevel_value() below to create
+    top-level values.
 
     Args:
-      fields: Dictionary of field names and the corresponding descriptor for the
-        given blackboard value. This is extracted from the descriptor of the
-        original message and relevant in order to facilitate auto-completion for
-        this wrapper.
-      name: The field name in the original message or the result key, if this is
-        a top level blackboard value. This will be used to create the CEL
-        expression to access the value on the blackboard.
-      toplevel_value_type: Message definition for the complete wrapped value,
-        None for child values.
-      parent: None if this references a top level blackboard expression,
-        otherwise a reference to the blackboard value wrapping the parent
-        message of the wrapped field.
-      repeated: Indicates whether the field is repeated.
+      name: The blackboard key for top-level values. Otherwise, the part of the
+        CEL expression which is appended to the parent's expression, e.g., the
+        field name or "[0]" for an element of a repeated field.
+      message_type_or_field: Message type for top-level values, otherwise the
+        descriptor of the field this value refers to.
+      parent: None for top-level values, otherwise the value containing the
+        field or element this value refers to.
+      repeated: True if this value refers to a whole repeated field (False for
+        its elements).
       scope: The scope for lookups, if the BlackboardValue has an explicit scope
         set.
     """
-
+    is_field = isinstance(message_type_or_field, descriptor.FieldDescriptor)
+    if parent is None and is_field:
+      raise ValueError(
+          "Top-level blackboard values (without parent) require a message"
+          " type, got a field descriptor."
+      )
+    if parent is not None and not is_field:
+      raise ValueError(
+          "Blackboard values with a parent require a field descriptor, got a"
+          " message type."
+      )
+    self._message_type_or_field = message_type_or_field
     self._parent = parent
     self._name = name
     self._repeated = repeated
-    self._result_type = fields
-    self._toplevel_value_type: Optional[Type[message.Message]] = (
-        toplevel_value_type
-    )
-    self._fields = fields
     self._scope = scope
 
     # register all message fields as attributes to facilitate auto-completion
-    for field_name in fields.keys():
+    for field_name in _get_sub_fields(message_type_or_field):
       setattr(self, field_name, None)
+
+  @classmethod
+  def create_toplevel_value(
+      cls,
+      message_type: Type[message.Message],
+      key: str,
+      scope: str | None = None,
+  ) -> BlackboardValue:
+    """Creates a top-level blackboard value.
+
+    Args:
+      message_type: Message type of the value.
+      key: Key of the value on the blackboard.
+      scope: The scope for lookups, if the value has an explicit scope.
+
+    Returns:
+      The new blackboard value.
+    """
+    return cls(
+        name=key,
+        message_type_or_field=message_type,
+        parent=None,
+        scope=scope,
+    )
 
   def __getattribute__(self, name: str) -> Any:
     """Returns the named attribute of BlackboardValue.
@@ -128,13 +161,17 @@ class BlackboardValue:
       The requested attribute, computing it in case it is supposed to be a
       BlackboardValue.
     """
-    if name == "_result_type" or name not in self._result_type.keys():
+    # Uses object.__getattribute__() to avoid infinite recursion.
+    sub_fields = _get_sub_fields(
+        object.__getattribute__(self, "_message_type_or_field")
+    )
+    if name not in sub_fields:
       return super().__getattribute__(name)
 
-    v = self._result_type[name]
+    field = sub_fields[name]
     # TODO(b/225170958) This is a workaround for Duration/Timestamp being
     # treated differently by CEL and can be removed once the bug gets resolved.
-    if v.containing_type and v.containing_type.full_name in [
+    if field.containing_type and field.containing_type.full_name in [
         "google.protobuf.Duration",
         "google.protobuf.Timestamp",
     ]:
@@ -142,28 +179,44 @@ class BlackboardValue:
         name = "getSeconds()"
       elif name == "nanos":
         name = "getMilliseconds() * 1000000"
-    repeated = v.is_repeated
-    if v.type == descriptor.FieldDescriptor.TYPE_MESSAGE:
-      return BlackboardValue(
-          v.message_type.fields_by_name, name, None, self, repeated
-      )
-    return BlackboardValue({}, name, None, self, repeated)
+    return BlackboardValue(
+        name=name,
+        message_type_or_field=field,
+        parent=self,
+        repeated=field.is_repeated,
+    )
 
-  def __getitem__(
-      self, key: Union[int, str, "BlackboardValue"]
-  ) -> "BlackboardValue":
+  def __getitem__(self, key: int | str | BlackboardValue) -> BlackboardValue:
+    """Returns a reference to an element of a repeated field.
+
+    Args:
+      key: The index of the element. Can be an int, a BlackboardValue (whose
+        CEL expression is used) or a str, which is inserted verbatim as a CEL
+        expression (e.g., '"my_key"' for a string key of a map).
+
+    Returns:
+      A reference to the element.
+
+    Raises:
+      ValueError: If this value does not refer to a repeated field.
+    """
     if not isinstance(key, (int, BlackboardValue, str)):
-      raise ValueError(
+      raise TypeError(
           "Expected an int value, string value or BlackboardValue for the key."
       )
     if isinstance(key, BlackboardValue):
       key = key.value_access_path()
     if self._repeated:
-      return BlackboardValue(self._fields, f"[{key}]", None, self, False)
+      return BlackboardValue(
+          name=f"[{key}]",
+          message_type_or_field=self._message_type_or_field,
+          parent=self,
+          repeated=False,
+      )
     raise ValueError("Not a repeated field.")
 
   def __str__(self) -> str:
-    """Fallback to the blackboard key when used in string interpolation."""
+    """Returns the CEL expression of this value (see value_access_path())."""
     return self.value_access_path()
 
   def __add__(self, other: str) -> str:
@@ -173,7 +226,7 @@ class BlackboardValue:
     return str(other) + self.value_access_path()
 
   def set_root_value_access_path(self, cel_path: str):
-    """Make this BlackboardValue referred to by cel_path.
+    """Sets the CEL expression which refers to this value.
 
     This is usually used to create a BlackboardValue with the type information
     of a sub-field of another known value, where this sub-field is available on
@@ -185,16 +238,11 @@ class BlackboardValue:
     self._root_value_access_path = cel_path
 
   def value_access_path(self) -> str:
-    """Provides access to the CEL expression for the blackboard.
+    """Returns the CEL expression which refers to this value.
 
     The returned string is used when accessing the value on the blackboard,
     which may not yet exist. This way we can also use parts of a message for
     parameterizing another skill or computing additional values.
-
-
-    A more in-depth description of the blackboard can be found in the TDD:
-    go/intrinsic-behavior-tree-data-flow-design
-
 
     Returns:
       Its name if no parent is present, otherwise concatenates the name to the
@@ -211,7 +259,7 @@ class BlackboardValue:
         return self._parent.value_access_path() + self._name
       return self._parent.value_access_path() + "." + self._name
 
-  def scope(self) -> Optional[str]:
+  def scope(self) -> str | None:
     return self._scope
 
   @property
@@ -224,8 +272,16 @@ class BlackboardValue:
 
   @property
   def value_type(self) -> Type[message.Message]:
-    if self._toplevel_value_type:
-      return self._toplevel_value_type
-    raise ValueError(
-        "Not a top-level blackboard value, type information not available."
-    )
+    if isinstance(self._message_type_or_field, descriptor.FieldDescriptor):
+      raise ValueError(
+          "Not a top-level blackboard value, type information not available."
+      )
+    return self._message_type_or_field
+
+  @property
+  def field_descriptor(self) -> descriptor.FieldDescriptor:
+    if not isinstance(self._message_type_or_field, descriptor.FieldDescriptor):
+      raise ValueError(
+          "Top-level blackboard value, field descriptor not available."
+      )
+    return self._message_type_or_field

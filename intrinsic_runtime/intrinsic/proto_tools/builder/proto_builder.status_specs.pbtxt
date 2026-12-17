@@ -1,0 +1,124 @@
+# proto-file: intrinsic/assets/proto/status_spec.proto
+# proto-message: intrinsic_proto.assets.StatusSpecs
+
+# Copyright 2026 Intrinsic Innovation LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+
+# LINT.IfChange
+status_info: [
+  {
+    code: 11000
+    title: "Type cannot be supported"
+    recovery_instructions:
+      "Update the affected assets so that they use compatible versions of "
+      "the type and its dependencies."
+  },
+  {
+    code: 11001
+    title: "Extension cannot be supported"
+    recovery_instructions:
+      "Update the affected assets so that they use compatible versions of "
+      "the extension, its extendee and its value type."
+  },
+  {
+    code: 11100
+    title: "File packages are not equal"
+  },
+  {
+    code: 11101
+    title: "File editions are not equal"
+  },
+  {
+    code: 11102
+    title: "File features are not equal"
+  },
+  {
+    code: 11200
+    title: "Enum value numbers are not equal"
+  },
+  {
+    code: 11201
+    title: "Enum value names are not equal"
+  },
+  {
+    code: 11202
+    title: "Enum default values are not equal"
+  },
+  {
+    code: 11203
+    title: "Enum features are not equal"
+  },
+  {
+    code: 11300
+    title: "Field numbers are not equal"
+  },
+  {
+    code: 11301
+    title: "Message field names are not equal"
+  },
+  {
+    code: 11302
+    title: "Field types are not equal"
+  },
+  {
+    code: 11303
+    title: "Field JSON names are not equal"
+  },
+  {
+    code: 11304
+    title: "Field default values are not equal"
+  },
+  {
+    code: 11305
+    title: "Field presences are not equal"
+  },
+  {
+    code: 11306
+    title: "Field features are not equal"
+  },
+  {
+    code: 11307
+    title: "Message features are not equal"
+  },
+  {
+    code: 11308
+    title: "Field oneofs are not equal"
+  },
+  {
+    code: 11309
+    title: "Message oneof features are not equal"
+  },
+  {
+    code: 11310
+    title: "Message field is in an extension range"
+  },
+  {
+    code: 11400
+    title: "Symbol is defined in different files"
+  },
+  {
+    code: 11401
+    title: "Symbol is defined multiple times"
+  },
+  {
+    code: 11500
+    title: "Extension extendees are not equal"
+  },
+  {
+    code: 11501
+    title: "Extension number is used multiple times"
+  }
+]
+# LINT.ThenChange(//intrinsic_runtime/intrinsic/proto_tools/builder/extended_status_codes.h:codes)

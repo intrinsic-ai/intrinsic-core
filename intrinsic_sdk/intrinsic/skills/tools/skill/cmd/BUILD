@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:go_macros.bzl", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -46,10 +46,7 @@ go_library(
     srcs = ["dialerutil.go"],
     importpath = "intrinsic/skills/tools/skill/cmd/dialerutil",
     visibility = [
-        "//intrinsic/skills:__subpackages__",
         "//intrinsic/tools/inctl/cmd:__pkg__",
-        "//intrinsic/tools/inctl/cmd/cluster:__pkg__",
-        "//intrinsic/tools/inctl/cmd/logs:__pkg__",
         "//intrinsic_sdk/intrinsic/skills:__subpackages__",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd:__pkg__",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd/cluster:__pkg__",

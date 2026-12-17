@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:go_macros.bzl", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -29,17 +29,15 @@ go_library(
     importpath = "intrinsic/tools/inctl/cmd/auth/auth",
     deps = [
         "//intrinsic_sdk/intrinsic/assets:cmdutils",
-        "//intrinsic_sdk/intrinsic/config:environments",
         "//intrinsic_sdk/intrinsic/tools/inctl/auth",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd:root",
         "//intrinsic_sdk/intrinsic/tools/inctl/util:agents",
         "//intrinsic_sdk/intrinsic/tools/inctl/util:orgutil",
         "//intrinsic_sdk/intrinsic/tools/inctl/util:printer",
         "//intrinsic_sdk/intrinsic/tools/inctl/util:viperutil",
+        "//intrinsic_sdk/intrinsic/tools/inctl/util/accounts",
         "@com_github_spf13_cobra//:go_default_library",
         "@com_github_spf13_viper//:go_default_library",
-        "@intrinsic_apis//intrinsic/kubernetes/accounts/service/api/v1:discoveryapi_go_proto",
         "@org_golang_google_protobuf//types/known/emptypb",
-        "@org_golang_x_exp//maps",
     ],
 )

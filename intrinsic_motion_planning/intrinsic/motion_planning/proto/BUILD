@@ -51,7 +51,6 @@ cc_library(
         "//intrinsic_motion_planning/intrinsic/motion_planning/data_types/constraints/joint_position:position_equality",
         "//intrinsic_motion_planning/intrinsic/motion_planning/data_types/constraints/joint_position:rotation_cone",
         "//intrinsic_motion_planning/intrinsic/motion_planning/data_types/constraints/joint_position:rotation_equality",
-        "//intrinsic_motion_planning/intrinsic/motion_planning/proto/v1:motion_specification_cc_proto",
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/math:pose3",
         "//intrinsic_sdk/intrinsic/math:proto_conversion",
@@ -65,5 +64,6 @@ cc_library(
         "@abseil-cpp//absl/strings:str_format",
         "@intrinsic_apis//intrinsic/motion_planning/proto/v1:geometric_constraints_cc_proto",
         "@intrinsic_apis//intrinsic/motion_planning/proto/v1:motion_planning_limits_cc_proto",
+        "@intrinsic_apis//intrinsic/motion_planning/proto/v1:motion_specification_cc_proto",
     ],
 )

@@ -23,8 +23,7 @@
 #include "intrinsic/world/objects/object_world_ids.h"
 #include "intrinsic/world/proto/object_world_refs.pb.h"
 
-namespace intrinsic {
-namespace world {
+namespace intrinsic::world {
 
 ObjectEntityFilter& ObjectEntityFilter::IncludeBaseEntity() {
   include_base_entity_ = true;
@@ -139,5 +138,4 @@ const ObjectEntityFilter& ObjectEntityFilter::AllEntities() {
   return filter;
 }
 
-}  // namespace world
-}  // namespace intrinsic
+}  // namespace intrinsic::world

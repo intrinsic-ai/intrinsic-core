@@ -24,32 +24,40 @@ struct HookTarget {
   void* hook_func;
 };
 
-// Installs dynamic GOT/PLT hooks for the malloc_guard interceptor functions.
-// This iterates over all loaded shared libraries and the main executable, then
-// rewrites the GOT/PLT entries for libc memory allocation functions (such as
-// malloc, free, dlopen) to point to the malloc_guard interceptors, unless
-// the library is explicitly denylisted.
-//
-// targets: specifies a list of function names (e.g., "malloc") and their
-// corresponding custom interceptor functions to be hooked.
-//
-// Returns true on success.
+// Performs one-time dynamic-linker helper lookup (e.g., `_dl_find_object` on
+// glibc >= 2.35) via `dlsym()`. Must be called outside `dl_iterate_phdr()` and
+// without holding any lock that could be acquired inside a dynamic-linker call
+// or a `dl_iterate_phdr()` callback.
+void InitDynamicGotHookHelpers();
+
+// Returns a non-null function pointer from the main executable's GOT for
+// `symbol_name`, or nullptr if no eligible slot exists. Set `excluded_target`
+// to skip slots containing that pointer. During initialization this skips the
+// canonical PLT stub in `R_*_GLOB_DAT` to find the implementation in
+// `R_*_JUMP_SLOT`.
+void* FindMainExecutableGotTarget(const char* symbol_name,
+                                  void* excluded_target = nullptr);
+
+// Installs dynamic GOT/PLT hooks for all currently loaded shared libraries and
+// the main executable. Returns true on success.
 bool InstallDynamicGotHooks(std::span<const HookTarget> targets);
 
-// Uninstalls dynamic GOT/PLT hooks that were previously installed.
-// This iterates over all loaded shared libraries and the main executable, and
-// restores the GOT/PLT entries for libc memory allocation functions back to
-// their original real libc functions.
-//
-// targets: specifies the list of function names (e.g., "malloc") and their
-// corresponding interceptor functions that were previously hooked.
-//
-// Returns true on success.
-bool UninstallDynamicGotHooks(std::span<const HookTarget> targets);
+// Removes tracking metadata for any hooked libraries that are no longer mapped
+// in the process (e.g., after `dlclose()` drops their reference count to zero,
+// including transitively unloaded dependencies) so later reloads are re-hooked.
+// Libraries that remain resident (e.g., `refcount > 0` or `RTLD_NODELETE`) stay
+// hooked.
+void PruneUnloadedDynamicGotHooks();
 
-// Returns true if the current thread is in the process of installing or
-// uninstalling hooks. The dlopen/dlmopen interceptors check this to avoid
-// intercepting internal dlopen(..., RTLD_NOLOAD) calls made by plthook_open().
+// Uninstalls dynamic GOT/PLT hooks that were previously installed, restoring
+// each loaded library's hooked GOT/PLT slots back to their original pre-hook
+// functions. Aborts if opening or restoring a hooked library's GOT/PLT fails,
+// to avoid leaving stale hooks behind.
+void UninstallDynamicGotHooks();
+
+// Returns true if the current thread is in the process of installing, pruning,
+// or uninstalling hooks. The dlopen/dlmopen/dlclose interceptors check this to
+// avoid intercepting any internal calls made by plthook.
 bool IsInPlthookOperation();
 
 }  // namespace intrinsic::icon

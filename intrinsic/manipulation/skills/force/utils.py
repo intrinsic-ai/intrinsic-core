@@ -21,16 +21,12 @@ import numpy as np
 from intrinsic.icon.control.algorithms.python import directional_stiffness
 from intrinsic.icon.control.algorithms.python import overdamping
 from intrinsic.icon.equipment import force_control_settings_pb2
-from intrinsic.icon.equipment import icon_equipment_pb2
 from intrinsic.icon.proto import cart_space_pb2
 from intrinsic.math.python import data_types
 from intrinsic.math.python import proto_conversion
-from intrinsic.resources.proto import resource_handle_pb2
 
 _TRANSLATIONAL_DOF = 3
 _ROTATIONAL_DOF = 3
-
-_FT_SENSOR_KEY = "Icon2ForceTorqueSensorPart"
 
 
 def compute_directional_stiffness(
@@ -245,11 +241,20 @@ class ForceControlParams:
     )
 
   @classmethod
-  def _from_proto(
+  def from_proto(
       cls,
       proto: force_control_settings_pb2.ForceControlSettings,
   ) -> "ForceControlParams":
-    return ForceControlParams(
+    """Creates ForceControlParams from a ForceControlSettings proto.
+
+    Args:
+      proto: The force control settings, e.g. from the `force_control_settings`
+        of a force-torque sensor part's `HalForceTorqueSensorPartConfig`.
+
+    Returns:
+      The ForceControlParams.
+    """
+    return cls(
         sensed_wrench_deadband=proto_conversion.wrench_from_proto(
             proto.sensed_wrench_deadband
         ),
@@ -269,29 +274,3 @@ class ForceControlParams:
         virtual_translational_inertia=self.virtual_translational_inertia,
         virtual_rotational_inertia=self.virtual_rotational_inertia,
     )
-
-  @classmethod
-  def from_resource_handle(
-      cls,
-      resource_handle: resource_handle_pb2.ResourceHandle,
-  ) -> "ForceControlParams":
-    """Creates ForceControlParams from resource_handle.
-
-    Loads the force control params from the ft-sensor-part config.
-
-    Args:
-      resource_handle: The resource handle. Has to contain a ft-sensor-part with
-        force_control_settings.
-
-    Returns:
-      The ForceControlParams
-    """
-    if _FT_SENSOR_KEY in resource_handle.resource_data:
-      part_config = icon_equipment_pb2.Icon2ForceTorqueSensorPart()
-      resource_handle.resource_data[_FT_SENSOR_KEY].contents.Unpack(part_config)
-      if part_config.HasField("force_control_settings"):
-        return ForceControlParams._from_proto(
-            part_config.force_control_settings
-        )
-
-    raise ValueError("Force control settings not found in resource_data.")

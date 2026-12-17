@@ -14,28 +14,7 @@
 
 # Common code for assets.
 
-load("//bazel:go_macros.bzl", "go_library")
-
-alias(
-    name = "id_utils",
-    actual = "//intrinsic_sdk/intrinsic/assets:id_utils",
-    tags = ["go/intrinsic-ioc-transition-tdd"],
-    visibility = ["//intrinsic:public_api_users"],
-)
-
-alias(
-    name = "id_utils_py",
-    actual = "//intrinsic_sdk/intrinsic/assets:id_utils_py",
-    tags = ["go/intrinsic-ioc-transition-tdd"],
-    visibility = ["//intrinsic:public_api_users"],
-)
-
-alias(
-    name = "idutils",
-    actual = "//intrinsic_sdk/intrinsic/assets:idutils",
-    tags = ["go/intrinsic-ioc-transition-tdd"],
-    visibility = ["//intrinsic:public_api_users"],
-)
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 go_library(
     name = "pageutils",
@@ -50,26 +29,19 @@ go_library(
     ],
 )
 
-alias(
-    name = "interfaceutils",
-    actual = "//intrinsic_sdk/intrinsic/assets:interfaceutils",
-    tags = ["go/intrinsic-ioc-transition-tdd"],
-    visibility = ["//intrinsic:public_api_users"],
-)
-
 go_library(
     name = "metadatautilsinternal",
     srcs = ["metadatautilsinternal.go"],
     importpath = "intrinsic/assets/metadatautilsinternal",
     visibility = ["//intrinsic:internal_api_users"],
     deps = [
-        ":idutils",
-        ":interfaceutils",
         "//intrinsic/assets/hardware_devices:graph",
-        "//intrinsic_sdk/intrinsic/assets/processes/proto:process_asset_go_proto",
+        "//intrinsic_sdk/intrinsic/assets:idutils",
+        "//intrinsic_sdk/intrinsic/assets:interfaceutils",
         "//intrinsic_sdk/intrinsic/util/proto:descriptor",
         "//intrinsic_sdk/intrinsic/util/proto:names",
         "@intrinsic_apis//intrinsic/assets/data/proto/v1:data_asset_go_proto",
+        "@intrinsic_apis//intrinsic/assets/processes/proto:process_asset_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto:metadata_go_proto",
         "@intrinsic_apis//intrinsic/assets/scene_objects/proto:scene_object_manifest_go_proto",
         "@intrinsic_apis//intrinsic/assets/services/proto:service_manifest_go_proto",

@@ -19,16 +19,13 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
-	"regexp"
 	"strings"
 
 	"intrinsic/assets/baseclientutils"
 	"intrinsic/assets/cmdutils"
-	"intrinsic/config/environments"
 	"intrinsic/kubernetes/acl/identity"
-	"intrinsic/kubernetes/config/crcconfig" 
+	"intrinsic/stats/go/telemetry" 
 	"intrinsic/tools/inctl/auth/auth"
-	"intrinsic/tools/inctl/util/gcpauth" 
 	"intrinsic/tools/inctl/util/vmalias" 
 
 	clusterdiscoverypb "intrinsic/frontend/cloud/api/v1/clusterdiscovery_api_go_proto"
@@ -36,7 +33,6 @@ import (
 	solutiondiscoverypb "intrinsic/frontend/cloud/api/v1/solutiondiscovery_api_go_proto"
 
 	"github.com/pkg/errors"
-	"go.opencensus.io/plugin/ocgrpc" 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -50,15 +46,7 @@ const (
 )
 
 var (
-	catalogAssetAddressRegex = regexp.MustCompile(`(^|/)assets[-]?([^\.]*)\.intrinsic\.ai`)
-
-	assetAddressToProjectSuffix = map[string]string{
-		"":    "prod",
-		"dev": "dev",
-		"qa":  "staging",
-	}
-
-	errNoInfoToAuthenticate = errors.New("GCP project or api-key is required for authentication, but neither could be determined (try providing `--org=<org>@<project>` to specify the project)")
+	errNoInfoToAuthenticate = fmt.Errorf("%w: GCP project or api-key is required for authentication, but neither could be determined (try providing `--org=<org>@<project>` to specify the project)", auth.ErrCredentialsRequired)
 )
 
 // DialClusterFromInctl creates a connection to a cluster from an inctl command.
@@ -102,13 +90,13 @@ func DialCluster(ctx context.Context, project, org, address, cluster, solution s
 			Project: project,
 		})
 		if err != nil {
-			return ctx, nil, "", fmt.Errorf("could not create connection options for cluster: %v", err)
+			return ctx, nil, "", fmt.Errorf("could not create connection options for cluster: %w", err)
 		}
 		defer conn.Close()
 
 		cluster, err = getClusterNameFromSolution(ctx, conn, solution)
 		if err != nil {
-			return ctx, nil, "", fmt.Errorf("could not get cluster name from solution: %v", err)
+			return ctx, nil, "", fmt.Errorf("could not get cluster name from solution: %w", err)
 		}
 	}
 
@@ -119,7 +107,7 @@ func DialCluster(ctx context.Context, project, org, address, cluster, solution s
 		Project: project,
 	})
 	if err != nil {
-		return ctx, nil, "", fmt.Errorf("could not create connection options for the installer: %v", err)
+		return ctx, nil, "", fmt.Errorf("could not create connection options for the installer: %w", err)
 	}
 
 	return ctx, conn, address, nil
@@ -130,6 +118,7 @@ func DialCatalogFromInctl(ctx context.Context, flags *cmdutils.CmdFlags) (contex
 	return DialCatalog(ctx, DialCatalogOptions{
 		Address: flags.GetFlagCatalogAddress(), 
 		APIKey:  flags.GetFlagsCredentials(),   
+		Env:     flags.GetFlagEnvironment(),
 		Org:     flags.GetFlagOrganization(),
 		Project: flags.GetFlagProject(),
 	})
@@ -139,42 +128,50 @@ func DialCatalogFromInctl(ctx context.Context, flags *cmdutils.CmdFlags) (contex
 type DialCatalogOptions struct {
 	Address string
 	APIKey  string
+	Env     string
 	Org     string
-	Project string // Defaults to the global assets project.
+	Project string // Optional project used to infer environment or load project credentials.
 }
 
 func dialCatalogOptions(ctx context.Context, opts DialCatalogOptions) (context.Context, []grpc.DialOption, string, error) {
-	catalogProject := ResolveCatalogProject(opts.Project)
-	// Get the catalog address.
-	address, err := resolveCatalogAddress(ctx, resolveCatalogAddressOptions{
+	credProject := opts.Project
+	var orgEnv string
+	if opts.Org != "" {
+		info, err := getOrgInfo(opts.Org)
+		if err != nil {
+			return nil, nil, "", fmt.Errorf("cannot resolve organization %q: %w", opts.Org, err)
+		}
+		if credProject == "" {
+			credProject = info.Project
+		}
+		if opts.Project == "" || opts.Project == info.Project {
+			orgEnv = info.Environment
+		}
+	}
+
+	env := opts.Env
+	if env == "" && auth.IsValidEnv(orgEnv) {
+		env = orgEnv
+	}
+	env = auth.NewStore().ResolveEnv(env, "", credProject)
+
+	address, err := resolveCatalogAddress(resolveCatalogAddressOptions{
 		Address: opts.Address,
-		Project: catalogProject,
+		Env:     env,
 	})
 	if err != nil {
 		return nil, nil, "", fmt.Errorf("cannot resolve catalog address: %w", err)
 	}
 
-	optsOpts := getDialContextOptionsOptions{
-		Address:        address,
-		APIKey:         opts.APIKey,
-		ClusterProject: catalogProject,
-		CredOrg:        opts.Org,
-	}
-	dialCtx, dialOpts, err := getDialContextOptions(ctx, optsOpts)
+	dialCtx, dialOpts, err := getDialContextOptions(ctx, getDialContextOptionsOptions{
+		Address:     address,
+		APIKey:      opts.APIKey,
+		Env:         env,
+		CredOrg:     opts.Org,
+		CredProject: credProject,
+	})
 	if err != nil {
-		// If we don't have enough info to authenticate, try one more time using the catalog project
-		// as the credential project. (This supports mainly legacy usage where the project is specified
-		// but not the org, and the user can authenticate in the catalog project.)
-		if errors.Is(err, errNoInfoToAuthenticate) {
-			optsOpts.CredProject = catalogProject
-			var catalogProjectErr error
-			if dialCtx, dialOpts, catalogProjectErr = getDialContextOptions(ctx, optsOpts); catalogProjectErr == nil {
-				err = nil
-			}
-		}
-		if err != nil {
-			return nil, nil, "", fmt.Errorf("cannot get dial context options for catalog: %w", err)
-		}
+		return nil, nil, "", fmt.Errorf("cannot get dial context options for catalog: %w", err)
 	}
 	return dialCtx, dialOpts, address, nil
 }
@@ -185,6 +182,9 @@ func DialCatalog(ctx context.Context, opts DialCatalogOptions) (context.Context,
 	if err != nil {
 		return nil, nil, err
 	}
+
+	dialOpts = append(dialOpts, telemetry.NewOtelGRPCClientOptions()...)
+
 	conn, err := grpc.NewClient(address, dialOpts...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("cannot dial catalog: %w", err)
@@ -205,86 +205,55 @@ func ResolveCatalogProject(project string) string {
 	return project
 }
 
-// GetAssetCatalogProject returns the AssetCatalog project that the specified project uses.
-func GetAssetCatalogProject(project string) (string, error) {
-	// Check whether this is an asset project.
-	if strings.HasPrefix(project, "intrinsic-assets-") {
-		return project, nil
-	}
-
-	// No custom address and not an asset project, so the project is using the prod asset project.
-	return defaultCatalogProject, nil
-}
-
 type resolveCatalogAddressOptions struct {
 	Address string
-	Project string
+	Env     string
 }
 
-func resolveCatalogAddress(ctx context.Context, opts resolveCatalogAddressOptions) (string, error) {
+func resolveCatalogAddress(opts resolveCatalogAddressOptions) (string, error) {
 	// Check for user-provided address.
 	if opts.Address != "" {
 		return opts.Address, nil
 	}
 
-	// Derive the address from the project.
-	if opts.Project == "" {
-		return "", fmt.Errorf("cannot determine catalog address when project is empty")
+	env := auth.DefaultStore.ResolveEnv(opts.Env, "", "")
+	domain := auth.AssetsDomain(env)
+	if domain == "" {
+		return "", fmt.Errorf("unknown environment %q; must be one of %s", env, strings.Join(auth.AllEnvs, ", "))
 	}
-	address, err := getCatalogAddressForProject(ctx, opts)
-	if err != nil {
-		return "", err
-	}
-
-	addDNS := true
-	if addDNS && !strings.HasPrefix(address, "dns:///") {
-		address = fmt.Sprintf("dns:///%s", address)
-	}
-
-	return address, nil
+	return fmt.Sprintf("dns:///%s:443", domain), nil
 }
-
-func resolveTokenExchangeAddress(ctx context.Context, project string) (string, error) {
-	var environment string
-	var err error
-	if environment, err = environments.FromProject(project); err != nil {
-		environment = environments.FromComputeProject(project)
-	}
-
-	return environments.PortalDomain(environment), nil
-}
-
-func defaultGetCatalogAddressForProject(ctx context.Context, opts resolveCatalogAddressOptions) (address string, err error) {
-
-	if clientOptions, err := gcpauth.ClientHTTPOptions(ctx); err != nil {
-		return "", errors.Wrap(err, "get grpc options")
-	} else if crcConfig, err := crcconfig.New(ctx, opts.Project, clientOptions...); err != nil {
-		return "", errors.Wrap(err, "get cloud robotics config")
-	} else if crcDomain, ok := crcConfig["CLOUD_ROBOTICS_DOMAIN"]; ok && crcDomain != "" {
-		address = fmt.Sprintf("%s:443", crcDomain)
-	} else {
-		address = fmt.Sprintf("www.endpoints.%s.cloud.goog:443", opts.Project)
-	}
-	// TODO(b/312679307): Support nicer scrubbing options outside google3.
-
-
-
-
-
-
-	return address, nil
-}
-
-var getCatalogAddressForProject = defaultGetCatalogAddressForProject
 
 type getDialContextOptionsOptions struct {
 	Address string
 	APIKey  string
+	// Env is the target environment used for token exchange and per-environment
+	// credential lookup. If empty, it is inferred from ClusterProject or CredProject.
+	Env string
 	// ClusterProject is the project in which the cluster being contacted is running. Used for
-	// resolving the address that the cluster will use to contact the token exchange service.
+	// resolving the environment when Env is empty.
 	ClusterProject string
 	CredOrg        string
 	CredProject    string
+}
+
+func isGlobalProject(project string) bool {
+
+	if project == "intrinsic-ops" {
+		return true
+	}
+	for _, prefix := range []string{
+		"intrinsic-accounts-",
+		"intrinsic-assets-",
+		"intrinsic-portal-",
+		"intrinsic-dsm-",
+	} {
+		if strings.HasPrefix(project, prefix) {
+			return true
+		}
+	}
+
+	return false
 }
 
 // getDialContextOptions returns metadata for dialing a gRPC connection to a cloud/on-prem cluster.
@@ -293,6 +262,7 @@ type getDialContextOptionsOptions struct {
 // the caller should use the returned context instead.
 func getDialContextOptions(ctx context.Context, opts getDialContextOptionsOptions) (context.Context, []grpc.DialOption, error) {
 	credProject := opts.CredProject
+	var orgEnv string
 	if opts.CredOrg != "" {
 		info, err := getOrgInfo(opts.CredOrg)
 		if err != nil {
@@ -302,10 +272,20 @@ func getDialContextOptions(ctx context.Context, opts getDialContextOptionsOption
 		if credProject == "" {
 			credProject = info.Project
 		}
-		identityOpts := []identity.Option{identity.WithOrg(info.Organization)}
+		if opts.CredProject == "" || opts.CredProject == info.Project {
+			orgEnv = info.Environment
+		}
+		computeProject := info.Project
+		// TODO(b/529359429): Remove isGlobalProject check together with
+		// identity.WithComputeProject once b/529359429 is complete and callers no longer
+		// pass global intrinsic-assets-* project IDs in CredProject.
+		if computeProject == "" && opts.CredProject != "" && !isGlobalProject(opts.CredProject) {
+			computeProject = opts.CredProject
+		}
+		identityOpts := []identity.Option{identity.WithOptionalOrg(info.Organization)}
 		// TODO(b/529359429): Remove identity.WithComputeProject option use.
-		if info.Project != "" {
-			identityOpts = append(identityOpts, identity.WithComputeProject(info.Project))
+		if computeProject != "" {
+			identityOpts = append(identityOpts, identity.WithComputeProject(computeProject))
 		}
 		ctx, err = identity.AppendToOutgoingContext(ctx, identityOpts...)
 		if err != nil {
@@ -313,13 +293,31 @@ func getDialContextOptions(ctx context.Context, opts getDialContextOptionsOption
 		}
 	}
 
+	resolvedEnv := opts.Env
+	if resolvedEnv == "" {
+		store := auth.NewStore()
+		if opts.ClusterProject != "" {
+			if env, ok := store.LookupProjectEnv(opts.ClusterProject); ok {
+				resolvedEnv = env
+			} else if opts.ClusterProject == credProject && auth.IsValidEnv(orgEnv) {
+				resolvedEnv = orgEnv
+			}
+			resolvedEnv = store.ResolveEnv(resolvedEnv, "", "")
+		} else {
+			if auth.IsValidEnv(orgEnv) {
+				resolvedEnv = orgEnv
+			}
+			resolvedEnv = store.ResolveEnv(resolvedEnv, "", credProject)
+		}
+	}
+
 	dialOpts := baseclientutils.BaseDialOptions()
 
-	creds, err := getPerRPCCredentials(ctx, getPerRPCCredentialsOptions{
-		Address:        opts.Address,
-		APIKey:         opts.APIKey,
-		ClusterProject: opts.ClusterProject,
-		CredProject:    credProject,
+	creds, err := getPerRPCCredentials(getPerRPCCredentialsOptions{
+		Address:     opts.Address,
+		APIKey:      opts.APIKey,
+		Env:         resolvedEnv,
+		CredProject: credProject,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -344,71 +342,77 @@ func getDialContextOptions(ctx context.Context, opts getDialContextOptionsOption
 }
 
 func getOrgInfo(org string) (auth.OrgInfo, error) {
-	// Try first to parse the org and project directly from the org string, so we don't read the
-	// org info from disk unless we need to.
-	orgAndProject := strings.Split(org, "@")
-	if len(orgAndProject) == 2 {
-		return auth.OrgInfo{
-			Organization: orgAndProject[0],
-			Project:      orgAndProject[1],
-		}, nil
-	}
-
+	orgName, project, hasProject := strings.Cut(org, "@")
 	info, err := auth.NewStore().ReadOrgInfo(org)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return auth.OrgInfo{Organization: org}, nil
+		if errors.Is(err, fs.ErrNotExist) || hasProject {
+			return auth.OrgInfo{
+				Organization: orgName,
+				Project:      project,
+			}, nil
 		}
 		return auth.OrgInfo{}, err
+	}
+	if info.Organization == "" {
+		info.Organization = orgName
+	} else {
+		info.Organization, _, _ = strings.Cut(info.Organization, "@")
+	}
+	if info.Project == "" {
+		info.Project = project
 	}
 	return info, nil
 }
 
 type getPerRPCCredentialsOptions struct {
-	Address string
-	APIKey  string
-	// ClusterProject is the project in which the cluster being contacted is running. Used for
-	// resolving the address that the cluster will use to contact the token exchange service.
-	ClusterProject string
-	CredProject    string
+	Address     string
+	APIKey      string
+	Env         string
+	CredProject string
 }
 
-func getPerRPCCredentials(ctx context.Context, opts getPerRPCCredentialsOptions) (credentials.PerRPCCredentials, error) {
+func getPerRPCCredentials(opts getPerRPCCredentialsOptions) (credentials.PerRPCCredentials, error) {
 	addressIsInsecure := baseclientutils.UseInsecureCredentials(opts.Address) || baseclientutils.IsLocalAddress(opts.Address)
 
-	var projectToken *auth.ProjectToken
-	// User-provided api-key.
-	if opts.APIKey != "" {
-		projectToken = &auth.ProjectToken{APIKey: opts.APIKey}
-	}
-	// If not user-provided, load from CredProject
-	if projectToken == nil && opts.CredProject != "" {
-		configuration, err := auth.NewStore().GetConfiguration(opts.CredProject)
-		if err != nil {
-			return nil, err
-		}
+	apiKey := opts.APIKey
+	if apiKey == "" {
+		store := auth.NewStore()
+		cfg, err := store.GetEnvConfiguration(opts.Env)
+		// TODO(b/530456416): Remove fallback to per-project configuration once all
+		// credentials live in the per-environment store.
+		if errors.Is(err, fs.ErrNotExist) {
+			fallbackProject := opts.CredProject
 
-		projectToken, err = configuration.GetDefaultCredentials()
+			if fallbackProject == "" && auth.IsValidEnv(opts.Env) {
+				fallbackProject = "intrinsic-assets-" + opts.Env
+			}
+
+			if fallbackProject != "" {
+				cfg, err = store.GetProjectConfiguration(fallbackProject)
+			}
+		}
 		if err != nil {
-			return nil, err
+			if opts.CredProject == "" && errors.Is(err, fs.ErrNotExist) {
+				cfg = nil
+			} else {
+				return nil, err
+			}
+		}
+		if cfg != nil {
+			projectToken, err := cfg.GetDefaultCredentials()
+			if err != nil {
+				return nil, err
+			}
+			apiKey = projectToken.APIKey
 		}
 	}
-	// if provided or load from credentials, exchange API key for ID token
-	if projectToken != nil {
-		// Convert the API token to a Google ID token. With this conversion, the JWT is included in the
-		// credentials provided by the client (rather than requiring the auth-proxy to do it on
-		// ingress.)
-		tokenExchangeServiceAddress, err := resolveTokenExchangeAddress(ctx, opts.ClusterProject)
-		if err != nil {
-			return nil, fmt.Errorf("cannot resolve token exchange service address: %w", err)
-		}
-		opts := []auth.AsIDTokenCredentialsOption{
-			auth.WithTokenExchangeServiceAddress(tokenExchangeServiceAddress),
-		}
+
+	if apiKey != "" {
+		var tokenOpts []auth.APIKeyTokenSourceOption
 		if addressIsInsecure {
-			opts = append(opts, auth.WithAPIKeyTokenSourceOptions(auth.WithAllowInsecure()))
+			tokenOpts = append(tokenOpts, auth.WithAllowInsecure())
 		}
-		return projectToken.AsIDTokenCredentials(opts...)
+		return auth.NewEnvTokenCredentials(opts.Env, apiKey, tokenOpts...)
 	}
 
 	if addressIsInsecure {
@@ -450,7 +454,7 @@ func dialConnectionCtx(ctx context.Context, params dialInfoParams) (context.Cont
 
 
 	// Add a stats handler to connect traces between client and server.
-	dialOpts = append(dialOpts, grpc.WithStatsHandler(&ocgrpc.ClientHandler{}))
+	dialOpts = append(dialOpts, telemetry.NewOtelGRPCClientOptions()...)
 
 
 	conn, err := grpc.NewClient(address, dialOpts...)
@@ -483,7 +487,7 @@ func resolveClusterAddress(address string, project string) (string, error) {
 	}
 
 	if project == "" {
-		return "", fmt.Errorf("project is required if no address is specified")
+		return "", fmt.Errorf("%w: project is required if no address is specified", auth.ErrCredentialsRequired)
 	}
 
 	return fmt.Sprintf("dns:///www.endpoints.%s.cloud.goog:443", project), nil

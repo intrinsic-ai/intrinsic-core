@@ -300,6 +300,27 @@ cc_library(
 )
 
 cc_library(
+    name = "mock_inverse_kinematics",
+    testonly = True,
+    hdrs = [
+        "mock_inverse_kinematics.h",
+    ],
+    deps = [
+        ":inverse_kinematics_interface",
+        "//intrinsic_control/intrinsic/icon/utils:realtime_status_or",
+        "//intrinsic_kinematics/intrinsic/kinematics",
+        "//intrinsic_kinematics/intrinsic/kinematics:group",
+        "//intrinsic_kinematics/intrinsic/kinematics:model_interface",
+        "//intrinsic_kinematics/intrinsic/kinematics/types:joint_limits",
+        "//intrinsic_kinematics/intrinsic/kinematics/types:joint_state",
+        "//intrinsic_sdk/intrinsic/math:pose3",
+        "@abseil-cpp//absl/types:optional",
+        "@abseil-cpp//absl/types:span",
+        "@com_google_googletest//:gtest",
+    ],
+)
+
+cc_library(
     name = "rt_calibrated_ur_inverse_kinematics",
     srcs = ["rt_calibrated_ur_inverse_kinematics.cc"],
     hdrs = ["rt_calibrated_ur_inverse_kinematics.h"],
@@ -346,4 +367,29 @@ cc_library(
         ":rt_calibrated_ur_inverse_kinematics",
     ],
     alwayslink = True,
+)
+
+cc_library(
+    name = "ik_helper",
+    srcs = ["ik_helper.cc"],
+    hdrs = ["ik_helper.h"],
+    deps = [
+        ":ik_solvers",
+        ":inverse_kinematics_factory",
+        ":inverse_kinematics_interface",
+        ":sanitize_ik",
+        "//intrinsic_control/intrinsic/icon/utils:realtime_status_macro",
+        "//intrinsic_kinematics/intrinsic/kinematics:group",
+        "//intrinsic_kinematics/intrinsic/kinematics:skeleton",
+        "//intrinsic_kinematics/intrinsic/kinematics/types:joint_limits",
+        "//intrinsic_kinematics/intrinsic/kinematics/types:joint_state",
+        "//intrinsic_sdk/intrinsic/eigenmath",
+        "//intrinsic_sdk/intrinsic/math:pose3",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "@abseil-cpp//absl/flags:flag",
+        "@abseil-cpp//absl/log",
+        "@abseil-cpp//absl/log:check",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/types:span",
+    ],
 )

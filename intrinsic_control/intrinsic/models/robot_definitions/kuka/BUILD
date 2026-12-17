@@ -24,7 +24,7 @@ package(
 filegroup(
     name = "plugins",
     srcs = [
-        "timeslicer_plugins.xacro",
+        "simulation_plugins.xacro",
     ],
 )
 
@@ -95,6 +95,10 @@ sdf_scene_object(
         "@intrinsic_apis//intrinsic/icon/hal/proto/v1:digital_input_output_proto",
     ],
 )
+
+exports_files([
+    "init_test_with_ft_object_world_updates.pbtxt",
+])
 
 xacro_file(
     name = "kr10_r1100_2_xacro",

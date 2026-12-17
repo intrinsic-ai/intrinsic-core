@@ -14,24 +14,21 @@
 
 #include "intrinsic/scene/util/scene_object_gzf.h"
 
-#include <stdint.h>
-
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <utility>
 
-#include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "google/protobuf/io/coded_stream.h"
 #include "google/protobuf/io/zero_copy_stream_impl_lite.h"
+#include "intrinsic/scene/gzfile/chunk_entry.h"
+#include "intrinsic/scene/gzfile/gzfile.h"
 #include "intrinsic/scene/proto/v1/scene_object.pb.h"
-#include "intrinsic/world/gzfile/chunk_entry.h"
-#include "intrinsic/world/gzfile/gzfile.h"
 
-namespace intrinsic {
-namespace scene_object {
+namespace intrinsic::scene_object {
 namespace {
 
 // The chunk id for the top-level SceneObject proto.
@@ -55,7 +52,7 @@ absl::Status AddSceneObjectToGzf(
       return absl::DataLossError("SceneObject cannot be serialized to chunk");
     }
   }
-  ChunkEntry chunk(kSceneObjectProtoChunkVersionNumber, std::move(pbtxt));
+  const ChunkEntry chunk(kSceneObjectProtoChunkVersionNumber, std::move(pbtxt));
   return gzfile.SetChunk(ChunkId(kSceneObjectProtoChunkId), chunk);
 }
 
@@ -81,5 +78,4 @@ GetSceneObjectFromGzf(const GZFile& gzfile) {
   return scene_object;
 }
 
-}  // namespace scene_object
-}  // namespace intrinsic
+}  // namespace intrinsic::scene_object

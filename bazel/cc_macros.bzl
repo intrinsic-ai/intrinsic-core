@@ -33,7 +33,6 @@ load("@rules_cuda//cuda:defs.bzl", _native_cuda_library = "cuda_library")
 load("//bazel:hip.bzl", "hip_library", "scale_library")
 load("//bazel:migration_locations.bzl", _GOOGLE3_OR_IOC_LOCATIONS_FROM_FILE = "GOOGLE3_OR_IOC_LOCATIONS")
 load("//bazel:python.bzl", "py_library")
-load("//bazel/cpp:linters.bzl", "cc_tidy_rule")
 
 def _cc_dynamic_library_impl(
         name,
@@ -128,15 +127,6 @@ def cc_library(name, **kwargs):
 
     _native_cc_library(name = name, **kwargs)
 
-    tags = kwargs.get("tags") or []
-    if "clang-tidy" in tags:
-        cc_tidy_rule(
-            name = name + "_clang_tidy",
-            target = ":" + name,
-            testonly = kwargs.get("testonly", False),
-            visibility = ["//visibility:private"],
-        )
-
 def pybind_library(name, **kwargs):
     """Dynamically strips the prefix so C++ includes remain stable as directories move.
 
@@ -206,15 +196,6 @@ def cc_binary(name, **kwargs):
 
     _native_cc_binary(name = name, copts = copts, **kwargs)
 
-    tags = kwargs.get("tags") or []
-    if "clang-tidy" in tags:
-        cc_tidy_rule(
-            name = name + "_clang_tidy",
-            target = ":" + name,
-            testonly = kwargs.get("testonly", False),
-            visibility = ["//visibility:private"],
-        )
-
 def cc_import(name, **kwargs):
     """Dynamically strips the prefix so C++ includes remain stable as directories move.
 
@@ -247,15 +228,6 @@ def cc_test(name, **kwargs):
         copts = copts + ["-Igoogle3"]
 
     _native_cc_test(name = name, copts = copts, **kwargs)
-
-    tags = kwargs.get("tags") or []
-    if "clang-tidy" in tags:
-        cc_tidy_rule(
-            name = name + "_clang_tidy",
-            target = ":" + name,
-            testonly = True,
-            visibility = ["//visibility:private"],
-        )
 
 def cuda_library(name, hdrs = None, deps = None, visibility = None, testonly = None, **kwargs):
     """CUDA library with HIP and SCALE builds selected by --//bazel:gpu_backend.

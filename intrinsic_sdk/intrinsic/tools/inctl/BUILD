@@ -12,14 +12,14 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:go_macros.bzl", "go_binary")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_binary")
 
 package(default_visibility = ["//visibility:public"])
 
 go_binary(
-    name = "inctl_external",
-    srcs = ["inctl_external.go"],
-    importpath = "intrinsic/tools/inctl/inctl_external",
+    name = "inctl",
+    srcs = ["inctl.go"],
+    importpath = "intrinsic/tools/inctl/inctl",
     deps = [
         "//intrinsic_sdk/intrinsic/assets/inctl:assetcmd",
         "//intrinsic_sdk/intrinsic/assets/services/inctl:service",
@@ -38,7 +38,14 @@ go_binary(
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd/notebook",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd/organization",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd/process",
+        "//intrinsic_sdk/intrinsic/tools/inctl/cmd/pubsub",
+        "//intrinsic_sdk/intrinsic/tools/inctl/cmd/pubsub/line_orchestration/hub_service_create",
+        "//intrinsic_sdk/intrinsic/tools/inctl/cmd/pubsub/line_orchestration/hub_service_delete",
+        "//intrinsic_sdk/intrinsic/tools/inctl/cmd/pubsub/line_orchestration/start_forwarding",
+        "//intrinsic_sdk/intrinsic/tools/inctl/cmd/pubsub/line_orchestration/stop_forwarding",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd/recordings",
+        "//intrinsic_sdk/intrinsic/tools/inctl/cmd/scene_object:sceneobject",
+        "//intrinsic_sdk/intrinsic/tools/inctl/cmd/serviceaccount",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd/solution",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd/solution_version:solutionversion",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd/version",

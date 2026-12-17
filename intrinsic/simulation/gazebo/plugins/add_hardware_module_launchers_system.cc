@@ -22,7 +22,6 @@
 
 #include "absl/algorithm/container.h"
 #include "absl/container/flat_hash_set.h"
-#include "absl/flags/flag.h"
 #include "absl/functional/function_ref.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
@@ -38,7 +37,6 @@
 #include "gz/sim/components/Static.hh"
 #include "intrinsic/icon/hal/proto/hardware_module_config.pb.h"
 #include "intrinsic/simulation/gazebo/asset_instances_client.h"
-#include "intrinsic/simulation/gazebo/asset_instances_service_address_flag.h"
 #include "intrinsic/simulation/gazebo/components/ppr_component.h"
 #include "intrinsic/simulation/gazebo/plugins/hardware_module_launcher.h"
 #include "intrinsic/util/status/status_macros.h"
@@ -49,22 +47,16 @@ namespace {
 
 // Returns the names of all known resources that are hardware modules, as a set
 // for more efficient `contains()` checks.
-absl::StatusOr<absl::flat_hash_set<std::string>> FindAllHwmResources() {
-  const std::string address =
-      absl::GetFlag(FLAGS_asset_instances_service_address);
-  if (address.empty()) {
-    return absl::flat_hash_set<std::string>{};
-  }
-
-  INTR_ASSIGN_OR_RETURN(auto client, AssetInstancesClient::Create(address));
+absl::StatusOr<absl::flat_hash_set<std::string>> FindAllHwmResources(
+    const AssetInstancesClient& asset_instances_client) {
   // We query all asset instances that are either hardware devices or service
   // assets, since hardware modules can be registered under either type.
   //
   // Because we cannot restrict the query strictly to hardware modules at the
   // service filter level, we inspect all returned configurations and find those
   // that contain a `HardwareModuleConfig` payload.
-  INTR_ASSIGN_OR_RETURN(auto instances,
-                        client->ListHardwareDevicesAndServices());
+  INTR_ASSIGN_OR_RETURN(
+      auto instances, asset_instances_client.ListHardwareDevicesAndServices());
 
   // No `reserve()` call, because we don't expect a large percentage of
   // resources to be hardware modules.
@@ -155,6 +147,10 @@ CreateEntitiesForHwmsWithoutWorldModel(
 
 }  // namespace
 
+AddHardwareModuleLaunchersSystem::AddHardwareModuleLaunchersSystem(
+    absl_nonnull std::shared_ptr<AssetInstancesClient> asset_instances_client)
+    : asset_instances_client_(std::move(asset_instances_client)) {}
+
 void AddHardwareModuleLaunchersSystem::Configure(
     const ::gz::sim::Entity& /*unused*/,
     const std::shared_ptr<const ::sdf::Element>& sdf,
@@ -164,7 +160,8 @@ void AddHardwareModuleLaunchersSystem::Configure(
   // Throughout this function, we save any errors in
   // hardware_module_model_entities_. That way, the
   // `AddHardwareModuleLaunchers()` will report them.
-  hardware_module_resource_names_ = FindAllHwmResources();
+  hardware_module_resource_names_ =
+      FindAllHwmResources(*asset_instances_client_);
   if (!hardware_module_resource_names_.ok()) {
     hardware_module_model_entities_ = hardware_module_resource_names_.status();
     return;
@@ -193,8 +190,9 @@ absl::Status AddHardwareModuleLaunchersSystem::AddHardwareModuleLaunchers(
   absl::MutexLock l(m_);
   INTR_RETURN_IF_ERROR(hardware_module_model_entities_.status());
   for (const gz::sim::Entity& entity : *hardware_module_model_entities_) {
-    INTR_RETURN_IF_ERROR(
-        add_system_fn(std::make_unique<HardwareModuleLauncher>(), entity));
+    INTR_RETURN_IF_ERROR(add_system_fn(
+        std::make_unique<HardwareModuleLauncher>(asset_instances_client_),
+        entity));
   }
   return absl::OkStatus();
 }

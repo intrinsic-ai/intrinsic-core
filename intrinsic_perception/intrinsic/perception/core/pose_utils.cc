@@ -302,7 +302,7 @@ absl::StatusOr<Pose3d> AveragePosesWithMeanShift(
 
   const auto largest_cluster_iter =
       absl::c_max_element(clusters, [](const Cluster& lhs, const Cluster& rhs) {
-        return lhs.meanshift_poses.size() < lhs.meanshift_poses.size();
+        return lhs.meanshift_poses.size() < rhs.meanshift_poses.size();
       });
 
   if (largest_cluster_iter == clusters.end()) {

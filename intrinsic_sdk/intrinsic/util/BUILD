@@ -13,8 +13,8 @@
 # limitations under the License.
 
 load("//bazel:cc_macros.bzl", "cc_library")
-load("//bazel:go_macros.bzl", "go_library")
 load("//bazel:python.bzl", "py_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 package(
     default_visibility = ["//visibility:public"],
@@ -33,7 +33,7 @@ cc_library(
     name = "hash",
     hdrs = ["hash.h"],
     deps = [
-        "//third_party/thorough_hash",
+        "//intrinsic_sdk/third_party/thorough_hash",
         "@abseil-cpp//absl/strings",
     ],
 )
@@ -56,6 +56,12 @@ cc_library(
         "@abseil-cpp//absl/container:inlined_vector",
         "@abseil-cpp//absl/log",
     ],
+)
+
+cc_library(
+    name = "full_precision",
+    hdrs = ["full_precision.h"],
+    deps = ["@abseil-cpp//absl/strings:str_format"],
 )
 
 cc_library(
@@ -110,7 +116,7 @@ cc_library(
     name = "lru_cache",
     hdrs = ["lru_cache.h"],
     deps = [
-        "//third_party/simple_lru_cache",
+        "//intrinsic_sdk/third_party/simple_lru_cache",
         "@abseil-cpp//absl/container:flat_hash_map",
         "@abseil-cpp//absl/log",
     ],
@@ -185,11 +191,22 @@ cc_library(
     srcs = ["version.cc"],
     hdrs = ["version.h"],
     deps = [
-        "//third_party/strings_numbers:sort",
         "//intrinsic_sdk/intrinsic/util/status:status_builder",
+        "//intrinsic_sdk/third_party/strings_numbers:sort",
         "@abseil-cpp//absl/algorithm:container",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
         "@com_googlesource_code_re2//:re2",
+    ],
+)
+
+cc_library(
+    name = "unique_id",
+    srcs = ["unique_id.cc"],
+    hdrs = ["unique_id.h"],
+    deps = [
+        "@abseil-cpp//absl/random",
+        "@abseil-cpp//absl/strings:str_format",
+        "@abseil-cpp//absl/strings:string_view",
     ],
 )

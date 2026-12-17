@@ -21,13 +21,20 @@ cc_library(
     srcs = ["descriptor_pool_loader.cc"],
     hdrs = ["descriptor_pool_loader.h"],
     deps = [
-        "//intrinsic/util/path_resolver",
-        "//intrinsic/util/proto:descriptors",
-        "//intrinsic/util/status:status_macros",
+        "//intrinsic_sdk/intrinsic/util/path_resolver",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/memory",
+        "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
-        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/strings:str_format",
         "@com_google_protobuf//:protobuf",
         "@or_tools//ortools/base:file",
     ],
+)
+
+cc_library(
+    name = "json_name",
+    srcs = ["json_name.cc"],
+    hdrs = ["json_name.h"],
+    deps = ["@abseil-cpp//absl/strings"],
 )

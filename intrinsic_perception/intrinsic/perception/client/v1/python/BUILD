@@ -19,9 +19,18 @@ load("//bazel:python.bzl", "py_library")
 package(default_visibility = ["//visibility:public"])
 
 py_library(
+    name = "_kvstore_utils",
+    srcs = ["_kvstore_utils.py"],
+    deps = [
+        "@com_google_protobuf//:protobuf_python",
+    ],
+)
+
+py_library(
     name = "image_utils",
     srcs = ["image_utils.py"],
     deps = [
+        ":_kvstore_utils",
         "@ai_intrinsic_sdks_pip_deps//numpy",
         "@ai_intrinsic_sdks_pip_deps//pillow",
         "@intrinsic_apis//intrinsic/perception/proto/v1:dimensions_py_pb2",

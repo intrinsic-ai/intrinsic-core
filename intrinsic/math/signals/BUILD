@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:cc_macros.bzl", "cc_library")
+load("//bazel:cc_macros.bzl", "cc_library", "cc_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -81,5 +81,38 @@ cc_library(
         "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/strings",
+    ],
+)
+
+cc_test(
+    name = "numerical_differentiation_test",
+    srcs = ["numerical_differentiation_test.cc"],
+    deps = [
+        ":numerical_differentiation",
+        "//intrinsic_control/intrinsic/icon/testing:malloc_test",
+        "//intrinsic_control/intrinsic/icon/utils:realtime_status_matchers",
+        "//intrinsic_sdk/intrinsic/eigenmath",
+        "//intrinsic_sdk/intrinsic/eigenmath:matchers",
+        "//intrinsic_sdk/intrinsic/math:ipow",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:status_matchers",
+        "@abseil-cpp//absl/types:span",
+        "@com_google_cel_cpp//internal:testing_no_main",
+        "@com_google_googletest//:gtest_main",
+    ],
+)
+
+cc_library(
+    name = "planck_taper_window",
+    srcs = ["planck_taper_window.cc"],
+    hdrs = ["planck_taper_window.h"],
+)
+
+cc_test(
+    name = "planck_taper_window_test",
+    srcs = ["planck_taper_window_test.cc"],
+    deps = [
+        ":planck_taper_window",
+        "@com_google_googletest//:gtest_main",
     ],
 )

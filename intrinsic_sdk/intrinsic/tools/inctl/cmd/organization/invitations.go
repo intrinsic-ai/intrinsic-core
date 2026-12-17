@@ -45,20 +45,23 @@ func invitationsInit(rootCmd *cobra.Command) {
 
 	invitationsCmd.AddCommand(listInvitationsCmd)
 
-	getInvitationCmd.Flags().StringVar(&flagInvitationToken, "token", "", "The token of the invitation to get.")
+	registerInvitationNameFlags(getInvitationCmd, "get")
 	invitationsCmd.AddCommand(getInvitationCmd)
 
-	withdrawInvitation.Use = "withdraw"
-	withdrawInvitation.Flags().StringVar(&flagInvitationToken, "token", "", "The token of the invitation to withdraw.")
-	withdrawInvitation.MarkFlagRequired("token")
+	registerInvitationNameFlags(withdrawInvitation, "withdraw")
 	invitationsCmd.AddCommand(withdrawInvitation)
 
-	resendInvitation.Use = "resend"
-	resendInvitation.Flags().StringVar(&flagInvitationToken, "token", "", "The token of the invitation to resend.")
-	resendInvitation.MarkFlagRequired("token")
+	registerInvitationNameFlags(resendInvitation, "resend")
 	invitationsCmd.AddCommand(resendInvitation)
 
 	rootCmd.AddCommand(invitationsCmd)
+}
+
+func registerInvitationNameFlags(cmd *cobra.Command, verb string) {
+	cmd.Flags().StringVar(&flagInvitationName, "name", "", fmt.Sprintf("The name of the invitation to %s.", verb))
+	cmd.Flags().StringVar(&flagInvitationToken, "token", "", fmt.Sprintf("The token of the invitation to %s.", verb))
+	_ = cmd.Flags().MarkDeprecated("token", "use --name instead")
+	_ = cmd.Flags().MarkHidden("token")
 }
 
 var createInvitationHelp = `
@@ -87,7 +90,7 @@ func runCreateInvitation(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	ctx := cmd.Context()
-	cl, err := newAccessControlV1Client(ctx)
+	cl, err := accounts.NewAccessControlV1Client(ctx, vipr)
 	if err != nil {
 		return err
 	}
@@ -130,7 +133,7 @@ var listInvitationsCmd = &cobra.Command{
 			return err
 		}
 		ctx := cmd.Context()
-		cl, err := newAccessControlV1Client(ctx)
+		cl, err := accounts.NewAccessControlV1Client(ctx, vipr)
 		if err != nil {
 			return err
 		}
@@ -155,19 +158,19 @@ func (il *invitationsList) String() string {
 	b := new(bytes.Buffer)
 	w := tabwriter.NewWriter(b,
 		/*minwidth=*/ 1 /*tabwidth=*/, 1 /*padding=*/, 1 /*padchar=*/, ' ' /*flags=*/, 0)
-	fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", "Email", "Roles", "Status", "Token")
+	fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", "Email", "Roles", "Status", "Name")
 	slices.SortFunc(il.is, func(a, b *pb.OrganizationInvitation) int {
 		return strings.Compare(a.GetEmail(), b.GetEmail())
 	})
 	for _, o := range il.is {
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", o.GetEmail(), formatRoles(o.GetRoles()), o.GetState(), extractToken(o.GetName()))
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", o.GetEmail(), formatRoles(o.GetRoles()), o.GetState(), extractInvitationName(o.GetName()))
 	}
 	w.Flush()
 	return strings.TrimSuffix(b.String(), "\n")
 }
 
 func (il *invitationsList) MarshalJSON() ([]byte, error) {
-	return marshalProtoSlice(il.is)
+	return accounts.MarshalProtoSlice(il.is)
 }
 
 func listInvitations(ctx context.Context, cl accounts.AccessControlV1Client, org string) ([]*pb.OrganizationInvitation, error) {
@@ -191,26 +194,32 @@ var withdrawInvitationHelp = `
 Withdraw an invitation sent to an email address. This command marks an invitation as cancelled
 making it no longer available to the user.
 
-Example:
+Examples:
 
-		inctl organization invitations withdraw --org=exampleorg --token=24d7ab1f-8c55-4903-9352-4ce421bef264
+		inctl organization invitations withdraw --org=exampleorg --name=24d7ab1f-8c55-4903-9352-4ce421bef264
+		inctl organization invitations withdraw 24d7ab1f-8c55-4903-9352-4ce421bef264 --org=exampleorg
 `
 
 var withdrawInvitation = &cobra.Command{
-	Use:   "withdraw",
+	Use:   "withdraw [name]",
 	Short: "Withdraw an invitation",
 	Long:  withdrawInvitationHelp,
+	Args:  cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		org, err := processOrgFlag()
 		if err != nil {
 			return err
 		}
-		ctx := cmd.Context()
-		cl, err := newAccessControlV1Client(ctx)
+		invName, err := resolveInvitationNameArgOrFlag(args)
 		if err != nil {
 			return err
 		}
-		name := addPrefix(org, "organizations/") + "/" + addPrefix(flagInvitationToken, "invitations/")
+		ctx := cmd.Context()
+		cl, err := accounts.NewAccessControlV1Client(ctx, vipr)
+		if err != nil {
+			return err
+		}
+		name := addPrefix(org, "organizations/") + "/" + addPrefix(invName, "invitations/")
 		req := pb.CancelOrganizationInvitationRequest{
 			Name: name,
 		}
@@ -233,26 +242,32 @@ var withdrawInvitation = &cobra.Command{
 var resendInvitationHelp = `
 Resend an existing invitation to an email address.
 
-Example:
+Examples:
 
-		inctl organization invitations resend --org=exampleorg --token=24d7ab1f-8c55-4903-9352-4ce421bef264
+		inctl organization invitations resend --org=exampleorg --name=24d7ab1f-8c55-4903-9352-4ce421bef264
+		inctl organization invitations resend 24d7ab1f-8c55-4903-9352-4ce421bef264 --org=exampleorg
 `
 
 var resendInvitation = &cobra.Command{
-	Use:   "resend",
+	Use:   "resend [name]",
 	Short: "Resend an invitation",
 	Long:  resendInvitationHelp,
+	Args:  cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		org, err := processOrgFlag()
 		if err != nil {
 			return err
 		}
-		ctx := cmd.Context()
-		cl, err := newAccessControlV1Client(ctx)
+		invName, err := resolveInvitationNameArgOrFlag(args)
 		if err != nil {
 			return err
 		}
-		name := addPrefix(org, "organizations/") + "/" + addPrefix(flagInvitationToken, "invitations/")
+		ctx := cmd.Context()
+		cl, err := accounts.NewAccessControlV1Client(ctx, vipr)
+		if err != nil {
+			return err
+		}
+		name := addPrefix(org, "organizations/") + "/" + addPrefix(invName, "invitations/")
 		req := pb.ResendOrganizationInvitationRequest{
 			Name: name,
 		}
@@ -272,27 +287,27 @@ var resendInvitation = &cobra.Command{
 	},
 }
 
-func extractToken(name string) string {
+func extractInvitationName(name string) string {
 	parts := strings.Split(name, "/")
 	return parts[len(parts)-1]
 }
 
 var getInvitationHelp = `
-Get details of a pending user invitation by token.
+Get details of a pending user invitation by name.
 
-Example:
+Examples:
 
 		inctl organization invitations get 24d7ab1f-8c55-4903-9352-4ce421bef264 --org=exampleorg
-		inctl organization invitations get --token=24d7ab1f-8c55-4903-9352-4ce421bef264 --org=exampleorg
+		inctl organization invitations get --name=24d7ab1f-8c55-4903-9352-4ce421bef264 --org=exampleorg
 `
 
 var getInvitationCmd = &cobra.Command{
-	Use:   "get [token]",
+	Use:   "get [name]",
 	Short: "Get details of a pending invitation.",
 	Long:  getInvitationHelp,
 	Args:  cobra.MaximumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		token, err := resolveInvitationTokenArgOrFlag(args)
+		invName, err := resolveInvitationNameArgOrFlag(args)
 		if err != nil {
 			return err
 		}
@@ -301,31 +316,46 @@ var getInvitationCmd = &cobra.Command{
 			return err
 		}
 		ctx := cmd.Context()
-		cl, err := newAccessControlV1Client(ctx)
+		cl, err := accounts.NewAccessControlV1Client(ctx, vipr)
 		if err != nil {
 			return err
 		}
-		// Use list here as accesscontrol  service does not implement a get method yet
+		// Use list here as accesscontrol service does not implement a get method yet
 		invs, err := listInvitations(ctx, cl, org)
 		if err != nil {
 			return err
 		}
+		want := strings.TrimPrefix(invName, "invitations/")
 		for _, inv := range invs {
-			if extractToken(inv.GetName()) == token {
+			if extractInvitationName(inv.GetName()) == want {
 				protoPrint(inv)
 				return nil
 			}
 		}
-		return fmt.Errorf("invitation %q not found", token)
+		return fmt.Errorf("invitation %q not found", invName)
 	},
 }
 
-func resolveInvitationTokenArgOrFlag(args []string) (string, error) {
-	if len(args) > 0 && args[0] != "" {
-		return args[0], nil
+func resolveInvitationNameArgOrFlag(args []string) (string, error) {
+	var argVal string
+	if len(args) > 0 {
+		argVal = args[0]
 	}
-	if flagInvitationToken != "" {
-		return flagInvitationToken, nil
+	if flagInvitationName != "" && flagInvitationToken != "" {
+		return "", fmt.Errorf("cannot specify both --name and --token")
 	}
-	return "", fmt.Errorf("invitation token is required via positional argument or --token flag")
+	flagVal := flagInvitationName
+	if flagVal == "" {
+		flagVal = flagInvitationToken
+	}
+	if argVal != "" && flagVal != "" {
+		return "", fmt.Errorf("cannot specify invitation name both as a positional argument and via flag")
+	}
+	if argVal != "" {
+		return argVal, nil
+	}
+	if flagVal != "" {
+		return flagVal, nil
+	}
+	return "", fmt.Errorf("invitation name is required via positional argument or --name flag")
 }

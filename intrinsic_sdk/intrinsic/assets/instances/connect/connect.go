@@ -19,6 +19,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"strings"
 
 	log "github.com/golang/glog"
@@ -32,33 +33,72 @@ import (
 // errNilConnection is returned when the provided GrpcConnection is nil.
 var errNilConnection = errors.New("connection is nil")
 
-// Connect creates a gRPC client connection for the specified GrpcConnection and
-// returns a new context with attached metadata.
+// formatHeaderForLog redacts header values except the non-sensitive routing key
+// x-resource-instance-name so potential credentials or tokens are not logged.
+func formatHeaderForLog(key, value string) string {
+	switch strings.TrimSpace(strings.ToLower(key)) {
+	case "x-resource-instance-name":
+		return fmt.Sprintf("%q=%q", key, value)
+	default:
+		return fmt.Sprintf("%q=<redacted>", key)
+	}
+}
+
+func withConnectionMetadata(callCtx context.Context, connMD metadata.MD) context.Context {
+	existing, ok := metadata.FromOutgoingContext(callCtx)
+	if !ok || len(existing) == 0 {
+		return metadata.NewOutgoingContext(callCtx, connMD)
+	}
+	maps.Copy(existing, connMD)
+	return metadata.NewOutgoingContext(callCtx, existing)
+}
+
+// Connect creates a gRPC client connection for the specified GrpcConnection.
+//
+// Connection metadata headers are injected into every unary and streaming RPC
+// on the returned *grpc.ClientConn via client interceptors, overwriting any
+// colliding outgoing metadata keys from per-RPC contexts or caller
+// interceptors while preserving unrelated keys. The provided ctx is used only
+// for logging during connection setup and does not govern the connection
+// lifetime or outgoing RPCs.
 //
 // Insecure transport credentials are configured by default and can be
 // overridden by passing additional grpc.DialOption values in opts.
-func Connect(ctx context.Context, connection *gcpb.GrpcConnection, opts ...grpc.DialOption) (*grpc.ClientConn, context.Context, error) {
+func Connect(ctx context.Context, connection *gcpb.GrpcConnection, opts ...grpc.DialOption) (*grpc.ClientConn, error) {
 	if connection == nil {
-		return nil, nil, errNilConnection
+		return nil, errNilConnection
 	}
 
 	var metadataStrs []string
+	kvPairs := make([]string, 0, 2*len(connection.GetMetadata()))
 	for _, m := range connection.GetMetadata() {
-		metadataStrs = append(metadataStrs, fmt.Sprintf("%s=%s", m.GetKey(), m.GetValue()))
+		metadataStrs = append(metadataStrs, formatHeaderForLog(m.GetKey(), m.GetValue()))
+		kvPairs = append(kvPairs, m.GetKey(), m.GetValue())
 	}
-	log.Infof("Connecting to address %q with headers added to context: [%s]",
+	log.InfoContextf(ctx, "Connecting to address %q with headers injected by client interceptors: [%s]",
 		connection.GetAddress(), strings.Join(metadataStrs, ", "))
 
-	dialOpts := append([]grpc.DialOption{grpc.WithTransportCredentials(insecure.NewCredentials())}, opts...)
+	dialOpts := make([]grpc.DialOption, 0, 3+len(opts))
+	dialOpts = append(dialOpts, grpc.WithTransportCredentials(insecure.NewCredentials()))
+	dialOpts = append(dialOpts, opts...)
+	if len(kvPairs) > 0 {
+		connMD := metadata.Pairs(kvPairs...)
+		// Append after opts so connection interceptors run innermost and overwrite
+		// colliding keys set by caller-supplied interceptors.
+		dialOpts = append(
+			dialOpts,
+			grpc.WithChainUnaryInterceptor(func(callCtx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, callOpts ...grpc.CallOption) error {
+				return invoker(withConnectionMetadata(callCtx, connMD), method, req, reply, cc, callOpts...)
+			}),
+			grpc.WithChainStreamInterceptor(func(callCtx context.Context, desc *grpc.StreamDesc, cc *grpc.ClientConn, method string, streamer grpc.Streamer, callOpts ...grpc.CallOption) (grpc.ClientStream, error) {
+				return streamer(withConnectionMetadata(callCtx, connMD), desc, cc, method, callOpts...)
+			}),
+		)
+	}
 	conn, err := grpc.NewClient(connection.GetAddress(), dialOpts...)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to create gRPC client for address %q: %w", connection.GetAddress(), err)
+		return nil, fmt.Errorf("failed to create gRPC client for address %q: %w", connection.GetAddress(), err)
 	}
 
-	// Add any needed metadata to the context.
-	for _, m := range connection.GetMetadata() {
-		ctx = metadata.AppendToOutgoingContext(ctx, m.GetKey(), m.GetValue())
-	}
-
-	return conn, ctx, nil
+	return conn, nil
 }

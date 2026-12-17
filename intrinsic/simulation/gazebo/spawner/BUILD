@@ -21,7 +21,6 @@ cc_library(
     srcs = ["spawner_manager.cc"],
     hdrs = ["spawner_manager.h"],
     deps = [
-        "//intrinsic/geometry/storage:geometry_service_storage",
         "//intrinsic/simulation/gazebo:world_util",
         "//intrinsic/simulation/gazebo/components:spawner_component",
         "//intrinsic/simulation/gazebo/components:world_component",
@@ -32,6 +31,7 @@ cc_library(
         "//intrinsic/world",
         "//intrinsic/world/objects:object_world",
         "//intrinsic/world/objects:object_world_creation_utils",
+        "//intrinsic_runtime/intrinsic/geometry/storage:geometry_service_storage",
         "//intrinsic_sdk/intrinsic/connect/cc/grpc:channel",
         "//intrinsic_sdk/intrinsic/geometry/storage:dummy_storage",
         "//intrinsic_sdk/intrinsic/geometry/storage:geometry_deserializer",

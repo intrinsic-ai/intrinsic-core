@@ -13,13 +13,12 @@
 # limitations under the License.
 
 load("//bazel:cc_macros.bzl", "cc_library")
-load("//bazel:go_macros.bzl", "go_library")
 load(
     "//intrinsic/assets/dependencies/build_defs:runtime_asset.bzl",
     "intrinsic_runtime_asset_instance",
     "intrinsic_runtime_installed_asset",
-    "intrinsic_runtime_resource_instance",
 )
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 go_library(
     name = "resolver",
@@ -38,6 +37,7 @@ go_library(
         "@org_golang_google_protobuf//proto",
         "@org_golang_google_protobuf//reflect/protoreflect:go_default_library",
         "@org_golang_google_protobuf//types/descriptorpb:go_default_library",
+        "@org_golang_google_protobuf//types/dynamicpb:go_default_library",
         "@org_golang_google_protobuf//types/known/anypb",
     ],
 )
@@ -46,10 +46,10 @@ cc_library(
     name = "resolver_cc",
     srcs = ["resolver.cc"],
     hdrs = ["resolver.h"],
-    visibility = ["//intrinsic/executive/engine:__pkg__"],
+    visibility = ["//intrinsic_runtime/intrinsic/executive/engine:__pkg__"],
     deps = [
-        "//intrinsic/executive/engine:skill_action",
         "//intrinsic/util/proto:walk_messages",
+        "//intrinsic_runtime/intrinsic/executive/engine:skill_action",
         "//intrinsic_sdk/intrinsic/assets:id_utils",
         "//intrinsic_sdk/intrinsic/assets:interface_utils",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
@@ -69,20 +69,13 @@ cc_library(
     ],
 )
 
-alias(
-    name = "utils",
-    actual = "//intrinsic_sdk/intrinsic/assets/dependencies:utils",
-    tags = ["go/intrinsic-ioc-transition-tdd"],
-    visibility = ["//intrinsic:public_api_users"],
-)
-
 go_library(
     name = "traversal",
     srcs = ["traversal.go"],
     importpath = "intrinsic/assets/dependencies/traversal",
     visibility = ["//intrinsic:public_api_users"],
     deps = [
-        ":utils",
+        "//intrinsic_sdk/intrinsic/assets/dependencies:utils",
         "//intrinsic_sdk/intrinsic/util/proto:registryutil",
         "@intrinsic_apis//intrinsic/assets/proto:field_metadata_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto/v1:dependency_go_proto",
@@ -95,26 +88,12 @@ go_library(
     ],
 )
 
-alias(
-    name = "platform",
-    actual = "//intrinsic_sdk/intrinsic/assets/dependencies:platform",
-    tags = ["go/intrinsic-ioc-transition-tdd"],
-    visibility = ["//intrinsic:__subpackages__"],
-)
-
 intrinsic_runtime_installed_asset(
     name = "runtime_installed_asset",
-    visibility = ["//intrinsic:__subpackages__"],
 )
 
 intrinsic_runtime_asset_instance(
     name = "runtime_asset_instance",
-    visibility = ["//intrinsic:__subpackages__"],
-)
-
-intrinsic_runtime_resource_instance(
-    name = "runtime_resource_instance",
-    visibility = ["//intrinsic:__subpackages__"],
 )
 
 go_library(
@@ -123,16 +102,13 @@ go_library(
     embedsrcs = [
         ":runtime_asset_instance.pbtxt",
         ":runtime_installed_asset.pbtxt",
-        ":runtime_resource_instance.pbtxt",
     ],
     importpath = "intrinsic/assets/dependencies/runtimeasset",
-    visibility = ["//intrinsic:__subpackages__"],
     deps = [
-        ":platform",
-        "//intrinsic_sdk/intrinsic/assets/proto:installed_assets_go_proto",
+        "//intrinsic_sdk/intrinsic/assets/dependencies:platform",
         "@com_github_golang_glog//:go_default_library",
+        "@intrinsic_apis//intrinsic/assets/proto:installed_assets_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto/v1:asset_instances_go_proto",
-        "@intrinsic_apis//intrinsic/resources/proto:resource_registry_go_proto",
         "@org_golang_google_protobuf//encoding/prototext",
     ],
 )
@@ -156,8 +132,8 @@ go_library(
     deps = [
         ":errors",
         ":traversal",
-        ":utils",
         "//intrinsic_sdk/intrinsic/assets:typeutils",
+        "//intrinsic_sdk/intrinsic/assets/dependencies:utils",
         "//intrinsic_sdk/intrinsic/assets/errors:report",
         "@intrinsic_apis//intrinsic/assets/proto:asset_type_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto/v1:dependency_go_proto",
@@ -189,17 +165,17 @@ go_library(
         ":graph",
         ":graphutils",
         ":runtimeasset",
-        "//intrinsic/resources/proto:resource_instance_go_proto",
         "//intrinsic/resources/proto:resource_type_runtime_go_proto",
         "//intrinsic_sdk/intrinsic/assets:idutils",
         "//intrinsic_sdk/intrinsic/assets:interfaceutils",
-        "//intrinsic_sdk/intrinsic/assets/processes/proto:process_asset_go_proto",
-        "//intrinsic_sdk/intrinsic/assets/proto:installed_assets_go_proto",
         "//intrinsic_sdk/intrinsic/executive/go:behaviortree",
         "//intrinsic_sdk/intrinsic/util/proto:names",
         "@com_github_golang_glog//:go_default_library",
+        "@intrinsic_apis//intrinsic/assets/processes/proto:process_asset_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto:asset_type_go_proto",
+        "@intrinsic_apis//intrinsic/assets/proto:installed_assets_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto/v1:asset_instances_go_proto",
+        "@intrinsic_apis//intrinsic/resources/proto:resource_instance_go_proto",
         "@org_golang_google_protobuf//types/known/anypb",
     ],
 )

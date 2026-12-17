@@ -23,7 +23,7 @@
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/geometry/internal/mesh/io/ai_scene_to_mesh.h"
 #include "intrinsic/geometry/internal/mesh/io/load_ai_scene_from_file.h"
-#include "intrinsic/geometry/internal/mesh/mesh.h"
+#include "intrinsic/geometry/mesh/mesh.h"
 #include "intrinsic/util/status/status_macros.h"
 
 namespace intrinsic::geo {
@@ -31,7 +31,7 @@ namespace intrinsic::geo {
 absl::StatusOr<Mesh> LoadMeshFromFile(const std::string& filename,
                                       const eigenmath::Vector3d& scale) {
   INTR_ASSIGN_OR_RETURN(
-      std::unique_ptr<aiScene> scene,
+      const std::unique_ptr<aiScene> scene,
       LoadAiSceneFromFile(filename, eigenmath::Vector3d::Ones()));
   // TODO(b/180961517): Note that applying the scale through the root
   // transformation of aiScene would not work because AiSceneToMesh does not use

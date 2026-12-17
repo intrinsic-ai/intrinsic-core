@@ -8,7 +8,7 @@ Robotic applications in Intrinsic Core are structured around four fundamental pr
 
 ### The 4 Core Primitives
 1. **Assets (`intrinsic_asset_instance`)**: Self-contained, deployable packages representing hardware devices (manipulators, grippers, cameras), persistent compute services (neural network inference, pose estimators), simulators (Gazebo), or physical data/CAD meshes (SceneObjects).
-2. **Skills (`skill_interface.Skill`)**: Discrete, parameterized, strongly-typed units of executable behavior invoked by the Behavior Tree Executive (e.g., `move_robot`, `capture_images`, `calibrate_camera_to_robot`, `adder`).
+2. **Skills (`skill_interface.Skill`)**: Discrete, parameterized, strongly-typed units of executable behavior invoked by the Behavior Tree Executive (e.g., `move_robot`, `capture_images`, `calibrate_camera_to_robot`, `calculate`).
 3. **World / Scene**: The spatial knowledge engine maintaining coordinate transforms (`/tf`), kinematic trees, CAD geometry, and collision environments. Modified dynamically via `ObjectWorldUpdates`.
 4. **Executive**: The orchestration engine executing Behavior Trees (BT) to govern sequencing, concurrency, fallback handling, blackboard data transfer, and error recovery.
 
@@ -65,6 +65,7 @@ Domain-specific guidance is packaged as modular skills located in `.agents/skill
 * [`intrinsic-core-concepts`](.agents/skills/intrinsic-core-concepts/SKILL.md)
 * [`intrinsic-core-debugging`](.agents/skills/intrinsic-core-debugging/SKILL.md)
 * [`intrinsic-core-robot-motion`](.agents/skills/intrinsic-core-robot-motion/SKILL.md)
+* [`intrinsic-core-scene-object`](.agents/skills/intrinsic-core-scene-object/SKILL.md)
 * [`intrinsic-core-service-authoring`](.agents/skills/intrinsic-core-service-authoring/SKILL.md)
 * [`intrinsic-core-skill-authoring`](.agents/skills/intrinsic-core-skill-authoring/SKILL.md)
 * [`intrinsic-core-solution-building`](.agents/skills/intrinsic-core-solution-building/SKILL.md)
@@ -83,13 +84,15 @@ from intrinsic.solutions import deployments
 solution = deployments.connect(address="localhost:17080")
 
 # Instantiate and execute skills via the Executive
-adder_node = solution.skills.ai.intrinsic.adder(
+calculate = solution.skills.ai.intrinsic.calculate
+calculate_node = calculate(
     calculator=solution.resources.calculator_service,
+    operation=calculate.intrinsic_proto.services.CalculatorOperation.CALCULATOR_OPERATION_ADD,
     x=10,
     y=20,
 )
-solution.executive.run([adder_node])
-assert solution.executive.get_value(adder_node.result).sum == 30
+solution.executive.run([calculate_node])
+assert solution.executive.get_value(calculate_node.result).result == 30
 ```
 
 For advanced Behavior Tree composition, blackboard variables, and world mutations, see [`.agents/skills/intrinsic-core-solution-building`](.agents/skills/intrinsic-core-solution-building/SKILL.md).
@@ -102,6 +105,7 @@ When developing new capabilities, consult the dedicated authoring skills:
 * **Custom Skills**: Define Protobuf contracts, manifests, Python logic, and `py_skill` Bazel targets in [`.agents/skills/intrinsic-core-skill-authoring`](.agents/skills/intrinsic-core-skill-authoring/SKILL.md).
 * **Custom Services**: Build containerized gRPC microservices with `intrinsic_service` in [`.agents/skills/intrinsic-core-service-authoring`](.agents/skills/intrinsic-core-service-authoring/SKILL.md).
 * **Solutions**: Compose assets, simulators, hardware modules, and Behavior Trees using `intrinsic_solution` in [`.agents/skills/intrinsic-core-solution-building`](.agents/skills/intrinsic-core-solution-building/SKILL.md) and [`.agents/skills/intrinsic-core-solutions`](.agents/skills/intrinsic-core-solutions/SKILL.md).
+* **SceneObjects & Kinematics**: Import SDF/mesh/USD assets, author kinematic joints with `sotk`, and export or bundle SceneObjects in [`.agents/skills/intrinsic-core-scene-object`](.agents/skills/intrinsic-core-scene-object/SKILL.md).
 
 ---
 

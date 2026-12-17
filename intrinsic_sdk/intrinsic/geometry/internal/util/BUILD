@@ -16,7 +16,10 @@
 
 load("//bazel:cc_macros.bzl", "cc_library")
 
-package(default_visibility = ["//intrinsic:intrinsic_internal"])
+package(default_visibility = [
+    "//intrinsic_runtime/intrinsic/geometry:__subpackages__",
+    "//intrinsic_sdk/intrinsic/geometry:__subpackages__",
+])
 
 cc_library(
     name = "eigen_serialization",
@@ -46,12 +49,11 @@ cc_library(
     srcs = ["scale_shape.cc"],
     hdrs = ["scale_shape.h"],
     visibility = [
-        "//intrinsic/geometry:__subpackages__",
-        "//intrinsic/geometry/internal/util:__pkg__",
-        "//intrinsic/scene/sdf:__pkg__",
         "//intrinsic/simulation/world:__pkg__",
         "//intrinsic/world:__subpackages__",
+        "//intrinsic_runtime/intrinsic/scene/sdf:__pkg__",
         "//intrinsic_sdk/intrinsic/geometry:__subpackages__",
+        "//intrinsic_sdk/intrinsic/scene/sdf:__pkg__",
     ],
     deps = [
         "//intrinsic_sdk/intrinsic/eigenmath",
@@ -70,17 +72,17 @@ cc_library(
     srcs = ["export_as_gltf.cc"],
     hdrs = ["export_as_gltf.h"],
     visibility = [
-        "//intrinsic/geometry:__subpackages__",
-        "//intrinsic/scene:__subpackages__",
+        "//intrinsic_runtime/intrinsic/geometry:__subpackages__",
+        "//intrinsic_runtime/intrinsic/scene:__subpackages__",
         "//intrinsic_sdk/intrinsic/geometry:__subpackages__",
     ],
     deps = [
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/geometry/api:exact_geometry",
         "//intrinsic_sdk/intrinsic/geometry/api:material",
-        "//intrinsic_sdk/intrinsic/geometry/internal/mesh",
         "//intrinsic_sdk/intrinsic/geometry/internal/mesh/io:mesh_to_ai_scene",
         "//intrinsic_sdk/intrinsic/geometry/internal/point_cloud:pts_to_ai_scene",
+        "//intrinsic_sdk/intrinsic/geometry/mesh",
         "//intrinsic_sdk/intrinsic/util/object_store:object_ref",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/log",
@@ -95,29 +97,18 @@ cc_library(
 )
 
 cc_library(
-    name = "gltf_merge",
-    srcs = ["gltf_merge.cc"],
-    hdrs = ["gltf_merge.h"],
+    name = "timeout_predicate",
+    srcs = ["timeout_predicate.cc"],
+    hdrs = ["timeout_predicate.h"],
     deps = [
-        "@abseil-cpp//absl/strings",
-        "@tinygltf",
-    ],
-)
-
-cc_library(
-    name = "gltf_helpers",
-    srcs = ["gltf_helpers.cc"],
-    hdrs = ["gltf_helpers.h"],
-    visibility = [
-        "//intrinsic/geometry:__subpackages__",
-        "//intrinsic/scene:__subpackages__",
-        "//intrinsic_sdk/intrinsic/geometry:__subpackages__",
-    ],
-    deps = [
-        "@abseil-cpp//absl/log",
+        "//intrinsic_sdk/intrinsic/marshal:riegeli_coder",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
-        "@tinygltf",
+        "@abseil-cpp//absl/time",
+        "@com_google_riegeli//riegeli/records:record_reader",
+        "@com_google_riegeli//riegeli/records:record_writer",
     ],
 )

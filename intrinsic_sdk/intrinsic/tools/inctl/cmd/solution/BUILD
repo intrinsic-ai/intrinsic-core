@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:go_macros.bzl", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 go_library(
     name = "solution",
@@ -36,6 +36,7 @@ go_library(
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd/solution/migrate",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd/solution/share",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd/solution/start",
+        "//intrinsic_sdk/intrinsic/tools/inctl/cmd/solution/status",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd/solution/stop",
         "//intrinsic_sdk/intrinsic/tools/inctl/util:orgutil",
         "@com_github_spf13_cobra//:go_default_library",

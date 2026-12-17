@@ -12,15 +12,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:go_macros.bzl", "go_proto_library")
 load("//bazel:protos.bzl", "proto_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_proto_library")
 
 package(default_visibility = ["//visibility:public"])
 
 proto_library(
     name = "skill_runtime_proto",
     srcs = ["skill_runtime.proto"],
-    deps = [":skill_registry_config_proto"],
+    deps = ["@intrinsic_apis//intrinsic/skills/proto:skill_registry_config_proto"],
 )
 
 go_proto_library(
@@ -28,24 +28,6 @@ go_proto_library(
     importpath = "intrinsic/skills/proto/skill_runtime_go_proto",
     protos = [":skill_runtime_proto"],
     deps = [
-        ":skill_registry_config_go_proto",
+        "@intrinsic_apis//intrinsic/skills/proto:skill_registry_config_go_proto",
     ],
-)
-
-alias(
-    name = "skill_service_cc_proto",
-    actual = "//intrinsic_sdk/intrinsic/skills/proto:skill_service_cc_proto",
-    tags = ["go/intrinsic-ioc-transition-tdd"],
-)
-
-alias(
-    name = "skill_registry_config_proto",
-    actual = "//intrinsic_sdk/intrinsic/skills/proto:skill_registry_config_proto",
-    tags = ["go/intrinsic-ioc-transition-tdd"],
-)
-
-alias(
-    name = "skill_registry_config_go_proto",
-    actual = "//intrinsic_sdk/intrinsic/skills/proto:skill_registry_config_go_proto",
-    tags = ["go/intrinsic-ioc-transition-tdd"],
 )

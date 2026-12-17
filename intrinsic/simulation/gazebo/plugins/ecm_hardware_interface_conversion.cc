@@ -375,11 +375,15 @@ absl::Status ApplyJointPositionCommandsToEcmUsingPositionResetAndVelocityReset(
     absl::Span<const std::unique_ptr<GravityCompensator>> gravity_compensators,
     const intrinsic_fbs::JointPositionCommand& position_command_interface,
     absl::Span<const ::gz::sim::Entity> joint_entities,
-    ::gz::sim::EntityComponentManager& ecm) {
+    ::gz::sim::EntityComponentManager& ecm,
+    std::optional<double> command_remaining_seconds) {
   if (dt_seconds <= 0) {
     return absl::InvalidArgumentError(absl::StrCat(
         "dt_seconds must be a positive number, but is ", dt_seconds));
   }
+  const double horizon_seconds =
+      std::max(command_remaining_seconds.value_or(dt_seconds), dt_seconds);
+  const double step_fraction = dt_seconds / horizon_seconds;
   size_t num_joints = position_command_interface.position()->size();
   if (num_joints != previous_position_setpoints.size()) {
     return absl::InvalidArgumentError(absl::StrCat(
@@ -416,10 +420,14 @@ absl::Status ApplyJointPositionCommandsToEcmUsingPositionResetAndVelocityReset(
     // We don't use the actual joint position since it can lead to an under
     // estimate of the link velocity as per the trajectory designed by ICON.
     // Instead we use the difference between the last set point and the
-    // current set point for joint position.
-    double velocity_value = (position_command_interface.position()->Get(i) -
-                             previous_position_setpoints.at(i)) /
-                            dt_seconds;
+    // current set point for joint position, spread over `horizon_seconds` when
+    // the ICON control period is larger than the Gazebo step size.
+    const double target_position =
+        position_command_interface.position()->Get(i);
+    const double prev_position = previous_position_setpoints.at(i);
+    const double next_position =
+        prev_position + (target_position - prev_position) * step_fraction;
+    double velocity_value = (target_position - prev_position) / horizon_seconds;
     if (std::fabs(velocity_value) > kMaxJointVelocityEstimatedRadPerSec) {
       LOG_EVERY_N_SEC(WARNING, kChattyLogInterval)
           << "Computed joint velocity (" << velocity_value
@@ -428,18 +436,17 @@ absl::Status ApplyJointPositionCommandsToEcmUsingPositionResetAndVelocityReset(
           << ". Setting velocity to 0 instead";
       velocity_value = 0.0;
     }
-    // Reset joint position to setpoint minus velocity * dt. This ensures that
-    // the joint is at the setpoint by the *end* of the simulation tick.
+    // Reset joint position to next_position minus velocity * dt. This ensures
+    // that the joint is at `next_position` by the *end* of the simulation tick.
     const double position_reset_value =
-        position_command_interface.position()->Get(i) -
-        (velocity_value * dt_seconds);
+        next_position - (velocity_value * dt_seconds);
     ecm.SetComponentData<::gz::sim::components::JointPositionReset>(
         joint_entity, {position_reset_value});
     ecm.SetComponentData<::gz::sim::components::JointVelocityReset>(
         joint_entity, {velocity_value});
 
     ecm.SetComponentData<::intrinsic::simulation::JointCommandedPosition>(
-        joint_entity, {position_command_interface.position()->Get(i)});
+        joint_entity, {next_position});
 
     if (gravity_compensators.at(i) != nullptr) {
       ecm.SetComponentData<::gz::sim::components::JointForceCmd>(

@@ -14,6 +14,8 @@
 
 #include "intrinsic/icon/utils/clock.h"
 
+#include <atomic>
+#include <cerrno>
 #include <cstdint>
 #include <ctime>
 #include <memory>
@@ -23,6 +25,8 @@
 #include "intrinsic/icon/testing/realtime_annotations.h"
 #include "intrinsic/icon/utils/duration.h"
 #include "intrinsic/icon/utils/log_internal.h"
+#include "intrinsic/icon/utils/realtime_status.h"
+#include "intrinsic/icon/utils/strerror.h"
 
 namespace intrinsic {
 
@@ -115,6 +119,14 @@ const auto kUnused = Clock::Now();
 }  // namespace
 
 namespace icon {
+namespace {
+
+RealtimeStatus::MessageType FormatClockNanosleepError(int err) {
+  return RealtimeStatus::StrCat(
+      "clock_nanosleep failed with error: ", StrError(err), " (", err, ")");
+}
+
+}  // namespace
 
 Time FindNextCycleEnd(Time now, Time end, Duration period) {
   CHECK_GT(period.count(), 0) << "Period must be greater than 0.";
@@ -125,6 +137,43 @@ Time FindNextCycleEnd(Time now, Time end, Duration period) {
   // Calculate how many cycles we missed.
   auto missed_cycles = (now - end) / period;
   return end + period * (missed_cycles + 1);
+}
+
+RealtimeStatus SleepUntil(Time deadline,
+                          const std::atomic<bool>* stop_requested) {
+  static_assert(std::atomic<bool>::is_always_lock_free,
+                "stop_requested atomic must be lock-free for real-time use.");
+  // Reject negative deadlines before `Clock::ToTimespec` because POSIX
+  // `clock_nanosleep` requires `tv_sec >= 0` and `ToTimespec` negates negative
+  // durations (which would overflow on `Clock::time_point::min()`).
+  if (deadline < Clock::Zero()) {
+    return InvalidArgumentError(RealtimeStatus::StrCat(
+        "SleepUntil deadline must be >= 0 on CLOCK_MONOTONIC, got ",
+        Clock::ToNSec(deadline), " ns"));
+  }
+  const std::timespec deadline_ts = Clock::ToTimespec(deadline);
+  int ret = 0;
+  do {
+    if (stop_requested != nullptr &&
+        stop_requested->load(std::memory_order_acquire)) {
+      return CancelledError("SleepUntil cancelled by stop request.");
+    }
+    // Suppressed from the real-time static analyzer because blocking until the
+    // deadline is the intended behavior for callers of `SleepUntil`.
+    ret = [&deadline_ts]() INTRINSIC_SUPPRESS_REALTIME_CHECK {
+      return clock_nanosleep(CLOCK_MONOTONIC, TIMER_ABSTIME, &deadline_ts,
+                             nullptr);
+    }();
+  } while (ret == EINTR);
+
+  switch (ret) {
+    case 0:
+      return OkStatus();
+    case EINVAL:
+      return InvalidArgumentError(FormatClockNanosleepError(ret));
+    default:
+      return InternalError(FormatClockNanosleepError(ret));
+  }
 }
 
 }  // namespace icon

@@ -70,12 +70,12 @@ class KinematicsComponent {
   virtual void SetOutboardTChild(const Pose3d& outboard_t_child) = 0;
 
   // Returns the DoF's type of motion (e.g. revolute, prismatic, etc.). See
-  // intrinsic/world/public/proto/kinematics_component.proto?q=%22enum+MotionType%22.
+  // intrinsic/world/proto/kinematics_component.proto?q=%22enum+MotionType%22.
   virtual intrinsic_proto::world::KinematicsComponent::MotionType
   GetMotionType() const = 0;
 
   // Sets the DoF's type of motion (e.g. revolute, prismatic, etc.). See
-  // intrinsic/world/public/proto/kinematics_component.proto?q=%22enum+MotionType%22.
+  // intrinsic/world/proto/kinematics_component.proto?q=%22enum+MotionType%22.
   virtual void SetMotionType(
       intrinsic_proto::world::KinematicsComponent::MotionType motion_type) = 0;
 

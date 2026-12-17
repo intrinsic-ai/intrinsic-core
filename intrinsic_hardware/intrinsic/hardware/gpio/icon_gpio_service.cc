@@ -647,6 +647,10 @@ class IconGPIOService : public intrinsic_proto::gpio::v1::GPIOService::Service {
       return absl::InternalError("Signals already initialized.");
     }
 
+    // TODO(b/592910800): Scope `signal_name` and `pubsub_topic_name` by
+    // `part_name` (and key `signals_by_block_name_and_index` in
+    // `ProcessStatusMap` by `part_name` as well) if ADIO block names are no
+    // longer unique across parts.
     for (const auto& part_name : service_config.parts()) {
       INTR_ASSIGN_OR_RETURN(auto part_config,
                             config.GetGenericPartConfig(part_name));

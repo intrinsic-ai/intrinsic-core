@@ -14,13 +14,13 @@
 
 #include "intrinsic/util/proto/compile_utils.h"
 
-#include <initializer_list>
-#include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
 
+#include "absl/base/nullability.h"
+#include "absl/container/btree_set.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -28,6 +28,7 @@
 #include "absl/strings/str_format.h"
 #include "absl/strings/str_join.h"
 #include "absl/strings/string_view.h"
+#include "absl/types/span.h"
 #include "google/protobuf/compiler/importer.h"
 #include "google/protobuf/descriptor.h"
 #include "google/protobuf/descriptor.pb.h"
@@ -37,17 +38,6 @@
 #include "intrinsic/util/status/status_macros.h"
 
 namespace intrinsic {
-
-DescriptorPoolErrorCollector::DescriptorPoolErrorCollector()
-    : google::protobuf::DescriptorPool::ErrorCollector(),
-      return_status_(absl::OkStatus()) {}
-
-void DescriptorPoolErrorCollector::RecordError(
-    absl::string_view filename, absl::string_view element_name,
-    const google::protobuf::Message* descriptor, ErrorLocation location,
-    absl::string_view message) {
-  return_status_ = absl::Status(absl::StatusCode::kInvalidArgument, message);
-}
 
 class InMemorySourceTree : public google::protobuf::compiler::SourceTree {
  public:
@@ -93,6 +83,58 @@ class ErrorCollector
  private:
   std::vector<std::string> errors_;
 };
+
+namespace {
+
+// Forwards all calls to another descriptor database and records the symbols
+// which could not be found.
+class SymbolLookupRecordingDatabase
+    : public google::protobuf::DescriptorDatabase {
+ public:
+  SymbolLookupRecordingDatabase(
+      google::protobuf::DescriptorDatabase& database,
+      absl::btree_set<std::string>* absl_nullable failed_symbol_lookups)
+      : database_(database), failed_symbol_lookups_(failed_symbol_lookups) {}
+
+  bool FindFileByName(StringViewArg filename,
+                      google::protobuf::FileDescriptorProto* output) override {
+    return database_.FindFileByName(filename, output);
+  }
+
+  bool FindFileContainingSymbol(
+      StringViewArg symbol_name,
+      google::protobuf::FileDescriptorProto* output) override {
+    if (database_.FindFileContainingSymbol(symbol_name, output)) {
+      return true;
+    }
+    if (failed_symbol_lookups_ != nullptr) {
+      failed_symbol_lookups_->emplace(symbol_name);
+    }
+    return false;
+  }
+
+  bool FindFileContainingExtension(
+      StringViewArg containing_type, int field_number,
+      google::protobuf::FileDescriptorProto* output) override {
+    return database_.FindFileContainingExtension(containing_type, field_number,
+                                                 output);
+  }
+
+  bool FindAllExtensionNumbers(StringViewArg extendee_type,
+                               std::vector<int>* output) override {
+    return database_.FindAllExtensionNumbers(extendee_type, output);
+  }
+
+  bool FindAllFileNames(std::vector<std::string>* output) override {
+    return database_.FindAllFileNames(output);
+  }
+
+ private:
+  google::protobuf::DescriptorDatabase& database_;
+  absl::btree_set<std::string>* absl_nullable failed_symbol_lookups_;
+};
+
+}  // namespace
 
 absl::Status ResolveFileDescriptorSet(
     const google::protobuf::FileDescriptor* fd,
@@ -146,27 +188,38 @@ CreateFileDescriptorSetFromFileDescriptors(
   for (const auto& [name, fd] : fd_map) {
     google::protobuf::FileDescriptorProto* file_proto = fds.add_file();
     fd->CopyTo(file_proto);
+    // CopyTo() only sets json_name for fields that specify it explicitly. Set
+    // it for all fields like protoc does, so that clients get the JSON names
+    // without having to compute them.
+    fd->CopyJsonNameTo(file_proto);
     CopySourceCodeInfoWithComments(*fd, file_proto);
   }
   return fds;
 }
 
 absl::StatusOr<google::protobuf::FileDescriptorSet> CompileSchemas(
-    std::initializer_list<std::pair<std::string_view, std::string_view>>
+    absl::Span<const std::pair<std::string_view, std::string_view>>
         filenames_and_schemas,
-    google::protobuf::DescriptorDatabase* dependency_db) {
+    google::protobuf::DescriptorDatabase* absl_nullable dependency_db,
+    absl::btree_set<std::string>* absl_nullable failed_symbol_lookups) {
   InMemorySourceTree source_tree;
   for (const auto& [filename, schema] : filenames_and_schemas) {
     INTR_RETURN_IF_ERROR(source_tree.AddFile(filename, schema));
   }
 
   google::protobuf::compiler::SourceTreeDescriptorDatabase source_tree_database(
-      &source_tree, dependency_db);
+      &source_tree, /*fallback_database=*/dependency_db);
   ErrorCollector error_collector;
   source_tree_database.RecordErrorsTo(&error_collector);
+  // The pool queries its database for exactly the symbols which are not defined
+  // in the files loaded so far (the input files and their transitive imports).
+  // The source tree database answers all of those symbol queries with "not
+  // found" (it only resolves file lookups). By plugging a recorder in-between
+  // we can record those symbols.
+  SymbolLookupRecordingDatabase recording_database(source_tree_database,
+                                                   failed_symbol_lookups);
   google::protobuf::DescriptorPool source_tree_pool(
-      &source_tree_database,
-      source_tree_database.GetValidationErrorCollector());
+      &recording_database, source_tree_database.GetValidationErrorCollector());
 
   std::vector<const google::protobuf::FileDescriptor*> file_descriptors;
   file_descriptors.reserve(filenames_and_schemas.size());

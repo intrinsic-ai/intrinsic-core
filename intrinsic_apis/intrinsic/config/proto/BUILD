@@ -83,3 +83,135 @@ py_proto_library(
     name = "operation_mode_py_pb2",
     deps = [":operation_mode_proto"],
 )
+
+proto_library(
+    name = "common_proto",
+    srcs = ["common.proto"],
+    deps = [
+        "@com_google_protobuf//:timestamp_proto",
+    ],
+)
+
+cc_proto_library(
+    name = "common_cc_proto",
+    deps = [":common_proto"],
+)
+
+go_proto_library(
+    name = "common_go_proto",
+    importpath = "intrinsic/config/proto/common_go_proto",
+    protos = [":common_proto"],
+)
+
+py_proto_library(
+    name = "common_py_pb2",
+    deps = [":common_proto"],
+)
+
+proto_library(
+    name = "process_proto",
+    srcs = ["process.proto"],
+    deps = [
+        "@intrinsic_apis//intrinsic/executive/proto:behavior_tree_proto",
+    ],
+)
+
+cc_proto_library(
+    name = "process_cc_proto",
+    deps = [":process_proto"],
+)
+
+go_proto_library(
+    name = "process_go_proto",
+    importpath = "intrinsic/config/proto/process_go_proto",
+    protos = [":process_proto"],
+    deps = [
+        "@intrinsic_apis//intrinsic/executive/proto:behavior_tree_go_proto",
+    ],
+)
+
+py_proto_library(
+    name = "process_py_pb2",
+    deps = [":process_proto"],
+)
+
+proto_library(
+    name = "resource_set_proto",
+    srcs = ["resource_set.proto"],
+    deps = [
+        "@intrinsic_apis//intrinsic/resources/proto:resource_instance_proto",
+        "@intrinsic_apis//intrinsic/world/proto:object_world_updates_proto",
+    ],
+)
+
+cc_proto_library(
+    name = "resource_set_cc_proto",
+    deps = [":resource_set_proto"],
+)
+
+go_proto_library(
+    name = "resource_set_go_proto",
+    importpath = "intrinsic/config/proto/resource_set_go_proto",
+    protos = [":resource_set_proto"],
+    deps = [
+        "@intrinsic_apis//intrinsic/resources/proto:resource_instance_go_proto",
+        "@intrinsic_apis//intrinsic/world/proto:object_world_updates_go_proto",
+    ],
+)
+
+py_proto_library(
+    name = "resource_set_py_pb2",
+    deps = [":resource_set_proto"],
+)
+
+proto_library(
+    name = "application_proto",
+    srcs = ["application.proto"],
+    deps = [
+        ":common_proto",
+        ":operation_mode_proto",
+        ":process_proto",
+        ":resource_set_proto",
+        "@com_google_protobuf//:timestamp_proto",
+        "@intrinsic_apis//intrinsic/assets/data/proto/v1:data_asset_proto",
+        "@intrinsic_apis//intrinsic/assets/hardware_devices/proto/v1:hardware_device_manifest_proto",
+        "@intrinsic_apis//intrinsic/assets/processes/proto:process_asset_proto",
+        "@intrinsic_apis//intrinsic/assets/proto:id_proto",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:instance_config_proto",
+        "@intrinsic_apis//intrinsic/assets/scene_objects/proto:scene_object_manifest_proto",
+        "@intrinsic_apis//intrinsic/assets/services/proto:service_manifest_proto",
+        "@intrinsic_apis//intrinsic/skills/proto:processed_skill_manifest_proto",
+        "@intrinsic_apis//intrinsic/world/proto:object_world_updates_proto",
+    ],
+)
+
+cc_proto_library(
+    name = "application_cc_proto",
+    deps = [":application_proto"],
+)
+
+go_proto_library(
+    name = "application_go_proto",
+    importpath = "intrinsic/config/proto/application_go_proto",
+    protos = [":application_proto"],
+    deps = [
+        ":common_go_proto",
+        ":operation_mode_go_proto",
+        ":process_go_proto",
+        ":resource_set_go_proto",
+        "@intrinsic_apis//intrinsic/assets/data/proto/v1:data_asset_go_proto",
+        "@intrinsic_apis//intrinsic/assets/hardware_devices/proto/v1:hardware_device_manifest_go_proto",
+        "@intrinsic_apis//intrinsic/assets/processes/proto:process_asset_go_proto",
+        "@intrinsic_apis//intrinsic/assets/proto:id_go_proto",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:instance_config_go_proto",
+        "@intrinsic_apis//intrinsic/assets/scene_objects/proto:scene_object_manifest_go_proto",
+        "@intrinsic_apis//intrinsic/assets/services/proto:service_manifest_go_proto",
+        "@intrinsic_apis//intrinsic/skills/proto:processed_skill_manifest_go_proto",
+        "@intrinsic_apis//intrinsic/world/proto:object_world_updates_go_proto",
+    ],
+)
+
+py_proto_library(
+    name = "application_py_pb2",
+    deps = [":application_proto"],
+)

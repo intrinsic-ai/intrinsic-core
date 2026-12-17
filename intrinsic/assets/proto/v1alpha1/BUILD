@@ -14,21 +14,22 @@
 
 load("@com_github_grpc_grpc//bazel:cc_grpc_library.bzl", "cc_grpc_library")
 load("@com_google_protobuf//bazel:cc_proto_library.bzl", "cc_proto_library")
-load("//bazel:go_macros.bzl", "go_proto_library")
 load("//bazel:protos.bzl", "proto_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_proto_library")
 
 proto_library(
     name = "asset_info_internal_proto",
     srcs = ["asset_info_internal.proto"],
     visibility = [
         "//intrinsic/conductor:__subpackages__",
-        "//intrinsic/executive:__subpackages__",
         "//intrinsic/resources/proto:__pkg__",
+        "//intrinsic_runtime/intrinsic/executive:__subpackages__",
     ],
     deps = [
         "//intrinsic/resources/proto:geometric_resource_data_proto",
         "//intrinsic/resources/proto:resource_type_runtime_proto",
         "@intrinsic_apis//intrinsic/assets/proto:id_proto",
+        "@intrinsic_apis//intrinsic/resources/proto:resource_handle_proto",
         "@intrinsic_apis//intrinsic/util/status:extended_status_proto",
     ],
 )
@@ -38,7 +39,7 @@ cc_proto_library(
     visibility = [
         "//intrinsic/assets:__subpackages__",
         "//intrinsic/conductor:__subpackages__",
-        "//intrinsic/executive:__subpackages__",
+        "//intrinsic_runtime/intrinsic/executive:__subpackages__",
     ],
     deps = [":asset_info_internal_proto"],
 )
@@ -51,7 +52,7 @@ cc_grpc_library(
     visibility = [
         "//intrinsic/assets:__subpackages__",
         "//intrinsic/conductor:__subpackages__",
-        "//intrinsic/executive:__subpackages__",
+        "//intrinsic_runtime/intrinsic/executive:__subpackages__",
     ],
     deps = [":asset_info_internal_cc_proto"],
 )
@@ -73,6 +74,7 @@ go_proto_library(
         "//intrinsic/resources/proto:geometric_resource_data_go_proto",
         "//intrinsic/resources/proto:resource_type_runtime_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto:id_go_proto",
+        "@intrinsic_apis//intrinsic/resources/proto:resource_handle_go_proto",
         "@intrinsic_apis//intrinsic/util/status:extended_status_go_proto",
     ],
 )

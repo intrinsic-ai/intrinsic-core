@@ -30,6 +30,7 @@ import (
 
 	// Internal Intrinsic dependencies
 	"intrinsic/httpjson/any"
+	"intrinsic/httpjson/cachecontrol"
 	"intrinsic/httpjson/serialization"
 	oah "intrinsic/httpjson/openapi/handlers"
 	rcpb "intrinsic/resources/proto/runtime_context_go_proto"
@@ -54,13 +55,28 @@ func main() {
 		log.Fatalf("Failed to read runtime context: %v", err)
 	}
 
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
 	// Enable resolving Any messages
-	resolver, err := any.NewAnyResolver(ingressAddress, ingressAddress)
+	{{- if .UseInstalledAssetsResolver }}
+	anyRes, err := any.NewAnyResolver(ingressAddress)
 	if err != nil {
 		log.Fatalf("Failed to create AnyResolver: %v", err)
 	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	iaRes, err := any.NewInstalledAssetsResolver(ingressAddress)
+	if err != nil {
+		log.Fatalf("Failed to create InstalledAssetsResolver: %v", err)
+	}
+	iaRes.StartBackgroundRefresh(ctx)
+	defer iaRes.Close()
+	resolver := any.NewGreedyResolver([]any.Resolver{anyRes, iaRes})
+	{{- else }}
+	resolver, err := any.NewAnyResolver(ingressAddress)
+	if err != nil {
+		log.Fatalf("Failed to create AnyResolver: %v", err)
+	}
+	{{- end }}
 
 	mux := runtime.NewServeMux(serialization.NewGatewayMarshalerOptions(resolver)...)
 
@@ -90,8 +106,8 @@ func main() {
 	addr := fmt.Sprintf(":%d", rc.GetHttpPort())
 	log.Printf("Listening on %s", addr)
 
-	// Start server with Cross-Origin Protection
-	server := http.NewCrossOriginProtection().Handler(mux)
+	// Start server with Cross-Origin Protection and no-cache headers
+	server := cachecontrol.NoCacheHeaders(http.NewCrossOriginProtection().Handler(mux))
 	if err := http.ListenAndServe(addr, server); err != nil {
 		log.Fatalf("HTTP server failed: %v", err)
 	}

@@ -18,8 +18,8 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
-#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "absl/base/thread_annotations.h"
@@ -33,20 +33,20 @@
 #include "grpcpp/server_context.h"
 #include "grpcpp/support/status.h"
 #include "grpcpp/support/sync_stream.h"
-#include "intrinsic/perception/cameras/camera.h"
 #include "intrinsic/perception/cameras/camera_setting.h"
 #include "intrinsic/perception/cameras/camera_setting_properties.h"
-#include "intrinsic/perception/cameras/image_source_interface.h"
+#include "intrinsic/perception/cameras/capture_result.h"
+#include "intrinsic/perception/cameras/image_source.h"
 #include "intrinsic/perception/cameras/sensor_image.h"
+#include "intrinsic/perception/cameras/services/v1/camera_service_utils.h"
+#include "intrinsic/perception/core/encoding.h"
 #include "intrinsic/perception/core/pixel_type.h"
 #include "intrinsic/perception/core/single_thread_executor.h"
 #include "intrinsic/perception/proto/v1/camera_config.pb.h"
 #include "intrinsic/perception/proto/v1/camera_service.grpc.pb.h"
 #include "intrinsic/perception/proto/v1/camera_service.pb.h"
-#include "intrinsic/platform/pubsub/publisher.h"
 #include "intrinsic/platform/pubsub/pubsub.h"
 #include "intrinsic/util/thread/stop_token.h"
-#include "intrinsic/util/thread/thread.h"
 
 namespace intrinsic {
 namespace perception {
@@ -58,6 +58,11 @@ inline constexpr double kGazeboCameraActiveUpdateRate = 1000.0;
 // Instead of fully deactivating the camera the update rate is reduced to an
 // amount that doesn't eat up too much computation time.
 inline constexpr double kGazeboCameraDeactiveUpdateRate = 0.1;
+
+// Default timeout for waiting on new sensor images in Gazebo, where rendering
+// can occasionally take a long time.
+inline constexpr absl::Duration kGazeboDefaultCaptureTimeout =
+    absl::Seconds(120);
 
 // See https://www.emva.org/wp-content/uploads/GenICam_SFNC_v2_7.pdf#page=129
 // for the ids.
@@ -85,7 +90,7 @@ inline constexpr std::string_view SensorDisplayNameByPixelType(
 // Defines the connection between the GazeboCameraGrpcService and Gazebo
 // plugins. It synchronizes the frame transfer, manual triggering and holds
 // configuration information about the camera.
-class GazeboCameraConnection {
+class GazeboCameraConnection : public ImageSource {
  public:
   // Function to activate / deactivate sensor[s]. The first argument
   // sets the active state. The 2nd argument is a list of sensors to
@@ -97,9 +102,10 @@ class GazeboCameraConnection {
       const intrinsic_proto::perception::v1::DescribeCameraResponse&
           camera_description,
       const intrinsic_proto::perception::v1::CameraConfig& camera_config,
-      const SetActiveFunction& set_active_function);
+      const SetActiveFunction& set_active_function,
+      absl::string_view instance_name);
 
-  ~GazeboCameraConnection();
+  ~GazeboCameraConnection() override;
 
   // The service will call this method after successful registration to
   // allow the connection to unregister itself on destruction.
@@ -112,8 +118,7 @@ class GazeboCameraConnection {
   // the default timeout is set quite high.
   absl::StatusOr<std::vector<intrinsic::perception::SensorImage>>
   WaitForNewSensorImages(const absl::flat_hash_set<int64_t>& sensor_ids,
-                         std::optional<StopToken> stop_token = std::nullopt,
-                         absl::Duration timeout = absl::Seconds(120))
+                         absl::Duration timeout = kGazeboDefaultCaptureTimeout)
       ABSL_LOCKS_EXCLUDED(mutex_, request_mutex_);
 
   // The plugin will call this method to update the current sensors images which
@@ -129,29 +134,29 @@ class GazeboCameraConnection {
   // Returns a hardware unique identifier for a specific camera.
   const std::string& camera_handle() const;
 
-  absl::StatusOr<CameraSettingProperties> ReadCameraSettingProperties(
-      absl::string_view name) const ABSL_LOCKS_EXCLUDED(mutex_);
+  // Returns the resource instance name used for `/assets/<instance_name>/...`
+  // PubSub topics.
+  const std::string& instance_name() const;
 
-  absl::StatusOr<CameraSetting> ReadCameraSetting(absl::string_view name) const
+ protected:
+  absl::StatusOr<CaptureResult> CaptureImpl(
+      absl::Duration timeout,
+      const absl::flat_hash_set<int64_t>& sensor_ids) override
+      ABSL_LOCKS_EXCLUDED(mutex_, request_mutex_);
+
+  absl::Status StartStreamImpl(const CaptureArgs& params) override
       ABSL_LOCKS_EXCLUDED(mutex_);
 
-  absl::Status UpdateCameraSetting(const CameraSetting& camera_setting)
-      ABSL_LOCKS_EXCLUDED(mutex_);
+  absl::Status StopStreamImpl() override ABSL_LOCKS_EXCLUDED(mutex_);
 
-  // Add a callback that will receive new capture results while a stream is
-  // running.
-  absl::StatusOr<ImageSourceInterface::CallbackToken> AddStreamCallback(
-      ImageSourceInterface::CaptureCallback callback);
+  absl::StatusOr<CameraSettingProperties> ReadCameraSettingPropertiesImpl(
+      absl::string_view name) const override ABSL_LOCKS_EXCLUDED(mutex_);
 
-  // Remove a previously registered callback.
-  void RemoveStreamCallback(ImageSourceInterface::CallbackToken token);
+  absl::StatusOr<CameraSetting> ReadCameraSettingImpl(
+      absl::string_view name) const override ABSL_LOCKS_EXCLUDED(mutex_);
 
-  // Starts a stream for the given sensor ids and returns the images back into
-  // any registered callbacks. Only one stream is supported at a time.
-  absl::Status StartStream(const absl::flat_hash_set<int64_t>& sensor_ids);
-
-  // Stops any currently running streams, no-op if there is no stream running.
-  absl::Status StopStream();
+  absl::Status UpdateCameraSettingImpl(
+      const CameraSetting& camera_setting) override ABSL_LOCKS_EXCLUDED(mutex_);
 
  private:
   UnregisterFunction unregister_function_;
@@ -161,23 +166,18 @@ class GazeboCameraConnection {
   mutable absl::Mutex mutex_;
   std::vector<intrinsic::perception::SensorImage> last_sensor_images_
       ABSL_GUARDED_BY(mutex_);
-  std::optional<Camera> fake_camera_ ABSL_GUARDED_BY(mutex_);
+  absl::flat_hash_map<std::string, CameraSetting> settings_
+      ABSL_GUARDED_BY(mutex_);
   bool stopped_ ABSL_GUARDED_BY(mutex_) = false;
+  bool is_streaming_ ABSL_GUARDED_BY(mutex_) = false;
+  int stream_stopping_count_ ABSL_GUARDED_BY(mutex_) = 0;
 
   intrinsic_proto::perception::v1::DescribeCameraResponse camera_description_;
   intrinsic_proto::perception::v1::CameraConfig camera_config_;
   SetActiveFunction set_active_function_;
 
   std::string camera_handle_;
-
-  absl::Mutex callback_mutex_;
-  absl::flat_hash_map<ImageSourceInterface::CallbackToken,
-                      ImageSourceInterface::CaptureCallback>
-      stream_callbacks_ ABSL_GUARDED_BY(callback_mutex_);
-
-  absl::Mutex streaming_mutex_;
-  std::optional<intrinsic::Thread> streaming_thread_
-      ABSL_GUARDED_BY(streaming_mutex_);
+  std::string instance_name_;
 };
 
 // gRpc service emulating a CameraService to send out the image data.
@@ -195,6 +195,12 @@ class GazeboCameraGrpcService final
       grpc::ServerContext* context,
       const intrinsic_proto::perception::v1::CaptureRequest* request,
       intrinsic_proto::perception::v1::CaptureResponse* response) override;
+
+  grpc::Status CaptureStream(
+      grpc::ServerContext* context,
+      grpc::ServerReaderWriter<
+          intrinsic_proto::perception::v1::CaptureStreamResponse,
+          intrinsic_proto::perception::v1::CaptureRequest>* stream) override;
 
   grpc::Status ReadCameraSettingProperties(
       grpc::ServerContext* context,
@@ -246,6 +252,45 @@ class GazeboCameraGrpcService final
   PubSub pubsub_;
   SingleThreadExecutor executor_;
 
+  struct StreamingSession {
+    absl::Mutex mutex;
+    std::function<void()> cleanup ABSL_GUARDED_BY(mutex);
+    std::vector<bool> occupied_consumer_slots ABSL_GUARDED_BY(mutex);
+    absl::flat_hash_set<ConsumerStreamState*> active_consumers
+        ABSL_GUARDED_BY(mutex);
+    absl::flat_hash_set<grpc::ServerContext*> active_contexts
+        ABSL_GUARDED_BY(mutex);
+    const StopSource stop_source;
+
+    ~StreamingSession() {
+      if (cleanup != nullptr) {
+        cleanup();
+      }
+    }
+  };
+
+  // Starts the underlying camera stream and registers the base topic
+  // publishing callback, returning a cleanup closure that stops the stream
+  // and removes the callback.
+  absl::StatusOr<std::function<void()>> StartCameraStream(
+      GazeboCameraConnection& camera, absl::string_view base_topic,
+      const CaptureArgs& stream_capture_args);
+
+  // Registers a per-consumer stream callback and allocates a unique
+  // consumer topic on `session`, starting the underlying camera stream if
+  // not already running.
+  absl::StatusOr<std::unique_ptr<ConsumerStreamState>> RegisterStreamConsumer(
+      GazeboCameraConnection& camera, CaptureArgs consumer_capture_args,
+      EncodingBySensorId encoding_by_sensor_id, grpc::ServerContext* context,
+      StreamingSession& session) ABSL_LOCKS_EXCLUDED(session.mutex);
+
+  absl::Mutex streaming_mutex_;
+  // The streaming sessions is keyed on the camera handle. Each CaptureStream
+  // RPC thread will share in the ownership of the StreamingSession object and
+  // when all RPCs are closed, the StreamingSession object will be destroyed and
+  // the publishing on the pubsub topic will be stopped.
+  absl::flat_hash_map<std::string, std::weak_ptr<StreamingSession>>
+      streaming_sessions_ ABSL_GUARDED_BY(streaming_mutex_);
 };
 
 }  // namespace perception

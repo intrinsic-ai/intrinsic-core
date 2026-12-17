@@ -23,14 +23,13 @@ import (
 	"net/url"
 	"path/filepath"
 
+	"intrinsic/cloud/devicemanager/shared"
 	"intrinsic/tools/inctl/auth/auth"
-
-	"github.com/intrinsic-ai/insrc/incode/cloud/devicemanager/shared"
 
 	"google.golang.org/grpc"
 
-	clustermanagergrpcpb "github.com/intrinsic-ai/insrc/incode/frontend/cloud/api/v1/clustermanager_api_go_proto"
-	clustermanagerpb "github.com/intrinsic-ai/insrc/incode/frontend/cloud/api/v1/clustermanager_api_go_proto"
+	clustermanagergrpcpb "intrinsic/frontend/cloud/api/v1/clustermanager_api_go_proto"
+	clustermanagerpb "intrinsic/frontend/cloud/api/v1/clustermanager_api_go_proto"
 )
 
 var (
@@ -153,11 +152,13 @@ func translateToNetworkConfig(n map[string]shared.Interface) *clustermanagerpb.I
 		}
 		switch inf.EtherType {
 		default:
-			conf.EtherType = clustermanagerpb.IntOSInterfaceConfig_ETHER_TYPE_UNSPECIFIED
+			conf.EtherType = clustermanagerpb.EtherType_ETHER_TYPE_UNSPECIFIED
 		case shared.EtherTypeEtherCAT:
-			conf.EtherType = clustermanagerpb.IntOSInterfaceConfig_ETHER_TYPE_ETHERCAT
+			conf.EtherType = clustermanagerpb.EtherType_ETHER_TYPE_ETHERCAT
 		case shared.EtherTypeIPRealtime:
-			conf.EtherType = clustermanagerpb.IntOSInterfaceConfig_ETHER_TYPE_REALTIME
+			conf.EtherType = clustermanagerpb.EtherType_ETHER_TYPE_REALTIME
+		case shared.EtherTypeEtherlab:
+			conf.EtherType = clustermanagerpb.EtherType_ETHER_TYPE_ETHERLAB
 		}
 		c.Interfaces[name] = conf
 	}

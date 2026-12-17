@@ -42,6 +42,7 @@ GRPC_OPTIONS = [
 MAX_PUBSUB_RETRIEVAL_TIMEOUT_IN_SECONDS = 30.0
 
 
+
 @dataclasses.dataclass
 class RuntimeState:
   """Mutable runtime state of the inference service, protected by _state_lock.
@@ -55,6 +56,7 @@ class RuntimeState:
   status: state_proto.SelfState
   config: inference_service_config_pb2.InferenceServiceConfig
   inference_runner: inference_runner_lib.InferenceRunner
+
 
 class InferenceServiceServicer(
     triton_pb2_grpc.GRPCInferenceServiceServicer,
@@ -177,6 +179,7 @@ class InferenceServiceServicer(
   def stop(self) -> None:
     """Does a clean shutdown of the inference runner."""
     self.inference_runner.stop()
+
   def _check_if_enabled(self, context: grpc.ServicerContext) -> None:
     # Lock-free read of state code (Hot Path).
     # This is safe because status object replacement is atomic.

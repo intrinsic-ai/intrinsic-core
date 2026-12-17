@@ -29,7 +29,8 @@ namespace object_world {
 // Creates an object-view on a given entity world lazily upon first access.
 class LazyObjectView {
  public:
-  explicit LazyObjectView(World& entity_world) : entity_world_(entity_world) {}
+  explicit LazyObjectView(const World& entity_world)
+      : entity_world_(entity_world) {}
 
   absl::StatusOr<const ObjectWorld*> operator()() {
     if (!world_) {
@@ -39,8 +40,8 @@ class LazyObjectView {
   }
 
  private:
-  World& entity_world_;
-  std::unique_ptr<ObjectWorld> world_;
+  const World& entity_world_;
+  std::unique_ptr<const ObjectWorld> world_;
 };
 
 }  // namespace object_world

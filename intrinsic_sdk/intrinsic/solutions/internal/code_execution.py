@@ -186,11 +186,8 @@ class PythonScript(CodeExecution):
         self._signature_with_args.file_descriptor_set,
         self._signature_with_args.return_value_message_full_name,
     )
-    return blackboard_value.BlackboardValue(
-        msg.DESCRIPTOR.fields_by_name,
-        self._return_value_key,
-        type(msg),
-        None,
+    return blackboard_value.BlackboardValue.create_toplevel_value(
+        type(msg), self._return_value_key
     )
 
   @classmethod

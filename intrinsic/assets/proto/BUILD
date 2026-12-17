@@ -12,8 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:go_macros.bzl", "go_proto_library")
 load("//bazel:protos.bzl", "proto_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_proto_library")
 
 proto_library(
     name = "installation_origin_proto",
@@ -21,7 +21,6 @@ proto_library(
     visibility = [
         "//intrinsic/resources/proto:__pkg__",
         "//intrinsic/skills/proto:__pkg__",
-        "//intrinsic_sdk/intrinsic/skills/proto:__pkg__",
     ],
 )
 
@@ -37,9 +36,7 @@ go_proto_library(
         "//intrinsic/resources/service:__pkg__",
         "//intrinsic/skills/internal:__pkg__",
         "//intrinsic/skills/proto:__pkg__",
-        "//intrinsic/solution_versions:__subpackages__",
         "//intrinsic_sdk/intrinsic/skills/internal:__pkg__",
-        "//intrinsic_sdk/intrinsic/skills/proto:__pkg__",
     ],
 )
 
@@ -53,11 +50,4 @@ go_proto_library(
     importpath = "intrinsic/assets/proto/page_token_data_go_proto",
     protos = [":page_token_data_proto"],
     visibility = ["//intrinsic/assets:__pkg__"],
-)
-
-alias(
-    name = "installed_assets_py_pb2",
-    actual = "//intrinsic_sdk/intrinsic/assets/proto:installed_assets_py_pb2",
-    tags = ["go/intrinsic-ioc-transition-tdd"],
-    visibility = ["//intrinsic:public_api_users"],
 )

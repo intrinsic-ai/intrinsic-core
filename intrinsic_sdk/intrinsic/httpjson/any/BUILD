@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:go_macros.bzl", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 go_library(
     name = "any",
@@ -27,19 +27,15 @@ go_library(
     importpath = "intrinsic/httpjson/any",
     visibility = ["//intrinsic:public_api_users"],
     deps = [
-        "//intrinsic_sdk/intrinsic/assets/proto:installed_assets_go_proto",
-        "//intrinsic_sdk/intrinsic/util/proto:protoio",
         "//intrinsic_sdk/intrinsic/util/proto:registryutil",
         "@intrinsic_apis//intrinsic/assets/proto:id_go_proto",
+        "@intrinsic_apis//intrinsic/assets/proto:installed_assets_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto:view_go_proto",
         "@intrinsic_apis//intrinsic/proto_tools/proto:proto_registry_go_proto",
-        "@intrinsic_apis//intrinsic/resources/proto:runtime_context_go_proto",
         "@io_bazel_rules_go//go/runfiles:go_default_library",
         "@org_golang_google_grpc//:grpc",
         "@org_golang_google_grpc//codes:go_default_library",
         "@org_golang_google_grpc//credentials/insecure",
-        "@org_golang_google_grpc//grpclog:go_default_library",
-        "@org_golang_google_grpc//metadata",
         "@org_golang_google_grpc//status:go_default_library",
         "@org_golang_google_protobuf//encoding/protojson:go_default_library",
         "@org_golang_google_protobuf//reflect/protodesc:go_default_library",

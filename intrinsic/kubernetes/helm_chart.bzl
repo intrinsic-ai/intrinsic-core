@@ -621,7 +621,9 @@ def _helm_chart_lint_test_impl(ctx):
             fail("Expected chart target to provide HelmChartInfo or a .tgz file in DefaultInfo.files")
         chart_file = tgz_files[0]
     lint_tool = ctx.attr._lint_tool[DefaultInfo].files_to_run.executable
-    lint_env = ctx.attr._lint_tool[RunEnvironmentInfo].environment
+    lint_env = dict(ctx.attr._lint_tool[RunEnvironmentInfo].environment)
+    if not ctx.attr.check_service_account:
+        lint_env["SKIP_SERVICE_ACCOUNT_CHECK"] = "1"
 
     values_file = ctx.actions.declare_file(ctx.label.name + "_lint_values.yaml")
     ctx.actions.write(
@@ -674,6 +676,10 @@ _helm_chart_lint_test = rule(
             doc = "The helm chart to be linted",
             allow_files = True,
         ),
+        "check_service_account": attr.bool(
+            doc = "Whether to verify matching serviceAccount and serviceAccountName on PodSpecs.",
+            default = True,
+        ),
         "context": attr.string(
             doc = "The kube-context parameter that should be passed to helm",
             default = "minikube",
@@ -695,11 +701,12 @@ _helm_chart_lint_test = rule(
     },
 )
 
-def helm_chart_lint_test(name, chart, context = None, values = None, **kwargs):
+def helm_chart_lint_test(name, chart, context = None, values = None, check_service_account = True, **kwargs):
     """Macro for creating a Helm chart lint test target."""
     _helm_chart_lint_test(
         name = name,
         chart = chart,
+        check_service_account = check_service_account,
         context = context,
         values = values,
         tags = kwargs.get("tags"),

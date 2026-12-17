@@ -14,6 +14,9 @@
 
 #include "intrinsic/world/collision/rule_matching.h"
 
+#include <cstdint>
+
+#include "absl/types/span.h"
 #include "intrinsic/world/collision/collision_context.pb.h"
 #include "intrinsic/world/entity_id.h"
 #include "intrinsic/world/hashing/hashing.h"
@@ -23,33 +26,31 @@ namespace intrinsic {
 
 namespace {
 
+WorldHashSet<PhysicalEntityId> FilterMatchingObjects(
+    absl::Span<const uint32_t> rule_ids,
+    const WorldHashSet<PhysicalEntityId>& objects) {
+  if (rule_ids.empty()) {
+    return objects;
+  }
+  WorldHashSet<PhysicalEntityId> matching;
+  for (const auto& rule_entity_id : rule_ids) {
+    if (objects.contains(PhysicalEntityId(rule_entity_id))) {
+      matching.emplace(rule_entity_id);
+    }
+  }
+  return matching;
+}
+
 WorldHashSet<PhysicalEntityIdPair> FindMatchingObjectsImpl(
     const intrinsic_proto::Rule& rule,
-    const WorldHashSet<PhysicalEntityId>& objects_1,
-    const WorldHashSet<PhysicalEntityId>& objects_2) {
+    const WorldHashSet<PhysicalEntityId>& left_objects,
+    const WorldHashSet<PhysicalEntityId>& right_objects) {
   WorldHashSet<PhysicalEntityIdPair> result;
 
-  WorldHashSet<PhysicalEntityId> left_matching;
-  if (rule.id_1_size() > 0) {
-    for (const auto& id : rule.id_1()) {
-      if (objects_1.contains((PhysicalEntityId(id)))) {
-        left_matching.emplace(id);
-      }
-    }
-  } else {
-    left_matching = objects_1;
-  }
-
-  WorldHashSet<PhysicalEntityId> right_matching;
-  if (rule.id_2_size() > 0) {
-    for (const auto& id : rule.id_2()) {
-      if (objects_2.contains((PhysicalEntityId(id)))) {
-        right_matching.emplace(id);
-      }
-    }
-  } else {
-    right_matching = objects_2;
-  }
+  const WorldHashSet<PhysicalEntityId> left_matching =
+      FilterMatchingObjects(rule.id_1(), left_objects);
+  const WorldHashSet<PhysicalEntityId> right_matching =
+      FilterMatchingObjects(rule.id_2(), right_objects);
 
   for (const auto& left_match : left_matching) {
     for (const auto& right_match : right_matching) {

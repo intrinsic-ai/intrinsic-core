@@ -53,6 +53,10 @@ class PointCloud : public ShapeBase {
       : PointCloud(std::vector<eigenmath::Vector3d>(points),
                    std::vector<eigenmath::Vector3d>(normals)) {}
 
+  PointCloud(const PointCloud&) = default;
+  PointCloud& operator=(const PointCloud&) = default;
+  PointCloud(PointCloud&&) noexcept = default;
+  PointCloud& operator=(PointCloud&&) noexcept = default;
   ~PointCloud() override = default;
 
   std::unique_ptr<ShapeBase> clone() const override {

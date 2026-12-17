@@ -13,8 +13,8 @@
 # limitations under the License.
 
 load("//bazel:cc_macros.bzl", "cc_binary", "cc_library")
-load("//bazel:cc_oci_image.bzl", "cc_oci_image")
 load("//intrinsic_sdk/intrinsic/assets/services/build_defs:services.bzl", "intrinsic_service")
+load("//intrinsic_sdk/bazel:cc_oci_image.bzl", "cc_oci_image")
 
 package(default_visibility = [
     "//visibility:public",
@@ -55,7 +55,7 @@ cc_library(
         "//intrinsic_perception/intrinsic/perception/proto_conversion/v1:intrinsic_params",
         "//intrinsic_perception/intrinsic/perception/proto_conversion/v1:post_processing",
         "//intrinsic_perception/intrinsic/perception/storage:capture_result_storage",
-        "//intrinsic_sdk/intrinsic/assets/dependencies:utils_cc",
+        "//intrinsic_perception/intrinsic/perception/storage:kvstore_factory",
         "//intrinsic_sdk/intrinsic/connect/cc/grpc:channel",
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/math:pose3",
@@ -74,10 +74,12 @@ cc_library(
         "//intrinsic_sdk/intrinsic/world/proto:object_world_service_cc_grpc_proto",
         "@abseil-cpp//absl/algorithm:container",
         "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/base:nullability",
         "@abseil-cpp//absl/cleanup",
         "@abseil-cpp//absl/container:flat_hash_map",
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/log:check",
+        "@abseil-cpp//absl/log:die_if_null",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
@@ -90,7 +92,6 @@ cc_library(
         "@intrinsic_apis//intrinsic/assets/proto:asset_deployment_cc_grpc_proto",
         "@intrinsic_apis//intrinsic/assets/proto:asset_deployment_cc_proto",
         "@intrinsic_apis//intrinsic/assets/proto/v1:asset_instances_cc_grpc",
-        "@intrinsic_apis//intrinsic/assets/proto/v1:resolved_dependency_cc_proto",
         "@intrinsic_apis//intrinsic/logging/proto:context_cc_proto",
         "@intrinsic_apis//intrinsic/math/proto:pose_cc_proto",
         "@intrinsic_apis//intrinsic/perception/proto/v1:calibration_service_cc_grpc_proto",

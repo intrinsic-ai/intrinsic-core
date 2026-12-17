@@ -20,25 +20,16 @@
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <iterator>
 #include <optional>
 #include <string>
 #include <type_traits>
-#include <unordered_set>
 #include <utility>
 #include <vector>
-
-#if defined(__has_feature)
-#if __has_feature(realtime_sanitizer)
-#define MALLOC_GUARD_HAS_RTSAN 1
-#endif
-#endif
-
-#if MALLOC_GUARD_HAS_RTSAN
-#include <sanitizer/rtsan_interface.h>
-#endif
 
 #if defined(__clang__) && defined(__has_attribute)
 #if __has_attribute(clang_nonblocking)
@@ -134,19 +125,41 @@ void RtSafeLog(Args&&... args) {
 // them and error out with a helpful message, but there are some things it
 // cannot detect. These are the unsupported setups:
 //
-// * The hook mechanism relies on statically caching pointers to the original
-//   allocator functions (e.g., malloc, free). It assumes that the underlying
-//   allocator does not change after the first allocation is intercepted. If a
-//   custom allocator is loaded via dlopen() after MallocGuard is initialized,
+// * Since MallocGuard uses `plthook` internally, it inherits most of
+//   `plthook`'s limitations. In particular, MallocGuard *does not cover*
+//   allocator or dynamic-linker calls that bypass a hooked PLT/GOT entry, such
+//   as glibc-internal `__libc_dlopen_mode` loads for NSS or `iconv`. If you
+//   provide `MallocGuardCustomSetup()` and `MallocGuardCustomTeardown()`, those
+//   static allocator hooks still catch direct allocations that bypass PLT/GOT
+//   entries.
+// * A newly loaded library's `DT_INIT` constructors execute inside `dlopen()`
+//   or `dlmopen()` before MallocGuard hooks that library's GOT. As a result,
+//   MallocGuard does not intercept calls made directly by those `DT_INIT`
+//   constructors, including allocations, `RTLD_LAZY` loads, and
+//   secondary-namespace `dlmopen()` calls. Once the outermost `dlopen()` or
+//   `dlmopen()` call returns, MallocGuard does hook any libraries that those
+//   constructors loaded into `LM_ID_BASE`.
+// * Lazy PLT binding is not supported. All loaded ELF objects (the main
+//   executable and all shared libraries, including transitive dependencies)
+//   must use eager symbol binding. This means libraries must have been linked
+//   with `-Wl,-z,now`, or the binary must run with `LD_BIND_NOW=1`. While hooks
+//   are installed, intercepted `dlopen()` and `dlmopen()` calls with
+//   `RTLD_LAZY` (without `RTLD_NOLOAD`) are promoted to `RTLD_NOW`, but
+//   unresolved `.plt` stubs in libraries loaded lazily beforehand or from
+//   unintercepted `DT_INIT` calls will cause problems.
+// * The main binary's global allocator pointers (e.g., malloc, free) are
+//   statically cached when `InstallMallocGuardHooks()` first runs and must not
+//   be globally replaced afterwards. If a custom allocator is loaded via
+//   `dlopen()` or `RTLD_DEEPBIND` after `InstallMallocGuardHooks()`,
 //   MallocGuard raises a fatal error.
-// * Loading a library into a new namespace using dlmopen() with LM_ID_NEWLM is
-//   not supported and will result in a fatal error because the newly loaded
-//   library will resolve to a different allocator symbol.
-// * Denylisting and `MallocGuardCustomSetup/Teardown` are mutually exclusive.
-//   Attempting to set a denylist if custom setup/teardown functions are present
-//   causes a fatal error.
-// * Loading libraries with RTLD_DEEPBIND is not allowed. Doing so after
-//   `InstallMallocGuardHooks()` causes a fatal error.
+// * Loading a library into a secondary namespace (i.e. *not* LM_ID_BASE) using
+//   dlmopen() is not supported. MallocGuard logs a warning and aborts if it
+//   intercepts such a call while hooks are installed. Because
+//   `dl_iterate_phdr()` only inspects `LM_ID_BASE`, MallocGuard cannot detect
+//   libraries that were loaded into secondary namespaces before
+//   `InstallMallocGuardHooks()` or from a newly loaded library's own `DT_INIT`.
+//   You can "allowlist" a `dlmopen()` call by using `ScopedMallocGuardIgnore`,
+//   but that will disable detection for anything in that library.
 // * Sanitizers: When compiled with allocator-replacing sanitizers
 //   (AddressSanitizer, MemorySanitizer, ThreadSanitizer), MallocGuard is
 //   automatically disabled and acts as a no-op, allowing code using
@@ -235,20 +248,28 @@ struct MallocGuardViolations {
   }
 };
 
-// Enables the malloc hook for all threads (thread-safe). Do not call in
-// real-time sections. Subsequent calls will just increase a counter and not
-// install the hook multiple times. This does not enable the guard itself: Use
+// Enables the malloc hook for all threads. This function is thread-safe, but
+// callers must ensure the initial hook installation does not run concurrently
+// with unhooked `dlopen()` or `dlmopen()` calls on other threads. Do not call
+// this function in real-time sections, or from an unhooked library's `DT_INIT`
+// or `DT_FINI`. Subsequent calls will just increase a counter and not install
+// the hook multiple times. This does not enable the guard itself: Use
 // icon::MallocGuard in threads where this hook should be actively evaluated.
 // Prefer to use ScopedMallocGuardHook, which calls this function, if possible.
 //
-// Returns false when enabling the hook fails.
+// Returns false if enabling the hook fails. Aborts on unrecoverable errors
+// (such as defining only one of `MallocGuardCustomSetup()` /
+// `MallocGuardCustomTeardown()`, or failing to roll back partially installed
+// GOT hooks).
 bool InstallMallocGuardHooks() INTRINSIC_NON_REALTIME_ONLY;
 
 // Decreases the internal enable-counter and disables the hook if the counter
 // reaches 0 (thread-safe).
 //
-// Returns false when disabling the hook fails or when this function
-// was called more often than the corresponding `InstallMallocGuardHooks()`.
+// Returns false if `MallocGuardCustomTeardown()` fails or if this function was
+// called more often than the corresponding `InstallMallocGuardHooks()`. Aborts
+// if restoring dynamic GOT/PLT entries fails, since leaving hooks partially
+// installed would leave the process in an inconsistent state.
 bool UninstallMallocGuardHooks() INTRINSIC_NON_REALTIME_ONLY;
 
 // Checks if the malloc hook was enabled using `InstallMallocGuardHooks()`.
@@ -333,24 +354,7 @@ class ScopedMallocGuardIgnore {
  public:
   ScopedMallocGuardIgnore();
   ~ScopedMallocGuardIgnore();
-
- private:
-  [[maybe_unused]] bool disabled_rtsan_ = false;
 };
-
-// Sets a denylist of library names that should NOT be intercepted via
-// dynamic GOT/PLT hooking. The library name is matched against the dlpi_name
-// provided by dl_iterate_phdr using exact matching.
-// Note that the dlpi_name depends on how the library was loaded (e.g., an
-// absolute path, a relative path, or just the filename). You must provide the
-// exact string that dl_iterate_phdr sees to successfully exclude the library.
-void INTRINSIC_NON_REALTIME_ONLY
-SetMallocGuardDenylist(const std::unordered_set<std::string>& denylist);
-
-// Gets the denylist of library names that should NOT be intercepted via
-// dynamic GOT/PLT hooking.
-std::unordered_set<std::string> INTRINSIC_NON_REALTIME_ONLY
-GetMallocGuardDenylist();
 
 // Sets the global malloc guard reaction. SetThreadLocalMallocGuardReaction()
 // overrides this for the current thread.

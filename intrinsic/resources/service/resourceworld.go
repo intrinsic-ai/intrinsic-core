@@ -27,9 +27,9 @@ import (
 	gridpb "intrinsic/resources/proto/geometric_resource_data_go_proto"
 	grpcrsspb "intrinsic/storage/hot_shared_state/proto/v1/resource_set_service_go_proto"
 	rsspb "intrinsic/storage/hot_shared_state/proto/v1/resource_set_service_go_proto"
-	grpcowspb "intrinsic/world/public/proto/object_world_service_go_proto"
-	owspb "intrinsic/world/public/proto/object_world_service_go_proto"
-	owupb "intrinsic/world/public/proto/object_world_updates_go_proto"
+	grpcowspb "intrinsic/world/proto/object_world_service_go_proto"
+	owspb "intrinsic/world/proto/object_world_service_go_proto"
+	owupb "intrinsic/world/proto/object_world_updates_go_proto"
 )
 
 // ResourceReader holds method to retrieve resource instance data.

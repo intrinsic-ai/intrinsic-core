@@ -22,6 +22,7 @@ import "google/protobuf/wrappers.proto";
 import "google/rpc/status.proto";
 import "intrinsic/config/proto/operation_mode.proto";
 import "intrinsic/kubernetes/generator/proto/auth_options.proto";
+import "intrinsic/simulation/service/proto/v1/simulator_world_sync.proto";
 import "intrinsic/world/proto/object_world_updates.proto";
 
 option go_package = "intrinsic/simulation/service/proto/first_party/simulation_service_go_proto";
@@ -116,7 +117,8 @@ service SimulationService {
   rpc GetSimulatorStatus(GetSimulatorStatusRequest)
       returns (GetSimulatorStatusResponse) {}
 
-  // Refresh the connected simulator info by querying the resource registry.
+  // Refresh the connected simulator info by querying the asset instances
+  // service.
   // Returns info and status for the simulator.
   // Returns empty if no simulator is available (this is a valid state for the
   // platform).
@@ -128,6 +130,17 @@ service SimulationService {
   // request object
   rpc RunVisualization(VisualizeWorldUpdatesRequest)
       returns (google.protobuf.Empty) {}
+
+  // Applies a batch update to the simulator world and keeps it
+  // in sync with the corresponding world in the ObjectWorldService.
+  //
+  // Returns an appropriate error if not all the updates could be applied. On
+  // validation or simulator rejection errors, no updates are applied; on
+  // timeout, cancellation, communication, or rollback failures, simulator state
+  // may be unknown and `ResetSimulation` is recommended.
+  // Returns success if updates are empty.
+  rpc UpdateSimulator(UpdateSimulatorRequest)
+      returns (UpdateSimulatorResponse) {}
 }
 
 // Request for resetting the current simulation.
@@ -138,7 +151,7 @@ message ResetSimulationRequest {
   // All objects marked as "disabled in sim" will be deleted from the start
   // world while cloning it to the simulator world.
   // See `SimulationComponent::disabled` in
-  // google3/intrinsic/world/public/proto/simulation_component.proto
+  // intrinsic_apis/intrinsic/world/proto/simulation_component.proto
   string start_world_id = 2;
 
   // Whether the simulator should start paused. Default is false, indicating
@@ -206,7 +219,7 @@ message StartSolutionRequest {
     // - All objects marked as "disabled in sim" will be deleted from the start
     //   world while cloning it to the simulator world.
     //   See `SimulationComponent::disabled` in
-    //   google3/intrinsic/world/public/proto/simulation_component.proto
+    //   intrinsic_apis/intrinsic/world/proto/simulation_component.proto
     //
     // It will be assumed that the `SimulationService` has exclusive write
     // access to this world after `StartSolution` is called, and up until
@@ -277,3 +290,11 @@ message RefreshConnectedSimulatorResponse {
   // cluster.
   optional SimulatorStatus simulator_status = 1;
 }
+
+message UpdateSimulatorRequest {
+  // Ordered updates to apply to the simulator world and forward to the
+  // connected simulator.
+  repeated intrinsic_proto.simulation.v1.WorldUpdate simulator_updates = 1;
+}
+
+message UpdateSimulatorResponse {}

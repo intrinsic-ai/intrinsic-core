@@ -30,7 +30,7 @@
 namespace intrinsic::geo {
 
 absl::StatusOr<std::string> GenerateFingerprint(const Geometry& geometry) {
-  absl::MutexLock lock(geometry.fingerprint_mutex_);
+  const absl::MutexLock lock(geometry.fingerprint_mutex_);
   if (geometry.fingerprint_.empty()) {
     INTR_ASSIGN_OR_RETURN(auto proto, ToInlinedProto(geometry));
     geometry.fingerprint_ = absl::StrCat(

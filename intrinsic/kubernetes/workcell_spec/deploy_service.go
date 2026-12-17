@@ -21,6 +21,7 @@ import (
 	"maps"
 	"path"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -33,6 +34,7 @@ import (
 	"intrinsic/assets/errors/report"
 	"intrinsic/assets/idutils"
 	"intrinsic/assets/instances/instanceconversion"
+	"intrinsic/assets/solutions/solutionvalidate"
 	"intrinsic/assets/viewutils"
 	"intrinsic/config/applicationview"
 	"intrinsic/config/convertrunnables"
@@ -64,6 +66,7 @@ import (
 	icpb "intrinsic/assets/proto/v1/instance_config_go_proto"
 	solutiondeploymentpb "intrinsic/assets/proto/v1/solution_deployment_go_proto"
 	solutionpb "intrinsic/assets/proto/v1/solution_go_proto"
+	svpb "intrinsic/assets/proto/v1/solution_validation_policy_go_proto"
 	conductorgrpcpb "intrinsic/conductor/proto/conductor_go_proto"
 	conductorpb "intrinsic/conductor/proto/conductor_go_proto"
 	apb "intrinsic/config/proto/application_go_proto"
@@ -90,7 +93,7 @@ import (
 	aspb "intrinsic/storage/hot_shared_state/proto/application_service_go_proto"
 	csgrpcpb "intrinsic/storage/hot_shared_state/proto/v1/cluster_service_go_proto"
 	cspb "intrinsic/storage/hot_shared_state/proto/v1/cluster_service_go_proto"
-	owupb "intrinsic/world/public/proto/object_world_updates_go_proto"
+	owupb "intrinsic/world/proto/object_world_updates_go_proto"
 
 	lropb "cloud.google.com/go/longrunning/autogen/longrunningpb"
 	"google.golang.org/protobuf/types/known/emptypb"
@@ -480,8 +483,13 @@ func (s *DeployService) DeployApplication(ctx context.Context, req *deploypb.Dep
 		trace.StringAttribute("cluster", s.clusterInfo.Name),
 	)
 
+	rule, err := severityRule(svpb.SolutionValidationPolicy_SOLUTION_VALIDATION_POLICY_UNSPECIFIED, svpb.SolutionValidationPolicy_SOLUTION_VALIDATION_POLICY_RECOVERABLE)
+	if err != nil {
+		return nil, err
+	}
+
 	if branchName := req.GetApplication().GetMetadata().GetName(); branchName != "" {
-		op, err := s.scheduleVersionedSolution(ctx, branchName, req.GetApplication().GetOperationMode(), true /* allowRunning */, solutiondeploymentpb.SolutionDeploymentView_SOLUTION_DEPLOYMENT_VIEW_UNSPECIFIED)
+		op, err := s.scheduleVersionedSolution(ctx, branchName, req.GetApplication().GetOperationMode(), true /* allowRunning */, solutiondeploymentpb.SolutionDeploymentView_SOLUTION_DEPLOYMENT_VIEW_UNSPECIFIED, rule)
 		if err != nil {
 			return nil, err
 		}
@@ -494,9 +502,9 @@ func (s *DeployService) DeployApplication(ctx context.Context, req *deploypb.Dep
 
 	log.InfoContext(ctx, "Solution is not a branch.  No save data will be retrieved.")
 	var validateDependencies deployValidator = func(ctx context.Context, app *apb.Application, rts map[string]*rtrpb.ResourceTypeRuntime) error {
-		if _, err := s.validateDependencies(ctx, app, rts); err != nil {
+		if _, err := s.validateDependencies(ctx, app, rts, rule, codes.InvalidArgument); err != nil {
 			log.ErrorContextf(ctx, "dependency validation failed in DeployApplication: %v", err)
-			return status.Errorf(codes.FailedPrecondition, "dependency validation failed when deploying the Solution: %v", err)
+			return err
 		}
 		return nil
 	}
@@ -526,6 +534,10 @@ type deployOpts struct {
 	// appDeploymentID is the app_deployment_id to use for the deployment.
 	// If empty, a new app_deployment_id is generated.
 	appDeploymentID string
+	// Whether the solution being deployed is a saved solution.
+	// This is a temporary flag to allow backwards compatibility with existing
+	// saved solutions when making changes to the deployment process.
+	savedSolution bool
 }
 
 func (s *DeployService) deployApplication(
@@ -576,6 +588,7 @@ func (s *DeployService) deployApplication(
 	}
 
 	// After normalizeApp, all assets are in the resource set.
+	var configIncompatibilities []string
 	for _, ri := range app.GetResources().GetResourceInstances() {
 		idVersion, err := idutils.IDOrIDVersionProtoFrom(ri.GetTypeIdVersion())
 		if err != nil {
@@ -588,6 +601,28 @@ func (s *DeployService) deployApplication(
 		// Ensure the Asset instance name is not reserved.
 		if err := platform.ValidateInstanceNameNotReserved(ri.GetName()); err != nil {
 			return nil, err
+		}
+
+		if ri.GetConfiguration() != nil {
+			rt, ok := rts[ri.GetTypeIdVersion()]
+			if !ok {
+				// This check should have been caught earlier, and should ideally never happen.
+				return nil, status.Errorf(codes.Internal, "Asset instance %q requires Asset %q which is not found in the solution", ri.GetName(), ri.GetTypeIdVersion())
+			}
+			assetConfigMsgName := rt.GetServiceDef().GetConfigMessageFullName()
+			if assetConfigMsgName == "" && rt.GetServiceDef() != nil && rt.GetDefaultConfiguration() != nil {
+				assetConfigMsgName = string(rt.GetDefaultConfiguration().MessageName())
+			}
+			instanceConfigMsgName := string(ri.GetConfiguration().MessageName())
+			if assetConfigMsgName != instanceConfigMsgName {
+				configIncompatibilities = append(configIncompatibilities, fmt.Sprintf("%q expects %q, got %q", ri.GetName(), assetConfigMsgName, instanceConfigMsgName))
+			}
+		}
+	}
+	if len(configIncompatibilities) > 0 {
+		log.ErrorContextf(ctx, "Solution contains Asset instances with invalid configuration message types: %s", strings.Join(configIncompatibilities, "; "))
+		if !opts.savedSolution {
+			return nil, status.Errorf(codes.InvalidArgument, "solution contains Asset instances with invalid configuration message types: %s", strings.Join(configIncompatibilities, "; "))
 		}
 	}
 
@@ -953,14 +988,18 @@ func (s *DeployService) CreateSolutionDeploymentFromVersionedSolution(ctx contex
 	} else {
 		req.View = view
 	}
-	op, err := s.scheduleVersionedSolution(ctx, req.GetSolutionId(), req.GetOperationMode(), false /* allowRunning */, req.GetView())
+	rule, err := severityRule(req.GetValidationPolicy(), svpb.SolutionValidationPolicy_SOLUTION_VALIDATION_POLICY_RECOVERABLE)
+	if err != nil {
+		return nil, err
+	}
+	op, err := s.scheduleVersionedSolution(ctx, req.GetSolutionId(), req.GetOperationMode(), false /* allowRunning */, req.GetView(), rule)
 	if err != nil {
 		return nil, err
 	}
 	return op.Proto(), nil
 }
 
-func (s *DeployService) scheduleVersionedSolution(ctx context.Context, solutionID string, operationMode opmodepb.OperationMode, allowRunning bool, view solutiondeploymentpb.SolutionDeploymentView) (*operations.Operation, error) {
+func (s *DeployService) scheduleVersionedSolution(ctx context.Context, solutionID string, operationMode opmodepb.OperationMode, allowRunning bool, view solutiondeploymentpb.SolutionDeploymentView, rule report.SeverityRule) (*operations.Operation, error) {
 	op := operations.New(&lropb.Operation{
 		Name: path.Join(deploymentPrefix, "create-from-versioned-solution", newOperationName()),
 	})
@@ -1006,10 +1045,10 @@ func (s *DeployService) scheduleVersionedSolution(ctx context.Context, solutionI
 		app.Metadata.SolutionDeploymentId = newSolutionDeploymentID()
 
 		var validateDependencies deployValidator = func(ctx context.Context, app *apb.Application, rts map[string]*rtrpb.ResourceTypeRuntime) error {
-			es, err := s.validateDependencies(ctx, app, rts)
+			es, err := s.validateDependencies(ctx, app, rts, rule, codes.FailedPrecondition)
 			if err != nil {
 				log.ErrorContextf(ctx, "dependency validation failed in CreateSolutionDeploymentFromVersionedSolution: %v", err)
-				return status.Errorf(codes.FailedPrecondition, "dependency validation failed when deploying the Solution: %v", err)
+				return err
 			} else if es != nil {
 				metadata := &solutiondeploymentpb.CreateSolutionDeploymentFromVersionedSolutionMetadata{
 					Warnings: es,
@@ -1021,7 +1060,8 @@ func (s *DeployService) scheduleVersionedSolution(ctx context.Context, solutionI
 			return nil
 		}
 		solutionDeployment, err := s.deployApplication(ctx, app, ms.GetSideloadedResourceTypes(), ms.GetSideloadedParameterizableBehaviorTrees(), deployOpts{
-			validate: validateDependencies,
+			validate:      validateDependencies,
+			savedSolution: true,
 		})
 		if err != nil {
 			return nil, err
@@ -1074,6 +1114,11 @@ func (s *DeployService) UpdateSolutionDeployment(ctx context.Context, req *solut
 		return nil, err
 	} else {
 		req.View = view
+	}
+
+	rule, err := severityRule(req.GetValidationPolicy(), svpb.SolutionValidationPolicy_SOLUTION_VALIDATION_POLICY_STRICT)
+	if err != nil {
+		return nil, err
 	}
 
 	op := operations.New(&lropb.Operation{
@@ -1133,10 +1178,10 @@ func (s *DeployService) UpdateSolutionDeployment(ctx context.Context, req *solut
 		}
 
 		var validateDependencies deployValidator = func(ctx context.Context, app *apb.Application, rts map[string]*rtrpb.ResourceTypeRuntime) error {
-			es, err := s.validateDependencies(ctx, app, rts)
+			es, err := s.validateDependencies(ctx, app, rts, rule, codes.InvalidArgument)
 			if err != nil {
 				log.ErrorContextf(ctx, "dependency validation failed in UpdateSolutionDeployment: %v", err)
-				return status.Errorf(codes.FailedPrecondition, "dependency validation failed when deploying the Solution: %v", err)
+				return err
 			} else if es != nil {
 				metadata := &solutiondeploymentpb.UpdateSolutionDeploymentMetadata{
 					Warnings: es,
@@ -1256,8 +1301,31 @@ func basicSolutionView(solution *solutionpb.Solution) *solutionpb.Solution {
 	}
 }
 
-func (s *DeployService) validateDependencies(ctx context.Context, app *apb.Application, rts map[string]*rtrpb.ResourceTypeRuntime) (*espb.ExtendedStatus, error) {
-	r := report.New(report.AsWarningIfType[error]())
+// severityRule returns the severity rule for the requested Solution validation policy, falling
+// back to a default if unspecified. Returns an InvalidArgument error if the policy is not
+// supported.
+func severityRule(p, defaultPolicy svpb.SolutionValidationPolicy) (report.SeverityRule, error) {
+	if p == svpb.SolutionValidationPolicy_SOLUTION_VALIDATION_POLICY_UNSPECIFIED {
+		p = defaultPolicy
+	}
+	if p == svpb.SolutionValidationPolicy_SOLUTION_VALIDATION_POLICY_UNSPECIFIED {
+		return nil, status.Errorf(codes.InvalidArgument, "invalid solution validation policy: %v", p)
+	}
+	rule, err := solutionvalidate.SeverityRuleFor(p)
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "invalid solution validation policy: %v", err)
+	}
+	return rule, nil
+}
+
+// validateDependencies validates Asset dependencies.
+//
+// It returns an ExtendedStatus describing any validation issues that the given rule classifies as
+// warnings. If validation fails, or finds issues that rule classifies as errors, it returns an
+// error with gRPC code errCode and the error carries an ExtendedStatus detail
+// describing those issues.
+func (s *DeployService) validateDependencies(ctx context.Context, app *apb.Application, rts map[string]*rtrpb.ResourceTypeRuntime, rule report.SeverityRule, errCode codes.Code) (*espb.ExtendedStatus, error) {
+	r := report.New(report.WithSeverityRule(rule))
 	sc, err := runtimegraph.NewSolutionContext(ctx, app.GetResources().GetResourceInstances(), slices.Collect(maps.Values(rts)), runtimegraph.WithPlatformRuntime())
 	if err != nil {
 		// TODO(b/536078799): As a temporary measure, we only log the errors here instead of fatally
@@ -1266,14 +1334,18 @@ func (s *DeployService) validateDependencies(ctx context.Context, app *apb.Appli
 		log.ErrorContextf(ctx, "failed to create solution context: %v", err)
 		return nil, nil
 	}
-	if err := graph.ValidateAll(ctx, sc, graph.WithReport(r)); err != nil {
-		return nil, err
+	if err := graph.ValidateAll(sc, graph.WithReport(r)); err != nil {
+		return nil, status.Errorf(errCode, "dependency validation failed when deploying the Solution: %v", err)
 	}
-	if len(r.Warnings()) > 0 {
-		extStatus := r.ToExtendedStatus(
-			report.WithTitlePrefix("Validation errors during Solution deployment"),
-		)
-		return extStatus.Proto(), nil
+	extStatus := r.ToExtendedStatus(
+		report.WithTitlePrefix("Validation errors during Solution deployment"),
+		report.WithGrpcCode(errCode),
+	)
+	if extStatus == nil {
+		return nil, nil
 	}
-	return nil, nil
+	if len(r.Errors()) > 0 {
+		return nil, extStatus.Err()
+	}
+	return extStatus.Proto(), nil
 }

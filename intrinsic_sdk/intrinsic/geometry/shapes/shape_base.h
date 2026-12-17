@@ -69,6 +69,10 @@ class ShapeBase {
 
  protected:
   explicit ShapeBase(ShapeType type) : type_(type) {}
+  ShapeBase(const ShapeBase&) = default;
+  ShapeBase& operator=(const ShapeBase&) = default;
+  ShapeBase(ShapeBase&&) noexcept = default;
+  ShapeBase& operator=(ShapeBase&&) noexcept = default;
 
   ShapeType type_;
 };

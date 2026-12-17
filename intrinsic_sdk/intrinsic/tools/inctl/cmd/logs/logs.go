@@ -23,14 +23,17 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"time"
 
 	"intrinsic/assets/cmdutils"
 	"intrinsic/assets/idutils"
+	"intrinsic/tools/inctl/auth/auth"
 	"intrinsic/tools/inctl/cmd/root"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"golang.org/x/sync/errgroup"
+	"google.golang.org/grpc"
 	"google.golang.org/protobuf/encoding/prototext"
 
 	srvpb "intrinsic/assets/services/proto/service_manifest_go_proto"
@@ -84,34 +87,52 @@ var (
 
 	localViper = viper.New()
 	cmdFlags   = cmdutils.NewCmdFlagsWithViper(localViper)
+
+	// LogsCmd is the parent `inctl logs` command.
+	LogsCmd = showLogs
 )
+
+// DialClusterWithContext opens a gRPC connection to the cluster resolved from
+// k8sContext, using the shared org/project flags for auth and lookup.
+func DialClusterWithContext(ctx context.Context, k8sContext string) (*grpc.ClientConn, error) {
+	clusterName, err := getClusterName(ctx, &cmdParams{
+		projectName: cmdFlags.GetFlagProject(),
+		org:         cmdFlags.GetFlagOrganization(),
+		context:     k8sContext,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("could not resolve cluster name: %w", err)
+	}
+	conn, err := auth.NewCloudConnection(ctx, auth.WithFlagValues(localViper), auth.WithCluster(clusterName))
+	if err != nil {
+		return nil, fmt.Errorf("failed to create cloud connection: %w", err)
+	}
+	return conn, nil
+}
 
 type targetInfo struct {
 	resourceType resourceType
 	resourceID   string
 }
 
-func runLogsCmd(cmd *cobra.Command, args []string) error {
-	verboseDebug = cmdFlags.GetBool(keyHiddenDebug)
-	verboseOut = cmd.OutOrStderr()
-
-	skillIDs, _ := cmd.Flags().GetStringSlice(keyTypeSkill)
-	serviceNames, _ := cmd.Flags().GetStringSlice(keyTypeService)
-	var assetNames []string
-
-	assetNames, _ = cmd.Flags().GetStringSlice(keyTypeAsset)
-
-
-	if len(skillIDs) == 0 && len(serviceNames) == 0 && len(assetNames) == 0 {
-		cmd.PrintErrln("Error: at least one target must be specified.")
-		return cmd.Help()
+func splitFlagTargets(cmd *cobra.Command, flagName string) []string {
+	raw, _ := cmd.Flags().GetStringSlice(flagName)
+	var out []string
+	for _, item := range raw {
+		out = append(out, strings.Fields(item)...)
 	}
+	return out
+}
+
+func resolveLogTargets(cmd *cobra.Command) ([]targetInfo, error) {
+	skillIDs := splitFlagTargets(cmd, keyTypeSkill)
+	serviceNames := splitFlagTargets(cmd, keyTypeService)
 
 	var targets []targetInfo
 	for _, id := range skillIDs {
 		resourceID, err := getResourceID(rtSkill, id)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		targets = append(targets, targetInfo{resourceType: rtSkill, resourceID: resourceID})
 	}
@@ -119,25 +140,52 @@ func runLogsCmd(cmd *cobra.Command, args []string) error {
 		targets = append(targets, targetInfo{resourceType: rtService, resourceID: name})
 	}
 
+	assetNames := splitFlagTargets(cmd, keyTypeAsset)
 	for _, name := range assetNames {
 		resourceID, err := getResourceID(rtAsset, name)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		targets = append(targets, targetInfo{resourceType: rtAsset, resourceID: resourceID})
 	}
 
+	return targets, nil
+}
 
-	ctx, cancelFx := signal.NotifyContext(cmd.Context(), os.Interrupt, os.Kill)
+func runLogsCmd(cmd *cobra.Command, args []string) error {
+	verboseDebug = cmdFlags.GetBool(keyHiddenDebug)
+	verboseOut = cmd.OutOrStderr()
+
+	targets, err := resolveLogTargets(cmd)
+	if err != nil {
+		return err
+	}
+	if len(targets) == 0 {
+		_ = cmd.Usage()
+		return errors.New("at least one target must be specified")
+	}
+
+	sigCtx, cancelFx := signal.NotifyContext(cmd.Context(), os.Interrupt, os.Kill)
 	defer cancelFx()
+	cmdTimeout, err := parseCommandTimeout(cmdFlags.GetString(keyTimeout))
+	if err != nil {
+		return err
+	}
+	timeoutCtx := sigCtx
+	if cmdTimeout > 0 {
+		var cancelTimeout context.CancelFunc
+		timeoutCtx, cancelTimeout = context.WithTimeout(sigCtx, cmdTimeout)
+		defer cancelTimeout()
+	}
 
-	group, ctx := errgroup.WithContext(ctx)
+	group, ctx := errgroup.WithContext(timeoutCtx)
 
 	// If multiple targets are passed, enable --prefix_id by default.
 	prefixID := cmdFlags.GetBool(keyPrefixID)
 	if !cmd.Flag(keyPrefixID).Changed && len(targets) > 1 {
 		prefixID = true
 	}
+	follow := cmdFlags.GetBool(keyFollow)
 
 	// Iterate over all targets and read logs from each of them in parallel.
 	// TODO(b/452702646): Add a target check before the loop
@@ -145,7 +193,7 @@ func runLogsCmd(cmd *cobra.Command, args []string) error {
 		target := target // capture range variable
 		group.Go(func() error {
 			params := &cmdParams{
-				follow:        cmdFlags.GetBool(keyFollow),
+				follow:        follow,
 				timestamps:    cmdFlags.GetBool(keyTimestamps),
 				tailLines:     cmdFlags.GetInt(keyTailLines),
 				projectName:   cmdFlags.GetFlagProject(),
@@ -165,7 +213,7 @@ func runLogsCmd(cmd *cobra.Command, args []string) error {
 	}
 
 	if err := group.Wait(); err != nil {
-		if errors.Is(err, context.DeadlineExceeded) {
+		if follow && errors.Is(timeoutCtx.Err(), context.DeadlineExceeded) && errors.Is(err, context.DeadlineExceeded) {
 			cmd.PrintErrln("[inctl] Command timeout reached. Increase the --timeout or use --timeout=0 for infinite streaming. Exiting.")
 			return nil
 		}
@@ -173,6 +221,21 @@ func runLogsCmd(cmd *cobra.Command, args []string) error {
 		os.Exit(1) // we are doing custom exit, as we are doing custom error handling
 	}
 	return nil
+}
+
+func parseCommandTimeout(raw string) (time.Duration, error) {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" || trimmed == "0" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(trimmed)
+	if err != nil {
+		return 0, fmt.Errorf("invalid --%s value %q: %w", keyTimeout, raw, err)
+	}
+	if d < 0 {
+		return 0, fmt.Errorf("invalid --%s value %q: must be >= 0", keyTimeout, raw)
+	}
+	return d, nil
 }
 
 func getResourceID(resType resourceType, target string) (string, error) {

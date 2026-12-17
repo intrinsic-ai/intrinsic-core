@@ -20,7 +20,6 @@ import (
 	"os"
 	"strings"
 
-	env "intrinsic/config/environments"
 	"intrinsic/tools/inctl/auth/auth"
 	"intrinsic/tools/inctl/config/config" 
 	"intrinsic/tools/inctl/util/color"    
@@ -122,8 +121,7 @@ func makeOrgNotFound(inner error, org string) error {
 		for _, candidate := range orgs {
 			target := candidate
 			if !hasAt {
-				parts := strings.Split(candidate, "@")
-				target = parts[0]
+				target, _ = ParseOrg(candidate)
 			}
 			if editDistance(org, target) < 3 {
 				candidates = append(candidates, candidate)
@@ -174,23 +172,9 @@ func viprOrConfigOrg(vipr *viper.Viper, viprKey string) string {
 // ValidateEnvironment validates the environment value in a cobra command.
 func ValidateEnvironment(vipr *viper.Viper) error {
 	e := vipr.GetString(KeyEnvironment)
-
-	switch e {
-	case env.Prod, env.Staging, env.Dev, "":
-		// Valid environments
-	default:
-		return fmt.Errorf("invalid --%s value %q. It must be one of %v", KeyEnvironment, e, strings.Join(env.All, ", "))
+	if e != "" && !auth.IsValidEnv(e) {
+		return fmt.Errorf("invalid --%s value %q. It must be one of %v", KeyEnvironment, e, strings.Join(auth.AllEnvs, ", "))
 	}
-
-	// If a project is explicitly set, check if it's a known central project
-	// and reject contradicting explicit environment values.
-	project := vipr.GetString(KeyProject)
-	if e != "" && project != "" {
-		if inferred := env.FromAnyProject(project); inferred != e && env.IsKnownProject(project) {
-			return fmt.Errorf("environment mismatch: explicitly provided environment %q contradicts environment %q inferred from project name %q", e, inferred, project)
-		}
-	}
-
 	return nil
 }
 
@@ -219,18 +203,11 @@ func ResolveOrg(requestedOrg string) (auth.OrgInfo, error) {
 		return auth.OrgInfo{}, fmt.Errorf("list orgs: %w", err)
 	}
 
-	reqShort := requestedOrg
-	var reqProject string
-	if strings.Contains(requestedOrg, "@") {
-		parts := strings.Split(requestedOrg, "@")
-		reqShort = parts[0]
-		reqProject = parts[1]
-	}
-
+	reqShort, reqProject := ParseOrg(requestedOrg)
 	var matches []auth.OrgInfo
 	for _, candidate := range orgs {
-		parts := strings.Split(candidate, "@")
-		if parts[0] == reqShort {
+		candShort, _ := ParseOrg(candidate)
+		if candShort == reqShort {
 			info, err := authStore.ReadOrgInfo(candidate)
 			if err == nil {
 				if reqProject == "" || info.Project == reqProject {
@@ -251,6 +228,24 @@ func ResolveOrg(requestedOrg string) (auth.OrgInfo, error) {
 		return auth.OrgInfo{}, fmt.Errorf("organization %q is ambiguous. Please specify one of the following fully-qualified organizations: %s", requestedOrg, strings.Join(options, ", "))
 	}
 	return matches[0], nil
+}
+
+// ResolveOrgAndProject resolves an organization string (in the format "org@project"
+// or a stored short name "org") into its organization name and GCP project name.
+// If the project is not specified in the string, it is looked up in the local auth store.
+func ResolveOrgAndProject(org string) (orgName, projectName string, err error) {
+	orgName, projectName = ParseOrg(org)
+	if orgName == "" {
+		return "", "", fmt.Errorf("organization name is required")
+	}
+	if projectName != "" {
+		return orgName, projectName, nil
+	}
+	resolved, err := ResolveOrg(org)
+	if err != nil {
+		return "", "", err
+	}
+	return resolved.Organization, resolved.Project, nil
 }
 
 // preRunOrganizationOptional provides the organization/project flag handling as PersistentPreRunE
@@ -288,13 +283,13 @@ func validateProjectOrg(cmd *cobra.Command, vipr *viper.Viper, enableOrgExistsCh
 
 	// Cleanup the org parameter, it could be org@project.
 	// The full name is only required to lookup the correct project. So we can clean it up here
-	parts := strings.Split(org, "@")
+	orgName, projectName := ParseOrg(org)
 
-	orgFlag.Value.Set(parts[0])
-	vipr.Set(KeyOrganization, parts[0])
-	if len(parts) > 1 {
-		projectFlag.Value.Set(parts[1])
-		vipr.Set(KeyProject, parts[1])
+	orgFlag.Value.Set(orgName)
+	vipr.Set(KeyOrganization, orgName)
+	if projectName != "" {
+		projectFlag.Value.Set(projectName)
+		vipr.Set(KeyProject, projectName)
 	}
 
 	if !enableOrgExistsCheck() {
@@ -309,6 +304,22 @@ func validateProjectOrg(cmd *cobra.Command, vipr *viper.Viper, enableOrgExistsCh
 
 	projectFlag.Value.Set(resolved.Project)
 	vipr.Set(KeyProject, resolved.Project)
+	if vipr.GetString(KeyEnvironment) == "" {
+		var resolvedEnv string
+		if auth.IsValidEnv(resolved.Environment) {
+			resolvedEnv = resolved.Environment
+		} else if resolved.Project != "" {
+			if env, ok := authStore.LookupProjectEnv(resolved.Project); ok {
+				resolvedEnv = env
+			}
+		}
+		if resolvedEnv != "" {
+			if envFlag := cmd.PersistentFlags().Lookup(KeyEnvironment); envFlag != nil {
+				envFlag.Value.Set(resolvedEnv)
+			}
+			vipr.Set(KeyEnvironment, resolvedEnv)
+		}
+	}
 
 	return nil
 }
@@ -376,8 +387,8 @@ func WrapCmdOptional(cmd *cobra.Command, vipr *viper.Viper, options ...WrapCmdOp
 	cmd.PersistentFlags().StringP(KeyOrganization, "", "",
 		`The Intrinsic organization to use. You can set the environment variable
 	INTRINSIC_ORG=organization to set a default organization.`)
-	envUsage := fmt.Sprintf("Auth environment to use. This should be one of %v. The environment is automatically inferred from the project by default, or explicitly defaults to %q if the project is unknown. "+
-		"Each cloud project is associated with exactly one environment.", strings.Join(env.All, ", "), env.Prod)
+	envUsage := fmt.Sprintf("Auth environment to use. This should be one of %v. The environment is read from local login metadata by default, or defaults to %q if unknown. "+
+		"Each cloud project is associated with exactly one environment.", strings.Join(auth.AllEnvs, ", "), auth.EnvProd)
 	cmd.PersistentFlags().String(KeyEnvironment, "", envUsage)
 	_ = cmd.PersistentFlags().MarkHidden(KeyEnvironment)
 	oldPreRunE := cmd.PersistentPreRunE
@@ -462,13 +473,19 @@ func QualifiedOrg(projectName, orgName string) string {
 	return fmt.Sprintf("%s@%s", orgName, projectName)
 }
 
+// ParseOrg splits an organization string in the format "org@project" or "org"
+// into the organization name and project name. Returns an empty project name if
+// no project is specified.
+func ParseOrg(org string) (orgName, projectName string) {
+	orgName, projectName, _ = strings.Cut(org, "@")
+	return orgName, projectName
+}
+
 // ProjectFromOrg extracts the project name from an organization string in the
 // format "org@project". Returns an empty string if no project is specified.
 func ProjectFromOrg(org string) string {
-	if idx := strings.Index(org, "@"); idx != -1 && idx+1 < len(org) {
-		return org[idx+1:]
-	}
-	return ""
+	_, project := ParseOrg(org)
+	return project
 }
 
 // GetProject determines the GCP project from flags, environment variables, or CLI arguments.

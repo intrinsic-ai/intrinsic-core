@@ -19,11 +19,12 @@
 #include <utility>
 
 #include "absl/log/log.h"
+#include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
 #include "grpcpp/channel.h"
 #include "grpcpp/client_context.h"
-#include "intrinsic/assets/dependencies/utils.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/assets/proto/installed_assets.grpc.pb.h"
 #include "intrinsic/assets/proto/v1/resolved_dependency.pb.h"
 #include "intrinsic/connect/cc/grpc/channel.h"
@@ -36,25 +37,41 @@
 
 namespace intrinsic {
 
-absl::StatusOr<std::unique_ptr<motion_planning::MotionPlannerClient>>
+// LINT.IfChange(motion_planner_channel_args)
+std::unique_ptr<assets::dependencies::ChannelFactory>
+DefaultMotionPlannerChannelFactory() {
+  return std::make_unique<assets::dependencies::DefaultChannelFactory>(
+      connect::UnlimitedMessageSizeGrpcChannelArgs());
+}
+// LINT.ThenChange(//intrinsic_sdk/intrinsic/assets/dependencies/cached_channel_factory.cc:shared_cached_channel_factory_unlimited_message_size)
+
+absl::StatusOr<motion_planning::MotionPlannerClient>
 GetMotionPlannerServiceAssetClient(
     std::string_view world_id,
     const intrinsic_proto::assets::v1::ResolvedDependency& mps_dependency) {
+  return GetMotionPlannerServiceAssetClient(
+      world_id, mps_dependency, *DefaultMotionPlannerChannelFactory());
+}
+
+absl::StatusOr<motion_planning::MotionPlannerClient>
+GetMotionPlannerServiceAssetClient(
+    std::string_view world_id,
+    const intrinsic_proto::assets::v1::ResolvedDependency& mps_dependency,
+    const assets::dependencies::ChannelFactory& channel_factory) {
   if (mps_dependency.interfaces().empty()) {
-    // TODO(b/524634328): Remove the fallback logic from the Skills.
-    return nullptr;
+    return absl::FailedPreconditionError(
+        "Could not find a motion planner service asset!");
   }
   // Try to connect to the `MotionPlannerService` (MPS) Asset.
-  INTR_ASSIGN_OR_RETURN(std::shared_ptr<grpc::Channel> channel,
-                        assets::dependencies::Connect(
-                            mps_dependency, kMotionPlannerServiceInterface,
-                            connect::UnlimitedMessageSizeGrpcChannelArgs()));
+  INTR_ASSIGN_OR_RETURN(
+      std::shared_ptr<grpc::Channel> channel,
+      channel_factory.Connect(mps_dependency, kMotionPlannerServiceInterface));
   INTR_RETURN_IF_ERROR(intrinsic::connect::WaitForChannelReady(channel));
 
   LOG(INFO) << "MotionPlannerService Asset was successfully retrieved... "
                "Creating MotionPlannerClient...";
-  return std::make_unique<motion_planning::MotionPlannerClient>(
-      std::string(world_id), std::make_shared<Channel>(channel));
+  return motion_planning::MotionPlannerClient(
+      world_id, std::make_shared<Channel>(channel));
 }
 
 absl::StatusOr<std::string> GetInstalledMotionPlannerServiceAssetVersion(

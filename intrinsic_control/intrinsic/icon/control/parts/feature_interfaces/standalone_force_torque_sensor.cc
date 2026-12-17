@@ -96,6 +96,13 @@ RealtimeStatus StandaloneForceTorqueSensorFeature::ReadStatus(
 
   Wrench wrench_at_ft = Wrench::ZERO;
 
+  // Reset the constant-readings counter before updating taring_state_.completed
+  // so 1-cycle tares (which start and finish within the same cycle) also clear
+  // any residual count.
+  if (!taring_state_.completed) {
+    constant_readings_counter_.Reset();
+  }
+
   // Store the "taring completed" state if completed.
   taring_state_.completed = force_torque_status_handle_->retare_completed();
 
@@ -120,6 +127,10 @@ RealtimeStatus StandaloneForceTorqueSensorFeature::ReadStatus(
           ". This indicates a possible FT-sensor failure, will raise an "
           "error in force_sensor_status."));
     }
+  } else {
+    // Clear any accumulated count while the sensor is disabled or taring so
+    // residual readings do not carry over and trip a fault upon re-enabling.
+    constant_readings_counter_.Reset();
   }
 
   // This updates wrench_at_ft_unprocessed to the current reading.
@@ -150,6 +161,11 @@ RealtimeStatus StandaloneForceTorqueSensorFeature::ApplyCommand(
 
   force_torque_command_handle_.UpdatedAt(Clock::now());
 
+  return OkStatus();
+}
+
+RealtimeStatus StandaloneForceTorqueSensorFeature::Reset() {
+  constant_readings_counter_.Reset();
   return OkStatus();
 }
 

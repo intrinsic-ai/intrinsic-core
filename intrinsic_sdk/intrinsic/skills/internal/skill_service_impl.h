@@ -25,6 +25,7 @@
 
 #include "absl/base/thread_annotations.h"
 #include "absl/container/flat_hash_map.h"
+#include "absl/container/flat_hash_set.h"
 #include "absl/functional/any_invocable.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -39,7 +40,6 @@
 #include "grpcpp/server_context.h"
 #include "grpcpp/support/status.h"
 #include "intrinsic/geometry/storage/geometry_library.h"  
-#include "intrinsic/motion_planning/proto/v1/motion_planner_service.grpc.pb.h"
 #include "intrinsic/skills/cc/skill_canceller.h"
 #include "intrinsic/skills/cc/skill_interface.h"
 #include "intrinsic/skills/internal/runtime_data.h"
@@ -182,8 +182,20 @@ class SkillOperationCleaner {
 // A collection of skill operations.
 class SkillOperations {
  public:
-  // Adds an operation to the collection.
-  absl::Status Add(std::shared_ptr<SkillOperation> operation)
+  // Reserves an operation name before starting execution.
+  //
+  // Prevents concurrent callers from observing an unstarted operation via
+  // Get/Clear while still enforcing name uniqueness and cache capacity.
+  absl::Status Reserve(absl::string_view name)
+      ABSL_LOCKS_EXCLUDED(update_mutex_);
+
+  // Publishes a previously reserved and started operation and starts watching
+  // it for cleanup when it finishes.
+  absl::Status Commit(std::shared_ptr<SkillOperation> operation)
+      ABSL_LOCKS_EXCLUDED(update_mutex_);
+
+  // Releases a reserved operation name if startup failed.
+  void ReleaseReservation(absl::string_view name)
       ABSL_LOCKS_EXCLUDED(update_mutex_);
 
   // Gets an operation by name.
@@ -206,9 +218,13 @@ class SkillOperations {
   // finished operation whenever operations_ is full.
   std::vector<std::string> operation_names_ ABSL_GUARDED_BY(update_mutex_);
 
-  // Map from operation name to operation. Limited in `Add` to have at most
-  // kMaxNumOperations elements.
+  // Map from operation name to operation. Limited in `Reserve` to have at most
+  // kMaxNumOperations elements (including reserved names).
   absl::flat_hash_map<std::string, std::shared_ptr<SkillOperation>> operations_
+      ABSL_GUARDED_BY(update_mutex_);
+
+  // Operation names reserved before startup completes.
+  absl::flat_hash_set<std::string> reserved_names_
       ABSL_GUARDED_BY(update_mutex_);
 
   SkillOperationCleaner cleaner_;
@@ -268,8 +284,6 @@ class RequestWatcher {
 class SkillProjectorServiceImpl
     : public intrinsic_proto::skills::Projector::Service {
   using ObjectWorldService = ::intrinsic_proto::world::ObjectWorldService;
-  using MotionPlannerService =
-      ::intrinsic_proto::motion_planning::v1::MotionPlannerService;
 
  public:
   // All of the given references will be kept for the lifetime of the created
@@ -279,9 +293,7 @@ class SkillProjectorServiceImpl
 
       GeometryLibrary& geometry_library,
 
-      std::shared_ptr<ObjectWorldService::StubInterface> object_world_service,
-      std::shared_ptr<MotionPlannerService::StubInterface>
-          motion_planner_service);
+      std::shared_ptr<ObjectWorldService::StubInterface> object_world_service);
 
   grpc::Status GetFootprint(
       grpc::ServerContext* context,
@@ -293,7 +305,6 @@ class SkillProjectorServiceImpl
       const intrinsic_proto::skills::GetFootprintRequest& request);
 
   std::shared_ptr<ObjectWorldService::StubInterface> object_world_service_;
-  std::shared_ptr<MotionPlannerService::StubInterface> motion_planner_service_;
 
   GeometryLibrary& geometry_library_;
 
@@ -308,8 +319,6 @@ class SkillProjectorServiceImpl
 class SkillExecutorServiceImpl
     : public intrinsic_proto::skills::Executor::Service {
   using ObjectWorldService = ::intrinsic_proto::world::ObjectWorldService;
-  using MotionPlannerService =
-      ::intrinsic_proto::motion_planning::v1::MotionPlannerService;
 
  public:
   // All of the given references will be kept for the lifetime of the created
@@ -324,8 +333,6 @@ class SkillExecutorServiceImpl
 
       std::shared_ptr<grpc::Channel> world_service_channel,
       std::shared_ptr<ObjectWorldService::StubInterface> object_world_service,
-      std::shared_ptr<MotionPlannerService::StubInterface>
-          motion_planner_service,
       RequestWatcher* request_watcher = nullptr);
 
   ~SkillExecutorServiceImpl() override;
@@ -360,17 +367,12 @@ class SkillExecutorServiceImpl
                                google::protobuf::Empty* result) override;
 
  private:
-  absl::StatusOr<std::shared_ptr<internal::SkillOperation>> MakeOperation(
-      absl::string_view name, absl::string_view skill_name,
-      grpc::ServerContext* context);
-
   SkillRepository& skill_repository_;
 
   GeometryLibrary& geometry_library_;
 
   std::shared_ptr<grpc::Channel> world_service_channel_;
   std::shared_ptr<ObjectWorldService::StubInterface> object_world_service_;
-  std::shared_ptr<MotionPlannerService::StubInterface> motion_planner_service_;
 
   RequestWatcher* request_watcher_;
 

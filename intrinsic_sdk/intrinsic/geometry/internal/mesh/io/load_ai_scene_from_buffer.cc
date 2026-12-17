@@ -29,12 +29,13 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
-#include "assimp/IOSystem.hpp"
+#include "absl/strings/string_view.h"
 #include "assimp/SceneCombiner.h"
 #include "assimp/config.h"
 #include "assimp/mesh.h"
 #include "assimp/scene.h"
 #include "intrinsic/eigenmath/types.h"
+#include "intrinsic/geometry/internal/mesh/io/check_gltf_binary_header.h"
 #include "intrinsic/geometry/internal/mesh/io/restrict_importer.h"
 #include "intrinsic/geometry/internal/point_cloud/pts_to_ai_scene.h"
 #include "intrinsic/util/status/status_macros.h"
@@ -44,7 +45,7 @@ namespace {
 
 // Note that the returned `scene` is owned by `importer`.
 absl::StatusOr<const aiScene*> LoadAiSceneFromBuffer(
-    const std::string& file_content, const std::string& extension,
+    absl::string_view file_content, absl::string_view extension,
     Assimp::Importer& importer, bool remove_point_clouds) {
   // Make sure no extra transform is added by assimp.
   importer.SetPropertyInteger(AI_CONFIG_IMPORT_COLLADA_IGNORE_UP_DIRECTION, 1);
@@ -55,6 +56,7 @@ absl::StatusOr<const aiScene*> LoadAiSceneFromBuffer(
     importer.SetPropertyInteger(AI_CONFIG_PP_SBP_REMOVE, aiPrimitiveType_LINE);
   }
 
+  INTR_RETURN_IF_ERROR(CheckGltfBinaryJsonLength(file_content, extension));
   RestrictImporterToExtension(importer, extension);
 
   auto read_options = aiProcess_CalcTangentSpace | aiProcess_Triangulate |
@@ -65,8 +67,8 @@ absl::StatusOr<const aiScene*> LoadAiSceneFromBuffer(
   }
 
   const aiScene* scene =
-      importer.ReadFileFromMemory(file_content.c_str(), file_content.size(),
-                                  read_options, extension.c_str());
+      importer.ReadFileFromMemory(file_content.data(), file_content.size(),
+                                  read_options, std::string(extension).c_str());
   if (scene == nullptr) {
     return absl::InternalError(
         absl::StrCat("Failed to load point cloud buffer. Error is\n",
@@ -78,12 +80,13 @@ absl::StatusOr<const aiScene*> LoadAiSceneFromBuffer(
 }  // namespace
 
 absl::StatusOr<std::unique_ptr<aiScene>> LoadAiSceneFromBuffer(
-    const std::string& file_content, const std::string& extension,
+    absl::string_view file_content, absl::string_view extension,
     const eigenmath::Vector3d& scale) {
   bool remove_point_clouds = true;
   if (extension == "pts") {
     return PtsFileToAiScene(file_content, scale);
-  } else if (extension == "ply") {
+  }
+  if (extension == "ply") {
     remove_point_clouds = false;
   }
 
@@ -93,9 +96,9 @@ absl::StatusOr<std::unique_ptr<aiScene>> LoadAiSceneFromBuffer(
                         LoadAiSceneFromBuffer(file_content, extension, importer,
                                               remove_point_clouds));
   Assimp::SceneCombiner::CopyScene(&scene, tmp_scene);
-  scene->mRootNode->mTransformation[0][0] *= scale[0];
-  scene->mRootNode->mTransformation[1][1] *= scale[1];
-  scene->mRootNode->mTransformation[2][2] *= scale[2];
+  scene->mRootNode->mTransformation.a1 *= static_cast<float>(scale[0]);
+  scene->mRootNode->mTransformation.b2 *= static_cast<float>(scale[1]);
+  scene->mRootNode->mTransformation.c3 *= static_cast<float>(scale[2]);
   // TODO(stoyang): Confirm if we have to call aiFreeScene on destruction
   return std::unique_ptr<aiScene>(scene);
 }

@@ -26,7 +26,6 @@
 #include "absl/time/time.h"
 #include "intrinsic/geometry/storage/geometry_library.h"  
 #include "intrinsic/logging/proto/context.pb.h"
-#include "intrinsic/motion_planning/motion_planner_client.h"
 #include "intrinsic/skills/cc/equipment_pack.h"
 #include "intrinsic/skills/cc/preview_context.h"
 #include "intrinsic/skills/cc/skill_canceller.h"
@@ -48,7 +47,6 @@ class PreviewContextImpl : public PreviewContext {
   PreviewContextImpl(std::shared_ptr<SkillCanceller> canceller,
                      EquipmentPack equipment,
                      SkillLoggingContext logging_context,
-                     motion_planning::MotionPlannerClient motion_planner,
                      world::ObjectWorldClient object_world
 
                      ,
@@ -59,7 +57,6 @@ class PreviewContextImpl : public PreviewContext {
       : canceller_(canceller),
         equipment_(std::move(equipment)),
         logging_context_(logging_context),
-        motion_planner_(std::move(motion_planner)),
         object_world_(std::move(object_world))
 
         ,
@@ -75,10 +72,6 @@ class PreviewContextImpl : public PreviewContext {
   const SkillLoggingContext& logging_context() const override {
     return logging_context_;
   };
-
-  motion_planning::MotionPlannerClient& motion_planner() override {
-    return motion_planner_;
-  }
 
   world::ObjectWorldClient& object_world() override { return object_world_; }
 
@@ -108,7 +101,6 @@ class PreviewContextImpl : public PreviewContext {
   std::shared_ptr<SkillCanceller> canceller_;
   EquipmentPack equipment_;
   SkillLoggingContext logging_context_;
-  motion_planning::MotionPlannerClient motion_planner_;
   world::ObjectWorldClient object_world_;
   GeometryLibrary& geometry_library_;  
 

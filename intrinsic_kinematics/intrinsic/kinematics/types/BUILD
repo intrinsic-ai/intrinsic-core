@@ -117,8 +117,8 @@ cc_library(
     deps = [
         ":is_approx_with_inf",
         ":to_fixed_string",
-        "//intrinsic/eigenmath:type_checks",
         "//intrinsic_sdk/intrinsic/eigenmath",
+        "//intrinsic_sdk/intrinsic/eigenmath:type_checks",
         "@com_google_googletest//:gtest",
     ],
 )
@@ -128,7 +128,9 @@ cc_library(
     srcs = ["cartesian_limits.cc"],
     hdrs = ["cartesian_limits.h"],
     deps = [
+        "//intrinsic_control/intrinsic/icon/utils:fixed_string",
         "//intrinsic_sdk/intrinsic/eigenmath",
+        "//intrinsic_sdk/intrinsic/math:pose3",
     ],
 )
 
@@ -157,6 +159,19 @@ cc_library(
         ":cart_state",
         ":cartesian_limits",
         "//intrinsic_control/intrinsic/icon/utils:log",
+    ],
+)
+
+cc_library(
+    name = "joint_state_matcher",
+    testonly = True,
+    hdrs = ["joint_state_matcher.h"],
+    deps = [
+        ":joint_state",
+        ":state_rn",
+        ":to_fixed_string",
+        "//intrinsic_sdk/intrinsic/eigenmath:matchers",
+        "@com_google_googletest//:gtest",
     ],
 )
 

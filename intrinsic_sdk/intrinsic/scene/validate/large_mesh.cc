@@ -21,10 +21,12 @@
 #include "absl/status/status.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/substitute.h"
+#include "intrinsic/eigenmath/types.h"
 #include "intrinsic/geometry/api/axis_aligned_bounding_box_3d.h"
 #include "intrinsic/geometry/api/compute_axis_aligned_bounding_box_3d.h"
 #include "intrinsic/geometry/api/geometry.h"
 #include "intrinsic/util/status/status_macros.h"
+#include "intrinsic/world/hashing/hashing.h"
 
 namespace intrinsic::scene_object {
 
@@ -34,7 +36,7 @@ absl::Status CheckForLargeMeshes(
   absl::flat_hash_map<std::string, double> geo_id_to_large_diagonals;
 
   for (const auto& [geo_id, geo] : geometry) {
-    INTR_ASSIGN_OR_RETURN(AxisAlignedBoundingBox3d mesh_bounding_box,
+    INTR_ASSIGN_OR_RETURN(const AxisAlignedBoundingBox3d mesh_bounding_box,
                           ComputeAxisAlignedBoundingBox3d(geo));
     const eigenmath::Vector3d diag = mesh_bounding_box.GetDiagonal();
     if (diag.squaredNorm() > max_mesh_diagonal_sq) {

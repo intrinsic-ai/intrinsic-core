@@ -16,11 +16,10 @@
 #define INTRINSIC_ICON_SKILLS_AIO_READ_INPUT_H_
 
 #include <memory>
-#include <utility>
 
 #include "absl/status/statusor.h"
 #include "google/protobuf/message.h"
-#include "intrinsic/icon/equipment/channel_factory.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/skills/cc/skill_interface.h"
 
 namespace intrinsic::skills {
@@ -28,13 +27,12 @@ namespace intrinsic::skills {
 class AioReadInput final : public SkillInterface {
  public:
   static constexpr char kSkillName[] = "aio_read_input";
-  static constexpr char kEquipmentSlot[] = "adio";
 
   static std::unique_ptr<SkillInterface> CreateSkill();
 
+  AioReadInput();
   explicit AioReadInput(
-      std::unique_ptr<icon::ChannelFactory> icon_channel_factory)
-      : icon_channel_factory_(std::move(icon_channel_factory)) {}
+      std::shared_ptr<assets::dependencies::ChannelFactory> channel_factory);
   ~AioReadInput() override = default;
 
   absl::StatusOr<intrinsic_proto::skills::Footprint> GetFootprint(
@@ -45,9 +43,11 @@ class AioReadInput final : public SkillInterface {
       const ExecuteRequest& request, ExecuteContext& context) override;
 
  private:
-  // Factory used to instantiate the connection to ICON. This is injected so
-  // that tests can use FakeChannelFactory.
-  std::unique_ptr<icon::ChannelFactory> icon_channel_factory_;
+  // Factory used to create gRPC channels for resolved dependencies (ICON).
+  // Shared across default-constructed skill instances (including those created
+  // via `CreateSkill()`), and injectable in tests via
+  // `assets::dependencies::FakeChannelFactory`.
+  std::shared_ptr<assets::dependencies::ChannelFactory> channel_factory_;
 };
 
 }  // namespace intrinsic::skills

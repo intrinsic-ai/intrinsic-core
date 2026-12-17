@@ -23,16 +23,15 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"strings"
 
-	"intrinsic/config/environments"
 	"intrinsic/tools/inctl/auth/auth"
+	"intrinsic/tools/inctl/util/accounts/accounts"
 	"intrinsic/tools/inctl/util/orgutil"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
-
-	accdiscoverv1grpcpb "intrinsic/kubernetes/accounts/service/api/v1/discoveryapi_go_proto"
 
 	emptypb "google.golang.org/protobuf/types/known/emptypb"
 )
@@ -43,11 +42,21 @@ func init() {
 	AuthCmd.AddCommand(printDebugInfoCmd)
 }
 
-var domains = []string{
-	"flowstate.intrinsic.ai",
-	"accounts.intrinsic.ai",
-	"edge.intrinsic.ai",
-	"ghcr.io",
+func domainsForEnv(e string) []string {
+	return []string{
+		auth.PortalDomain(e),
+		auth.AccountsDomain(e),
+		"edge.intrinsic.ai",
+		"ghcr.io",
+	}
+}
+
+func resolveDebugEnv(vipr *viper.Viper) string {
+	return authStore.ResolveEnv(
+		vipr.GetString(orgutil.KeyEnvironment),
+		vipr.GetString(orgutil.KeyOrganization),
+		vipr.GetString(orgutil.KeyProject),
+	)
 }
 
 var printDebugInfoCmdHelp = `
@@ -61,27 +70,54 @@ var printDebugInfoCmd = orgutil.WrapCmd(&cobra.Command{
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		flagOrg := printDebugInfoParams.GetString(orgutil.KeyOrganization)
+		flagProject := printDebugInfoParams.GetString(orgutil.KeyProject)
+		flagEnv := printDebugInfoParams.GetString(orgutil.KeyEnvironment)
+		e := resolveDebugEnv(printDebugInfoParams)
 		ctx := cmd.Context()
-		for _, domain := range domains {
+		for _, domain := range domainsForEnv(e) {
 			debugDomain(ctx, domain)
 		}
-		debugAuthStore(ctx, flagOrg)
+		debugAuthStore(ctx, flagOrg, flagProject, flagEnv)
 		return nil
 	},
-}, printDebugInfoParams, orgutil.WithOrgExistsCheck(func() bool { return checkOrgExists }))
+}, printDebugInfoParams, orgutil.WithOrgExistsCheck(func() bool {
+	return checkOrgExists && printDebugInfoParams.GetString(orgutil.KeyEnvironment) == ""
+}))
 
-func debugAuthStore(ctx context.Context, org string) {
-	fmt.Printf("Configuration for org %s: ", org)
-	orgInfo, err := authStore.ReadOrgInfo(org)
-	if err != nil {
-		fmt.Printf("ERROR (%v)\n", err)
-		return
+func debugAuthStore(ctx context.Context, org, project, flagEnv string) {
+	resolvedProject := project
+	lookupOrg := org
+	if org != "" {
+		orgInfo, err := authStore.ReadOrgInfoForProject(org, project)
+		if err == nil && orgInfo.Organization != "" {
+			lookupOrg = orgInfo.Organization
+		} else if project != "" && !strings.Contains(org, "@") {
+			lookupOrg = org + "@" + project
+		}
+		fmt.Printf("Configuration for org %s: ", lookupOrg)
+		if err != nil {
+			fmt.Printf("ERROR (%v)\n", err)
+			return
+		}
+		fmt.Println("OK")
+		fmt.Printf(" Organization: %s\n", orgInfo.Organization)
+		fmt.Printf(" Project: %s\n", orgInfo.Project)
+		if orgInfo.Environment != "" {
+			fmt.Printf(" Environment: %s\n", orgInfo.Environment)
+		}
+		if orgInfo.Project != "" {
+			resolvedProject = orgInfo.Project
+		}
 	}
-	fmt.Println("OK")
-	fmt.Printf(" Organization: %s\n", orgInfo.Organization)
-	fmt.Printf(" Project: %s\n", orgInfo.Project)
-	fmt.Printf("Project configuration %s: ", orgInfo.Project)
-	store, err := authStore.GetConfiguration(orgInfo.Project)
+
+	resolvedEnv := authStore.ResolveEnv(flagEnv, lookupOrg, resolvedProject)
+
+	fmt.Printf("Project configuration %s (env %s): ", resolvedProject, resolvedEnv)
+	store, err := authStore.GetEnvConfiguration(resolvedEnv)
+	// TODO(b/530456416): Remove fallback to per-project configuration.
+	if errors.Is(err, os.ErrNotExist) && resolvedProject != "" {
+		store, err = authStore.GetProjectConfiguration(resolvedProject)
+	}
 	if err != nil {
 		fmt.Printf("ERROR (%v)\n", err)
 		return
@@ -95,8 +131,11 @@ func debugAuthStore(ctx context.Context, org string) {
 	}
 	fmt.Println("OK")
 	fmt.Printf("API Key Length: %d\n", len(cred.APIKey))
-	debugAccountsDiscovery(ctx, cred.APIKey, "intrinsic-accounts-prod")
-	debugUserRecord(ctx, "flowstate.intrinsic.ai", cred.APIKey)
+	debugAccountsDiscovery(ctx, cred.APIKey, resolvedEnv)
+	// Token exchange uses the HTTP/JSON gRPC-gateway (/api/v1/accountstokens:idtoken)
+	// hosted on the portal domain (flowstate*.intrinsic.ai), which proxies requests
+	// to AccountsTokensService in the accounts service.
+	debugUserRecord(ctx, auth.PortalDomain(resolvedEnv), cred.APIKey)
 }
 
 func debugDomain(ctx context.Context, domain string) {
@@ -189,18 +228,17 @@ func decodePayload(jwtk string) ([]byte, error) {
 	return d, nil
 }
 
-func debugAccountsDiscovery(ctx context.Context, apiKey, accProject string) {
-	fmt.Printf("Organizations Discovery (%q):\n", environments.Domain(accProject))
+func debugAccountsDiscovery(ctx context.Context, apiKey, env string) {
+	fmt.Printf("Organizations Discovery (%q):\n", auth.AccountsDomain(env))
 	fmt.Printf(" Connection: ")
-	conn, err := auth.NewCloudConnection(ctx, auth.WithProject(accProject), auth.WithAPIKey(apiKey))
+	client, closer, err := accounts.DialDiscoveryV1Client(ctx, env, apiKey)
 	if err != nil {
 		fmt.Printf("ERROR (%v)\n", err)
 		return
 	}
-	defer conn.Close()
+	defer closer.Close()
 	fmt.Println("OK")
 	fmt.Printf(" ListOrganizations: ")
-	client := accdiscoverv1grpcpb.NewAccountsDiscoveryServiceClient(conn)
 	resp, err := client.ListOrganizations(ctx, &emptypb.Empty{})
 	if err != nil {
 		fmt.Printf("ERROR (%v)\n", err)

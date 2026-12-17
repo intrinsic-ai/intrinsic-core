@@ -99,5 +99,14 @@ namespace simulation {
   return ToGrpcStatus(impl_->RunVisualization(context, request, response));
 }
 
+::grpc::Status SimulationServiceFirstParty::UpdateSimulator(
+    ::grpc::ServerContext* context,
+    const intrinsic_proto::simulation::first_party::UpdateSimulatorRequest*
+        request,
+    intrinsic_proto::simulation::first_party::UpdateSimulatorResponse*
+        response) {
+  return ToGrpcStatus(impl_->UpdateSimulator(context, request, response));
+}
+
 }  // namespace simulation
 }  // namespace intrinsic

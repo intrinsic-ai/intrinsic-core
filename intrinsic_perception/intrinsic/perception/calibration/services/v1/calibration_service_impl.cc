@@ -22,10 +22,12 @@
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/base/nullability.h"
 #include "absl/cleanup/cleanup.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/log/check.h"
+#include "absl/log/die_if_null.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/strings/str_cat.h"
@@ -43,12 +45,10 @@
 #include "grpcpp/client_context.h"
 #include "grpcpp/server_context.h"
 #include "grpcpp/support/status.h"
-#include "intrinsic/assets/dependencies/utils.h"
 #include "intrinsic/assets/proto/asset_deployment.grpc.pb.h"
 #include "intrinsic/assets/proto/asset_deployment.pb.h"
 #include "intrinsic/assets/proto/v1/asset_instances.grpc.pb.h"
 #include "intrinsic/assets/proto/v1/asset_instances.pb.h"
-#include "intrinsic/assets/proto/v1/resolved_dependency.pb.h"
 #include "intrinsic/connect/cc/grpc/channel.h"
 #include "intrinsic/logging/proto/context.pb.h"
 #include "intrinsic/math/pose3.h"
@@ -382,15 +382,12 @@ absl::StatusOr<double> SensorImageSharpness(
     const SensorImage* absl_nonnull sensor_image,
     const intrinsic_proto::perception::v1::PatternDetection&
         pattern_detection) {
-  if (sensor_image->rgb8u().has_value()) {
-    return SharpnessAtPatternDetection(sensor_image->rgb8u().value(),
-                                       pattern_detection);
-  } else if (sensor_image->gray8u().has_value()) {
-    return SharpnessAtPatternDetection(sensor_image->gray8u().value(),
-                                       pattern_detection);
-  } else if (sensor_image->gray32f().has_value()) {
-    return SharpnessAtPatternDetection(sensor_image->gray32f().value(),
-                                       pattern_detection);
+  if (const Image<Rgb8u>* rgb = sensor_image->GetIf<Rgb8u>()) {
+    return SharpnessAtPatternDetection(*rgb, pattern_detection);
+  } else if (const Image<Gray8u>* gray8u = sensor_image->GetIf<Gray8u>()) {
+    return SharpnessAtPatternDetection(*gray8u, pattern_detection);
+  } else if (const Image<Gray32f>* gray32f = sensor_image->GetIf<Gray32f>()) {
+    return SharpnessAtPatternDetection(*gray32f, pattern_detection);
   } else {
     return absl::InvalidArgumentError("Unsupported image type.");
   }
@@ -427,8 +424,8 @@ CalibrationServiceImpl::CalibrationServiceImpl(
         asset_deployment_service_stub,
     std::shared_ptr<intrinsic_proto::world::ObjectWorldService::StubInterface>
         object_world_service_stub,
-    KeyValueStoreFactory kvstore_factory)
-    : kvstore_factory_(std::move(kvstore_factory)),
+    absl_nonnull KeyValueStoreFactory kvstore_factory)
+    : kvstore_factory_(ABSL_DIE_IF_NULL(std::move(kvstore_factory))),
       operations_stub_(std::move(operations_stub)),
       asset_instances_stub_(std::move(asset_instances_stub)),
       asset_deployment_service_stub_(std::move(asset_deployment_service_stub)),
@@ -534,7 +531,7 @@ grpc::Status CalibrationServiceImpl::Initialize(
     calibration_object_ = std::nullopt;
 
     if (request->has_arm_part() || request->has_calibration_object()) {
-      auto object_world_service_stub = GetOrCreateObjectWorldServiceStub();
+      auto object_world_service_stub = GetObjectWorldServiceStub();
       world::ObjectWorldClient object_world_client(execute_world_id_,
                                                    object_world_service_stub);
       if (request->has_arm_part()) {
@@ -632,7 +629,7 @@ grpc::Status CalibrationServiceImpl::CaptureData(
   std::optional<intrinsic_proto::Pose> base_t_flange;
   std::optional<Pose3d> base_t_flange_cached;
   if (robot_object_.has_value() && robot_flange_.has_value()) {
-    auto object_world_service_stub = GetOrCreateObjectWorldServiceStub();
+    auto object_world_service_stub = GetObjectWorldServiceStub();
     world::ObjectWorldClient object_world_client(execute_world_id_,
                                                  object_world_service_stub);
 
@@ -757,12 +754,12 @@ grpc::Status CalibrationServiceImpl::CaptureData(
       return absl::OkStatus();
     };
 
-    if (sensor_image->rgb8u().has_value()) {
-      INTR_RETURN_IF_ERROR_GRPC(Annotate(sensor_image->rgb8u().value()));
-    } else if (sensor_image->gray8u().has_value()) {
-      INTR_RETURN_IF_ERROR_GRPC(Annotate(sensor_image->gray8u().value()));
-    } else if (sensor_image->gray32f().has_value()) {
-      INTR_RETURN_IF_ERROR_GRPC(Annotate(sensor_image->gray32f().value()));
+    if (const Image<Rgb8u>* rgb = sensor_image->GetIf<Rgb8u>()) {
+      INTR_RETURN_IF_ERROR_GRPC(Annotate(*rgb));
+    } else if (const Image<Gray8u>* gray8u = sensor_image->GetIf<Gray8u>()) {
+      INTR_RETURN_IF_ERROR_GRPC(Annotate(*gray8u));
+    } else if (const Image<Gray32f>* gray32f = sensor_image->GetIf<Gray32f>()) {
+      INTR_RETURN_IF_ERROR_GRPC(Annotate(*gray32f));
     } else {
       return grpc::Status(
           grpc::StatusCode::FAILED_PRECONDITION,
@@ -835,6 +832,8 @@ grpc::Status CalibrationServiceImpl::CaptureData(
 
   INTR_ASSIGN_OR_RETURN_GRPC(std::shared_ptr<KeyValueStore> kvstore,
                              kvstore_factory_(kDefaultKeyPrefix));
+  calibration_data_point.annotated_image_locations.resize(
+      annotated_image_buffers.size());
   for (int i = 0; i < annotated_image_buffers.size(); ++i) {
     const intrinsic_proto::perception::v1::ImageBuffer& annotated_image_buffer =
         annotated_image_buffers[i];
@@ -849,6 +848,8 @@ grpc::Status CalibrationServiceImpl::CaptureData(
         response->add_annotated_image_locations();
     annotated_image_location->set_store(kDefaultKeyPrefix);
     annotated_image_location->set_key(key);
+    calibration_data_point.annotated_image_locations[i] =
+        *annotated_image_location;
 
     if (sharpness_scores[i].has_value()) {
       google::protobuf::DoubleValue sharpness_val;
@@ -975,11 +976,17 @@ absl::Status CalibrationServiceImpl::CalibrateIntrinsics(
     }
     auto* reprojection_errors_map =
         result.mutable_reprojection_error_by_capture_id();
+    auto* annotated_image_locations_map =
+        result.mutable_annotated_image_location_by_capture_id();
     auto error_it = intrinsic_calibration_result.errors_per_image.begin();
 
     for (const auto& calib_item : calibration_data) {
       if (!calib_item.pattern_detections[i].image_points().empty()) {
         (*reprojection_errors_map)[calib_item.capture_id] = *error_it++;
+        if (i < calib_item.annotated_image_locations.size()) {
+          (*annotated_image_locations_map)[calib_item.capture_id] =
+              calib_item.annotated_image_locations[i];
+        }
       }
     }
 
@@ -1125,7 +1132,7 @@ absl::Status CalibrationServiceImpl::CalibrateCameraToRobot(
           request->camera_to_robot_calibration_type(), calibration_data));
 
   // Run calibration and update camera poses in the Execute world.
-  auto object_world_service_stub = GetOrCreateObjectWorldServiceStub();
+  auto object_world_service_stub = GetObjectWorldServiceStub();
   world::ObjectWorldClient object_world_client(execute_world_id_,
                                                object_world_service_stub);
   for (int i = 0; i < requests.size(); ++i) {
@@ -1202,7 +1209,7 @@ absl::Status CalibrationServiceImpl::CalibrateCameraToCamera(
         calibration_data[k].pattern_detections[kDefaultReferenceCameraId]);
   }
 
-  auto object_world_service_stub = GetOrCreateObjectWorldServiceStub();
+  auto object_world_service_stub = GetObjectWorldServiceStub();
   world::ObjectWorldClient object_world_client(execute_world_id_,
                                                object_world_service_stub);
 
@@ -1626,7 +1633,7 @@ absl::Status CalibrationServiceImpl::ValidateCameraToRobot(
       CreateCameraToRobotCalibrationRequests(
           request->camera_to_robot_calibration_type(), calibration_data));
 
-  auto object_world_service_stub = GetOrCreateObjectWorldServiceStub();
+  auto object_world_service_stub = GetObjectWorldServiceStub();
   world::ObjectWorldClient object_world_client(execute_world_id_,
                                                object_world_service_stub);
 
@@ -1691,7 +1698,7 @@ absl::Status CalibrationServiceImpl::ValidateCameraToCamera(
   const std::vector<Pose3d> camera_ts_sensor =
       GetCameraTsSensor(validation_data[0]);
 
-  auto object_world_service_stub = GetOrCreateObjectWorldServiceStub();
+  auto object_world_service_stub = GetObjectWorldServiceStub();
   world::ObjectWorldClient object_world_client(execute_world_id_,
                                                object_world_service_stub);
 
@@ -1910,7 +1917,7 @@ grpc::Status CalibrationServiceImpl::Save(
 
 grpc::Status CalibrationServiceImpl::SaveCameraPosesToInitialWorld(
     const intrinsic_proto::perception::v1::CalibrationResult* request) {
-  auto object_world_service_stub = GetOrCreateObjectWorldServiceStub();
+  auto object_world_service_stub = GetObjectWorldServiceStub();
   world::ObjectWorldClient init_world_client(initial_world_id_,
                                              object_world_service_stub);
 
@@ -2081,7 +2088,7 @@ grpc::Status CalibrationServiceImpl::SaveIntrinsicCalibrationResults(
         *wait_request.mutable_timeout(),
         FromAbslDuration(kGrpcClientServiceCallDefaultTimeout));
     google::longrunning::Operations::StubInterface* operations_stub =
-        GetOrCreateOperationsStub();
+        GetOperationsStub();
     INTR_RETURN_IF_ERROR_GRPC(operations_stub->WaitOperation(
         &wait_context, wait_request, &operation));
     if (operation.has_error()) {
@@ -2140,39 +2147,20 @@ absl::Status CalibrationServiceImpl::ScheduleCoverageMapsUpdate(
 }
 
 google::longrunning::Operations::StubInterface*
-CalibrationServiceImpl::GetOrCreateOperationsStub() {
-  absl::MutexLock stub_lock(&stub_mutex_);
-  if (operations_stub_ == nullptr) {
-    auto status_or_operations_channel =
-        intrinsic::assets::dependencies::Connect(
-            intrinsic_proto::assets::v1::ResolvedDependency(),
-            "grpc://google.longrunning.Operations",
-            connect::UnlimitedMessageSizeGrpcChannelArgs());
-    CHECK_OK(status_or_operations_channel.status());
-    auto operations_channel = status_or_operations_channel.value();
-    CHECK_OK(intrinsic::connect::WaitForChannelReady(operations_channel));
-    operations_stub_ =
-        google::longrunning::Operations::NewStub(operations_channel);
-  }
+CalibrationServiceImpl::GetOperationsStub() const {
+  // The stub is created from the `intrinsic_runtime` dependency in
+  // calibration_service_main.cc and must be injected via the constructor.
+  CHECK(operations_stub_ != nullptr)
+      << "The Operations stub must be provided to CalibrationServiceImpl.";
   return operations_stub_.get();
 }
 
 intrinsic_proto::assets::v1::AssetInstances::StubInterface*
-CalibrationServiceImpl::GetOrCreateAssetInstancesStub() {
-  absl::MutexLock stub_lock(&stub_mutex_);
-  if (asset_instances_stub_ == nullptr) {
-    auto status_or_asset_instances_channel =
-        intrinsic::assets::dependencies::Connect(
-            intrinsic_proto::assets::v1::ResolvedDependency(),
-            "grpc://intrinsic_proto.assets.v1.AssetInstances",
-            connect::UnlimitedMessageSizeGrpcChannelArgs());
-    CHECK_OK(status_or_asset_instances_channel.status());
-    auto asset_instances_channel = status_or_asset_instances_channel.value();
-    CHECK_OK(intrinsic::connect::WaitForChannelReady(asset_instances_channel));
-    asset_instances_stub_ =
-        intrinsic_proto::assets::v1::AssetInstances::NewStub(
-            asset_instances_channel);
-  }
+CalibrationServiceImpl::GetAssetInstancesStub() const {
+  // The stub is created from the `intrinsic_runtime` dependency in
+  // calibration_service_main.cc and must be injected via the constructor.
+  CHECK(asset_instances_stub_ != nullptr)
+      << "The AssetInstances stub must be provided to CalibrationServiceImpl.";
   return asset_instances_stub_.get();
 }
 
@@ -2200,23 +2188,12 @@ CalibrationServiceImpl::GetOrCreateAssetDeploymentServiceStub() {
 }
 
 std::shared_ptr<intrinsic_proto::world::ObjectWorldService::StubInterface>
-CalibrationServiceImpl::GetOrCreateObjectWorldServiceStub() {
-  absl::MutexLock stub_lock(&stub_mutex_);
-  if (object_world_service_stub_ == nullptr) {
-    auto status_or_object_world_service_channel =
-        intrinsic::assets::dependencies::Connect(
-            intrinsic_proto::assets::v1::ResolvedDependency(),
-            "grpc://intrinsic_proto.world.ObjectWorldService",
-            connect::UnlimitedMessageSizeGrpcChannelArgs());
-    CHECK_OK(status_or_object_world_service_channel.status());
-    auto object_world_service_channel =
-        status_or_object_world_service_channel.value();
-    CHECK_OK(
-        intrinsic::connect::WaitForChannelReady(object_world_service_channel));
-    object_world_service_stub_ =
-        intrinsic_proto::world::ObjectWorldService::NewStub(
-            object_world_service_channel);
-  }
+CalibrationServiceImpl::GetObjectWorldServiceStub() const {
+  // The stub is created from the `intrinsic_runtime` dependency in
+  // calibration_service_main.cc and must be injected via the constructor.
+  CHECK(object_world_service_stub_ != nullptr)
+      << "The ObjectWorldService stub must be provided to "
+         "CalibrationServiceImpl.";
   return object_world_service_stub_;
 }
 
@@ -2231,7 +2208,7 @@ CalibrationServiceImpl::GetCameraConfigFromAssetInstances(
   grpc::ClientContext get_context;
   intrinsic_proto::assets::v1::AssetInstance asset_instance;
   intrinsic_proto::assets::v1::AssetInstances::StubInterface*
-      asset_instances_stub = GetOrCreateAssetInstancesStub();
+      asset_instances_stub = GetAssetInstancesStub();
   grpc::Status status = asset_instances_stub->GetAssetInstance(
       &get_context, get_request, &asset_instance);
   if (!status.ok()) {

@@ -21,7 +21,6 @@
 #include "absl/time/time.h"
 #include "intrinsic/geometry/storage/geometry_library.h"  
 #include "intrinsic/logging/proto/context.pb.h"
-#include "intrinsic/motion_planning/motion_planner_client.h"
 #include "intrinsic/skills/cc/equipment_pack.h"
 #include "intrinsic/skills/cc/skill_canceller.h"
 #include "intrinsic/skills/cc/skill_logging_context.h"
@@ -52,9 +51,6 @@ class PreviewContext {
 
   // The logging context of the execution.
   virtual const SkillLoggingContext& logging_context() const = 0;
-
-  // A client for the motion planning service.
-  virtual motion_planning::MotionPlannerClient& motion_planner() = 0;
 
   // A client for interacting with the object world.
   //

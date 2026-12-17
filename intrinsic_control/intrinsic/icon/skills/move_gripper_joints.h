@@ -15,11 +15,11 @@
 #ifndef INTRINSIC_ICON_SKILLS_MOVE_GRIPPER_JOINTS_H_
 #define INTRINSIC_ICON_SKILLS_MOVE_GRIPPER_JOINTS_H_
 
+#include <cstdint>
 #include <memory>
 
 #include "absl/status/statusor.h"
 #include "google/protobuf/message.h"
-#include "intrinsic/icon/equipment/channel_factory.h"
 #include "intrinsic/icon/skills/move_gripper_joints.pb.h"
 #include "intrinsic/skills/cc/skill_interface.h"
 #include "intrinsic/skills/proto/footprint.pb.h"
@@ -35,18 +35,14 @@ constexpr int32_t kICONErrorCode = 10001;
 constexpr int32_t kOutOfLimitsErrorCode = 10002;
 constexpr int32_t kInvalidParametersErrorCode = 10003;
 
-// Skill to move the gripper joints of an Icon2PositionPart.
+// Skill to move the gripper joints of an ICON part.
 // Uses the ICON Application Layer API to move the joints to a specified
 // configuration. This skill performs collision checking.
 class MoveGripperJoints : public SkillInterface {
  public:
-  static constexpr char kEquipmentSlot[] = "gripper";
-
   static std::unique_ptr<SkillInterface> CreateSkill();
 
-  static std::unique_ptr<SkillInterface> Create(
-      std::unique_ptr<icon::ChannelFactory> icon_channel_factory);
-
+  MoveGripperJoints() = default;
   MoveGripperJoints(const MoveGripperJoints&) = delete;
   MoveGripperJoints& operator=(const MoveGripperJoints&) = delete;
 
@@ -60,15 +56,7 @@ class MoveGripperJoints : public SkillInterface {
       const GetFootprintRequest& request,
       GetFootprintContext& context) const override;
 
- protected:
-  // Factory used to instantiate the connection to ICON. This is injected so
-  // that tests can use FakeChannelFactory.
-  std::unique_ptr<icon::ChannelFactory> icon_channel_factory_;
-
  private:
-  explicit MoveGripperJoints(
-      std::unique_ptr<icon::ChannelFactory> icon_channel_factory);
-
   absl::StatusOr<std::unique_ptr<google::protobuf::Message>> ExecuteInternal(
       const ExecuteRequest& request, ExecuteContext& context);
 

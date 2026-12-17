@@ -173,6 +173,12 @@ inline absl::StatusOr<eigenmath::Matrix4d> toAffineMatrix4d(
   return affine_matrix;
 }
 
+// Attempts to decompose a affine_transform into equivalent pose and scale.
+// Returns an error if the matrix can't be decomposed into an equivalent pose
+// and scale
+absl::StatusOr<std::pair<Pose3d, eigenmath::Vector3d>> matrixToPoseAndScale(
+    const eigenmath::Matrix4d& affine_transform);
+
 
 // Converts a list of 7 values (x, y, z, qw, qx, qy, qz) to a Pose3d
 template <typename T>
@@ -210,12 +216,6 @@ Pose3d toPose3d(const std::string& pose_string);
 Pose3d toPose3dFromXYZRPY(const std::string& xyzrpy_string);
 // Converts a 3d scale vector to an equivalent 4x4 transform matrix
 eigenmath::Matrix4d toScaleMatrix(const eigenmath::Vector3d& scale);
-
-// Attempts to decompose a affine_transform into equivalent pose and scale.
-// Returns an error if the matrix can't be decomposed into an equivalent pose
-// and scale
-absl::StatusOr<std::pair<Pose3d, eigenmath::Vector3d>> matrixToPoseAndScale(
-    const eigenmath::Matrix4d& affine_transform);
 
 template <typename T, int Options>
 std::string toString(const Pose3<T, Options>& pose) {

@@ -19,10 +19,10 @@ cc_library(
     srcs = ["client_helpers.cc"],
     hdrs = ["client_helpers.h"],
     visibility = [
-        "//intrinsic/geometry/storage:__pkg__",
         "//intrinsic/storage/content_addressable_storage/testing:__pkg__",
         "//intrinsic_motion_planning/intrinsic/motion_planning/service:__pkg__",
         "//intrinsic_motion_planning/intrinsic/motion_planning/service/nonvolatile_cache:__pkg__",
+        "//intrinsic_runtime/intrinsic/geometry/storage:__pkg__",
     ],
     deps = [
         "//intrinsic_sdk/intrinsic/util/status:status_conversion_grpc",

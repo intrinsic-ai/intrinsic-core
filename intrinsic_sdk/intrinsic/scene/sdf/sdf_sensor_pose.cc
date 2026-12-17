@@ -18,8 +18,7 @@
 #include "intrinsic/math/pose3.h"
 #include "sdf/Sensor.hh"
 
-namespace intrinsic {
-namespace sdf {
+namespace intrinsic::sdf {
 
 namespace {
 
@@ -44,10 +43,10 @@ Pose3d SdfSensorTIntrinsicSensor(::sdf::SensorType sensor_type) {
     // intrinsic::World: z forward, x right, y down
     // The following is the inverse of "<pose>0 0 0 1.570796326794896619
     // -1.570796326794896619 0</pose>".
-    return Pose3d(eigenmath::Quaterniond(0.5, -0.5, 0.5, -0.5));
-  } else {
-    return Pose3d::Identity();
+    const eigenmath::Quaterniond kSdfToIntrinsicRotation(0.5, -0.5, 0.5, -0.5);
+    return Pose3d(kSdfToIntrinsicRotation);
   }
+  return Pose3d::Identity();
 }
 
 }  // namespace
@@ -63,5 +62,4 @@ Pose3d SensorPoseToSdf(const Pose3d& parent_t_intrinsic_sensor,
          SdfSensorTIntrinsicSensor(sensor_type).inverse();
 }
 
-}  // namespace sdf
-}  // namespace intrinsic
+}  // namespace intrinsic::sdf

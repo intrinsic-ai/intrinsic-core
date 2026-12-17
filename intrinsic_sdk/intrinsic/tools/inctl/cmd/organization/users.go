@@ -109,7 +109,7 @@ var removeUser = &cobra.Command{
 			return err
 		}
 		ctx := cmd.Context()
-		cl, err := newAccessControlV1Client(ctx)
+		cl, err := accounts.NewAccessControlV1Client(ctx, vipr)
 		if err != nil {
 			return err
 		}
@@ -154,7 +154,7 @@ var listMembersCmd = &cobra.Command{
 			return err
 		}
 		ctx := cmd.Context()
-		cl, err := newAccessControlV1Client(ctx)
+		cl, err := accounts.NewAccessControlV1Client(ctx, vipr)
 		if err != nil {
 			return err
 		}
@@ -198,7 +198,7 @@ func (ml *membersList) String() string {
 }
 
 func (ml *membersList) MarshalJSON() ([]byte, error) {
-	return marshalProtoSlice(ml.ms)
+	return accounts.MarshalProtoSlice(ml.ms)
 }
 
 func listMemberships(ctx context.Context, cl accounts.AccessControlV1Client, org string) ([]*pb.OrganizationMembership, error) {

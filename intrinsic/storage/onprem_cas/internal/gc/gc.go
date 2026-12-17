@@ -17,16 +17,24 @@ package gc
 
 import (
 	"context"
+	"errors"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
+	"intrinsic/storage/content_addressable_storage/pkg/idhandling"
 	"intrinsic/storage/onprem_cas/internal"
 )
 
 // IdentifyPartialFiles reads the directory and returns a list of files with .partial extension.
 // This should be called before starting the server to identify stale partial files.
+//
+// Subdirectories are not scanned on purpose: resumable upload sessions in
+// internal.SessionsSubdir must survive a restart and are cleaned up by IdentifyExpiredSessions.
 func IdentifyPartialFiles(dir string) ([]string, error) {
 	files, err := os.ReadDir(dir)
 	if err != nil {
@@ -39,6 +47,171 @@ func IdentifyPartialFiles(dir string) ([]string, error) {
 		}
 	}
 	return partials, nil
+}
+
+// sessionID returns the ID of the resumable upload session that the file belongs to, or "" if the
+// file doesn't belong to a session.
+func sessionID(name string) string {
+	name = strings.TrimSuffix(name, internal.SessionTmpExt)
+	for _, ext := range []string{internal.SessionMetadataExt, internal.PartialExt} {
+		if id, ok := strings.CutSuffix(name, ext); ok && id != "" {
+			return id
+		}
+	}
+	return ""
+}
+
+// SessionFiles returns the paths of all files of the resumable upload session id in dir and the
+// time of the last activity, i.e. the newest modification time of these files.
+func SessionFiles(dir, id string) ([]string, time.Time, error) {
+	var paths []string
+	var lastActivity time.Time
+	for _, name := range []string{
+		id + internal.PartialExt,
+		id + internal.SessionMetadataExt,
+		id + internal.SessionMetadataExt + internal.SessionTmpExt,
+	} {
+		path := filepath.Join(dir, name)
+		info, err := os.Stat(path)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, time.Time{}, err
+		}
+		paths = append(paths, path)
+		if info.ModTime().After(lastActivity) {
+			lastActivity = info.ModTime()
+		}
+	}
+	return paths, lastActivity, nil
+}
+
+// IdentifyExpiredSessions scans the sessions directory and returns the IDs of resumable upload
+// sessions whose last activity (the newest modification time of their files) is older than ttl.
+// A missing directory has no sessions.
+func IdentifyExpiredSessions(dir string, ttl time.Duration) ([]string, error) {
+	files, err := os.ReadDir(dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	lastActivity := make(map[string]time.Time)
+	for _, entry := range files {
+		if !entry.Type().IsRegular() {
+			continue
+		}
+		id := sessionID(entry.Name())
+		if id == "" {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			slog.Warn("GC: Failed to get file info for upload session file; skipping", slog.String("file", entry.Name()), slog.Any("error", err))
+			continue
+		}
+		if t, ok := lastActivity[id]; !ok || info.ModTime().After(t) {
+			lastActivity[id] = info.ModTime()
+		}
+	}
+	var expired []string
+	now := time.Now()
+	for id, t := range lastActivity {
+		if now.Sub(t) > ttl {
+			expired = append(expired, id)
+		}
+	}
+	slices.Sort(expired)
+	return expired, nil
+}
+
+// SessionStore provides access to resumable upload sessions for garbage collection.
+type SessionStore interface {
+	// Dir returns the directory where session files are stored.
+	Dir() string
+	// TryAcquire locks the session id if no caller is currently working on it.
+	TryAcquire(id string) (release func(), ok bool)
+	// Remove deletes all files of the session id.
+	Remove(id string)
+}
+
+// CleanupSessions deletes the upload sessions whose last activity is older than ttl, whether they
+// were finalized or not. Sessions that another caller is working on are skipped.
+func CleanupSessions(ctx context.Context, store SessionStore, ttl time.Duration) error {
+	ids, err := IdentifyExpiredSessions(store.Dir(), ttl)
+	if err != nil {
+		return err
+	}
+	deleted := 0
+	for _, id := range ids {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		release, ok := store.TryAcquire(id)
+		if !ok {
+			continue
+		}
+		// Check again under the lock: a caller may have used the session after it was identified.
+		files, lastActivity, err := SessionFiles(store.Dir(), id)
+		if err == nil && len(files) > 0 && time.Since(lastActivity) > ttl {
+			store.Remove(id)
+			deleted++
+			slog.Info("GC: Deleted expired upload session", slog.String("session", id), slog.Time("last_activity", lastActivity))
+		}
+		release()
+	}
+	if len(ids) > 0 {
+		slog.Info("GC: Upload session cleanup finished", slog.Int("expired_count", len(ids)), slog.Int("deleted_count", deleted))
+	}
+	return nil
+}
+
+// RunSessionCleanup calls CleanupSessions right away and then every interval until ctx is done.
+// ttl and interval must be positive.
+func RunSessionCleanup(ctx context.Context, store SessionStore, ttl, interval time.Duration) {
+	t := time.NewTicker(interval)
+	defer t.Stop()
+	for {
+		if err := CleanupSessions(ctx, store, ttl); err != nil && ctx.Err() == nil {
+			slog.Error("GC: Upload session cleanup failed", slog.Any("error", err))
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// IdentifyCorruptObjects scans the objects directory and returns paths of all files
+// whose size does not match the expectations for their digest (filename), e.g. 0-byte files for non-empty digests.
+func IdentifyCorruptObjects(dir string) ([]string, error) {
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, err
+	}
+	var corrupt []string
+	for _, entry := range files {
+		if !entry.Type().IsRegular() {
+			continue
+		}
+		digest := entry.Name()
+		if err := idhandling.ValidateDigest(digest); err != nil {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil {
+			slog.Warn("GC: Failed to get file info for object; skipping", slog.String("file", digest), slog.Any("error", err))
+			continue
+		}
+		if err := idhandling.ValidateObjectSize(digest, info.Size()); err != nil {
+			slog.Warn("GC: Corrupt object identified", slog.String("file", digest), slog.Int64("size", info.Size()), slog.Any("error", err))
+			corrupt = append(corrupt, filepath.Join(dir, digest))
+		}
+	}
+	return corrupt, nil
 }
 
 // IdentifyInactiveObjects scans the objects directory and returns paths of all files

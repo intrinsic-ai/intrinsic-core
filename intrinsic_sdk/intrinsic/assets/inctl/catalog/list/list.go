@@ -35,13 +35,13 @@ import (
 )
 
 const (
-	pageSize int64 = 50
+	keyPageSize = "page_size"
 )
 
-func listAndPrintAssets(ctx context.Context, client acgrpcpb.AssetCatalogClient, view viewpb.AssetViewType, filter *acpb.ListAssetsRequest_AssetFilter, prtr printer.CommandPrinter) error {
+func listAndPrintAssets(ctx context.Context, client acgrpcpb.AssetCatalogClient, view viewpb.AssetViewType, filter *acpb.ListAssetsRequest_AssetFilter, pageSize int64, prtr printer.CommandPrinter) error {
 	var orderBy spb.OrderBy
 	if filter.GetId() == "" {
-		orderBy = spb.OrderBy_ORDER_BY_ID
+		// orderBy = spb.OrderBy_ORDER_BY_ID
 	}
 	var nextPageToken string
 	for {
@@ -84,6 +84,11 @@ func Command() *cobra.Command {
 `,
 		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			pageSize := flags.GetInt(keyPageSize)
+			if pageSize <= 0 {
+				return fmt.Errorf("invalid --%s value %d: must be positive", keyPageSize, pageSize)
+			}
+
 			ctx := cmd.Context()
 			ctx, conn, err := clientutils.DialCatalogFromInctl(ctx, flags)
 			if err != nil {
@@ -142,12 +147,14 @@ func Command() *cobra.Command {
 				filter.OnlyDefault = proto.Bool(true)
 			}
 
-			return listAndPrintAssets(ctx, client, flagView, filter, prtr)
+			return listAndPrintAssets(ctx, client, flagView, filter, int64(pageSize), prtr)
 		},
 	}
 	flags.SetCommand(cmd)
 	flags.AddFlagAssetTypes("")
+	flags.AddFlagEnvironmentOptional()
 	flags.AddFlagOrganizationOptional()
+	flags.OptionalInt(keyPageSize, 200, "Maximum number of Assets to request per page.")
 	flags.AddFlagProvides()
 	flags.AddFlagView()
 

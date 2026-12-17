@@ -13,7 +13,7 @@
 # limitations under the License.
 
 load("@bazel_lib//lib:expand_template.bzl", "expand_template")
-load("//bazel:go_macros.bzl", "go_binary", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_binary", "go_library")
 
 expand_template(
     name = "version",
@@ -34,11 +34,10 @@ go_library(
         "//intrinsic_sdk/intrinsic/assets:idutils",
         "//intrinsic_sdk/intrinsic/assets:interfaceutils",
         "//intrinsic_sdk/intrinsic/assets/dependencies:platform",
-        "//intrinsic_sdk/intrinsic/assets/proto:installed_assets_go_proto",
-        "//intrinsic_sdk/intrinsic/util/proto:protoio",
         "@intrinsic_apis//intrinsic/assets/proto:asset_type_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto:documentation_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto:id_go_proto",
+        "@intrinsic_apis//intrinsic/assets/proto:installed_assets_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto:metadata_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto:vendor_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto/v1:asset_instances_go_proto",
@@ -67,19 +66,6 @@ go_binary(
     name = "runtimeassetinstancegen_main",
     srcs = ["runtimeassetinstancegen_main.go"],
     importpath = "intrinsic/assets/dependencies/build_defs/runtimeassetinstancegen_main",
-    visibility = ["//intrinsic/assets/dependencies:__pkg__"],
-    deps = [
-        ":runtimeasset",
-        "//intrinsic_sdk/intrinsic/production:intrinsic",
-        "//intrinsic_sdk/intrinsic/util/proto:protoio",
-        "@com_github_golang_glog//:go_default_library",
-    ],
-)
-
-go_binary(
-    name = "runtimeresourceinstancegen_main",
-    srcs = ["runtimeresourceinstancegen_main.go"],
-    importpath = "intrinsic/assets/dependencies/build_defs/runtimeresourceinstancegen_main",
     visibility = ["//intrinsic/assets/dependencies:__pkg__"],
     deps = [
         ":runtimeasset",

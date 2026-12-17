@@ -17,6 +17,7 @@
 #include "absl/synchronization/mutex.h"
 #include "grpcpp/server_context.h"
 #include "grpcpp/support/status.h"
+#include "gz/transport/Helpers.hh"
 #include "gz/transport/NetUtils.hh"
 #include "intrinsic/simulation/gazebo/proto/v1/gazebo_service.pb.h"
 #include "intrinsic/util/status/status_conversion_grpc.h"
@@ -129,6 +130,15 @@ absl::Status GazeboService::SetTopics(
   }
   response->set_ip_address(ip);
   response->set_partition(gz_transport_partition_);
+  if (gz::transport::getTransportImplementation() == "zenoh") {
+    response->set_transport_implementation(
+        intrinsic_proto::simulation::v1::GetIPResponse::
+            TRANSPORT_IMPLEMENTATION_ZENOH);
+  } else {
+    response->set_transport_implementation(
+        intrinsic_proto::simulation::v1::GetIPResponse::
+            TRANSPORT_IMPLEMENTATION_ZEROMQ);
+  }
   return ::grpc::Status::OK;
 }
 

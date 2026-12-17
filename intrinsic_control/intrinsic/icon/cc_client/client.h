@@ -44,7 +44,9 @@ namespace intrinsic {
 namespace icon {
 
 // Default timeout for client GRPC requests.
+// LINT.IfChange(default_rpc_timeout)
 constexpr absl::Duration kClientDefaultTimeout = absl::Seconds(20);
+// LINT.ThenChange(//intrinsic_control/intrinsic/icon/python/icon_api.py:default_rpc_timeout)
 
 // A client for the ICON Application Layer GRPC Service.
 //

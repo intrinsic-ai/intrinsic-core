@@ -54,8 +54,9 @@
 #include "intrinsic/geometry/api/exact_geometry.h"
 #include "intrinsic/geometry/api/geometry.h"
 #include "intrinsic/geometry/api/geometry_fingerprint.h"
+#include "intrinsic/geometry/api/is_convex.h"
 #include "intrinsic/geometry/api/renderable_generation.h"
-#include "intrinsic/geometry/internal/legacy/mesh/io/save_mesh_to_stl_file.h"
+#include "intrinsic/geometry/internal/mesh/io/save_mesh_to_stl_file.h"
 #include "intrinsic/geometry/internal/util/scale_shape.h"
 #include "intrinsic/geometry/shapes/shape_base.h"
 #include "intrinsic/geometry/shapes/shapes.h"
@@ -177,6 +178,12 @@ using EntityIdToScopedNameBimap = boost::bimap<EntityId, std::string>;
 
 constexpr absl::string_view kDioInputTopicPrefix = "dio_in_";
 constexpr absl::string_view kDioOutputTopicPrefix = "dio_out_";
+
+// Convex decomposition parameters for collision meshes that are already
+// convex. A single hull represents a convex mesh, and a coarse voxelization
+// keeps the decomposition computed by Gazebo on world load cheap.
+constexpr uint32_t kConvexMeshMaxConvexHulls = 1;
+constexpr uint32_t kConvexMeshVoxelResolution = 10000;
 
 // The list of primitive types supported by Gazebo that we can export.
 constexpr std::array<ShapeType, 5> kPrimitiveTypesSupportedByGazebo = {
@@ -1227,12 +1234,19 @@ absl::StatusOr<std::string> GetInertial(
   return result;
 }
 
+// Converts the link entity `attachment_id` into a `<link>` SDF element.
+//
+// `kinematic_override` is the per-link kinematic override derived by the
+// caller (e.g. false for links that should be dynamic in hybrid mode). If
+// unset, no `<kinematic>` element is emitted and the Physics plugin default
+// applies.
 absl::StatusOr<GeneratedLinkInfo> WorldEntityToLink(
     const std::shared_ptr<opentelemetry::trace::Span>& parent_span,
     const World& world, AttachmentEntityId attachment_id,
     AttachmentEntityId pose_reference_id, std::string_view parent_model_name,
     const WorldSdfAdapter::Options& conversion_options,
-    std::optional<uint32_t> collision_mask) {
+    std::optional<uint32_t> collision_mask,
+    std::optional<bool> kinematic_override = std::nullopt) {
   intrinsic::stats::ScopedSpan entity_span(
       "WorldToSdfConverter/WorldEntityToLink", parent_span);
   INTR_ASSIGN_OR_RETURN(const auto* entity, world.GetEntityById(attachment_id));
@@ -1246,6 +1260,11 @@ absl::StatusOr<GeneratedLinkInfo> WorldEntityToLink(
   absl::StrAppend(&result, "<link name='", link_name, "'>");
   absl::StrAppend(&result, Pose3ToPoseString(world.GetTransform(
                                pose_reference_id, attachment_id)));
+
+  if (kinematic_override.has_value()) {
+    absl::StrAppend(&result, "<kinematic>",
+                    *kinematic_override ? "true" : "false", "</kinematic>");
+  }
 
   bool has_collision_geo = false;
 
@@ -1316,11 +1335,20 @@ absl::StatusOr<GeneratedLinkInfo> WorldEntityToLink(
       absl::StrAppend(&collision_surface, "<surface>");
       std::string contact = "<contact>";
       {
-        std::string ode =
-            absl::Substitute("<ode><kp>$0</kp><kd>$1</kd></ode>",
-                             FullPrecision(physics->GetContactKp()),
-                             FullPrecision(physics->GetContactKd()));
-        absl::StrAppend(&contact, ode);
+        if (physics->GetContactKp().has_value() ||
+            physics->GetContactKd().has_value()) {
+          std::string kp_kd;
+          if (physics->GetContactKp().has_value()) {
+            absl::StrAppend(&kp_kd, "<kp>",
+                            FullPrecision(*physics->GetContactKp()), "</kp>");
+          }
+          if (physics->GetContactKd().has_value()) {
+            absl::StrAppend(&kp_kd, "<kd>",
+                            FullPrecision(*physics->GetContactKd()), "</kd>");
+          }
+          absl::StrAppend(&contact,
+                          absl::Substitute("<bullet>$0</bullet>", kp_kd));
+        }
 
         // If this entity has a collision component, then we should use it to
         // see if we have a collision response
@@ -1500,7 +1528,29 @@ absl::StatusOr<GeneratedLinkInfo> WorldEntityToLink(
               "WorldToSdfConverter/WorldEntityToLink/WriteCollisionGeometry",
               parent_span);
 
+          // Convex decomposition is computed by Gazebo when loading the world
+          // and is expensive. For a convex mesh, a fine-grained decomposition
+          // does not improve the collision geometry, so a single hull at a
+          // coarse voxel resolution is requested instead. Convex
+          // decomposition is still requested (rather than a plain mesh) so
+          // that the physics engine represents the mesh as a convex hull
+          // shape, which is more stable and efficient than a triangle mesh.
+          bool is_convex_mesh = false;
           if (shape.HasMesh()) {
+            if (absl::GetFlag(FLAGS_enable_convex_decomposition)) {
+              // Failing to determine convexity falls back to the full convex
+              // decomposition, which is always correct.
+              if (const absl::StatusOr<bool> is_convex = IsConvex(geo);
+                  is_convex.ok()) {
+                collision_geo_span.AddAttribute("is_convex", *is_convex);
+                is_convex_mesh = *is_convex;
+              } else {
+                LOG(WARNING) << "Failed to determine convexity of collision "
+                                "geometry for link '"
+                             << link_name << "': " << is_convex.status();
+                collision_geo_span.AddAttribute("is_convex_error", true);
+              }
+            }
             INTR_ASSIGN_OR_RETURN(auto fingerprint, GenerateFingerprint(geo));
             mesh_filename = absl::StrCat(fingerprint, ".stl");
             const std::string full_mesh_path =
@@ -1512,7 +1562,7 @@ absl::StatusOr<GeneratedLinkInfo> WorldEntityToLink(
 
             if (!file_exists) {
               INTR_ASSIGN_OR_RETURN(auto mesh_ref, shape.GetMesh());
-              INTR_RETURN_IF_ERROR(geo::legacy::SaveMeshToBinaryStlFile(
+              INTR_RETURN_IF_ERROR(geo::SaveMeshToBinaryStlFile(
                   full_mesh_path, mesh_ref.Value()));
             }
           } else {
@@ -1530,20 +1580,29 @@ absl::StatusOr<GeneratedLinkInfo> WorldEntityToLink(
 
           collision_geo_span.AddAttribute("mesh_filename", mesh_filename);
           if (absl::GetFlag(FLAGS_enable_convex_decomposition)) {
+            const std::optional<uint32_t> voxel_resolution =
+                geo.GetExactGeometry()
+                    .options()
+                    .simulation_convex_decomposition_resolution;
             absl::StrAppend(&collision_str,
                             "<mesh optimization='convex_decomposition'>");
             absl::StrAppend(&collision_str, "<convex_decomposition>");
-            absl::StrAppend(&collision_str, "<max_convex_hulls>",
-                            absl::GetFlag(FLAGS_sim_max_convex_hulls),
-                            "</max_convex_hulls>");
-            if (geo.GetExactGeometry()
-                    .options()
-                    .simulation_convex_decomposition_resolution.has_value()) {
-              absl::StrAppend(&collision_str, "<voxel_resolution>",
-                              *geo.GetExactGeometry()
-                                   .options()
-                                   .simulation_convex_decomposition_resolution,
+            if (is_convex_mesh) {
+              absl::StrAppend(&collision_str, "<max_convex_hulls>",
+                              kConvexMeshMaxConvexHulls, "</max_convex_hulls>",
+                              "<voxel_resolution>",
+                              std::min(voxel_resolution.value_or(
+                                           kConvexMeshVoxelResolution),
+                                       kConvexMeshVoxelResolution),
                               "</voxel_resolution>");
+            } else {
+              absl::StrAppend(&collision_str, "<max_convex_hulls>",
+                              absl::GetFlag(FLAGS_sim_max_convex_hulls),
+                              "</max_convex_hulls>");
+              if (voxel_resolution.has_value()) {
+                absl::StrAppend(&collision_str, "<voxel_resolution>",
+                                *voxel_resolution, "</voxel_resolution>");
+              }
             }
             absl::StrAppend(&collision_str, "</convex_decomposition>");
           } else {
@@ -1768,6 +1827,89 @@ absl::StatusOr<double> GetPhysicsMaxStepSizeWithOverride(
   return physics->MaxStepSize();
 }
 
+// Sets the `<kinematic>` child element of the `gz::sim::systems::Physics`
+// plugin in the sdformat world:
+//   <kinematic>
+//     <enabled>true|false</enabled>
+//     <contacts><enabled>true|false</enabled></contacts>  <!-- if set -->
+//   </kinematic>
+//
+// The plugin is expected to be provided by the world template. Returns a
+// NotFoundError if the world does not contain a Physics plugin. Plugin contents
+// are free-form XML, so the element tree is edited directly (sdformat keeps
+// unknown plugin children as string-valued elements).
+absl::Status SetPhysicsSystemKinematicSettings(
+    ::sdf::World& sdf_world, bool kinematic_enabled,
+    std::optional<bool> kinematic_contacts) {
+  constexpr absl::string_view kPhysicsSystemName = "gz::sim::systems::Physics";
+  constexpr absl::string_view kKinematicElement = "kinematic";
+  constexpr absl::string_view kEnabledElement = "enabled";
+  constexpr absl::string_view kContactsElement = "contacts";
+
+  ::sdf::ElementPtr world_elem = sdf_world.Element();
+  CHECK_NE(world_elem, nullptr);
+
+  ::sdf::ElementPtr physics_plugin_elem;
+  if (world_elem->HasElement("plugin")) {
+    for (::sdf::ElementPtr plugin_elem = world_elem->GetElement("plugin");
+         plugin_elem != nullptr;
+         plugin_elem = plugin_elem->GetNextElement("plugin")) {
+      if (plugin_elem->Get<std::string>("name") == kPhysicsSystemName) {
+        physics_plugin_elem = plugin_elem;
+        break;
+      }
+    }
+  }
+  if (physics_plugin_elem == nullptr) {
+    return NotFoundErrorBuilder()
+           << "Unable to set kinematic mode: sdf world has no '"
+           << kPhysicsSystemName
+           << "' plugin. Make sure a world template with a Physics plugin is "
+              "provided.";
+  }
+
+  const std::string enabled_str = kinematic_enabled ? "true" : "false";
+  LOG(INFO) << "Overriding " << kKinematicElement << " of "
+            << kPhysicsSystemName
+            << " plugin in sdf world (enabled=" << enabled_str << ", contacts="
+            << (kinematic_contacts.has_value()
+                    ? (*kinematic_contacts ? "true" : "false")
+                    : "default")
+            << ").";
+
+  if (::sdf::ElementPtr existing =
+          physics_plugin_elem->FindElement(std::string(kKinematicElement));
+      existing != nullptr) {
+    physics_plugin_elem->RemoveChild(existing);
+  }
+
+  auto make_bool_elem = [](const ::sdf::ElementPtr& parent,
+                           absl::string_view name, bool val) {
+    auto elem = std::make_shared<::sdf::Element>();
+    elem->SetParent(parent);
+    elem->SetName(std::string(name));
+    elem->AddValue("string", val ? "true" : "false", /*_required=*/true);
+    parent->InsertElement(elem);
+    return elem;
+  };
+
+  auto kinematic_elem = std::make_shared<::sdf::Element>();
+  kinematic_elem->SetParent(physics_plugin_elem);
+  kinematic_elem->SetName(std::string(kKinematicElement));
+  physics_plugin_elem->InsertElement(kinematic_elem);
+
+  make_bool_elem(kinematic_elem, kEnabledElement, kinematic_enabled);
+
+  if (kinematic_contacts.has_value()) {
+    auto contacts_elem = std::make_shared<::sdf::Element>();
+    contacts_elem->SetParent(kinematic_elem);
+    contacts_elem->SetName(std::string(kContactsElement));
+    kinematic_elem->InsertElement(contacts_elem);
+    make_bool_elem(contacts_elem, kEnabledElement, *kinematic_contacts);
+  }
+  return absl::OkStatus();
+}
+
 // Returns `Alias` if set.
 // If alias is not set, this returns the `LocalName` prepended by the entity id
 // to ensure uniqueness.
@@ -1824,10 +1966,52 @@ absl::Status CheckUniqueSensorTopicNames(
   return absl::OkStatus();
 }
 
+// Returns the ids of all entities in the attachment subtrees below the parents
+// of force-torque sensors.
+//
+// A force-torque sensor sits on a joint and measures the wrench transmitted
+// through it. For contacts on the tool side to produce that wrench, links
+// downstream of the sensor's joint must be dynamic. The attachment tree is
+// global, so the walk crosses collection boundaries (e.g. from a force-torque
+// sensor into an attached gripper and a grasped part).
+absl::StatusOr<absl::flat_hash_set<AttachmentEntityId>>
+EntitiesBelowForceTorqueSensors(const World& world) {
+  absl::flat_hash_set<AttachmentEntityId> result;
+  for (const SensorEntityId sensor_id :
+       world.GetTypedEntityIds<SensorEntityId>()) {
+    INTR_ASSIGN_OR_RETURN(const auto* sensor_entity,
+                          world.GetEntityById(sensor_id));
+    INTR_ASSIGN_OR_RETURN(const auto* sensor,
+                          sensor_entity->GetComponent<SensorComponent>());
+    if (sensor->GetType() != SensorType::kForceTorque) {
+      continue;
+    }
+    INTR_ASSIGN_OR_RETURN(const auto* attachment,
+                          sensor_entity->GetComponent<AttachmentComponent>());
+    std::vector<AttachmentEntityId> pending = {attachment->GetParentId()};
+    while (!pending.empty()) {
+      const AttachmentEntityId current = pending.back();
+      pending.pop_back();
+      for (const AttachmentEntityId child : world.GetChildrenOf(current)) {
+        if (child == sensor_id) {
+          continue;
+        }
+        if (result.insert(child).second) {
+          pending.push_back(child);
+        }
+      }
+    }
+  }
+  return result;
+}
+
 class WorldToSdfConverter {
  public:
   explicit WorldToSdfConverter(const WorldSdfAdapter::Options& options)
-      : options_(options) {}
+      : options_(options),
+        hybrid_physics_mode_(
+            options.world_template_overrides.physics_mode ==
+            WorldSdfAdapter::WorldTemplateOverrides::PhysicsMode::kHybrid) {}
 
   absl::StatusOr<std::string> Convert(const World& world_orig) {
     // Converting World entities into an SDF string. A World generated from
@@ -1877,6 +2061,20 @@ class WorldToSdfConverter {
     // Make sure to set the collision masks first since we need them when
     // serializing links to SDF
     INTR_ASSIGN_OR_RETURN(collision_masks_, ProcessCollisionExclusions(world));
+
+    // In hybrid physics mode, links are kinematic by default while selected
+    // links (such as those below force-torque sensors) are dynamic.
+    if (hybrid_physics_mode_) {
+      INTR_ASSIGN_OR_RETURN(dynamic_entity_ids_,
+                            EntitiesBelowForceTorqueSensors(world));
+      if (dynamic_entity_ids_.empty()) {
+        LOG(INFO) << "Hybrid physics mode: no dynamic links identified, all "
+                     "links are kinematic.";
+      } else {
+        LOG(INFO) << "Hybrid physics mode: " << dynamic_entity_ids_.size()
+                  << " entities identified as dynamic.";
+      }
+    }
 
     absl::flat_hash_map<EntityId, absl::flat_hash_map<std::string, double>>
         robot_collection_id_to_dof_value_map;
@@ -1954,7 +2152,8 @@ class WorldToSdfConverter {
           GeneratedLinkInfo link_info,
           WorldEntityToLink(convert_span, world, entity_id,
                             /*pose_reference_id=*/kRootEntityId, model_name,
-                            options_, /*collision_mask=*/{}));
+                            options_, /*collision_mask=*/{},
+                            GetLinkKinematicOverride(world, entity_id)));
       if (!link_info.topic_infos.empty()) {
         object_topics_[model_name] = std::move(link_info.topic_infos);
       }
@@ -2145,8 +2344,9 @@ class WorldToSdfConverter {
                           base_name, "</child></joint>");
         } else if (!is_robot) {
           // Add ObjectInteractionModerator plugin for floating non-robot
-          // object.
-          if (options_.enable_object_interaction_moderator) {
+          // object when it is dynamic.
+          if (options_.enable_object_interaction_moderator &&
+              IsLinkDynamic(world, base_id)) {
             absl::StrAppend(
                 &model_node->prelude,
                 "<plugin "
@@ -2269,6 +2469,50 @@ class WorldToSdfConverter {
                                           sim_step_size_override));
     sim_step_size_ = absl::Seconds(sim_step_size_sec);
 
+    // Configure the kinematic settings of the Physics system according to the
+    // physics mode, if specified in world_template_overrides.
+    if (options_.world_template_overrides.physics_mode.has_value()) {
+      using PhysicsMode = WorldSdfAdapter::WorldTemplateOverrides::PhysicsMode;
+      switch (*options_.world_template_overrides.physics_mode) {
+        case PhysicsMode::kUnspecified:
+        case PhysicsMode::kDynamic:
+          INTR_RETURN_IF_ERROR(SetPhysicsSystemKinematicSettings(
+              *sdf_root.WorldByIndex(0), /*kinematic_enabled=*/false,
+              /*kinematic_contacts=*/std::nullopt));
+          break;
+        case PhysicsMode::kKinematic: {
+          INTR_ASSIGN_OR_RETURN(const std::vector<std::string> ft_sensor_names,
+                                GetForceTorqueSensorNames(world));
+          if (!ft_sensor_names.empty()) {
+            LOG(WARNING)
+                << "Kinematic physics mode is enabled, but the world contains "
+                   "force-torque sensor(s) ["
+                << absl::StrJoin(ft_sensor_names, ", ")
+                << "]. Because all links are kinematic and do not respond to "
+                   "contact forces, force-torque sensor readings will not be "
+                   "valid.";
+          }
+          ABSL_FALLTHROUGH_INTENDED;
+        }
+        case PhysicsMode::kHybrid: {
+          // Contacts between kinematic links and static or other kinematic
+          // links have no effect on the simulation and only cost collision
+          // detection time, so they are disabled. Contacts involving dynamic
+          // links in hybrid mode are always detected.
+          INTR_RETURN_IF_ERROR(SetPhysicsSystemKinematicSettings(
+              *sdf_root.WorldByIndex(0), /*kinematic_enabled=*/true,
+              /*kinematic_contacts=*/false));
+          break;
+        }
+      }
+    }
+
+    if (hybrid_physics_mode_) {
+      LOG(INFO) << "Hybrid physics mode: " << dynamic_link_names_.size()
+                << " link(s) emitted as dynamic: "
+                << absl::StrJoin(dynamic_link_names_, ", ");
+    }
+
     auto pretty_sdf_string = sdf_root.Element()->ToString("", false, false);
     convert_span->End();
     return pretty_sdf_string;
@@ -2334,7 +2578,8 @@ class WorldToSdfConverter {
           GeneratedLinkInfo link_info,
           WorldEntityToLink(collection_to_model_span.span(), world, link_id,
                             /*pose_reference_id=*/base_id, model_name, options_,
-                            collision_masks_[link_id]));
+                            collision_masks_[link_id],
+                            GetLinkKinematicOverride(world, link_id)));
       model_topics_list.reserve(model_topics_list.size() +
                                 link_info.topic_infos.size());
       std::ranges::move(link_info.topic_infos,
@@ -2346,6 +2591,9 @@ class WorldToSdfConverter {
           model_name, link_info.name, options_.name_scope_separator);
       entity_id_to_scoped_name_.left.insert(
           std::make_pair(link_id, scoped_link_name));
+      if (GetLinkKinematicOverride(world, link_id) == false) {
+        dynamic_link_names_.push_back(scoped_link_name);
+      }
 
       for (const auto& sensor_entity_id : link_info.sensor_ids) {
         INTR_ASSIGN_OR_RETURN(const auto* sensor_entity,
@@ -2671,6 +2919,73 @@ class WorldToSdfConverter {
     return absl::OkStatus();
   }
 
+  absl::StatusOr<std::vector<std::string>> GetForceTorqueSensorNames(
+      const World& world) const {
+    std::vector<std::string> names;
+    for (const SensorEntityId sensor_id :
+         world.GetTypedEntityIds<SensorEntityId>()) {
+      INTR_ASSIGN_OR_RETURN(const auto* sensor_entity,
+                            world.GetEntityById(sensor_id));
+      INTR_ASSIGN_OR_RETURN(const auto* sensor,
+                            sensor_entity->GetComponent<SensorComponent>());
+      if (sensor->GetType() != SensorType::kForceTorque) {
+        continue;
+      }
+      if (auto it = entity_id_to_scoped_name_.left.find(sensor_id);
+          it != entity_id_to_scoped_name_.left.end()) {
+        names.push_back(it->second);
+      } else {
+        names.push_back(sensor_entity->GetLocalName());
+      }
+    }
+    std::sort(names.begin(), names.end());
+    return names;
+  }
+
+  // Returns the per-link kinematic override. An explicit
+  // `PhysicsComponent::GetKinematic()` value on the link takes precedence.
+  // Otherwise, it is derived from the physics mode: false for links that should
+  // be dynamic in hybrid mode, unset otherwise (the Physics plugin default
+  // applies).
+  std::optional<bool> GetLinkKinematicOverride(
+      const World& world, AttachmentEntityId link_id) const {
+    if (absl::StatusOr<const WorldEntity*> entity =
+            world.GetEntityById(link_id);
+        entity.ok() && *entity != nullptr) {
+      if (const PhysicsComponent* physics =
+              (*entity)->GetComponent<PhysicsComponent>().value_or(nullptr);
+          physics != nullptr && physics->GetKinematic().has_value()) {
+        return physics->GetKinematic();
+      }
+    }
+    if (hybrid_physics_mode_ && dynamic_entity_ids_.contains(link_id)) {
+      return false;
+    }
+    return std::nullopt;
+  }
+
+  // Returns true if `link_id` is simulated as a dynamic rigid body.
+  bool IsLinkDynamic(const World& world, AttachmentEntityId link_id) const {
+    if (const std::optional<bool> kinematic_override =
+            GetLinkKinematicOverride(world, link_id);
+        kinematic_override.has_value()) {
+      return !*kinematic_override;
+    }
+    using PhysicsMode = WorldSdfAdapter::WorldTemplateOverrides::PhysicsMode;
+    switch (options_.world_template_overrides.physics_mode.value_or(
+        PhysicsMode::kDynamic)) {
+      case PhysicsMode::kUnspecified:
+      case PhysicsMode::kDynamic:
+        return true;
+      case PhysicsMode::kKinematic:
+        return false;
+      case PhysicsMode::kHybrid:
+        // Links without an override are kinematic in hybrid mode.
+        return false;
+    }
+    return true;
+  }
+
   absl::StatusOr<std::string> GetBaseNameForId(EntityId entity_id) {
     const auto& id_to_name = entity_id_to_scoped_name_.left;
     if (id_to_name.find(entity_id) == id_to_name.end()) {
@@ -2702,6 +3017,13 @@ class WorldToSdfConverter {
   }
 
   WorldSdfAdapter::Options options_;
+  // True if the physics mode is kHybrid; see GetLinkKinematicOverride().
+  const bool hybrid_physics_mode_;
+  // Entities that should be dynamic in hybrid physics mode.
+  absl::flat_hash_set<AttachmentEntityId> dynamic_entity_ids_;
+  // Scoped names of the links emitted as dynamic in hybrid physics mode, for
+  // logging.
+  std::vector<std::string> dynamic_link_names_;
   absl::flat_hash_map<AttachmentEntityId, CollectionsEntityId>
       link_id_to_coll_id_;
   absl::flat_hash_map<CollectionsEntityId, AttachmentEntityId>

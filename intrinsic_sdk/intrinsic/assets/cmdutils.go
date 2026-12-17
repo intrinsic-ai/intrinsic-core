@@ -21,7 +21,6 @@ import (
 	"strings"
 	"time"
 
-	"intrinsic/assets/platformlevelswitch"
 	"intrinsic/assets/typeutils"
 	"intrinsic/assets/viewutils"
 	"intrinsic/tools/inctl/util/orgutil"
@@ -33,6 +32,7 @@ import (
 
 	atypepb "intrinsic/assets/proto/asset_type_go_proto"
 	iapb "intrinsic/assets/proto/installed_assets_go_proto"
+	svpb "intrinsic/assets/proto/v1/solution_validation_policy_go_proto"
 	viewpb "intrinsic/assets/proto/view_go_proto"
 )
 
@@ -55,6 +55,8 @@ const (
 	keyDefault = "default"
 	// keyDryRun is the name of the dry run flag.
 	keyDryRun = "dry_run"
+	// keyEnvironment is used as central flag name for passing an environment name to inctl.
+	keyEnvironment = orgutil.KeyEnvironment
 	// keyIgnoreExisting is the name of the flag to ignore AlreadyExists errors.
 	keyIgnoreExisting = "ignore_existing"
 	// keyImageUploadParallelism indicates how many layers of the image should be uploaded in parallel.
@@ -88,6 +90,8 @@ const (
 	keySolution = "solution"
 	// keyTimeout is the name of the timeout flag.
 	keyTimeout = "timeout"
+	// keyValidationPolicy is the name of the Solution validation policy flag.
+	keyValidationPolicy = "validation_policy"
 	// keyVersion is the name of the version flag.
 	keyVersion = "version"
 	// keyView is the name of the view flag.
@@ -101,6 +105,33 @@ var policyMap = map[string]iapb.UpdatePolicy{
 	"add_new_only":      iapb.UpdatePolicy_UPDATE_POLICY_ADD_NEW_ONLY,
 	"update_unused":     iapb.UpdatePolicy_UPDATE_POLICY_UPDATE_UNUSED,
 	"update_compatible": iapb.UpdatePolicy_UPDATE_POLICY_UPDATE_COMPATIBLE,
+}
+
+// validationPolicyMap maps values of the validation policy flag to Solution validation policies.
+var validationPolicyMap = map[string]svpb.SolutionValidationPolicy{
+	"":            svpb.SolutionValidationPolicy_SOLUTION_VALIDATION_POLICY_UNSPECIFIED,
+	"strict":      svpb.SolutionValidationPolicy_SOLUTION_VALIDATION_POLICY_STRICT,
+	"recoverable": svpb.SolutionValidationPolicy_SOLUTION_VALIDATION_POLICY_RECOVERABLE,
+}
+
+func validationPolicyNames() []string {
+	names := make([]string, 0, len(validationPolicyMap))
+	for name := range validationPolicyMap {
+		names = append(names, name)
+	}
+	slices.Sort(names)
+	return names
+}
+
+// validationPolicyName returns the flag value that maps to policy. Policies without a flag value
+// map to "" (SOLUTION_VALIDATION_POLICY_UNSPECIFIED).
+func validationPolicyName(policy svpb.SolutionValidationPolicy) string {
+	for name, value := range validationPolicyMap {
+		if value == policy {
+			return name
+		}
+	}
+	return ""
 }
 
 // CmdFlags abstracts interaction with inctl command flags.
@@ -250,7 +281,7 @@ func (cf *CmdFlags) GetFlagsAddressClusterSolution() (string, string, string, er
 	solution := cf.GetString(keySolution)
 
 	if address == "" && cluster == "" && solution == "" {
-		return "", "", "", fmt.Errorf("at least one of `--%s`, `--%s` or `--%s` must be set", keyAddress, keyCluster, keySolution)
+		return "", "", "", fmt.Errorf("target workcell not specified: provide `--%s` for a local/direct workcell (e.g. `--%s=localhost:17080`), or `--%s` with `--%s` or `--%s` for a cloud workcell", keyAddress, keyAddress, keyOrganization, keyCluster, keySolution)
 	}
 	// This matches these flags being marked as mutually exclusive above.  That
 	// does not prevent two environment variables being provided or a
@@ -300,6 +331,49 @@ func (cf *CmdFlags) GetFlagPolicy() (iapb.UpdatePolicy, error) {
 	return iapb.UpdatePolicy_UPDATE_POLICY_UNSPECIFIED, fmt.Errorf("%q provided for --%v is invalid; valid values are: %v", policy, keyPolicy, maps.Keys(policyMap))
 }
 
+type validationPolicyOptions struct {
+	defaultPolicy svpb.SolutionValidationPolicy
+}
+
+// ValidationPolicyOption configures the flag added by AddFlagValidationPolicy.
+type ValidationPolicyOption func(*validationPolicyOptions)
+
+// WithDefault sets the Solution validation policy to use when the flag is unset.
+func WithDefault(policy svpb.SolutionValidationPolicy) ValidationPolicyOption {
+	return func(opts *validationPolicyOptions) {
+		opts.defaultPolicy = policy
+	}
+}
+
+// AddFlagValidationPolicy adds a flag for the Solution validation policy to apply during the
+// operation.
+func (cf *CmdFlags) AddFlagValidationPolicy(options ...ValidationPolicyOption) {
+	opts := &validationPolicyOptions{
+		defaultPolicy: svpb.SolutionValidationPolicy_SOLUTION_VALIDATION_POLICY_UNSPECIFIED,
+	}
+	for _, opt := range options {
+		opt(opts)
+	}
+	cf.OptionalString(keyValidationPolicy, validationPolicyName(opts.defaultPolicy), fmt.Sprintf(
+		"Solution validation policy for this operation: \"strict\" fails on any validation issue; "+
+			"\"recoverable\" reports issues that don't prevent the Solution from being deployed as "+
+			"warnings. Can be: %q",
+		validationPolicyNames()))
+}
+
+// GetFlagValidationPolicy gets the value of the validation policy flag. This flag must be added
+// manually by the utility.
+func (cf *CmdFlags) GetFlagValidationPolicy() (svpb.SolutionValidationPolicy, error) {
+	policy := cf.GetString(keyValidationPolicy)
+	if value, ok := validationPolicyMap[policy]; ok {
+		return value, nil
+	}
+
+	return svpb.SolutionValidationPolicy_SOLUTION_VALIDATION_POLICY_UNSPECIFIED, fmt.Errorf(
+		"%q provided for --%s is invalid; valid values are: %q",
+		policy, keyValidationPolicy, validationPolicyNames())
+}
+
 // AddFlagOrganizationOptional adds an optional flag for the organization.
 func (cf *CmdFlags) AddFlagOrganizationOptional() {
 	cf.optionalEnvString(keyOrganization, "", "The Intrinsic organization to use.")
@@ -310,17 +384,26 @@ func (cf *CmdFlags) GetFlagOrganization() string {
 	return cf.GetString(keyOrganization)
 }
 
+// AddFlagEnvironmentOptional adds a hidden optional flag for the auth environment.
+func (cf *CmdFlags) AddFlagEnvironmentOptional() {
+	cf.optionalEnvString(keyEnvironment, "", "Auth environment to use.")
+	cf.MarkHidden(keyEnvironment)
+}
+
+// GetFlagEnvironment gets the value of the environment flag added by AddFlagEnvironmentOptional.
+func (cf *CmdFlags) GetFlagEnvironment() string {
+	return cf.GetString(keyEnvironment)
+}
+
 // AddFlagsProjectOrg adds both the project and org flag, including the necessary handling.
 func (cf *CmdFlags) AddFlagsProjectOrg() {
-	// While WrapCmd returns the pointer to make it inline, it's modifying, so we can use it here.
-	platformlevelswitch.WrapCmd(cf.cmd, cf.viperLocal)
-	cf.MarkHidden(orgutil.KeyProject)
+	cf.AddFlagsProjectOrgOptional()
 }
 
 // AddFlagsProjectOrgOptional adds both the project and org flag as optional, including the necessary handling.
 func (cf *CmdFlags) AddFlagsProjectOrgOptional() {
-	// While WrapCmd returns the pointer to make it inline, it's modifying, so we can use it here.
-	platformlevelswitch.WrapCmdOptional(cf.cmd, cf.viperLocal)
+	// While WrapCmdOptional returns the pointer to make it inline, it's modifying, so we can use it here.
+	orgutil.WrapCmdOptional(cf.cmd, cf.viperLocal)
 	cf.MarkHidden(orgutil.KeyProject)
 }
 

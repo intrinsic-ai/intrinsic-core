@@ -22,6 +22,7 @@ developer_resources/docs/generators/grpc/
 
 # do not run bazel for local node_modules directories
 developer_resources/docs/node_modules/
+incode/agent/frontend/node_modules/
 node_modules/
 
 # os not using bazel

@@ -17,8 +17,8 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "intrinsic/scene/gzfile/gzfile.h"
 #include "intrinsic/scene/proto/v1/scene_object.pb.h"
-#include "intrinsic/world/gzfile/gzfile.h"
 
 namespace intrinsic {
 namespace scene_object {

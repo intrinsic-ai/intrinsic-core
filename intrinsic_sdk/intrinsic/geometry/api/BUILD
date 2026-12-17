@@ -16,7 +16,7 @@
 
 load("//bazel:cc_macros.bzl", "cc_library")
 
-package(default_visibility = ["//intrinsic:intrinsic_internal"])
+package(default_visibility = ["//visibility:public"])
 
 cc_library(
     name = "affine_transform_of",
@@ -42,8 +42,10 @@ cc_library(
     hdrs = ["apply_material_properties.h"],
     deps = [
         ":material",
+        ":material_properties",
         ":renderable",
-        "//intrinsic_sdk/intrinsic/geometry/internal/util:gltf_helpers",
+        "//intrinsic_sdk/intrinsic/geometry/gltf:gltf_io",
+        "//intrinsic_sdk/intrinsic/geometry/gltf:gltf_materials",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
@@ -80,8 +82,9 @@ cc_library(
         ":geometry_options",
         ":renderable",
         "//intrinsic_sdk/intrinsic/eigenmath",
-        "//intrinsic_sdk/intrinsic/geometry/internal/mesh",
         "//intrinsic_sdk/intrinsic/geometry/internal/util:export_as_gltf",
+        "//intrinsic_sdk/intrinsic/geometry/mesh",
+        "//intrinsic_sdk/intrinsic/geometry/shapes",
         "//intrinsic_sdk/intrinsic/math:pose3",
         "//intrinsic_sdk/intrinsic/util/object_store",
         "//intrinsic_sdk/intrinsic/util/object_store:object_ref",
@@ -130,8 +133,8 @@ cc_library(
         ":axis_aligned_bounding_box_3d",
         ":exact_geometry",
         ":geometry",
-        "//intrinsic_sdk/intrinsic/geometry/internal/mesh",
         "//intrinsic_sdk/intrinsic/geometry/internal/point_cloud:get_bounding_box_from_point_cloud",
+        "//intrinsic_sdk/intrinsic/geometry/mesh",
         "//intrinsic_sdk/intrinsic/geometry/shapes",
         "//intrinsic_sdk/intrinsic/math:pose3",
         "//intrinsic_sdk/intrinsic/util/object_store:object_ref",
@@ -149,10 +152,10 @@ cc_library(
     deps = [
         ":affine_transform_of",
         ":geometry_options",
-        "//intrinsic_sdk/intrinsic/geometry/internal/mesh",
         "//intrinsic_sdk/intrinsic/geometry/internal/mesh:mesh_from_primitives",
         "//intrinsic_sdk/intrinsic/geometry/internal/mesh:remove_duplicate_vertices_from_mesh",
         "//intrinsic_sdk/intrinsic/geometry/internal/point_cloud:point_cloud_riegeli_coder",
+        "//intrinsic_sdk/intrinsic/geometry/mesh",
         "//intrinsic_sdk/intrinsic/geometry/shapes",
         "//intrinsic_sdk/intrinsic/geometry/shapes:geometry_shape",
         "//intrinsic_sdk/intrinsic/util:macros",
@@ -164,6 +167,22 @@ cc_library(
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "@intrinsic_apis//intrinsic/geometry/proto:mesh_cc_proto",
+    ],
+)
+
+cc_library(
+    name = "geometric_transform",
+    srcs = ["geometric_transform.cc"],
+    hdrs = ["geometric_transform.h"],
+    deps = [
+        "//intrinsic_sdk/intrinsic/eigenmath",
+        "//intrinsic_sdk/intrinsic/eigenmath:rotation_utils",
+        "//intrinsic_sdk/intrinsic/math:pose3",
+        "//intrinsic_sdk/intrinsic/math:proto_conversion",
+        "//intrinsic_sdk/intrinsic/util:eigen",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "@abseil-cpp//absl/status:statusor",
+        "@intrinsic_apis//intrinsic/geometry/proto/v1:geometric_transform_cc_proto",
     ],
 )
 
@@ -219,8 +238,8 @@ cc_library(
         ":renderable",
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/eigenmath:rotation_utils",
-        "//intrinsic_sdk/intrinsic/geometry/internal/mesh",
         "//intrinsic_sdk/intrinsic/geometry/internal/point_cloud:point_cloud_riegeli_coder",
+        "//intrinsic_sdk/intrinsic/geometry/mesh",
         "//intrinsic_sdk/intrinsic/geometry/shapes",
         "//intrinsic_sdk/intrinsic/geometry/shapes:geometry_shape",
         "//intrinsic_sdk/intrinsic/geometry/storage:geometry_deserializer",
@@ -257,6 +276,22 @@ cc_library(
 )
 
 cc_library(
+    name = "oriented_bounding_box",
+    srcs = ["oriented_bounding_box.cc"],
+    hdrs = ["oriented_bounding_box.h"],
+    deps = [
+        "//intrinsic_sdk/intrinsic/eigenmath",
+        "//intrinsic_sdk/intrinsic/marshal:riegeli_proto_coder",
+        "//intrinsic_sdk/intrinsic/math:pose3",
+        "//intrinsic_sdk/intrinsic/math:proto_conversion",
+        "//intrinsic_sdk/intrinsic/util/status:ret_check",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "@abseil-cpp//absl/status:statusor",
+        "@intrinsic_apis//intrinsic/geometry/proto:oriented_bounding_box_cc_proto",
+    ],
+)
+
+cc_library(
     name = "renderable",
     srcs = ["renderable.cc"],
     hdrs = ["renderable.h"],
@@ -268,13 +303,19 @@ cc_library(
     hdrs = ["renderable_generation.h"],
     deps = [
         ":apply_material_properties",
+        ":exact_geometry",
         ":geometry",
         ":material_properties",
         ":renderable",
         "//intrinsic_sdk/intrinsic/geometry/internal/util:export_as_gltf",
+        "//intrinsic_sdk/intrinsic/geometry/mesh",
         "//intrinsic_sdk/intrinsic/util/status:ret_check",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/types:span",
+        "@assimp",
+        "@intrinsic_apis//intrinsic/geometry/proto/v1:material_cc_proto",
     ],
 )
 
@@ -291,6 +332,7 @@ cc_library(
         ":material",
         ":renderable",
         "//intrinsic_sdk/intrinsic/eigenmath",
+        "//intrinsic_sdk/intrinsic/geometry/gltf:gltf_io",
         "//intrinsic_sdk/intrinsic/geometry/internal/mesh:load_mesh_file_with_scale",
         "//intrinsic_sdk/intrinsic/geometry/internal/mesh:memoized_mesh_from_triangle_mesh",
         "//intrinsic_sdk/intrinsic/geometry/internal/mesh/io:load_ai_scene_from_file",
@@ -298,7 +340,6 @@ cc_library(
         "//intrinsic_sdk/intrinsic/geometry/internal/util:export_as_gltf",
         "//intrinsic_sdk/intrinsic/geometry/shapes",
         "//intrinsic_sdk/intrinsic/geometry/shapes:geometry_shape",
-        "//intrinsic_sdk/intrinsic/math:pose3",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/log:check",
@@ -309,6 +350,7 @@ cc_library(
         "@intrinsic_apis//intrinsic/geometry/proto/v1:material_cc_proto",
         "@or_tools//ortools/base:file",
         "@or_tools//ortools/base:path",
+        "@tinygltf",
     ],
 )
 
@@ -342,5 +384,28 @@ cc_library(
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/geometry/shapes",
         "//intrinsic_sdk/intrinsic/math:pose3",
+    ],
+)
+
+cc_library(
+    name = "simplify_mesh_strict_memoize",
+    srcs = ["simplify_mesh_strict_memoize.cc"],
+    hdrs = ["simplify_mesh_strict_memoize.h"],
+    visibility = ["//intrinsic_runtime/intrinsic/geometry:__subpackages__"],
+    deps = [
+        ":exact_geometry",
+        ":geometry",
+        "//intrinsic_sdk/intrinsic/geometry/internal/util:timeout_predicate",
+        "//intrinsic_sdk/intrinsic/geometry/mesh",
+        "//intrinsic_sdk/intrinsic/geometry/mesh_simplification:meshopt_buffers",
+        "//intrinsic_sdk/intrinsic/geometry/mesh_simplification:meshopt_locality_simplifier",
+        "//intrinsic_sdk/intrinsic/util/object_store:memoize",
+        "//intrinsic_sdk/intrinsic/util/object_store:object_ref",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "//intrinsic_sdk/intrinsic/util/thread:stop_token",
+        "@abseil-cpp//absl/log",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings:str_format",
     ],
 )

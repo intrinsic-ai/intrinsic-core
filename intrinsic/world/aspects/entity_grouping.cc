@@ -37,11 +37,11 @@ WorldHashSet<std::string> GetAllLocalNames(
     const WorldHashSet<PhysicalEntityId>& ids,
     const entity_aspect_world_details::EntityWorld& world) {
   WorldHashSet<std::string> display_names;
-  for (const auto& id : ids) {
-    auto entity_or = world.GetEntityById(id);
+  for (const auto& entity_id : ids) {
+    auto entity_or = world.GetEntityById(entity_id);
     if (!entity_or.ok()) {
-      display_names.insert(
-          absl::StrCat("Could not find entity ", id.value(), " in the world."));
+      display_names.insert(absl::StrCat("Could not find entity ",
+                                        entity_id.value(), " in the world."));
       continue;
     }
     display_names.emplace((*entity_or)->GetLocalName());
@@ -64,7 +64,7 @@ void EntityGrouping::UpdateEntityWorld(
 absl::Status EntityGrouping::AddGroup(
     GroupId group_id, const WorldHashSet<PhysicalEntityId>& object_ids) {
   INTR_RETURN_IF_ERROR(world_->AddGroupId(group_id));
-  LabelId label_id(group_id.value());
+  const LabelId label_id(group_id.value());
   for (auto object_id : object_ids) {
     INTR_ASSIGN_OR_RETURN(auto* entity, world_->GetEntityById(object_id));
     INTR_RETURN_IF_ERROR(entity->AddLabels({label_id}));
@@ -73,7 +73,7 @@ absl::Status EntityGrouping::AddGroup(
 }
 
 void EntityGrouping::RemoveGroup(GroupId group_id) {
-  absl::Status status = world_->RemoveGroupId(group_id);
+  const absl::Status status = world_->RemoveGroupId(group_id);
   if (!status.ok()) {
     LOG(ERROR) << "RemoveGroupId(\"" << group_id.value()
                << "\") failed: " << status;
@@ -86,7 +86,7 @@ bool EntityGrouping::CheckGroupExists(GroupId group_id) const {
 
 WorldHashSet<GroupId> EntityGrouping::GetGroupIds() const {
   const auto& group_ids = world_->GetGroupIds();
-  return WorldHashSet<GroupId>(group_ids.begin(), group_ids.end());
+  return {group_ids.begin(), group_ids.end()};
 }
 
 WorldHashSet<PhysicalEntityId> EntityGrouping::GetObjectIds(
@@ -96,8 +96,8 @@ WorldHashSet<PhysicalEntityId> EntityGrouping::GetObjectIds(
   CHECK(world_->GetGroupIds().contains(group_id))
       << "Failed to find group id: " << group_id;
   WorldHashSet<PhysicalEntityId> ret;
-  for (auto id : world_->FindByLabel(LabelId(group_id.value()))) {
-    ret.emplace(id);
+  for (auto entity_id : world_->FindByLabel(LabelId(group_id.value()))) {
+    ret.emplace(entity_id);
   }
   return ret;
 }
@@ -117,9 +117,9 @@ WorldHashSet<PhysicalEntityId> EntityGrouping::GetPhysicalObjectsForGroup(
     return ret;
   }
 
-  for (auto id : group_iter->second) {
-    if (label_iter->second.contains(id)) {
-      ret.emplace(id);
+  for (auto entity_id : group_iter->second) {
+    if (label_iter->second.contains(entity_id)) {
+      ret.emplace(entity_id);
     }
   }
   return ret;

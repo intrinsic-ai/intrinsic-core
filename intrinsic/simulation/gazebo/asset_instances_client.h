@@ -25,6 +25,7 @@
 #include "absl/strings/str_cat.h"
 #include "absl/time/time.h"
 #include "absl/types/span.h"
+#include "grpcpp/channel.h"
 #include "intrinsic/assets/proto/v1/asset_instances.grpc.pb.h"
 #include "intrinsic/assets/proto/v1/asset_instances.pb.h"
 #include "intrinsic/connect/cc/grpc/channel.h"
@@ -32,11 +33,12 @@
 namespace intrinsic::simulation {
 
 // Encapsulates a gRPC client connection and requests to the
-// AssetInstancesService.
+// AssetInstancesReader service.
 class AssetInstancesClient {
  public:
   // Creates a client to connection.
-  // `grpc_address` is the address of the remote gRPC AssetInstancesService.
+  // `grpc_address` is the address of the remote gRPC AssetInstancesReader
+  // service.
   // `connection_timeout` is the timeout for initial connection.
   // `rpc_timeout` is the timeout for subsequent RPC requests made by this
   // client.
@@ -45,6 +47,16 @@ class AssetInstancesClient {
       absl::Duration connection_timeout =
           ::intrinsic::connect::kGrpcClientConnectDefaultTimeout,
       absl::Duration rpc_timeout = absl::Seconds(10));
+
+  // Creates a client that uses `channel`. Does not wait for the channel to be
+  // ready.
+  // `rpc_timeout` is the timeout for RPC requests made by this client.
+  static std::unique_ptr<AssetInstancesClient> Create(
+      std::shared_ptr<::grpc::Channel> channel,
+      absl::Duration rpc_timeout = absl::Seconds(10));
+
+  // Waits up to `timeout` for the underlying gRPC channel to become ready.
+  absl::Status WaitForReady(absl::Duration timeout) const;
 
   // Retrieves all Asset instances matching ASSET_TYPE_HARDWARE_DEVICE or
   // ASSET_TYPE_SERVICE using the specified view.
@@ -98,17 +110,17 @@ class AssetInstancesClient {
   }
 
  private:
-  AssetInstancesClient(
-      std::unique_ptr<intrinsic_proto::assets::v1::AssetInstances::Stub> stub,
-      absl::Duration connection_timeout, absl::Duration rpc_timeout);
+  AssetInstancesClient(std::shared_ptr<::grpc::Channel> channel,
+                       absl::Duration rpc_timeout);
 
   absl::StatusOr<std::vector<intrinsic_proto::assets::v1::AssetInstance>>
   ListAssetInstancesWithFilters(
       absl::Span<const intrinsic_proto::assets::AssetType> asset_types,
       intrinsic_proto::assets::v1::AssetInstanceView view) const;
 
-  std::unique_ptr<intrinsic_proto::assets::v1::AssetInstances::Stub> stub_;
-  absl::Duration connection_timeout_;
+  std::shared_ptr<::grpc::Channel> channel_;
+  std::unique_ptr<intrinsic_proto::assets::v1::AssetInstancesReader::Stub>
+      stub_;
   absl::Duration rpc_timeout_;
 };
 

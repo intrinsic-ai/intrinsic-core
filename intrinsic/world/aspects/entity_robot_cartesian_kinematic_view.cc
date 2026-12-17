@@ -35,8 +35,7 @@
 #include "intrinsic/world/entity.h"
 #include "intrinsic/world/entity_id.h"
 
-namespace intrinsic {
-namespace entity_robots_details {
+namespace intrinsic::entity_robots_details {
 
 ConstEntityRobotCartesianKinematicView::ConstEntityRobotCartesianKinematicView(
     const entity_aspect_world_details::EntityWorld* world,
@@ -49,7 +48,7 @@ ConstEntityRobotCartesianKinematicView::ConstEntityRobotCartesianKinematicView(
   CHECK_NE(control_points_.second, kInvalidEntityId)
       << "Robot " << robot_id.value() << " does not form a linear chain";
 
-  ASSIGN_OR_DIE(std::vector<JointEntityId> dof_ids,
+  ASSIGN_OR_DIE(const std::vector<JointEntityId> dof_ids,
                 world_->GetRobotDofs(robot_id_));
   const_dof_view_ = std::make_unique<
       entity_kinematic_world_details::ConstEntityDofKinematicView>(world_,
@@ -122,9 +121,9 @@ ConstEntityRobotCartesianKinematicView::GetIkSolutionsImpl(
   CHECK_NE(robot_tip_id, kInvalidEntityId)
       << "Robot " << robot_id_.value() << " does not form a linear chain";
 
-  Pose3d robot_base_t_control_point =
+  const Pose3d robot_base_t_control_point =
       world_->GetTransform(robot_base_id, control_points_.first);
-  Pose3d control_point_t_robot_tip =
+  const Pose3d control_point_t_robot_tip =
       world_->GetTransform(control_points_.second, robot_tip_id);
   const auto robot_base_t_robot_tip =
       robot_base_t_control_point * obj1_t_obj2 * control_point_t_robot_tip;
@@ -150,7 +149,7 @@ EntityRobotCartesianKinematicView::EntityRobotCartesianKinematicView(
     entity_aspect_world_details::EntityWorld* world,
     RobotCollectionsEntityId robot_id)
     : ConstEntityRobotCartesianKinematicView(world, robot_id) {
-  ASSIGN_OR_DIE(std::vector<JointEntityId> dof_ids,
+  ASSIGN_OR_DIE(const std::vector<JointEntityId> dof_ids,
                 world_->GetRobotDofs(robot_id_));
   dof_view_ =
       std::make_unique<entity_kinematic_world_details::EntityDofKinematicView>(
@@ -164,7 +163,7 @@ EntityRobotCartesianKinematicView::EntityRobotCartesianKinematicView(
     const std::pair<AttachmentEntityId, AttachmentEntityId>& control_points,
     RobotCollectionsEntityId robot_id)
     : ConstEntityRobotCartesianKinematicView(world, control_points, robot_id) {
-  ASSIGN_OR_DIE(std::vector<JointEntityId> dof_ids,
+  ASSIGN_OR_DIE(const std::vector<JointEntityId> dof_ids,
                 world_->GetRobotDofs(robot_id_));
   dof_view_ =
       std::make_unique<entity_kinematic_world_details::EntityDofKinematicView>(
@@ -176,5 +175,4 @@ EntityRobotCartesianKinematicView::GetDofView() {
   return dof_view_;
 }
 
-}  // namespace entity_robots_details
-}  // namespace intrinsic
+}  // namespace intrinsic::entity_robots_details

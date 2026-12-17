@@ -55,11 +55,6 @@ namespace {
 // since we want to be able to compute path derivatives up to third order.
 constexpr int kMinSplineDegree = 3;
 
-// Quartic splines are used when possible because their third order path
-// derivatives are continuous. This leads to smoother outputs of the subsequent
-// trajectory generation step.
-constexpr int kMaxSplineDegree = 4;
-
 // The angle tolerance used to check whether three joint configurations q_a,
 // q_b, and q_c are collinear in the Euclidean sense. The tolerance is intended
 // to be applied to the angle between the line segments q_a-q_b and q_b-q_c.
@@ -500,6 +495,8 @@ absl::StatusOr<SplineBasedPathRefinementResult> RefinePathBSpline(
     result_samples[i].joint_limits = polyline_samples[i].joint_limits;
     result_samples[i].cart_limits = polyline_samples[i].cart_limits;
     result_samples[i].tip_t_target = polyline_samples[i].tip_t_target;
+    result_samples[i].frame_cartesian_limits =
+        polyline_samples[i].frame_cartesian_limits;
     result_samples[i].segment_id = polyline_samples[i].segment_id;
   }
 

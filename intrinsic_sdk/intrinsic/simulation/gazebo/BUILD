@@ -33,3 +33,20 @@ cc_library(
     name = "gz_topic_constants",
     hdrs = ["gz_topic_constants.h"],
 )
+
+cc_library(
+    name = "gz_transport_env",
+    srcs = ["gz_transport_env.cc"],
+    hdrs = ["gz_transport_env.h"],
+    visibility = [
+        "//intrinsic/simulation/gazebo:__pkg__",
+        "//intrinsic_sdk/intrinsic/simulation/gazebo:__subpackages__",
+    ],
+    deps = [
+        "//intrinsic_sdk/intrinsic/platform/pubsub/zenoh_util:zenoh_config",
+        "//intrinsic_sdk/intrinsic/platform/pubsub/zenoh_util:zenoh_helpers",
+        "@abseil-cpp//absl/flags:flag",
+        "@abseil-cpp//absl/log",
+        "@abseil-cpp//absl/strings:str_format",
+    ],
+)

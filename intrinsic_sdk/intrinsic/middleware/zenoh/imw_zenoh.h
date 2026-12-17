@@ -15,6 +15,7 @@
 #ifndef MIDDLEWARE_ZENOH_IMW_ZENOH_H_
 #define MIDDLEWARE_ZENOH_IMW_ZENOH_H_
 
+#include <cstddef>
 #include <list>
 #include <memory>
 #include <string>
@@ -23,12 +24,18 @@
 #include <vector>
 
 #include "absl/base/internal/sysinfo.h"
+#include "absl/base/thread_annotations.h"
+#include "absl/container/flat_hash_map.h"
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "absl/synchronization/mutex.h"
 #include "absl/synchronization/notification.h"
+#include "absl/time/time.h"
 #include "intrinsic_sdk/intrinsic/middleware/imw.h"
 #include "intrinsic_sdk/intrinsic/middleware/zenoh/imw_zenoh_liveliness_subscription.h"
 #include "intrinsic_sdk/intrinsic/middleware/zenoh/imw_zenoh_liveliness_token.h"
 #include "intrinsic_sdk/intrinsic/middleware/zenoh/imw_zenoh_publisher.h"
+#include "intrinsic_sdk/intrinsic/middleware/zenoh/imw_zenoh_query_context.h"
 #include "intrinsic_sdk/intrinsic/middleware/zenoh/imw_zenoh_queryable.h"
 #include "intrinsic_sdk/intrinsic/middleware/zenoh/imw_zenoh_subscription.h"
 #include "nlohmann/json.hpp"
@@ -41,6 +48,8 @@ class IMWZenoh {
 
  public:
   static absl::Mutex init_fini_mutex_;
+  static constexpr absl::Duration kDefaultQueryTimeout = absl::Seconds(10);
+  static constexpr absl::Duration kQueryGcGrace = absl::Seconds(30);
 
   IMWZenoh();
 
@@ -54,6 +63,50 @@ class IMWZenoh {
   imw_ret_t create_session(const char* config);
   imw_ret_t destroy_session();
 
+  using ShmProviderId = imw_shm_provider_id_t;
+  using ShmProviderOptions = imw_shm_provider_options_t;
+  static constexpr ShmProviderId kInvalidShmProviderId =
+      ::intrinsic::kImwInvalidShmProviderId;
+  static constexpr size_t kMinShmProviderAlignmentBytes =
+      ::intrinsic::kImwMinShmProviderAlignmentBytes;
+  static constexpr size_t kMaxShmProviderAlignmentBytes =
+      ::intrinsic::kImwMaxShmProviderAlignmentBytes;
+
+  // Returns true if a session is open and shared memory is enabled in its
+  // Zenoh config.
+  bool is_shm_enabled() const;
+
+  // Creates a session-scoped POSIX SHM provider (requires SHM enabled in
+  // config) and returns a unique non-zero handle ID for it. Non-zero
+  // `options.pool_size_bytes` is rounded up to a multiple of
+  // `options.alignment_bytes` (default 256 bytes, MutableBuffer::kAlignment).
+  //
+  // Possible error status codes:
+  //   - absl::StatusCode::kFailedPrecondition: No session is open or session
+  //     is tearing down.
+  //   - absl::StatusCode::kUnimplemented: SHM is disabled in the session
+  //     config.
+  //   - absl::StatusCode::kInvalidArgument: `options.pool_size_bytes` is zero
+  //     or overflows alignment, or `options.alignment_bytes` is not a power of
+  //     two in [256, 4096] bytes.
+  //   - absl::StatusCode::kInternal: Zenoh layout or POSIX SHM provider
+  //     creation failed.
+  absl::StatusOr<ShmProviderId> create_shm_provider(
+      const ShmProviderOptions& options);
+
+  // Destroys the SHM provider identified by `provider_id`. `destroy_session()`
+  // automatically destroys all active providers on teardown.
+  //
+  // Possible status codes:
+  //   - absl::StatusCode::kOk: Provider destroyed.
+  //   - absl::StatusCode::kFailedPrecondition: No session is open or session
+  //     is tearing down.
+  //   - absl::StatusCode::kInvalidArgument: `provider_id` is
+  //     `kInvalidShmProviderId` (0).
+  //   - absl::StatusCode::kNotFound: No active provider exists with
+  //     `provider_id`.
+  absl::Status destroy_shm_provider(ShmProviderId provider_id);
+
   imw_ret_t create_publisher(const char* keyexpr, const char* qos);
   imw_ret_t destroy_publisher(const char* keyexpr);
   imw_ret_t publish(const char* keyexpr, const void* bytes,
@@ -64,15 +117,27 @@ class IMWZenoh {
   imw_ret_t create_subscription(const char* keyexpr,
                                 imw_subscription_callback_fn* callback,
                                 const char* qos, void* user_context);
+  imw_ret_t create_message_subscription(
+      const char* keyexpr, imw_subscription_message_callback_fn* callback,
+      const char* qos, void* user_context);
 
   imw_ret_t destroy_subscription(const char* keyexpr,
                                  imw_subscription_callback_fn* callback,
                                  const void* user_context);
+  imw_ret_t destroy_message_subscription(
+      const char* keyexpr, imw_subscription_message_callback_fn* callback,
+      const void* user_context);
 
   imw_ret_t query(const char* keyexpr, imw_query_callback_fn* callback,
                   imw_query_on_done_callback_fn* on_done,
                   const void* query_payload, const size_t query_payload_len,
                   void* user_context, imw_query_options_t* options);
+  imw_ret_t query_messages(const char* keyexpr,
+                           imw_query_message_callback_fn* callback,
+                           imw_query_on_done_callback_fn* on_done,
+                           const void* query_payload,
+                           const size_t query_payload_len, void* user_context,
+                           imw_query_options_t* options);
 
   imw_ret_t create_queryable(const char* keyexpr,
                              imw_queryable_callback_fn* callback,
@@ -83,11 +148,19 @@ class IMWZenoh {
                               imw_queryable_callback_fn* callback,
                               void* user_context);
 
-  imw_ret_t queryable_reply(const void* query_context, const char* keyexpr,
-                            const void* reply_bytes,
-                            const size_t reply_bytes_len);
+  imw_ret_t queryable_reply(
+      const void* query_context, const char* keyexpr, const void* reply_bytes,
+      const size_t reply_bytes_len,
+      imw_encoding_t encoding = IMW_ENCODING_VARINT_PREFIXED_BYTES);
 
-  imw_ret_t set(const char* keyexpr, const void* bytes, const size_t bytes_len);
+  imw_ret_t set(const char* keyexpr, const void* bytes, const size_t bytes_len,
+                imw_encoding_t encoding = IMW_ENCODING_VARINT_PREFIXED_BYTES);
+  imw_ret_t set_with_encoding_and_deleter(const char* keyexpr,
+                                          const void* bytes,
+                                          const size_t bytes_len,
+                                          imw_encoding_t encoding,
+                                          imw_payload_deleter_fn* deleter,
+                                          void* deleter_context);
 
   imw_ret_t delete_keyexpr(const char* keyexpr);
 
@@ -119,6 +192,7 @@ class IMWZenoh {
   static int keyexpr_is_canon(const char* keyexpr);
 
   static void static_liveliness_callback(z_loaned_sample_t* sample, void* arg);
+  static void static_liveliness_closure_drop(void* context);
   static void static_liveliness_get_callback(z_loaned_reply_t* reply,
                                              void* untyped_context);
   static void static_liveliness_get_drop(void* untyped_context);
@@ -126,15 +200,30 @@ class IMWZenoh {
   static const char* const version();
 
  private:
-  void data_callback(const std::string& subscription_keyexpr,
-                     const z_loaned_sample_t* sample);
+  struct LivelinessCallbackContext {
+    std::weak_ptr<IMWZenohLivelinessSubscription> subscription;
+  };
+  imw_ret_t create_subscription_internal(
+      const char* keyexpr, imw_subscription_callback_fn* legacy_callback,
+      imw_subscription_message_callback_fn* message_callback, const char* qos,
+      void* user_context);
+  imw_ret_t destroy_subscription_internal(
+      const char* keyexpr, imw_subscription_callback_fn* legacy_callback,
+      imw_subscription_message_callback_fn* message_callback,
+      const void* user_context);
+  imw_ret_t query_internal(const IMWZenohQueryParams& params,
+                           const void* query_payload,
+                           const size_t query_payload_len);
+
+  static void data_callback(IMWZenohSubscription& sub,
+                            const z_loaned_sample_t* sample);
   void queryable_callback(const std::string& queryable_keyexpr,
                           const z_loaned_query_t* sample);
-  void query_callback(const char* keyexpr, imw_query_callback_fn* user_callback,
-                      z_loaned_reply_t* reply, void* user_context,
-                      const imw_query_options_t* options);
-  void liveliness_callback(const std::string& subscription_keyexpr,
-                           const z_loaned_sample_t* sample);
+  static void query_callback(const char* keyexpr,
+                             imw_query_callback_fn* user_callback,
+                             imw_query_message_callback_fn* message_callback,
+                             z_loaned_reply_t* reply, void* user_context,
+                             const imw_query_options_t* options);
   void liveliness_get_callback(z_loaned_reply_t* reply,
                                imw_liveliness_get_callback_fn* callback,
                                void* untyped_context);
@@ -151,31 +240,20 @@ class IMWZenoh {
       ABSL_SHARED_LOCKS_REQUIRED(publishers_mutex_);
 
   void destroy_empty_subscriptions() ABSL_LOCKS_EXCLUDED(subscriptions_mutex_) {
-    destroy_empty_subscriptions(subscriptions_, subscriptions_mutex_);
-  }
-
-  void destroy_empty_liveliness_subscriptions()
-      ABSL_LOCKS_EXCLUDED(liveliness_subscriptions_mutex_) {
-    destroy_empty_subscriptions(liveliness_subscriptions_,
-                                liveliness_subscriptions_mutex_);
-  }
-
-  template <typename T>
-  void destroy_empty_subscriptions(std::list<std::shared_ptr<T>>& subscriptions,
-                                   absl::Mutex& mutex) {
-    std::vector<std::shared_ptr<T>> subs_to_undeclare;
+    std::vector<std::shared_ptr<IMWZenohSubscription>> subs_to_undeclare;
     {
-      absl::MutexLock lock(&mutex);
-      for (auto it = subscriptions.begin(); it != subscriptions.end();) {
+      absl::MutexLock lock(&subscriptions_mutex_);
+      for (auto it = subscriptions_.begin(); it != subscriptions_.end();) {
         if ((*it)->is_empty()) {
           subs_to_undeclare.push_back(*it);
-          it = subscriptions.erase(it);
+          it = subscriptions_.erase(it);
         } else {
           ++it;
         }
       }
     }
     for (auto& sub : subs_to_undeclare) {
+      sub->wait_for_all_callbacks();
       z_undeclare_subscriber(z_move(sub->get_zenoh_sub()));
     }
   }
@@ -206,6 +284,39 @@ class IMWZenoh {
   std::unordered_map<std::string, std::unique_ptr<IMWZenohLivelinessToken>>
       liveliness_tokens_;
   absl::Mutex liveliness_tokens_mutex_;
+
+  std::shared_ptr<IMWZenohQueryTable> active_queries_;
+  absl::Duration default_query_timeout_ = kDefaultQueryTimeout;
+  absl::Duration query_gc_grace_ = kQueryGcGrace;
+  struct ShmProvider {
+    z_owned_shm_provider_t provider;
+    size_t pool_size_bytes = 0;
+    size_t alignment_bytes = 0;
+
+    ShmProvider();
+    ~ShmProvider();
+    ShmProvider(const ShmProvider&) = delete;
+    ShmProvider& operator=(const ShmProvider&) = delete;
+    ShmProvider(ShmProvider&&) = delete;
+    ShmProvider& operator=(ShmProvider&&) = delete;
+  };
+
+  absl::Status ValidateShmCreateLocked() const
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(shm_provider_mutex_);
+
+  // Serializes SHM provider creation and drains in-flight creations during
+  // session teardown. Lock order:
+  // shm_provider_create_mutex_ -> shm_provider_mutex_.
+  absl::Mutex shm_provider_create_mutex_;
+  mutable absl::Mutex shm_provider_mutex_
+      ABSL_ACQUIRED_AFTER(shm_provider_create_mutex_);
+  // Captured in create_session(); reset in destroy_session().
+  bool session_open_ ABSL_GUARDED_BY(shm_provider_mutex_) = false;
+  bool shm_enabled_ ABSL_GUARDED_BY(shm_provider_mutex_) = false;
+  // shared_ptr lets future buffer allocation calls pin a provider outside
+  // shm_provider_mutex_ while concurrent teardown drops the map entry.
+  absl::flat_hash_map<ShmProviderId, std::shared_ptr<ShmProvider>>
+      shm_providers_ ABSL_GUARDED_BY(shm_provider_mutex_);
 
   std::string introspection_keyexpr_;
   std::thread introspection_thread_;

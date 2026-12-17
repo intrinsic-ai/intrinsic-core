@@ -22,6 +22,7 @@ import (
 	"intrinsic/production/intrinsic"
 	"intrinsic/tools/inbuild/cmd/data"
 	"intrinsic/tools/inbuild/cmd/httpjson"
+	sceneobject "intrinsic/tools/inbuild/cmd/scene_object"
 	"intrinsic/tools/inbuild/cmd/service"
 	"intrinsic/tools/inbuild/cmd/skill"
 
@@ -51,6 +52,7 @@ func Inbuild() {
 func init() {
 	RootCmd.AddCommand(data.DataCmd)
 	RootCmd.AddCommand(httpjson.HttpJsonCmd)
+	RootCmd.AddCommand(sceneobject.SceneObjectCmd)
 	RootCmd.AddCommand(service.ServiceCmd)
 	RootCmd.AddCommand(skill.SkillCmd)
 }

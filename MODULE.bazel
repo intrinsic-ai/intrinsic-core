@@ -25,10 +25,10 @@ non_module_deps = use_extension("//bazel:non_module_deps.bzl", "non_module_deps_
 # Go #
 ######
 
-bazel_dep(name = "rules_go", version = "0.64.1", repo_name = "io_bazel_rules_go")
+bazel_dep(name = "rules_go", version = "0.65.0", repo_name = "io_bazel_rules_go")
 
 go_sdk = use_extension("@io_bazel_rules_go//go:extensions.bzl", "go_sdk")
-go_sdk.download(version = "1.27.3")
+go_sdk.download(version = "1.27.5")
 
 bazel_dep(name = "gazelle", version = "0.54.0", repo_name = "bazel_gazelle")
 bazel_dep(name = "gazelle_cc", version = "0.6.0")
@@ -92,7 +92,7 @@ use_repo(
     "com_github_davecgh_go_spew",  
     "com_github_dustin_go_humanize",  
     "com_github_envoyproxy_go_control_plane_envoy",  
-    "com_github_fsnotify_fsnotify",  
+    "com_github_fsnotify_fsnotify",
     "com_github_fsouza_fake_gcs_server",  
     "com_github_gazebo_web_auth",  
     "com_github_gazebo_web_gz_go_v10",  
@@ -175,6 +175,7 @@ use_repo(
     "com_google_cloud_go_cloudtasks",  
     "com_google_cloud_go_compute_metadata",  
     "com_google_cloud_go_firestore",  
+    "com_google_cloud_go_kms",  
     "com_google_cloud_go_logging",  
     "com_google_cloud_go_longrunning",
     "com_google_cloud_go_monitoring",  
@@ -193,7 +194,7 @@ use_repo(
     "io_k8s_client_go",  
     "io_k8s_code_generator",  
     "io_k8s_kube_openapi",  
-    "io_k8s_kubelet",  
+    "io_k8s_kubelet",
     "io_k8s_metrics",  
     "io_k8s_sigs_controller_runtime",  
     "io_k8s_sigs_controller_tools",  
@@ -204,6 +205,7 @@ use_repo(
     "io_opentelemetry_go_contrib_detectors_gcp",
     "io_opentelemetry_go_contrib_instrumentation_google_golang_org_grpc_otelgrpc",
     "io_opentelemetry_go_contrib_instrumentation_net_http_otelhttp",
+    "io_opentelemetry_go_contrib_instrumentation_runtime",
     "io_opentelemetry_go_contrib_propagators_b3",
     "io_opentelemetry_go_contrib_propagators_opencensus",
     "io_opentelemetry_go_otel",
@@ -243,15 +245,16 @@ use_repo(
 
 # LINT.IfChange(python_version)
 PYTHON_VERSION = "3.11"
-# LINT.ThenChange(//bazel/python_oci_image.bzl:python_version)
+# LINT.ThenChange(//intrinsic_sdk/bazel/python_oci_image.bzl:python_version)
 
-bazel_dep(name = "rules_python", version = "2.3.3")
-bazel_dep(name = "rules_python_gazelle_plugin", version = "2.3.3")  
+bazel_dep(name = "rules_python", version = "2.5.2")
+bazel_dep(name = "rules_python_gazelle_plugin", version = "2.5.2")  
 bazel_dep(name = "rules_uv", version = "0.89.2")
 
 python = use_extension("@rules_python//python/extensions:python.bzl", "python")
 python.toolchain(
     configure_coverage_tool = True,
+    is_default = True,
     python_version = PYTHON_VERSION,
 )
 
@@ -267,6 +270,7 @@ pip.parse(
     requirements_lock = "//:requirements.txt",  
     target_platforms = [
         "linux_x86_64",
+        "linux_aarch64",
     ],
 )
 use_repo(pip, "ai_intrinsic_sdks_pip_deps")
@@ -321,47 +325,47 @@ single_version_override(
         # to pick the optimization level of `-c fastbuild` builds (default O0),
         # giving feature parity with toolchains_llvm.
         # See: https://github.com/hermeticbuild/hermetic-llvm/pull/802
-        "//third_party/llvm:fastbuild_compile_flags.patch",
+        "//intrinsic_sdk/third_party/llvm:fastbuild_compile_flags.patch",
         # The patch below fixes a bug that causes several BCR package headers to
         # be shadowed by LLVM headers.
         # See: https://github.com/hermeticbuild/hermetic-llvm/pull/806
-        "//third_party/llvm:header_search_paths.patch",
+        "//intrinsic_sdk/third_party/llvm:header_search_paths.patch",
         # The patch below forces compilation of libc++ and libc++-abi to be compiled
         # with msan support when using @llvm//config:msan (MSan requires an
         # instrumented C++ standard library), following the existing inherit_asan pattern.
         # See: https://github.com/hermeticbuild/hermetic-llvm/pull/803
-        "//third_party/llvm:msan_libcxx.patch",
+        "//intrinsic_sdk/third_party/llvm:msan_libcxx.patch",
         # The patch below makes the cc_stage0_object transition reset user
         # copt/cxxopt/conlyopt/linkopt (as configure_builder_for_runtimes already does
         # for the other runtimes) and the fuzzer/profile settings it forgot, so
         # crtbegin.o/crtend.o never carry -fsanitize-coverage instrumentation into
         # every shared library.
         # See: https://github.com/hermeticbuild/hermetic-llvm/pull/815
-        "//third_party/llvm:stage0_object_reset.patch",
+        "//intrinsic_sdk/third_party/llvm:stage0_object_reset.patch",
         # The patch below backports @llvm-project//third-party:BUILD.bazel (llvm_enable_zstd)
         # to LLVM 21.x so sanitizer symbolizer transitions work.
         # See: https://github.com/hermeticbuild/hermetic-llvm/pull/805
-        "//third_party/llvm:llvm21_third_party_zstd.patch",
+        "//intrinsic_sdk/third_party/llvm:llvm21_third_party_zstd.patch",
         # The patch below applies the (already declared) ASAN_CFLAGS and
         # UBSAN_STANDALONE_CFLAGS to the asan / ubsan_standalone runtimes so they are
         # built with -fno-rtti -fno-exceptions like upstream CMake does. Without it the
         # runtimes reference __cxa_begin_catch / __gxx_personality_v0 / _Unwind_Resume
         # and plain-C links (e.g. CMake's compiler check in rules_foreign_cc) fail.
         # See: https://github.com/hermeticbuild/hermetic-llvm/pull/813
-        "//third_party/llvm:asan_runtime.patch",
+        "//intrinsic_sdk/third_party/llvm:asan_runtime.patch",
         # The patch below makes sanitizer_common_symbolizer depend on libunwind on
         # Linux. The toolchain links with --unwindlib=none and only hands libunwind to
         # C++ links, so a C link against a sanitizer runtime otherwise lacks
         # _Unwind_Backtrace / _Unwind_GetIP.
         # See: https://github.com/hermeticbuild/hermetic-llvm/pull/814
-        "//third_party/llvm:sanitizer_runtime_libunwind.patch",
+        "//intrinsic_sdk/third_party/llvm:sanitizer_runtime_libunwind.patch",
         # The patch below adds the opt-in @llvm//config:sanitizer_strip_foreign_source_paths
         # flag. When set, compile command lines exported to foreign build systems
         # (no `source_file` variable: rules_foreign_cc, rules_rust cargo_build_script)
         # strip source paths from UBSan locations and disable ASan global metadata,
         # so code compiled with absolute paths does not embed the build root.
         # See: https://github.com/hermeticbuild/hermetic-llvm/pull/816
-        "//third_party/llvm:sanitizer_strip_foreign_source_paths.patch",
+        "//intrinsic_sdk/third_party/llvm:sanitizer_strip_foreign_source_paths.patch",
     ],
     version = "0.8.24",
 )
@@ -380,7 +384,7 @@ register_toolchains(
     dev_dependency = True,
 )
 
-bazel_dep(name = "rules_cc", version = "0.2.25")
+bazel_dep(name = "rules_cc", version = "0.2.28")
 bazel_dep(name = "rules_foreign_cc", version = "0.16.0")
 
 
@@ -394,7 +398,18 @@ bazel_dep(name = "rules_java", version = "9.9.0")
 # CUDA #
 ########
 
-bazel_dep(name = "rules_cuda", version = "0.3.0")
+bazel_dep(name = "rules_cuda", version = "0.4.0")
+
+# TODO(b/590488833): Remove once a rules_cuda release containing
+# https://github.com/bazel-contrib/rules_cuda/pull/537 is in the BCR.
+archive_override(
+    module_name = "rules_cuda",
+    integrity = "sha256-cCZeyZl7TPpCtYi9Ej5KEQz0hfkX0EgZhMuhfWkunMc=",
+    strip_prefix = "rules_cuda-dff5b603624872d904342aebb377d5f11fb8a57c",
+    urls = [
+        "https://github.com/bazel-contrib/rules_cuda/archive/dff5b603624872d904342aebb377d5f11fb8a57c.tar.gz",
+    ],
+)
 
 cuda = use_extension("@rules_cuda//cuda:extensions.bzl", "toolchain")
 cuda.redist_json(
@@ -404,6 +419,11 @@ cuda.redist_json(
         "cudart",
         "nvcc",
         "curand",
+    ],
+    platforms = [
+        "linux-x86_64",
+        "linux-sbsa",
+        "linux-aarch64",
     ],
     version = "12.8.1",
 )
@@ -453,28 +473,17 @@ nvidia_libs_ext.nccl_libs(
 )
 use_repo(
     nvidia_libs_ext,
-    "cuda_redist_for_tf",
-    "cudnn_redist_for_tf",
+    "cuda_redist_for_tf_cuda_cudart",
+    "cuda_redist_for_tf_cuda_nvcc",
+    "cuda_redist_for_tf_libcublas",
+    "cuda_redist_for_tf_libcufft",
+    "cuda_redist_for_tf_libcusolver",
+    "cuda_redist_for_tf_libcusparse",
+    "cuda_redist_for_tf_libnvjitlink",
+    "cudnn_redist_for_tf_cudnn",
     "nccl_redist_for_tf",
 )
 
-
-
-########
-# Rust #
-########
-
-bazel_dep(name = "rules_rs", version = "0.1.3")
-
-rules_rs_toolchains = use_extension("@rules_rs//rs/toolchains:module_extension.bzl", "toolchains")
-rules_rs_toolchains.toolchain(
-    name = "rust_1_89_toolchains",
-    edition = "2021",
-    version = "1.89.0",
-)
-use_repo(rules_rs_toolchains, "default_rust_toolchains", "rust_1_89_toolchains")
-
-register_toolchains("@rust_1_89_toolchains//...")
 
 
 #########
@@ -482,17 +491,17 @@ register_toolchains("@rust_1_89_toolchains//...")
 #########
 
 bazel_dep(name = "rules_nodejs", version = "6.7.7", dev_dependency = True)
-bazel_dep(name = "aspect_rules_js", version = "3.5.1", dev_dependency = True)
+bazel_dep(name = "aspect_rules_js", version = "3.6.1", dev_dependency = True)
 bazel_dep(name = "aspect_rules_ts", version = "3.10.1", dev_dependency = True)
 bazel_dep(name = "aspect_rules_esbuild", version = "0.27.1", dev_dependency = True)
 
 node = use_extension("@rules_nodejs//nodejs:extensions.bzl", "node", dev_dependency = True)
 node.toolchain(
     node_repositories = {
-        "24.22.1-linux_amd64": [
-            "node-v24.22.1-linux-x64.tar.xz",
-            "node-v24.22.1-linux-x64",
-            "6c172a9ab6718f7b801fb5a7bd486af2ee5e32758086a04b84fcce2aa77095e6",
+        "24.22.3-linux_amd64": [
+            "node-v24.22.3-linux-x64.tar.xz",
+            "node-v24.22.3-linux-x64",
+            "4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb",
         ],
     },
     node_version_from_nvmrc = "//:.nvmrc",
@@ -502,53 +511,70 @@ npm = use_extension("@aspect_rules_js//npm:extensions.bzl", "npm", dev_dependenc
 
 rules_ts_ext = use_extension("@aspect_rules_ts//ts:extensions.bzl", "ext", dev_dependency = True)
 
+# Use the same esbuild version as `package.json`. Renovate updates the hashes via
+# `.github/ci/update_esbuild_hash.sh`.
+esbuild = use_extension("@aspect_rules_esbuild//esbuild:extensions.bzl", "esbuild", dev_dependency = True)
+esbuild.toolchain(
+    # renovate: datasource=npm dep_name=esbuild
+    esbuild_version = "0.28.2",
+    integrity = {
+        "darwin-arm64": "sha512-n4KqkOQrraxHJcgjM1RvwbigfQKIKJVpM7xp+KsxiyUSrRdIXnt73VhrPAx0fV44hgfmIVKjxMN9J1t5jySVkw==",
+        "darwin-x64": "sha512-uq6suIWYP37qzGddBKPw5QEQPi6HiLGsO7UmkpfyaYNQ3D+rN6w6WfwH+nuqcGXWvawGwxOEroO4YGnFh95azw==",
+        "linux-arm64": "sha512-pW4AC0P3it8c7do9MVM4p51FzHzdM/TZrerurgRcHJ2WTa1VQ1CIq18xncfpBJw4ojkiZZrKW2yIBWBP92j6Ug==",
+        "linux-x64": "sha512-4xTZr1FUmSoQW4XIWmit3tzQrUTZM+N3P0XV8xROKYF50XfI7xeO90+1bZvNwxIufQ9hDQVRJH5YhgPVF8A/HQ==",
+        # The `esbuild` npm package itself, which provides the JS API used by rules_esbuild.
+        "npm": "sha512-HKVLS8dvII+xoKW9kmqxbRKrnWEXfJJr/FZhhJmiqIB0e053QNYFqOBouTMO/k5sID4MvCiUCvv8b9M4h32wIA==",
+    },
+)
+
 pnpm = use_extension("@aspect_rules_js//npm:extensions.bzl", "pnpm", dev_dependency = True)
 
 js_rules = use_extension("//bazel:js_rules.bzl", "js_rules")
 use_repo(js_rules, "intrinsic_js_rules")
 
-
 ######################
 # Bazel dependencies #
 ######################
 
-bazel_dep(name = "abseil-cpp", version = "20250814.2")
+bazel_dep(name = "abseil-cpp", version = "20260107.1")
 bazel_dep(name = "abseil-py", version = "2.1.0", repo_name = "com_google_absl_py")
 bazel_dep(name = "aom", version = "3.13.3.bcr.1")  
 bazel_dep(name = "aravis", version = "0.9.3-20261012091930-45bea4098b23")  
-bazel_dep(name = "assimp", version = "6.0.5")
-bazel_dep(name = "bazel_lib", version = "3.7.2")
+bazel_dep(name = "assimp", version = "6.0.6")
+bazel_dep(name = "bazel_lib", version = "3.9.0")
+bazel_dep(name = "bazel_linux_packages", version = "0.5.0")
 bazel_dep(name = "bazel_skylib", version = "1.9.2")
-bazel_dep(name = "boost.bimap", version = "1.90.0.bcr.1")  
-bazel_dep(name = "boost.container", version = "1.90.0.bcr.1")  
-bazel_dep(name = "boost.filesystem", version = "1.90.0.bcr.1")  # used by coal 
-bazel_dep(name = "boost.format", version = "1.90.0.bcr.1")  # used by cgal 
-bazel_dep(name = "boost.functional", version = "1.90.0.bcr.1")  # used by cgal 
-bazel_dep(name = "boost.graph", version = "1.90.0.bcr.1")  
-bazel_dep(name = "boost.heap", version = "1.90.0.bcr.1")  # used by cgal 
-bazel_dep(name = "boost.iterator", version = "1.90.0.bcr.1")  
-bazel_dep(name = "boost.logic", version = "1.90.0.bcr.1")  # used by cgal 
-bazel_dep(name = "boost.math", version = "1.90.0.bcr.1")  
-bazel_dep(name = "boost.multiprecision", version = "1.90.0.bcr.1")  # used by cgal 
-bazel_dep(name = "boost.regex", version = "1.90.0.bcr.1")  
-bazel_dep(name = "boringssl", version = "0.20261020.0")
+bazel_dep(name = "boost.bimap", version = "1.92.0")  
+bazel_dep(name = "boost.container", version = "1.92.0.bcr.1")  
+bazel_dep(name = "boost.context", version = "1.92.0")  
+bazel_dep(name = "boost.filesystem", version = "1.92.0")  # used by coal
+bazel_dep(name = "boost.format", version = "1.92.0")  # used by cgal 
+bazel_dep(name = "boost.functional", version = "1.92.0")  # used by cgal 
+bazel_dep(name = "boost.graph", version = "1.92.0")  
+bazel_dep(name = "boost.heap", version = "1.92.0")  # used by cgal 
+bazel_dep(name = "boost.iterator", version = "1.92.0")  
+bazel_dep(name = "boost.logic", version = "1.92.0")  # used by cgal 
+bazel_dep(name = "boost.math", version = "1.92.0")
+bazel_dep(name = "boost.multiprecision", version = "1.92.0")  # used by cgal 
+bazel_dep(name = "boost.regex", version = "1.92.0")  
+bazel_dep(name = "boringssl", version = "0.20261105.0")
 bazel_dep(name = "brotli_go", version = "1.2.0", repo_name = "org_brotli_go")  
-bazel_dep(name = "brotli", version = "1.2.0.bcr.3", repo_name = "org_brotli")  
+bazel_dep(name = "brotli", version = "1.2.1", repo_name = "org_brotli")  
 bazel_dep(name = "cel-cpp", version = "0.14.0", repo_name = "com_google_cel_cpp")
 bazel_dep(name = "cel-spec", version = "0.25.3", repo_name = "com_google_cel_spec")
 bazel_dep(name = "ceres-solver", version = "2.2.0", repo_name = "com_google_ceres_solver")
 bazel_dep(name = "clarabel", version = "0.11.1.bcr.2")  
-bazel_dep(name = "cli11", version = "2.6.2")  
-bazel_dep(name = "coacd", version = "1.0.13.bcr.1")  
+bazel_dep(name = "cli11", version = "2.7.2")
+bazel_dep(name = "coacd", version = "1.0.13.bcr.1")
 bazel_dep(name = "com_github_mvukov_rules_ros2", version = "0.0.0-20260718-352a8e3")
-bazel_dep(name = "cpp-httplib", version = "0.46.0")  
+bazel_dep(name = "cpp-httplib", version = "0.67.0")  
 bazel_dep(name = "cppitertools", version = "2.2")  
 bazel_dep(name = "cppregpattern", version = "1.0.1")  
-bazel_dep(name = "curl", version = "8.22.0", repo_name = "com_github_curl_curl")  
-bazel_dep(name = "daqp", version = "0.10.3")  
+bazel_dep(name = "curl", version = "8.22.0.bcr.3", repo_name = "com_github_curl_curl")  
+bazel_dep(name = "dlpack", version = "1.3.bcr.1")  
 bazel_dep(name = "dumb-init", version = "1.2.5")
 bazel_dep(name = "egl-registry", version = "0.0.0-20250527", repo_name = "egl_registry")  
-bazel_dep(name = "eigen", version = "5.0.1.bcr.2", repo_name = "com_gitlab_libeigen_eigen")
+bazel_dep(name = "eigen", version = "5.0.1.bcr.3", repo_name = "com_gitlab_libeigen_eigen")
 
 # TODO(b/489481888): Remove once grpc upgrades its transitive envoy_api
 # dependency past 0.0.0-20251216-6ef568c (pulled in by grpc 1.81.1 in #58249),
@@ -556,11 +582,11 @@ bazel_dep(name = "eigen", version = "5.0.1.bcr.2", repo_name = "com_gitlab_libei
 # googleapis.
 bazel_dep(name = "envoy_api", version = "0.0.0-20260901-005c18a.bcr.1")
 bazel_dep(name = "etherlab-ethercat", version = "1.6.7.bcr.1")
-bazel_dep(name = "ffmpeg", version = "7.1.1.bcr.beta.13")  
+bazel_dep(name = "ffmpeg", version = "9.0.1.beta.bcr.6")  
 bazel_dep(name = "flatbuffers", version = "25.12.19.bcr.1", repo_name = "com_github_google_flatbuffers")
-bazel_dep(name = "fmt", version = "12.2.0")  
-bazel_dep(name = "fuzztest", version = "20250805.0", repo_name = "com_google_fuzztest")
-bazel_dep(name = "glib", version = "2.84.4")  
+bazel_dep(name = "fmt", version = "12.2.1")  
+bazel_dep(name = "fuzztest", version = "20260219.0", repo_name = "com_google_fuzztest")
+bazel_dep(name = "glib", version = "2.84.4.bcr.3")  
 
 
 bazel_dep(name = "gloop", version = "20260828.0")
@@ -576,51 +602,55 @@ archive_override(
 )
 
 
-bazel_dep(name = "google_benchmark", version = "1.9.5", repo_name = "com_google_benchmark")
+bazel_dep(name = "google_benchmark", version = "1.10.0", repo_name = "com_google_benchmark")
 bazel_dep(name = "google_cloud_cpp", version = "3.7.0")
 bazel_dep(name = "googleapis-cc", version = "1.1.5")
 bazel_dep(name = "googleapis-go", version = "1.1.5")
 bazel_dep(name = "googleapis-grpc-cc", version = "1.1.5")
 bazel_dep(name = "googleapis-python", version = "1.1.5")
-bazel_dep(name = "googleapis", version = "0.0.0-20260929-28769825", repo_name = "com_google_googleapis")
+bazel_dep(name = "googleapis", version = "0.0.0-20261103-57aa4dbc", repo_name = "com_google_googleapis")
 bazel_dep(name = "googletest", version = "1.17.0.bcr.2", repo_name = "com_google_googletest")
 bazel_dep(name = "grpc_ecosystem_grpc_gateway", version = "2.29.0.bcr.3", repo_name = "com_github_grpc_ecosystem_grpc_gateway_v2")
 bazel_dep(name = "grpc", version = "1.81.1", repo_name = "com_github_grpc_grpc")
 bazel_dep(name = "gperftools", version = "2.18.1")  
 bazel_dep(name = "gz-common", version = "7.4.0")  
 bazel_dep(name = "gz-math", version = "9.3.0")
-bazel_dep(name = "gz-msgs", version = "12.0.2")
-bazel_dep(name = "gz-physics", version = "9.5.2")  
+bazel_dep(name = "gz-msgs", version = "12.1.0")
+bazel_dep(name = "gz-physics", version = "9.6.1")  
 bazel_dep(name = "gz-plugin", version = "4.0.0.bcr.1")  
 bazel_dep(name = "gz-rendering", version = "10.1.0")  
-bazel_dep(name = "gz-sim", version = "10.5.0")  
-bazel_dep(name = "gz-transport", version = "15.1.0")
+bazel_dep(name = "gz-sim", version = "10.7.0")  
+bazel_dep(name = "gz-transport", version = "15.2.0")
+bazel_dep(name = "highwayhash", version = "0.0.0-20240305-5ad3bf8.bcr.1")  # Remove when reigeli updates to a version that supports ARM64
 bazel_dep(name = "intrinsic-clips", version = "0.1.0")  
-bazel_dep(name = "jq.bzl", version = "0.7.1")  
+bazel_dep(name = "jq.bzl", version = "0.8.0")  
 bazel_dep(name = "jwt-cpp", version = "0.7.0.bcr.1", repo_name = "jwt-cpp")  
 bazel_dep(name = "libarchive", version = "3.8.1.bcr.3", repo_name = "com_github_libarchive")  
+bazel_dep(name = "libfranka", version = "0.20.5")  
 bazel_dep(name = "libmodbus", version = "3.1.12")  
-bazel_dep(name = "libxml2-go", version = "0.0.0-20250331-c934e3f.bcr.1")
-bazel_dep(name = "libxml2", version = "2.14.4.bcr.1")  # TODO(b/441702501): Remove when aravis updates this transitive dependency to 2.14 to support clang 21
+bazel_dep(name = "libxml2-go", version = "0.0.0-20250331-c934e3f.bcr.2")
+bazel_dep(name = "libxml2", version = "2.15.4")
 bazel_dep(name = "libyuv", version = "1787")  
 bazel_dep(name = "libzip", version = "1.12.1")
 bazel_dep(name = "libzmq", version = "4.3.5.bcr.7")  
-bazel_dep(name = "magic_enum", version = "0.9.8")  
-bazel_dep(name = "mcap", version = "2.1.3")  
+
+# Bump m4 past 1.4.21.bcr.4 (from rules_foreign_cc) for rules_cc_autoconf 0.35.0 compatibility.
+bazel_dep(name = "m4", version = "1.4.21.bcr.8")
+bazel_dep(name = "magic_enum", version = "0.10.0")  
+bazel_dep(name = "mcap", version = "2.2.0")  
 bazel_dep(name = "meshoptimizer", version = "1.3.bcr.1")
 bazel_dep(name = "nanopb", version = "0.3.9.10")  
-bazel_dep(name = "nlohmann_json", version = "3.12.0.bcr.2", repo_name = "com_github_nlohmann_json")
+bazel_dep(name = "nlohmann_json", version = "3.12.0.bcr.3", repo_name = "com_github_nlohmann_json")
 bazel_dep(name = "nlopt", version = "2.10.1.bcr1")  
-bazel_dep(name = "octomap", version = "1.10.0")  # used by coal 
-bazel_dep(name = "ogre-next", version = "2.3.3.bcr.6")  
+bazel_dep(name = "octomap", version = "1.10.0")  # used by coal
+bazel_dep(name = "ogre-next", version = "2.3.3.bcr.8")  
 bazel_dep(name = "onetbb", version = "2022.3.0")
 bazel_dep(name = "open-inference-protocol", version = "0.0.0-20250512-d49cc23.bcr.1", repo_name = "open_inference_protocol")  
 bazel_dep(name = "open62541", version = "1.4.14.bcr.1")  
-bazel_dep(name = "opencensus-cpp", version = "0.0.0-20230502-50eb5de.bcr.3", repo_name = "io_opencensus_cpp")
-bazel_dep(name = "opencv", version = "4.12.0.bcr.5")  
+bazel_dep(name = "opencv", version = "5.1.0.bcr.3")  
 bazel_dep(name = "opengl-registry", version = "0.0.0-20250707", repo_name = "opengl_registry")  
 bazel_dep(name = "openmesh", version = "11.0")  
-bazel_dep(name = "opentelemetry-cpp", version = "1.24.0", repo_name = "io_opentelemetry_cpp")  
+bazel_dep(name = "opentelemetry-cpp", version = "1.29.0", repo_name = "io_opentelemetry_cpp")  
 bazel_dep(name = "opentelemetry-proto", version = "1.8.0", repo_name = "opentelemetry_proto")  
 bazel_dep(name = "openusd", version = "25.11.bcr.3")
 bazel_dep(name = "or-tools", version = "9.15", repo_name = "or_tools")
@@ -630,9 +660,8 @@ bazel_dep(name = "pinocchio", version = "2.6.21.bcr.7")
 bazel_dep(name = "platforms", version = "1.1.0")
 bazel_dep(name = "plthook", version = "0.2.0")  
 bazel_dep(name = "pocketfft", version = "0.0.2.bcr.1")  
-bazel_dep(name = "poco", version = "1.14.2-20250528.bcr.1")  
-bazel_dep(name = "postgres", version = "18.4", repo_name = "postgres")  
-bazel_dep(name = "prometheus-cpp", version = "1.3.0.bcr.3", repo_name = "com_github_jupp0r_prometheus_cpp")  
+bazel_dep(name = "poco", version = "1.14.2-20250528.bcr.2")  
+bazel_dep(name = "postgres", version = "18.4.bcr.1", repo_name = "postgres")  
 bazel_dep(name = "protobuf-matchers", version = "0.1.1", repo_name = "com_github_inazarenko_protobuf_matchers")  # TODO(b/229726259) Replace with official version once published. More info at https://github.com/google/googletest/issues/1761
 bazel_dep(name = "protobuf", version = "33.6", repo_name = "com_google_protobuf")
 bazel_dep(name = "qhull", version = "8.0.2.bcr.2")  
@@ -643,7 +672,7 @@ bazel_dep(name = "roboticslibrary.rl", version = "0.0.0-20250723-5bbd773.bcr.4")
 # TODO(b/558286754): Bumping indirect dependency for Bazel 9 compatibility.
 # Another option is setting `--repo_env=ANDROID_HOME=` to disable loading it, but that risks
 # breaking downstream consumers.
-bazel_dep(name = "rules_android", version = "0.8.0")
+bazel_dep(name = "rules_android", version = "0.8.2")
 
 # TODO(b/489481888): Remove once grpc upgrades its transitive rules_apple
 # dependency from 3.16.0 to >= 4.x (grpc 1.81.1 in #58249 pulls in
@@ -652,8 +681,8 @@ bazel_dep(name = "rules_android", version = "0.8.0")
 bazel_dep(name = "rules_apple", version = "4.3.3", repo_name = "build_bazel_rules_apple")
 bazel_dep(name = "rules_jsonnet", version = "0.7.2")  
 bazel_dep(name = "rules_license", version = "1.0.0")
-bazel_dep(name = "rules_pkg", version = "1.3.0")
-bazel_dep(name = "rules_qt", version = "0.0.7")  
+bazel_dep(name = "rules_pkg", version = "1.4.0")
+bazel_dep(name = "rules_qt", version = "0.0.8")  
 bazel_dep(name = "rules_shell", version = "0.8.0")
 bazel_dep(name = "sdformat", version = "16.1.0")
 bazel_dep(name = "soplex", version = "8.0.3")  # bumping transitive dependency to update boost to 1.89.0
@@ -663,18 +692,19 @@ bazel_dep(name = "tar.bzl", version = "0.10.9")
 bazel_dep(name = "tcmalloc", version = "0.0.0-20250927-12f2552")
 bazel_dep(name = "tink_cc", version = "2.4.0")  
 bazel_dep(name = "tinygltf", version = "2.9.6.bcr.1")
-bazel_dep(name = "tinyxml2", version = "11.0.0")
+bazel_dep(name = "tinyxml2", version = "11.0.0.bcr.1")
 bazel_dep(name = "tl-expected", version = "1.3.1")  
 bazel_dep(name = "toybox", version = "0.8.12.bcr.1")  
-bazel_dep(name = "triton-inference-server-common", version = "0.0.0-20260505-ecb874c")  
-bazel_dep(name = "universal-robots-client-library", version = "2.4.0")  
+bazel_dep(name = "triton-inference-server-common", version = "0.0.0-20260505-ecb874c.bcr.1")  
+bazel_dep(name = "universal-robots-client-library", version = "2.17.0")  
 bazel_dep(name = "versor", version = "0.1.0.bcr.1")  
 bazel_dep(name = "websocketpp", version = "0.8.2.bcr.6")  # bumping transitive dependency to update boost to 1.89.0
 bazel_dep(name = "wsg32", version = "0.0.0-20250117-f73c045")  
 bazel_dep(name = "xacro", version = "2.0.12")  
 bazel_dep(name = "yaml-cpp", version = "0.9.0.bcr.1")  
-bazel_dep(name = "zenoh-c", version = "1.8.0.bcr.1")
-bazel_dep(name = "zlib", version = "1.3.2")  
+bazel_dep(name = "zenoh-c", version = "1.8.0.bcr.3")
+bazel_dep(name = "zenoh-cpp", version = "1.8.0.bcr.1")
+bazel_dep(name = "zlib", version = "1.3.2.bcr.3")  
 
 # gawk@5.3.2.bcr.7+ includes gawk's own regex.h, so it is not shadowed by the
 # llvm toolchain's glibc headers. This line makes sure that all transitive
@@ -682,24 +712,12 @@ bazel_dep(name = "zlib", version = "1.3.2")
 bazel_dep(name = "gawk", version = "5.3.2.bcr.7")
 
 
-# This is a temporary workaround to include the latest friction compensation updates provided by UR
-# This should be removed once the changes are included into a released version which has been added
-# to BCR.
-# TODO(b/489045576): Remove override when upstream changes are merged and released.
-archive_override(
-    module_name = "universal-robots-client-library",
-    sha256 = "a7823035d5b157035448874b8ee622c2cd20e68fb10a2322a6efea3ea7fb1732",
-    strip_prefix = "Universal_Robots_Client_Library-2.7.0-alpha-acceleration.0",
-    url = "https://github.com/FilipposSot/Universal_Robots_Client_Library/archive/refs/tags/2.7.0-alpha-acceleration.0.tar.gz",
-)
-
-bazel_dep(name = "libpng", version = "1.6.58.bcr.1")
+bazel_dep(name = "libpng", version = "1.6.59.bcr.1")
 bazel_dep(name = "tensorrt_headers", version = "10.16")
 
 use_repo(
     non_module_deps,
     "cgal",
-    "coal",
     "firestore_emulator",
     # TODO(b/572956581): Remove NVIDIA Pose Estimator out of insrc
     "foundation_pose_inference_library",  
@@ -708,6 +726,7 @@ use_repo(
     "foundationpose_score_onnx",  
     "foundationstereo_onnx",  
     "foundationstereo_pytorch_checkpoint",
+    "franka_description",
     "migraphx",
     "migraphx_headers",
     "kubebuilder_test_tools",
@@ -724,8 +743,9 @@ use_repo(
 ##############
 
 bazel_dep(name = "aspect_bazel_lib", version = "2.22.5")
-bazel_dep(name = "rules_oci", version = "2.3.0")
+bazel_dep(name = "rules_oci", version = "2.3.5")
 bazel_dep(name = "rules_helm", version = "0.32.0")  
+bazel_dep(name = "rules_multirun", version = "0.14.0")  
 
 aspect_toolchains = use_extension("@aspect_bazel_lib//lib:extensions.bzl", "toolchains")
 use_repo(aspect_toolchains, "zstd_linux_amd64")
@@ -748,17 +768,20 @@ oci.pull(
 )
 oci.pull(
     name = "python3",
-    digest = "sha256:490c3463f3766091067a01528e6be3208104eebcca11a306beab5de9672ee893",
+    digest = "sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d",
     image = "us-central1-docker.pkg.dev/intrinsic-mirror/intrinsic-mirror-dockerhub/library/python",
-    platforms = ["linux/amd64"],
+    platforms = [
+        "linux/amd64",
+        "linux/arm64/v8",
+    ],
     tag = "3-slim",  # tag needs to be specified for renovatebot to sync the digest
 )
 oci.pull(
     name = "tensorflow-gpu",
-    digest = "sha256:f325279f01a3e742a1285d8d736b7e600f72ccf8b55cc19ee0a90b8cbfce4c7a",
+    digest = "sha256:87c2a786ec1bd759e3c034ab2d5ab0411e5877d375e878af036660f4a5c23433",
     image = "us-central1-docker.pkg.dev/intrinsic-mirror/intrinsic-mirror-dockerhub/tensorflow/tensorflow",
     platforms = ["linux/amd64"],
-    tag = "2.21.0",  # tag needs to be specified for renovatebot to sync the digest
+    tag = "2.22.0",  # tag needs to be specified for renovatebot to sync the digest
 )
 oci.pull(
     name = "tensorflow_serving",
@@ -776,30 +799,33 @@ oci.pull(
 )
 oci.pull(
     name = "terraform_base",
-    digest = "sha256:4d1b496a256f2989bccdb04b9104a4ede97234b10fba90259e173e905ec4fb58",
+    digest = "sha256:a5d5a5a892c98f60fcbfa81eac2a40fc19e7b3fa7719bccae10ff6111d22524a",
     image = "us-central1-docker.pkg.dev/intrinsic-mirror/intrinsic-mirror-dockerhub/hashicorp/terraform",
     platforms = ["linux/amd64"],
     tag = "1.17",  # tag needs to be specified for renovatebot to sync the digest
 )
 oci.pull(
     name = "nginx_base",
-    digest = "sha256:8632b3314d74c61f0e27f59055bab13f7793b988c94c090154d867bc29e0f39b",
+    digest = "sha256:cacb487b866d9ff19a3c0080eff3cd5279eb9fdf7cb87a8d7b2a48670c558d05",
     image = "us-central1-docker.pkg.dev/intrinsic-mirror/intrinsic-mirror-dockerhub/library/nginx",
     platforms = ["linux/amd64"],
-    tag = "1.31.7",  # tag needs to be specified for renovatebot to sync the digest
+    tag = "1.31.11",  # tag needs to be specified for renovatebot to sync the digest
 )
 oci.pull(
     name = "distroless_static",
-    digest = "sha256:034df5c1737e8241f6ed6423a12e720ee0f6d6f088609ee172f98f6f2166ef5d",
+    digest = "sha256:4c2cd1dee442c9a99924a378c7c126fac8fef14771579ef567c3f2bdd7a5122a",
     image = "gcr.io/distroless/static",
     platforms = ["linux/amd64"],
     tag = "latest",  # tag needs to be specified for renovatebot to sync the digest
 )
 oci.pull(
     name = "timescaledb",
-    digest = "sha256:19eb9276ee367411728e768217120e55300ac9c3bb5eadcf47aa5ded627f6db1",
-    image = "gcr.io/cloud-robotics-releases/timescaledb",
-    platforms = ["linux/amd64"],
+    digest = "sha256:5ef42f688483721ed7e315ec868c1cfb85e270a26e25a6413d1ace53111fa32d",
+    image = "us-central1-docker.pkg.dev/intrinsic-mirror/intrinsic-mirror-dockerhub/timescale/timescaledb-ha",
+    platforms = [
+        "linux/amd64",
+        "linux/arm64",
+    ],
     tag = "pg14",
 )
 
@@ -807,7 +833,11 @@ oci.pull(
 oci.pull(
     name = "tritonserver-onprem",
     image = "nvcr.io/nvidia/tritonserver",
-    platforms = ["linux/amd64"],
+    # LINT.ThenChange(//incode/ml/kubernetes/intrinsic_base/templates/triton-image-prepuller.yaml:tritonserver_onprem_digest)
+    platforms = [
+        "linux/amd64",
+        "linux/arm64",
+    ],
     tag = "26.07-py3",
 )
 
@@ -815,28 +845,30 @@ oci.pull(
 # are not required.
 oci.pull(
     name = "tritonserver-cpu",
-    digest = "sha256:e24bc1f53155c2e37212f00053fdf382b91033b4fc20e779b3468a76f3b90667",
+    digest = "sha256:42359389643b1525464ccbcc350ef92af3443be811cfbd86f35b4a9cd6498965",
     image = "gcr.io/giza-workcells/tritonserver-base",
     platforms = ["linux/amd64"],
-    tag = "25.06-py3-cpu-v3",
+    tag = "25.06-py3-cpu-v4",
 )
 
 # Minimal Triton image with TF support for presubmits, validation and testing with legacy TF models.
 oci.pull(
     name = "tritonserver-cpu-tf",
-    digest = "sha256:e67bf3ea4667deb7f57e21c83b358d8629db96d59d4372ed904749b119856dd0",
+    digest = "sha256:f1c53792feb2872abb13606754c7788f01395e4dfd9007a7cdd6306fdd87fddc",
     image = "gcr.io/giza-workcells/tritonserver-base",
     platforms = ["linux/amd64"],
-    tag = "25.06-py3-cpu-tf",
+    tag = "25.06-py3-cpu-tf-v2",
 )
 
 # IVM-specific tritonserver image used in cloud deployments.
 oci.pull(
     name = "tritonserver-ivm",
-    digest = "sha256:8016f5526ef33e110b536d7be75e944e7f6f860cf772b6f9bced6d964ae7fde1",
+    digest = "sha256:97ac77c59b1fa2a8a2f55c46d2bbfb3aa1b3e0293ea8191b692593ca50d2888c",
     image = "gcr.io/giza-workcells/tritonserver-ivm",
     platforms = ["linux/amd64"],
-    tag = "25.06-py3-v2",
+    # LINT.IfChange(tritonserver_ivm_tag)
+    tag = "25.06-py3-v4",
+    # LINT.ThenChange(//incode/ml/services/BUILD:tritonserver_ivm_tag)
 )
 
 # This image is updated manually via //incode/agent/agents/hmi/sandbox_runner/base_image:build_and_push.
@@ -849,22 +881,16 @@ oci.pull(
     platforms = ["linux/amd64"],
 )
 
-# This image is built with the Dockerfile in lab/ssh_certificate_provider.
-# The Dockerfile only uses upstream ubuntu as input. There's not Intrinsic IP in the base image.
-oci.pull(
-    name = "ssh_certificate_provider_base",
-    digest = "sha256:d0504473c91f263143d74598fb1dab13e9664cfead5bf13b10aaa0a4a1526849",
-    image = "us-central1-docker.pkg.dev/intrinsic-os-build/intrinsic-edge/ssh-certificate-provider-base",
-    platforms = ["linux/amd64"],
-)
-
 
 
 oci.pull(
     name = "distroless_base",
-    digest = "sha256:65be09d063b5d4737995ca5a17bb7e12ed990412751ec8ec212c9d74db257639",
+    digest = "sha256:923cd61432dc06a56a66d41059814c462411d341c2e5aec92f3f281667a6dd69",
     image = "gcr.io/distroless/base",
-    platforms = ["linux/amd64"],
+    platforms = [
+        "linux/amd64",
+        "linux/arm64/v8",
+    ],
 )
 
 # Version pinned due to b/478927987.
@@ -872,7 +898,10 @@ oci.pull(
     name = "distroless_base_bookworm",
     digest = "sha256:9e9b50d2048db3741f86a48d939b4e4cc775f5889b3496439343301ff54cdba8",
     image = "gcr.io/distroless/base",
-    platforms = ["linux/amd64"],
+    platforms = [
+        "linux/amd64",
+        "linux/arm64/v8",
+    ],
     tag = "bookworm",
 )
 
@@ -880,15 +909,21 @@ oci.pull(
 # majority of C++ images built with Bazel and is smaller and less exposed.
 oci.pull(
     name = "distroless_cc",
-    digest = "sha256:e530497a861b56fc224f1b37078215dd8ec1f241285ccbc922e179aefe8600f1",
+    digest = "sha256:d3060f1f46d2e4b2e11b5dfc1244df4402ec9f3e3cc2ecca5eae6bd1ee76890a",
     image = "gcr.io/distroless/cc",
-    platforms = ["linux/amd64"],
+    platforms = [
+        "linux/amd64",
+        "linux/arm64/v8",
+    ],
 )
 oci.pull(
     name = "distroless_python3",
-    digest = "sha256:dcb4e83bc06eccbee7b626d8cc1c6177f5c3a549235e70ac6e7f8cc98f4264a1",
+    digest = "sha256:d8a7b1a5a8bacc87574b8e37fafaa834f87acfca20ee2cbeddda6f4c8fa4764d",
     image = "gcr.io/distroless/python3",
-    platforms = ["linux/amd64"],
+    platforms = [
+        "linux/amd64",
+        "linux/arm64/v8",
+    ],
 )
 oci.pull(
     name = "zenohd",
@@ -906,19 +941,22 @@ use_repo(
     "distroless_base",
     "distroless_base_bookworm",
     "distroless_base_bookworm_linux_amd64",
+    "distroless_base_bookworm_linux_arm64_v8",
     "distroless_base_linux_amd64",
+    "distroless_base_linux_arm64_v8",
     "distroless_cc",
     "distroless_cc_linux_amd64",
+    "distroless_cc_linux_arm64_v8",
     "distroless_python3",
     "distroless_python3_linux_amd64",
+    "distroless_python3_linux_arm64_v8",
     "distroless_static",  
     "distroless_static_linux_amd64",  
     "nginx_base",  
     "nginx_base_linux_amd64",  
     "python3",  
     "python3_linux_amd64",  
-    "ssh_certificate_provider_base",  
-    "ssh_certificate_provider_base_linux_amd64",  
+    "python3_linux_arm64_v8",  
     "tensorflow-gpu",  
     "tensorflow-gpu_linux_amd64",  
     "tensorflow_serving",  
@@ -929,6 +967,7 @@ use_repo(
     "terraform_base_linux_amd64",  
     "timescaledb",  
     "timescaledb_linux_amd64",  
+    "timescaledb_linux_arm64",  
     "torchserve-cpu",  
     "torchserve-cpu_linux_amd64",  
     "torchserve-gpu",  
@@ -941,6 +980,7 @@ use_repo(
     "tritonserver-ivm_linux_amd64",  
     "tritonserver-onprem",  
     "tritonserver-onprem_linux_amd64",  
+    "tritonserver-onprem_linux_arm64",  
     "zenohd",  
     "zenohd_linux_amd64",  
 )
@@ -951,12 +991,10 @@ use_repo(
 
 use_repo(
     non_module_deps,
+    "coal",
     "com_github_openxla_xla_tsl_net_cc",  
     "com_github_openxla_xla_tsl_net_h",  
     "com_google_glog_googleinit_h",  
-    "com_google_s2geometry_bit_interleave_cc",  
-    "com_google_s2geometry_bit_interleave_h",  
-    "libkmsp11",  
     "oss_licenses",  
 )
 
@@ -1002,6 +1040,88 @@ http_jar(
 # Others #
 ##########
 
+host_stubs_apt = use_extension("@bazel_linux_packages//apt:extensions.bzl", "apt")
+host_stubs_apt.debian(
+    name = "glvnd_stubs",
+    architectures = [
+        "amd64",
+        "arm64",
+    ],
+    build_file = "//intrinsic/production/external/glvnd_stubs:glvnd_stubs_arch.BUILD.bazel",
+    lockfile = "//intrinsic/production/external/glvnd_stubs:glvnd_stubs.lock.json",
+    packages = [
+        "libbsd0",
+        "libegl1",
+        "libgl1",
+        "libglvnd0",
+        "libglx0",
+        "libmd0",
+        "libopengl0",
+        "libx11-6",
+        "libxau6",
+        "libxcb1",
+        "libxdmcp6",
+        "libxext6",
+    ],
+    resolve_transitive = False,
+    suites = ["bullseye"],
+)
+host_stubs_apt.debian(
+    name = "host_glib",
+    architectures = [
+        "amd64",
+        "arm64",
+    ],
+    build_file = "//intrinsic/production/external/host_glib:host_glib_arch.BUILD.bazel",
+    lockfile = "//intrinsic/production/external/host_glib:host_glib.lock.json",
+    packages = [
+        "libblkid1",
+        "libffi7",
+        "libglib2.0-0",
+        "libglib2.0-dev",
+        "libmount1",
+        "libpcre3",
+        "libselinux1",
+    ],
+    resolve_transitive = False,
+    suites = ["bullseye"],
+)
+
+# LINT.IfChange(weston_debian_snapshot)
+host_stubs_apt.index_integrity(
+    integrities = {
+        "https://snapshot.debian.org/archive/debian/20260202T081703Z/dists/trixie/main/binary-amd64/Packages.xz": "sha256-0QPw/UYDhpOEp0hr42gt0A3grGZbhqRMO1UK0hMG0j0=",
+    },
+)
+host_stubs_apt.debian(
+    name = "weston_dev",
+    architectures = ["amd64"],
+    build_file = "//third_party/chromium/overlay:weston_dev.BUILD.bazel",
+    lockfile = "//third_party/chromium/overlay:weston_dev.lock.json",
+    packages = [
+        "libpixman-1-0",
+        "libpixman-1-dev",
+        "libwayland-dev",
+        "libwayland-server0",
+        "libweston-14-0",
+        "libweston-14-dev",
+        "libxkbcommon-dev",
+    ],
+    resolve_transitive = False,
+    suites = ["trixie"],
+    uri = "https://snapshot.debian.org/archive/debian/20260202T081703Z",
+)
+
+# LINT.ThenChange(//third_party/chromium/chromium.yaml:weston_debian_snapshot)
+use_repo(
+    host_stubs_apt,
+    "glvnd_stubs_amd64",
+    "glvnd_stubs_arm64",
+    "host_glib_amd64",
+    "host_glib_arm64",
+    "weston_dev",
+)
+
 bazel_dep(name = "rules_distroless", version = "0.8.0")
 
 apt = use_extension("@rules_distroless//apt:extensions.bzl", "apt")
@@ -1037,13 +1157,6 @@ register_toolchains("@jq_toolchains//:all")
 rules_qt_fetch = use_extension("@rules_qt//extension:qt.bzl", "fetch")
 use_repo(rules_qt_fetch, "qt_linux_x86_64")
 
-# ffmpeg@7.1.1.bcr.beta.7 depends on opencv@4.13.0.bcr.2, which doesn't have patches
-# yet for webp or Qt6. So, we'll force a downgrade until the patches land in the BCR.
-single_version_override(
-    module_name = "opencv",
-    version = "4.12.0.bcr.5",
-)
-
 # TODO(b/567681027): Upstream a patch to toybox to use libxcrypt under llvm.
 # The patch also adds a bazel_dep on libxcrypt to toybox's own MODULE.bazel,
 # so the root module doesn't need to depend on it.
@@ -1057,21 +1170,6 @@ single_version_override(
 )
 
 
-
-# Use latest commit on `main` to support Bazel 9.
-# We need the upstream fixes https://github.com/bazelbuild/rules_license/pull/182 and
-# https://github.com/bazelbuild/rules_license/pull/178 but they have not been
-# released yet.
-# TODO(alexanderfaxa): Remove once a release containing PR #182 and PR #178 is in BCR.
-# This was requested on https://github.com/bazelbuild/rules_license/pull/182.
-archive_override(
-    module_name = "rules_license",
-    integrity = "sha256-NNV3jpsOz37HAMQePA0ZUY5IGAEJIgcSNvSNGIUQAa4=",
-    strip_prefix = "rules_license-c596de38b2856bf16334ba6e091d6a6a5042bd48",
-    urls = [
-        "https://github.com/bazelbuild/rules_license/archive/c596de38b2856bf16334ba6e091d6a6a5042bd48.tar.gz",
-    ],
-)
 
 # Needed to build rules_ros2 messages and tf2
 extension_for_rules_ros2 = use_extension("@com_github_mvukov_rules_ros2//ros2:extensions.bzl", "non_module_deps")
@@ -1088,12 +1186,6 @@ use_repo(
     "ros2_rosidl",
 )
 
-# TODO(b/567681750): Upstream a fix to libxml2-go to support libxml2@2.15 or newer.
-single_version_override(
-    module_name = "libxml2",
-    version = "2.14.4.bcr.1",
-)
-
 # Naive workaround to work around system_python dependency in Protobuf 33 and later.
 # Reqired for targets depending in pybind11_protobuf, but should help with
 # hermeticity overall.
@@ -1107,6 +1199,26 @@ single_version_override(
         "sed -i 's|@system_python//:python_headers|@rules_python//python/cc:current_py_cc_headers|g' python/build_targets.bzl python/py_extension.bzl",
     ],
 )
+
+# Patch zenoh-c's zenoh-shm crate on Linux to allow overriding the shared
+# memory directory via the ZENOH_SHM_PATH environment variable (defaulting to
+# /dev/shm when unset).
+# TODO: If this override or its version line is removed, revisit (don't delete)
+# the Zenoh rule in .github/ci/renovate-config.js (takes over from is-pinned).
+single_version_override(
+    module_name = "zenoh-c",
+    patch_strip = 1,
+    patches = [
+        "//intrinsic_sdk/third_party/zenoh_c:zenoh_shm_path.patch",
+    ],
+    version = "1.8.0.bcr.3",
+)
+
+
+
+
+
+
 
 
 

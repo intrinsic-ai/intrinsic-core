@@ -28,7 +28,7 @@ absl::StatusOr<intrinsic_proto::geometry::v1::PointCloud> ToProto(
 // This can't be `FromProto` since it conflicts with existing `FromProto`
 // function that returns a different type.
 absl::StatusOr<PointCloud> ToShape(
-    const intrinsic_proto::geometry::v1::PointCloud& proto);
+    const intrinsic_proto::geometry::v1::PointCloud& point_cloud);
 
 }  // namespace intrinsic::geo
 

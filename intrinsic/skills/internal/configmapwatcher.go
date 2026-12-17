@@ -16,6 +16,8 @@
 package configmapwatcher
 
 import (
+	"fmt"
+
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/informers"
@@ -107,7 +109,13 @@ func (opts options) clientFilter() *cmFilter {
 }
 
 // StartConfigMapWatcher starts a watcher on ConfigMap resources with the given options.
-func StartConfigMapWatcher(factory informers.SharedInformerFactory, opts ...Option) {
+//
+// The returned function reports whether the watcher's handlers have been called for all ConfigMaps
+// from the informer's initial list. Note that factory.WaitForCacheSync only waits for the informer's
+// cache to be populated, not for the handlers to be called. Callers that depend on the handlers
+// having processed the initial state should pass the returned function to cache.WaitForCacheSync
+// after starting the factory.
+func StartConfigMapWatcher(factory informers.SharedInformerFactory, opts ...Option) (cache.InformerSynced, error) {
 	var options options
 	for _, opt := range opts {
 		opt(&options)
@@ -143,5 +151,9 @@ func StartConfigMapWatcher(factory informers.SharedInformerFactory, opts ...Opti
 			options.deleterFn(cm)
 		}
 	}
-	informer.AddEventHandler(handlers)
+	reg, err := informer.AddEventHandler(handlers)
+	if err != nil {
+		return nil, fmt.Errorf("failed to add ConfigMap event handler: %w", err)
+	}
+	return reg.HasSynced, nil
 }

@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:python.bzl", "py_library")
+load("//bazel:python.bzl", "py_library", "py_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -77,7 +77,32 @@ py_library(
         "//intrinsic_control/intrinsic/icon/actions:point_to_point_move_utils",
         "//intrinsic_control/intrinsic/icon/actions:stop_utils",
         "//intrinsic_control/intrinsic/icon/actions:tare_force_torque_sensor_utils",
+        "//intrinsic_control/intrinsic/icon/actions:trajectory_admittance_utils",
         "//intrinsic_control/intrinsic/icon/actions:trajectory_tracking_action_utils",
         "//intrinsic_control/intrinsic/icon/actions:wait_for_settling_utils",
-    ] + [],
+    ],
+)
+
+py_test(
+    name = "create_action_utils_test",
+    srcs = ["create_action_utils_test.py"],
+    deps = [
+        ":create_action_utils",
+        "//intrinsic/manipulation/skills/force:contact_stiffness_py_pb2",
+        "//intrinsic/manipulation/skills/force:utils",
+        "//intrinsic_control/intrinsic/icon/actions:adio_utils",
+        "//intrinsic_control/intrinsic/icon/actions:force_primitive_utils",
+        "//intrinsic_control/intrinsic/icon/actions:point_to_point_move_utils",
+        "//intrinsic_control/intrinsic/icon/actions:stop_utils",
+        "//intrinsic_control/intrinsic/icon/actions:tare_force_torque_sensor_utils",
+        "//intrinsic_control/intrinsic/icon/actions:trajectory_admittance_utils",
+        "//intrinsic_control/intrinsic/icon/actions:trajectory_tracking_action_utils",
+        "//intrinsic_control/intrinsic/icon/actions:wait_for_settling_utils",
+        "//intrinsic_control/intrinsic/icon/control/primitives/force_control/proto:force_primitives_py_pb2",
+        "//intrinsic_sdk/intrinsic/math/python:data_types",
+        "@ai_intrinsic_sdks_pip_deps//numpy",
+        "@com_google_absl_py//absl/testing:absltest",
+        "@com_google_protobuf//:protobuf_python",
+        "@intrinsic_apis//intrinsic/icon/proto:joint_space_py_pb2",
+    ],
 )

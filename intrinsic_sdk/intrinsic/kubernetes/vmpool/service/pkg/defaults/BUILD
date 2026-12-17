@@ -12,11 +12,10 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:go_macros.bzl", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 package(default_visibility = [
     "//intrinsic/kubernetes:__subpackages__",
-    "//intrinsic/tools/inctl/cmd/vm:__subpackages__",
     "//intrinsic_sdk/intrinsic/kubernetes:__subpackages__",
     "//intrinsic_sdk/intrinsic/tools/inctl/cmd/vm:__subpackages__",
 ])

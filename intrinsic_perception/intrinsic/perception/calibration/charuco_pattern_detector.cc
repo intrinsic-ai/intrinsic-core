@@ -67,12 +67,11 @@ CharucoPatternDetector::GetPatternDetectionsImpl(
   INTR_ASSIGN_OR_RETURN(
       const SensorImage* absl_nonnull sensor_image,
       (GetFirstSensorImageOfType<Rgb8u, Gray8u, Gray32f>(capture_result)));
-  INTR_ASSIGN_OR_RETURN(const Image<Rgb8u>& image,
-                        sensor_image->rgb8u().has_value()
-                            ? sensor_image->rgb8u().value()
-                            : GetImageAsRgb8u(*sensor_image));
+  Image<Rgb8u> rgb_storage;
+  INTR_ASSIGN_OR_RETURN(const Image<Rgb8u>* absl_nonnull rgb_image,
+                        GetImageAsRgb8u(*sensor_image, rgb_storage));
   const auto charuco_detection_or_status =
-      FindCharucoMarker(image, charuco_pattern_, std::nullopt);
+      FindCharucoMarker(*rgb_image, charuco_pattern_, std::nullopt);
   if (absl::IsNotFound(charuco_detection_or_status.status())) {
     return intrinsic_proto::perception::v1::PatternDetectionResult();
   } else if (!charuco_detection_or_status.ok()) {

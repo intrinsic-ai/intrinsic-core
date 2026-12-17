@@ -37,6 +37,7 @@
 #include "intrinsic/kinematics/skeleton.h"
 #include "intrinsic/math/pose3.h"
 #include "intrinsic/math/proto/tf_message.pb.h"
+#include "intrinsic/scene/gzfile/gzfile.h"
 #include "intrinsic/util/macros.h"
 #include "intrinsic/util/status/status_builder.h"
 #include "intrinsic/util/status/status_macros.h"
@@ -55,7 +56,6 @@
 #include "intrinsic/world/entity.h"
 #include "intrinsic/world/entity_id.h"
 #include "intrinsic/world/grouping.h"
-#include "intrinsic/world/gzfile/gzfile.h"
 #include "intrinsic/world/hashing/hashing.h"
 #include "intrinsic/world/internal/inner_world.h"
 #include "intrinsic/world/labels.h"
@@ -164,13 +164,10 @@ class World : public CollisionCheckerWorld,
   // Load the world from a gz file.
   static absl::StatusOr<intrinsic::World> FromFile(const GZFile& gzfile);
 
-  // Save the world to the given gz file.
-  ABSL_DEPRECATED("Pass a deserializer")
-  absl::Status ToFile(GZFile* gzfile) const;
-
   // Save the world to the given gz file. Deserialize geometries in order to
   // properly write them out to disk.
-  absl::Status ToFile(GZFile* gzfile, const GeometryDeserializer& deserializer);
+  absl::Status ToFile(GZFile* gzfile,
+                      const GeometryDeserializer& deserializer) const;
 
   // Updates the world based on the given proto. This will do a full
   // override, if something is missing from this proto it will override any

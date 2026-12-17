@@ -422,6 +422,14 @@ class ContentAddressableStorageResumableReader final
       }
 
       if (next->has_value()) {
+        const int64_t chunk_end = static_cast<int64_t>(limit_pos()) +
+                                  static_cast<int64_t>((*next)->size());
+        if (total_object_size_.has_value() && chunk_end > *total_object_size_) {
+          return absl::InternalError(absl::StrFormat(
+              "Corrupt stream for '%s': chunk ending at offset %d exceeds "
+              "reported object size %d.",
+              object_id_, chunk_end, *total_object_size_));
+        }
         chunk_ = *std::move(*next);
         set_buffer(chunk_.data(), chunk_.size());
         move_limit_pos(chunk_.size());

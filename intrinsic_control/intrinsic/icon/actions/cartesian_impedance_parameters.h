@@ -41,7 +41,12 @@ struct CartesianTarget {
   // Task frame expressed w.r.t. the robot base frame.
   Pose3d robot_base_t_task = Pose3d::Identity();
   // Impedance task parameters, all defined in the task frame.
+  // Mutually exclusive with `tool_reference_pose_offset_in_task`.
   std::optional<Pose3d> task_t_tool_reference_pose;
+  // Relative pose offset in the task frame, applied to the live tool pose at
+  // real-time target conversion. Mutually exclusive with
+  // `task_t_tool_reference_pose`.
+  std::optional<Pose3d> tool_reference_pose_offset_in_task;
   eigenmath::Matrix6d cartesian_stiffness;
   eigenmath::Matrix6d virtual_cartesian_inertia;
   std::optional<eigenmath::Matrix6d> cartesian_damping;
@@ -88,6 +93,18 @@ struct StateVariableConfiguration {
   eigenmath::Vector3d torque_axis_1_in_task = eigenmath::Vector3d::UnitX();
   eigenmath::Vector3d torque_axis_2_in_task = eigenmath::Vector3d::UnitY();
   eigenmath::Vector3d torque_axis_3_in_task = eigenmath::Vector3d::UnitZ();
+  eigenmath::Vector3d position_error_direction_1_in_task =
+      eigenmath::Vector3d::UnitX();
+  eigenmath::Vector3d position_error_direction_2_in_task =
+      eigenmath::Vector3d::UnitY();
+  eigenmath::Vector3d position_error_direction_3_in_task =
+      eigenmath::Vector3d::UnitZ();
+  eigenmath::Vector3d orientation_error_axis_1_in_task =
+      eigenmath::Vector3d::UnitX();
+  eigenmath::Vector3d orientation_error_axis_2_in_task =
+      eigenmath::Vector3d::UnitY();
+  eigenmath::Vector3d orientation_error_axis_3_in_task =
+      eigenmath::Vector3d::UnitZ();
 };
 
 struct CartesianPositionReflexxesImpedanceGeneratorParameters {

@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:go_macros.bzl", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 go_library(
     name = "gzfprocessor",
@@ -20,10 +20,10 @@ go_library(
     importpath = "intrinsic/assets/scene_objects/gzfprocessor",
     visibility = ["//intrinsic:public_api_users"],
     deps = [
-        ":gzffile",
         "//intrinsic/tools/inctl/util:casgeometryuploader",
         "//intrinsic_sdk/intrinsic/assets:referenceddata",
         "//intrinsic_sdk/intrinsic/assets:throttle",
+        "//intrinsic_sdk/intrinsic/scene/gzfile:gzffile",
         "@com_github_golang_glog//:go_default_library",
         "@intrinsic_apis//intrinsic/assets/data/proto/v1:referenced_data_go_proto",
         "@intrinsic_apis//intrinsic/geometry/proto:geometry_storage_refs_go_proto",
@@ -40,20 +40,6 @@ go_library(
 )
 
 go_library(
-    name = "gzffile",
-    srcs = ["gzffile.go"],
-    importpath = "intrinsic/assets/scene_objects/gzffile",
-    visibility = [
-        "//intrinsic/assets:__subpackages__",
-        "//intrinsic_sdk/intrinsic/assets:__subpackages__",
-    ],
-    deps = [
-        "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_go_proto",
-        "@org_golang_google_protobuf//proto",
-    ],
-)
-
-go_library(
     name = "sceneobjectbundle",
     srcs = ["sceneobjectbundle.go"],
     importpath = "intrinsic/assets/scene_objects/sceneobjectbundle",
@@ -64,7 +50,6 @@ go_library(
         "//intrinsic_sdk/intrinsic/assets:ioutils",
         "//intrinsic_sdk/intrinsic/util/archive:tartooling",
         "//intrinsic_sdk/intrinsic/util/go:pointer",
-        "//intrinsic_sdk/intrinsic/util/proto:registryutil",
         "@com_github_google_safearchive//tar",
         "@intrinsic_apis//intrinsic/assets/scene_objects/proto:scene_object_manifest_go_proto",
         "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_go_proto",
@@ -93,12 +78,11 @@ go_library(
     importpath = "intrinsic/assets/scene_objects/sceneobjectvalidate",
     visibility = ["//intrinsic:public_api_users"],
     deps = [
-        ":gzffile",
         "//intrinsic_sdk/intrinsic/assets:idutils",
         "//intrinsic_sdk/intrinsic/assets:metadatautils",
         "//intrinsic_sdk/intrinsic/assets/errors:report",
+        "//intrinsic_sdk/intrinsic/scene/gzfile:gzffile",
         "//intrinsic_sdk/intrinsic/scene/validate/go:sceneobjectvalidation",
-        "//intrinsic_sdk/intrinsic/util/proto:registryutil",
         "@intrinsic_apis//intrinsic/assets/scene_objects/proto:scene_object_manifest_go_proto",
         "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_go_proto",
         "@intrinsic_apis//intrinsic/storage/content_addressable_storage/proto:cas_service_go_proto",

@@ -141,12 +141,72 @@ def _prune_namespaces(root: Path, keep: str) -> None:
   namespaces = [p for p in root.iterdir() if p.is_dir()]
   if len(namespaces) <= _NAMESPACES_KEPT:
     return
-  namespaces.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+  namespaces.sort(
+      key=lambda p: (p.name == keep, p.stat().st_mtime, p.name), reverse=True
+  )
   for stale in namespaces[_NAMESPACES_KEPT:]:
-    if stale.name == keep:
-      continue
     logging.info("Pruning stale namespace %s", stale)
     shutil.rmtree(stale, ignore_errors=True)
+
+
+def _validate_asset_key(
+    key: str,
+    resolved_weights_dir: Path,
+    resolved_engine_cache_dir: Path,
+) -> None:
+  """Raises ValueError if `key` escapes the active weights or cache namespace."""
+  key_path = Path(key)
+  if key_path.is_absolute() or ".." in key_path.parts:
+    raise ValueError(f"Model asset key {key!r} escapes the model namespace")
+  if key_path.parts and key_path.parts[0] == _ENGINE_CACHE_DIRNAME:
+    allowed_root = resolved_engine_cache_dir
+    target = resolved_engine_cache_dir / key_path.relative_to(
+        _ENGINE_CACHE_DIRNAME
+    )
+  else:
+    allowed_root = resolved_weights_dir
+    target = resolved_weights_dir / key_path
+  if allowed_root not in target.resolve().parents:
+    raise ValueError(f"Model asset key {key!r} escapes the model namespace")
+
+
+def _stream_cas_reference(
+    cas_stub: cas_service_pb2_grpc.ContentAddressableStorageServiceStub,
+    object_id: str,
+    staging: Path,
+) -> None:
+  """Streams one CAS object into `staging`, overwriting any prior attempt."""
+  with (
+      staging.open("wb") as sink,
+      client_helpers.get_resumable_reader(
+          object_id, cas_stub=cas_stub
+      ) as reader,
+  ):
+    while chunk := reader.read1():
+      sink.write(chunk)
+
+
+def _download_cas_reference(
+    cas_stub: cas_service_pb2_grpc.ContentAddressableStorageServiceStub,
+    object_id: str,
+    staging: Path,
+    destination_name: str,
+) -> None:
+  """Downloads `object_id` from CAS into `staging`, retrying on failure."""
+  for attempt in range(1, _DOWNLOAD_ATTEMPTS + 1):
+    try:
+      _stream_cas_reference(cas_stub, object_id, staging)
+      return
+    except (grpc.RpcError, client_helpers.IncompleteDownloadError) as e:
+      if attempt == _DOWNLOAD_ATTEMPTS:
+        raise
+      logging.warning(
+          "Downloading %s failed (attempt %d/%d), retrying: %s",
+          destination_name,
+          attempt,
+          _DOWNLOAD_ATTEMPTS,
+          e,
+      )
 
 
 def _download_reference(
@@ -157,36 +217,21 @@ def _download_reference(
   """Materialises one data reference at `destination`, retrying on failure."""
   destination.parent.mkdir(parents=True, exist_ok=True)
 
-  # Write to a .partial file and rename atomically so an interrupted download
-  # cannot leave a truncated file that looks complete on the next boot.
-  staging = destination.with_name(destination.name + ".partial")
-  if reference.HasField("inlined"):
-    staging.write_bytes(reference.inlined)
-  else:
-    for attempt in range(1, _DOWNLOAD_ATTEMPTS + 1):
-      try:
-        # Each attempt starts the file over.
-        with (
-            staging.open("wb") as sink,
-            client_helpers.get_resumable_reader(
-                reference.reference, cas_stub=cas_stub
-            ) as reader,
-        ):
-          while chunk := reader.read1():
-            sink.write(chunk)
-        break
-      except (grpc.RpcError, client_helpers.IncompleteDownloadError) as e:
-        if attempt == _DOWNLOAD_ATTEMPTS:
-          staging.unlink(missing_ok=True)
-          raise
-        logging.warning(
-            "Downloading %s failed (attempt %d/%d), retrying: %s",
-            destination.name,
-            attempt,
-            _DOWNLOAD_ATTEMPTS,
-            e,
-        )
-  staging.rename(destination)
+  # Write to a unique .partial file and rename atomically so an interrupted or
+  # concurrent download cannot leave a truncated file that looks complete.
+  staging = destination.with_name(
+      f"{destination.name}.{os.urandom(8).hex()}.partial"
+  )
+  try:
+    if reference.HasField("inlined"):
+      staging.write_bytes(reference.inlined)
+    else:
+      _download_cas_reference(
+          cas_stub, reference.reference, staging, destination.name
+      )
+    staging.rename(destination)
+  finally:
+    staging.unlink(missing_ok=True)
 
 
 def ensure_models_downloaded(
@@ -213,6 +258,7 @@ def ensure_models_downloaded(
   Raises:
     ModelAssetError: If a dependency is unresolved, an asset carries no
       PerceptionModel, or a blob cannot be fetched.
+    ValueError: If a model data reference key escapes the namespace directory.
   """
   dependencies = _dependency_fields(config)
   if not dependencies:
@@ -241,6 +287,12 @@ def ensure_models_downloaded(
   namespace = _namespace_key(models)
   engine_cache_dir = engine_cache_root / namespace
   weights_dir = models_root / namespace
+  resolved_weights_dir = weights_dir.resolve()
+  resolved_engine_cache_dir = engine_cache_dir.resolve()
+  for _, model in models:
+    for key in model.data_references:
+      _validate_asset_key(key, resolved_weights_dir, resolved_engine_cache_dir)
+
   for root, directory in (
       (engine_cache_root, engine_cache_dir),
       (models_root, weights_dir),

@@ -12,11 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:go_macros.bzl", "go_library")
 load(
     "//intrinsic_sdk/intrinsic/util/proto/build_defs:descriptor_set.bzl",
     "proto_source_code_info_transitive_descriptor_set",
 )
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 package(
     default_visibility = ["//intrinsic_sdk/intrinsic/tools/inbuild:__subpackages__"],
@@ -25,7 +25,7 @@ package(
 proto_source_code_info_transitive_descriptor_set(
     name = "skill_services_provided_to_platform",
     visibility = ["//visibility:private"],
-    deps = ["//intrinsic_sdk/intrinsic/skills/proto:skill_service_proto"],
+    deps = ["@intrinsic_apis//intrinsic/skills/proto:skill_service_proto"],
 )
 
 go_library(

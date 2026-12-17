@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/cleanup/cleanup.h"
 #include "absl/log/check.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
@@ -29,6 +30,7 @@
 #include "absl/synchronization/mutex.h"
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
+#include "absl/types/span.h"
 #include "grpcpp/client_context.h"
 #include "grpcpp/support/time.h"
 #include "intrinsic/connect/cc/grpc/channel.h"
@@ -329,30 +331,162 @@ RemoteImageSource::CreateContextWithDeadlineFromNow(
   return CreateContextWithDeadline(ToDeadline(timeout));
 }
 
+namespace {
+thread_local const RemoteImageSource* current_remote_callback_source = nullptr;
+}  // namespace
+
 absl::StatusOr<ImageSourceInterface::CallbackToken>
-RemoteImageSource::AddCaptureCallback(CaptureCallback callback) {
+RemoteImageSource::AddCaptureCallback(
+    CaptureCallback callback, std::optional<CaptureCallbackOptions> options) {
+  if (options.has_value() && (!options->post_processing_by_sensor_id.empty() ||
+                              !options->sensor_ids.empty())) {
+    return absl::UnimplementedError(
+        "Per-callback post-processing and sensor filtering options are not "
+        "supported on RemoteImageSource.");
+  }
   absl::MutexLock lock(callback_mutex_);
   static int global_id = 0;
   CallbackToken callback_token(absl::StrCat(absl::Now(), global_id++));
   INTR_RET_CHECK(!callbacks_.contains(callback_token))
       << "Callback with id " << callback_token << " already exists.";
-  callbacks_[callback_token] = std::move(callback);
+  callbacks_[callback_token] =
+      std::make_shared<CaptureCallback>(std::move(callback));
   return callback_token;
 }
 
+absl::Status RemoteImageSource::UpdateCaptureCallbackOptions(
+    const CallbackToken& /*token*/, CaptureCallbackOptions /*options*/) {
+  return absl::UnimplementedError(
+      "UpdateCaptureCallbackOptions is not supported on RemoteImageSource.");
+}
+
+absl::Status RemoteImageSource::CheckStreamSettingsCompatibility(
+    absl::Span<const CameraSetting> /*settings*/) const {
+  return absl::UnimplementedError(
+      "CheckStreamSettingsCompatibility is not supported on "
+      "RemoteImageSource.");
+}
+
 absl::Status RemoteImageSource::RemoveCaptureCallback(CallbackToken token) {
-  absl::MutexLock lock(callback_mutex_);
-  callbacks_.erase(token);
+  std::shared_ptr<CaptureCallback> removed_callback;
+  {
+    absl::MutexLock lock(callback_mutex_);
+    if (auto it = callbacks_.find(token); it != callbacks_.end()) {
+      removed_callback = std::move(it->second);
+      callbacks_.erase(it);
+      in_flight_removed_callbacks_[token] = removed_callback;
+    }
+  }
+  removed_callback.reset();
+
+  if (current_remote_callback_source != this) {
+    absl::MutexLock lock(callback_mutex_);
+    const auto callback_not_in_flight =
+        [this, &token]() ABSL_SHARED_LOCKS_REQUIRED(callback_mutex_) {
+          auto it = in_flight_removed_callbacks_.find(token);
+          return it == in_flight_removed_callbacks_.end() ||
+                 it->second.expired();
+        };
+    callback_mutex_.Await(absl::Condition(&callback_not_in_flight));
+    in_flight_removed_callbacks_.erase(token);
+  }
   return absl::OkStatus();
 }
 
 absl::Status RemoteImageSource::StartStream(const CaptureArgs& params) {
-  return absl::UnimplementedError(
-      "Camera streaming is not "
-      "supported.");
+  absl::MutexLock lock(streaming_mutex_);
+  if (streaming_session_.has_value()) {
+    return absl::FailedPreconditionError("Stream already started.");
+  }
+
+  auto context = CreateContextWithoutDeadline(server_instance_);
+  intrinsic_proto::perception::v1::CaptureRequest request;
+  request.mutable_sensor_ids()->Add(params.sensor_ids.begin(),
+                                    params.sensor_ids.end());
+  *request.mutable_camera_config() =
+      ToProto(params.camera_config, camera_identifier_);
+  *request.mutable_post_processing_by_sensor_id() =
+      ToProto(params.post_processing_by_sensor_id, {});
+
+  auto stream = camera_stub_->CaptureStream(context.get());
+  INTR_RET_CHECK_NE(stream, nullptr) << "CaptureStream returned nullptr.";
+  if (!stream->Write(request)) {
+    return absl::InternalError("Failed to write initial request to stream.");
+  }
+  if (!stream->WritesDone()) {
+    return absl::InternalError("Failed to half-close write stream.");
+  }
+
+  intrinsic_proto::perception::v1::CaptureStreamResponse response;
+  if (!stream->Read(&response)) {
+    return absl::InternalError("Failed to read first response from stream.");
+  }
+
+  auto pubsub_callback =
+      [this](const intrinsic_proto::perception::v1::CaptureResult& message) {
+        auto capture_result = FromProto(message);
+        if (!capture_result.ok()) {
+          LOG(WARNING) << "Failed to parse capture result: "
+                       << capture_result.status();
+          return;
+        }
+
+        absl::MutexLock invocation_lock(callback_invocation_mutex_);
+        std::vector<std::shared_ptr<CaptureCallback>> callbacks_snapshot;
+        {
+          absl::MutexLock lock(callback_mutex_);
+          callbacks_snapshot.reserve(callbacks_.size());
+          for (const auto& [unused_token, callback] : callbacks_) {
+            callbacks_snapshot.push_back(callback);
+          }
+        }
+        const absl::Cleanup release_snapshot = [this, &callbacks_snapshot]() {
+          callbacks_snapshot.clear();
+          absl::MutexLock lock(callback_mutex_);
+          absl::erase_if(in_flight_removed_callbacks_, [](const auto& item) {
+            return item.second.expired();
+          });
+        };
+
+        const RemoteImageSource* previous_source =
+            current_remote_callback_source;
+        current_remote_callback_source = this;
+        const absl::Cleanup reset_source = [previous_source]() {
+          current_remote_callback_source = previous_source;
+        };
+        for (const auto& callback : callbacks_snapshot) {
+          if (absl::Status status = (*callback)(*capture_result);
+              !status.ok()) {
+            LOG(ERROR) << "Callback returned error status: " << status;
+          }
+        }
+      };
+
+  INTR_ASSIGN_OR_RETURN(
+      auto subscription,
+      pubsub_
+          .CreateSubscription<intrinsic_proto::perception::v1::CaptureResult>(
+              response.topic_name(),
+              TopicConfig{.topic_qos = TopicConfig::TopicQoS::Sensor},
+              pubsub_callback));
+
+  streaming_session_.emplace(StreamingSession{
+      .context = std::move(context),
+      .stream = std::move(stream),
+      .subscription = std::move(subscription),
+  });
+
+  return absl::OkStatus();
 }
 
 absl::Status RemoteImageSource::StopStream() {
+  absl::MutexLock lock(streaming_mutex_);
+  if (streaming_session_.has_value()) {
+    streaming_session_->context->TryCancel();
+    streaming_session_->stream.reset();
+    streaming_session_->subscription.Unsubscribe();
+    streaming_session_.reset();
+  }
   return absl::OkStatus();
 }
 

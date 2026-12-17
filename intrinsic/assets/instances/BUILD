@@ -15,7 +15,7 @@
 # For libraries and services covering the instantiation of assets.  Initial
 # design was detailed in go/intrinsic-asset-instances.
 
-load("//bazel:go_macros.bzl", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 go_library(
     name = "assetinstancesservice",
@@ -24,8 +24,6 @@ go_library(
     visibility = ["//intrinsic/kubernetes/workcell_spec:__pkg__"],
     deps = [
         ":instanceconversion",
-        "//intrinsic/config/proto:application_go_proto",
-        "//intrinsic/resources/proto:resource_instance_go_proto",
         "//intrinsic/resources/proto:resource_type_runtime_go_proto",
         "//intrinsic/resources/service:resourceregistryutil",
         "//intrinsic/resources/service:resourcetyperuntime",
@@ -36,6 +34,8 @@ go_library(
         "@intrinsic_apis//intrinsic/assets/proto:asset_type_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto/v1:asset_instances_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto/v1:dependency_go_proto",
+        "@intrinsic_apis//intrinsic/config/proto:application_go_proto",
+        "@intrinsic_apis//intrinsic/resources/proto:resource_instance_go_proto",
         "@org_golang_google_grpc//codes:go_default_library",
         "@org_golang_google_grpc//status:go_default_library",
         "@org_golang_google_protobuf//proto:go_default_library",
@@ -50,7 +50,6 @@ go_library(
     deps = [
         "//intrinsic/assets/deploy:render",
         "//intrinsic/assets/services:inspection",
-        "//intrinsic/resources/proto:resource_instance_go_proto",
         "//intrinsic/resources/proto:resource_type_runtime_go_proto",
         "//intrinsic_sdk/intrinsic/assets:idutils",
         "@intrinsic_apis//intrinsic/assets/proto:asset_type_go_proto",
@@ -58,6 +57,7 @@ go_library(
         "@intrinsic_apis//intrinsic/assets/proto/v1:asset_instances_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto/v1:grpc_connection_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto/v1:instance_config_go_proto",
+        "@intrinsic_apis//intrinsic/resources/proto:resource_instance_go_proto",
         "@intrinsic_apis//intrinsic/resources/proto:resource_service_definition_go_proto",
     ],
 )

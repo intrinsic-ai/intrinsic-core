@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:go_macros.bzl", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 package(default_visibility = [
     "//intrinsic/tools:__subpackages__",
@@ -30,8 +30,7 @@ go_library(
     ],
     importpath = "intrinsic/tools/inctl/cmd/device/device",
     deps = [
-        "//incode/cloud/devicemanager/shared",
-        "//incode/frontend/cloud/api/v1:clustermanager_api_go_proto",
+        "//intrinsic_sdk/intrinsic/cloud/devicemanager/shared",
         "//intrinsic_sdk/intrinsic/tools/inctl/auth",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd:root",
         "//intrinsic_sdk/intrinsic/tools/inctl/util:orgutil",
@@ -41,6 +40,7 @@ go_library(
         "@com_github_spf13_cobra//:go_default_library",
         "@com_github_spf13_viper//:go_default_library",
         "@com_google_cloud_go_longrunning//autogen/longrunningpb",
+        "@intrinsic_apis//intrinsic/frontend/cloud/api/v1:clustermanager_api_go_proto",
         "@org_golang_google_grpc//:go_default_library",
         "@org_golang_google_grpc//codes:go_default_library",
         "@org_golang_google_grpc//status:go_default_library",

@@ -14,7 +14,7 @@
 
 load("@rules_pkg//:pkg.bzl", "pkg_tar")
 load("//bazel:cc_macros.bzl", "cc_library")
-load("//bazel:go_macros.bzl", "go_binary")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_binary")
 
 package(default_visibility = [
     "//intrinsic_control/intrinsic/icon:rtcl_users",
@@ -195,6 +195,8 @@ cc_library(
     ],
     deps = [
         ":log_internal",
+        ":realtime_status",
+        ":strerror",
         ":time",
         "//intrinsic_control/intrinsic/icon/testing:realtime_annotations",
         "@abseil-cpp//absl/log:check",
@@ -269,6 +271,7 @@ cc_library(
     deps = [
         "@abseil-cpp//absl/base:log_severity",
         "@abseil-cpp//absl/log:check",
+        "@abseil-cpp//absl/strings:str_format",
         "@abseil-cpp//absl/time",
     ],
 )

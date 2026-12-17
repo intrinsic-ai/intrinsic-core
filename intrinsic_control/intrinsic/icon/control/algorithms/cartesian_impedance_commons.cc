@@ -59,6 +59,12 @@ void CartesianErrorState::Reset() {
 
 absl::Status Preprocess(CartesianTarget& params) {
   INTRINSIC_ASSERT_NON_REALTIME();
+  if (params.task_t_tool_reference_pose.has_value() &&
+      params.tool_reference_pose_offset_in_task.has_value()) {
+    return absl::FailedPreconditionError(
+        "CartesianTarget cannot set both task_t_tool_reference_pose and "
+        "tool_reference_pose_offset_in_task.");
+  }
   // Validate user-defined virtual cartesian inertia.
   if (Eigen::EigenSolver<eigenmath::Matrix6d>(params.virtual_cartesian_inertia)
           .eigenvalues()
@@ -257,6 +263,42 @@ absl::Status Preprocess(StateVariableConfiguration& params) {
   }
   params.force_direction_3_in_task.normalize();
 
+  if (params.position_error_direction_1_in_task.norm() < kMinVectorNorm) {
+    return absl::FailedPreconditionError(
+        "Position error direction 1 cannot have a zero norm.");
+  }
+  params.position_error_direction_1_in_task.normalize();
+
+  if (params.position_error_direction_2_in_task.norm() < kMinVectorNorm) {
+    return absl::FailedPreconditionError(
+        "Position error direction 2 cannot have a zero norm.");
+  }
+  params.position_error_direction_2_in_task.normalize();
+
+  if (params.position_error_direction_3_in_task.norm() < kMinVectorNorm) {
+    return absl::FailedPreconditionError(
+        "Position error direction 3 cannot have a zero norm.");
+  }
+  params.position_error_direction_3_in_task.normalize();
+
+  if (params.orientation_error_axis_1_in_task.norm() < kMinVectorNorm) {
+    return absl::FailedPreconditionError(
+        "Orientation error axis 1 cannot have a zero norm.");
+  }
+  params.orientation_error_axis_1_in_task.normalize();
+
+  if (params.orientation_error_axis_2_in_task.norm() < kMinVectorNorm) {
+    return absl::FailedPreconditionError(
+        "Orientation error axis 2 cannot have a zero norm.");
+  }
+  params.orientation_error_axis_2_in_task.normalize();
+
+  if (params.orientation_error_axis_3_in_task.norm() < kMinVectorNorm) {
+    return absl::FailedPreconditionError(
+        "Orientation error axis 3 cannot have a zero norm.");
+  }
+  params.orientation_error_axis_3_in_task.normalize();
+
   return absl::OkStatus();
 }
 
@@ -268,6 +310,13 @@ RealtimeStatusOr<RealTimeCartesianTarget> ToRealTimeCartesianTarget(
   rt_target.robot_tip_t_robot_tool = nrt_target.robot_tip_t_robot_tool;
   rt_target.robot_base_t_task = nrt_target.robot_base_t_task;
 
+  if (nrt_target.task_t_tool_reference_pose.has_value() &&
+      nrt_target.tool_reference_pose_offset_in_task.has_value()) {
+    return FailedPreconditionError(
+        "CartesianTarget cannot set both task_t_tool_reference_pose and "
+        "tool_reference_pose_offset_in_task.");
+  }
+
   if (!nrt_target.task_t_tool_reference_pose.has_value()) {
     Pose3d base_t_tool =
         base_t_tip_last_commanded * nrt_target.robot_tip_t_robot_tool;
@@ -276,6 +325,14 @@ RealtimeStatusOr<RealTimeCartesianTarget> ToRealTimeCartesianTarget(
         base_t_tool.quaternion();
     rt_target.task_t_tool_reference_position =
         nrt_target.robot_base_t_task.inverse() * base_t_tool.translation();
+    if (nrt_target.tool_reference_pose_offset_in_task.has_value()) {
+      rt_target.task_t_tool_reference_position +=
+          nrt_target.tool_reference_pose_offset_in_task->translation();
+      rt_target.task_t_tool_reference_orientation =
+          (nrt_target.tool_reference_pose_offset_in_task->quaternion() *
+           rt_target.task_t_tool_reference_orientation)
+              .normalized();
+    }
   } else {
     rt_target.task_t_tool_reference_orientation =
         nrt_target.task_t_tool_reference_pose->quaternion();

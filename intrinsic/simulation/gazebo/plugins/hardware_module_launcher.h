@@ -89,8 +89,24 @@ class HardwareModuleLauncher final : public ::gz::sim::System,
                                      public ::gz::sim::ISystemConfigure,
                                      public ::gz::sim::ISystemConfigurePriority,
                                      public ::gz::sim::ISystemPreUpdate,
-                                     public ::gz::sim::ISystemUpdate {
+                                     public ::gz::sim::ISystemUpdate,
+                                     public ::gz::sim::ISystemPostUpdate {
  public:
+  // Creates a launcher that uses --asset_instances_service_address to connect
+  // to the Asset Instances service.
+  //
+  // This constructor exists only for loading this system as a static Gazebo
+  // plugin from SDF (see hardware_module_launcher_register.cc), which requires
+  // a default constructor, and for tests. Prefer the constructor that takes an
+  // `AssetInstancesClient`.
+  HardwareModuleLauncher();
+
+  // Creates a launcher that uses `asset_instances_client` to query the Asset
+  // Instances service.
+  explicit HardwareModuleLauncher(
+      absl_nonnull std::shared_ptr<AssetInstancesClient>
+          asset_instances_client);
+
   ~HardwareModuleLauncher() override;
 
   void Configure(const ::gz::sim::Entity& entity,
@@ -125,6 +141,8 @@ class HardwareModuleLauncher final : public ::gz::sim::System,
                  ::gz::sim::EntityComponentManager& ecm) override;
   void Update(const ::gz::sim::UpdateInfo& info,
               ::gz::sim::EntityComponentManager& ecm) override;
+  void PostUpdate(const ::gz::sim::UpdateInfo& info,
+                  const ::gz::sim::EntityComponentManager& ecm) override;
 
   struct HardwareModuleRuntimeData {
     intrinsic_proto::icon::HardwareModuleConfig hwm_config;
@@ -166,8 +184,12 @@ class HardwareModuleLauncher final : public ::gz::sim::System,
   void UpdateHwmSensorValues(
       const ::gz::sim::UpdateInfo& info,
       const ::gz::sim::EntityComponentManager& ecm,
-      GazeboHardwareModule::HardwareInterfaces& hardware_interfaces)
+      GazeboHardwareModule::HardwareInterfaces& hardware_interfaces,
+      bool preserve_reset_velocity_state = false)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(hardware_interfaces.mutex);
+
+  // Requests any ICON ticks that are due based on `gazebo_icon_time_delta_`.
+  void RequestPendingIconTicks(const ::gz::sim::UpdateInfo& info);
 
   void OnStop();
 
@@ -203,6 +225,7 @@ class HardwareModuleLauncher final : public ::gz::sim::System,
   // process.
   bool first_preupdate_ = true;
   bool use_sim_velocity_control_ = false;
+  bool pending_post_update_icon_tick_ = false;
   absl::Mutex rangefinder_data_mtx_;
   absl::flat_hash_map<gz::sim::Entity, gz::msgs::LaserScan>
       rangefinder_data_by_entity_ ABSL_GUARDED_BY(rangefinder_data_mtx_);
@@ -214,7 +237,8 @@ class HardwareModuleLauncher final : public ::gz::sim::System,
   // to ensure that it is destroyed first.
   gz::transport::Node node_;
 
-  absl::StatusOr<absl_nonnull std::unique_ptr<AssetInstancesClient>>
+  const bool use_asset_instances_address_flag_;
+  absl::StatusOr<absl_nonnull std::shared_ptr<AssetInstancesClient>>
       asset_instances_client_;
 };
 }  // namespace intrinsic::simulation

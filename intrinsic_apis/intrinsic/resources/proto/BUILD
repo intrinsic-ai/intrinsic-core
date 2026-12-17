@@ -44,6 +44,31 @@ py_proto_library(
 )
 
 proto_library(
+    name = "resource_instance_proto",
+    srcs = ["resource_instance.proto"],
+    deps = [
+        "@com_google_protobuf//:any_proto",
+        "@intrinsic_apis//intrinsic/config/proto:data_files_proto",
+        "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_config_proto",
+    ],
+)
+
+go_proto_library(
+    name = "resource_instance_go_proto",
+    importpath = "intrinsic/resources/proto/resource_instance_go_proto",
+    protos = [":resource_instance_proto"],
+    deps = [
+        "@intrinsic_apis//intrinsic/config/proto:data_files_go_proto",
+        "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_config_go_proto",
+    ],
+)
+
+cc_proto_library(
+    name = "resource_instance_cc_proto",
+    deps = [":resource_instance_proto"],
+)
+
+proto_library(
     name = "resource_permissions_proto",
     srcs = ["resource_permissions.proto"],
 )

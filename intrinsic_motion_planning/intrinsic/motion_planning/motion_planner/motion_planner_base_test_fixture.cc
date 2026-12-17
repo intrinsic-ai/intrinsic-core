@@ -32,17 +32,15 @@
 #include "intrinsic/motion_planning/proto/v1/geometric_constraints.pb.h"
 #include "intrinsic/motion_planning/proto/v1/motion_planning_limits.pb.h"
 #include "intrinsic/motion_planning/proto/v1/robot_specification.pb.h"
+#include "intrinsic/scene/gzfile/gzfile.h"
 #include "intrinsic/skills/apps/testing/test_world.h"
 #include "intrinsic/util/eigen.h"
-#include "intrinsic/util/path_resolver/path_resolver.h"
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/world/dof_kinematic_view.h"
 #include "intrinsic/world/entity_id.h"
-#include "intrinsic/world/gzfile/gzfile.h"
 #include "intrinsic/world/objects/kinematic_object_internal.h"
 #include "intrinsic/world/objects/object_world.h"
 #include "intrinsic/world/objects/object_world_ids.h"
-#include "intrinsic/world/objects/test/object_world_test_utils.h"
 #include "intrinsic/world/world.h"
 
 namespace intrinsic {
@@ -135,13 +133,8 @@ absl::Status MotionPlannerBaseTest::InitializeWorld(
     const RobotTestParams& robot_params, const bool set_infinite_jerk_limits,
     const std::optional<eigenmath::VectorNd> start_configuration) {
   robot_params_ = robot_params;
-  if (robot_params.world_gzf_path.empty()) {
-    INTR_ASSIGN_OR_RETURN(world_, object_world::CreateTestWorldWith7DofRobot(
-                                      robot_params.robot_name));
-  } else {
-    INTR_ASSIGN_OR_RETURN(world_,
-                          testing::LoadTestWorld(robot_params.world_gzf_path));
-  }
+  INTR_ASSIGN_OR_RETURN(world_,
+                        testing::LoadTestWorld(robot_params.world_gzf_path));
 
   INTR_ASSIGN_OR_RETURN(object_world_,
                         object_world::ObjectWorld::CreateView(world_));

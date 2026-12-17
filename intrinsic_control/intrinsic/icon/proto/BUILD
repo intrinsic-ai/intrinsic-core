@@ -62,6 +62,7 @@ cc_library(
         "//intrinsic_kinematics/intrinsic/kinematics/types:cart_state",
         "//intrinsic_kinematics/intrinsic/kinematics/types:cartesian_limits",
         "//intrinsic_sdk/intrinsic/eigenmath",
+        "//intrinsic_sdk/intrinsic/eigenmath:so3",
         "//intrinsic_sdk/intrinsic/math:pose3",
         "//intrinsic_sdk/intrinsic/math:twist",
         "//intrinsic_sdk/intrinsic/util/status:status_builder",

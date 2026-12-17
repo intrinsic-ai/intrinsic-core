@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <thread>
 
+#include "absl/functional/function_ref.h"
 #include "absl/random/random.h"
 #include "absl/status/status.h"
 #include "absl/strings/str_cat.h"
@@ -31,6 +32,7 @@
 #include "absl/time/time.h"
 #include "intrinsic/assets/proto/v1alpha1/asset_info_internal.pb.h"
 #include "intrinsic/assets/scene_objects/proto/scene_object_manifest.pb.h"
+#include "intrinsic/conductor/retry.h"
 #include "intrinsic/conductor/world.h"
 #include "intrinsic/connect/cc/grpc/channel.h"
 #include "intrinsic/executive/proto/run_metadata.pb.h"
@@ -119,8 +121,16 @@ constexpr int kExtstatusCodeEditWorldSkippedWorldUpdate = 10002;
 constexpr absl::string_view kConductorComponent = "ai.intrinsic.conductor";
 constexpr absl::Duration kDefaultGrpcTimeout = absl::Seconds(30);
 constexpr absl::Duration kSimResetTimeout = absl::Seconds(60);
+// Deadline for the simulation service calls that ensure the simulator is
+// running before a process starts. Generous since initializing the simulator
+// can take a while.
+constexpr absl::Duration kSimControlTimeout = absl::Seconds(90);
 // ID of the edit world that is composed from the solution's resource set.
+// LINT.IfChange(init_world_id)
 constexpr absl::string_view kInitWorldId = "init_world";
+// LINT.ThenChange(
+//   //intrinsic_runtime/intrinsic/world/service/object_world_service.cc:published_world_ids
+// )
 
 std::unique_ptr<grpc::ClientContext> CreateClientContext(
     const acl::User* user, absl::Duration timeout = kDefaultGrpcTimeout) {
@@ -186,40 +196,60 @@ absl::StatusOr<internal::UpdateWorldFromResourceSetResult> CreateInitWorld(
     intrinsic_proto::assets::v1alpha1::AssetInfoInternal::StubInterface&
         asset_info_internal,
     intrinsic_proto::world::ObjectWorldService::Service& world_service,
-    bool skip_invalid_world_updates) {
-  // Creates world with retries to account for transient errors, e.g., related
-  // to downloading (or uploading) geos from CAS. Technically, we can introspect
-  // the error to only retry for transient errors but it seems safer to just
-  // retry (actual, permanent errors should be really cheap as far retry is
-  // concerned).
+    bool skip_invalid_world_updates, const RetryPolicy& retry_policy,
+    absl::FunctionRef<bool()> is_cancelled) {
+  // Retries transient errors to account for service unavailability.
   const std::string world_id = ec.EditWorldID();
-  constexpr int max_tries = 3;
-  const absl::Duration kRetryInitialWorldInterval = absl::Seconds(2);
-  UpdateWorldFromResourceSetResult update_result;
-  for (int i = 0; i < max_tries; ++i) {
-    if (i != 0) {
-      LOG(WARNING) << absl::Substitute(
-          "Got error updating world from resource set, retrying (attempt "
-          "$0/$1)...",
-          i + 1, max_tries);
-      absl::SleepFor(kRetryInitialWorldInterval);
-    }
-
-    INTR_ASSIGN_OR_RETURN(
-        update_result,
+  const std::string what =
+      absl::StrCat("create world ", world_id, " from resource set");
+  for (int attempt = 1;; ++attempt) {
+    absl::StatusOr<UpdateWorldFromResourceSetResult> result =
         CreateOrUpdateWorld(world_id, asset_info_internal, world_service,
-                            skip_invalid_world_updates),
-        _ << "could not load resource set into world " << world_id);
-
-    if (update_result.skipped_updates_size() == 0 &&
-        update_result.skipped_scene_objects_size() == 0) {
-      break;
+                            skip_invalid_world_updates);
+    const bool retryable = result.ok()
+                               ? HasTransientSkippedErrors(*result)
+                               : IsTransientError(result.status().code());
+    if (!retryable || attempt >= retry_policy.max_attempts) {
+      INTR_RETURN_IF_ERROR(result.status())
+          << "could not load resource set into world " << world_id;
+      return *std::move(result);
     }
-
-    LOG(ERROR) << "Unable to construct world from resource set after " << i + 1
-               << " attempts";
+    const std::string reason =
+        result.ok() ? "skipped world updates or scene objects due to "
+                      "transient errors"
+                    : result.status().ToString();
+    if (!BackoffBeforeRetry(retry_policy, attempt + 1, what, reason,
+                            is_cancelled)) {
+      return absl::CancelledError(
+          absl::StrCat("cancelled while trying to ", what));
+    }
   }
-  return update_result;
+}
+
+// Starts the solution on the simulation service with retries.
+grpc::Status StartSimulation(SimulationService::StubInterface& sim_service,
+                             grpc::ServerContext* context,
+                             const SimStartSolutionRequest& request,
+                             const RetryPolicy& retry_policy,
+                             absl::FunctionRef<bool()> is_cancelled) {
+  for (int attempt = 1;; ++attempt) {
+    auto sim_context =
+        acl::NewClientContextWithDeadline(context, kDefaultGrpcTimeout);
+    sim_context->set_wait_for_ready(true);
+    SimStartSolutionResponse response;
+    grpc::Status status =
+        sim_service.StartSolution(sim_context.get(), request, &response);
+    if (!IsTransientError(static_cast<absl::StatusCode>(status.error_code())) ||
+        attempt >= retry_policy.max_attempts) {
+      return status;
+    }
+    if (!BackoffBeforeRetry(retry_policy, attempt + 1,
+                            "start the simulation service",
+                            status.error_message(), is_cancelled)) {
+      return grpc::Status(grpc::StatusCode::CANCELLED,
+                          "cancelled while starting the simulation service");
+    }
+  }
 }
 
 }  // namespace
@@ -318,7 +348,8 @@ ConductorImpl::~ConductorImpl() {
   CancelExecutionContextOperation(/*context=*/nullptr, /*wait=*/true);
 }
 
-absl::Status ConductorImpl::CreateSolutionWorldsIfValidExecutionContext() {
+absl::Status ConductorImpl::CreateSolutionWorldsIfValidExecutionContext(
+    const RetryPolicy& retry_policy) {
   absl::MutexLock lock(mu_);
   if (execution_context_ == nullptr) {
     LOG(INFO) << "No valid execution context found, skipping creation of "
@@ -345,7 +376,7 @@ absl::Status ConductorImpl::CreateSolutionWorldsIfValidExecutionContext() {
   // Skips invalid world updates so that the worlds are still created. Skipped
   // updates are reported through the edit world status.
   return ToAbslStatus(CreateWorldsFromSolution(
-      /*context=*/nullptr, /*skip_invalid_world_updates=*/true));
+      /*context=*/nullptr, /*skip_invalid_world_updates=*/true, retry_policy));
 }
 
 grpc::Status ConductorImpl::StartSolution(
@@ -384,16 +415,23 @@ grpc::Status ConductorImpl::StartSolution(
   INTR_RETURN_IF_ERROR_GRPC(ResetWorldService(worlds_to_not_delete));
 
   return CreateWorldsFromSolution(context,
-                                  request->skip_invalid_world_updates());
+                                  request->skip_invalid_world_updates(),
+                                  kStartSolutionInitRetryPolicy);
 }
 
 grpc::Status ConductorImpl::CreateWorldsFromSolution(
-    grpc::ServerContext* context, bool skip_invalid_world_updates) {
+    grpc::ServerContext* context, bool skip_invalid_world_updates,
+    const RetryPolicy& retry_policy) {
+  const auto is_cancelled = [context] {
+    return context != nullptr && context->IsCancelled();
+  };
+
   // Seeds the initial world from the solution document.
   INTR_ASSIGN_OR_RETURN_GRPC(
       UpdateWorldFromResourceSetResult update_result,
       CreateInitWorld(*execution_context_, *asset_info_internal_stub_,
-                      world_service_, skip_invalid_world_updates));
+                      world_service_, skip_invalid_world_updates, retry_policy,
+                      is_cancelled));
 
   // Pause the world updater before we clone into the belief world.
   INTR_RETURN_IF_ERROR_GRPC(PauseWorldUpdater())
@@ -479,11 +517,8 @@ grpc::Status ConductorImpl::CreateWorldsFromSolution(
   sim_env->set_simulator_world_state_updates_pubsub_topic_name(
       reset_response.sim_world_updates_topic_name());
 
-  auto ss_context =
-      acl::NewClientContextWithDeadline(context, kDefaultGrpcTimeout);
-  SimStartSolutionResponse ss_response;
-  grpc::Status ss_status = sim_service_stub_->StartSolution(
-      ss_context.get(), ss_request, &ss_response);
+  grpc::Status ss_status = StartSimulation(
+      *sim_service_stub_, context, ss_request, retry_policy, is_cancelled);
   if (!ss_status.ok()) {
     return resume_updater(
         StatusBuilderGrpc(ss_status).LogError()
@@ -746,7 +781,10 @@ ConductorImpl::PrepareProcessStartImpl(
     };
   } else {
     // Don't need to reset, just ensure that the simulator is in a running
-    // state.
+    // state. The simulator might still be starting up right after the solution
+    // was deployed. The simulation service retries its requests to the
+    // simulator in that case for as long as the deadline of the call allows,
+    // so a generous deadline is used for the calls below.
     op_name_prefix = "UnpauseSimOperation";
     pps_op_fn = [this](std::stop_token stop_token) -> absl::Status {
       mu_.AssertHeld();
@@ -754,20 +792,23 @@ ConductorImpl::PrepareProcessStartImpl(
         return absl::OkStatus();
       }
       if (pause_sim_) {
-        grpc::ClientContext unpause_context;
-        std::stop_callback cb(stop_token,
-                              [&]() { unpause_context.TryCancel(); });
+        std::unique_ptr<grpc::ClientContext> unpause_context =
+            CreateClientContext(/*user=*/nullptr, kSimControlTimeout);
+        std::stop_callback cb(
+            stop_token, [&unpause_context]() { unpause_context->TryCancel(); });
         google::protobuf::Empty empty_response;
         INTR_RETURN_IF_ERROR(ToAbslStatus(sim_service_stub_->UnpauseSimulation(
-            &unpause_context, google::protobuf::Empty(), &empty_response)));
+            unpause_context.get(), google::protobuf::Empty(),
+            &empty_response)));
       } else {
-        grpc::ClientContext status_context;
-        std::stop_callback cb(stop_token,
-                              [&]() { status_context.TryCancel(); });
+        std::unique_ptr<grpc::ClientContext> status_context =
+            CreateClientContext(/*user=*/nullptr, kSimControlTimeout);
+        std::stop_callback cb(
+            stop_token, [&status_context]() { status_context->TryCancel(); });
         GetSimulationStatusResponse simulation_status_response;
         INTR_RETURN_IF_ERROR(
             ToAbslStatus(sim_service_stub_->GetSimulationStatus(
-                &status_context, google::protobuf::Empty(),
+                status_context.get(), google::protobuf::Empty(),
                 &simulation_status_response)));
         if (simulation_status_response.has_simulator_state() &&
             simulation_status_response.simulator_state() != RUNNING) {
@@ -1327,6 +1368,12 @@ absl::StatusOr<std::unique_ptr<ConductorImpl>> ConductorImpl::Create(
   // The geometric resource set data contains all scene objects and world
   // updates of the solution, which can exceed the default gRPC message size
   // limit.
+  grpc::ChannelArguments asset_info_internal_channel_args =
+      intrinsic::connect::UnlimitedMessageSizeGrpcChannelArgs();
+  if (!params.asset_info_internal_service_config.empty()) {
+    asset_info_internal_channel_args.SetServiceConfigJSON(
+        params.asset_info_internal_service_config);
+  }
   std::unique_ptr<
       intrinsic_proto::assets::v1alpha1::AssetInfoInternal::StubInterface>
       asset_info_internal_stub =
@@ -1334,7 +1381,7 @@ absl::StatusOr<std::unique_ptr<ConductorImpl>> ConductorImpl::Create(
               grpc::CreateCustomChannel(
                   params.asset_info_internal_service_address,
                   grpc::InsecureChannelCredentials(),
-                  intrinsic::connect::UnlimitedMessageSizeGrpcChannelArgs()));
+                  asset_info_internal_channel_args));
 
   // Create KVStore
   std::shared_ptr<intrinsic::KeyValueStore> kv_store;

@@ -18,12 +18,6 @@ package(
     default_visibility = ["//visibility:public"],
 )
 
-alias(
-    name = "aggregate_type",
-    actual = "//intrinsic_sdk/intrinsic/util:aggregate_type",
-    tags = ["go/intrinsic-ioc-transition-tdd"],
-)
-
 cc_library(
     name = "cyclic_runner",
     srcs = ["cyclic_runner.cc"],
@@ -53,29 +47,6 @@ cc_library(
     ],
 )
 
-alias(
-    name = "macros",
-    actual = "//intrinsic_sdk/intrinsic/util:macros",
-    tags = ["go/intrinsic-ioc-transition-tdd"],
-)
-
-cc_library(
-    name = "unique_id",
-    srcs = ["unique_id.cc"],
-    hdrs = ["unique_id.h"],
-    deps = [
-        "@abseil-cpp//absl/random",
-        "@abseil-cpp//absl/strings:str_format",
-        "@abseil-cpp//absl/strings:string_view",
-    ],
-)
-
-alias(
-    name = "eigen",
-    actual = "//intrinsic_sdk/intrinsic/util:eigen",
-    tags = ["go/intrinsic-ioc-transition-tdd"],
-)
-
 cc_library(
     name = "functional",
     hdrs = [
@@ -87,21 +58,19 @@ cc_library(
 )
 
 cc_library(
-    name = "full_precision",
-    hdrs = ["full_precision.h"],
-    deps = ["@abseil-cpp//absl/strings:str_format"],
-)
-
-alias(
-    name = "string_type",
-    actual = "//intrinsic_sdk/intrinsic/util:string_type",
-    tags = ["go/intrinsic-ioc-transition-tdd"],
-)
-
-alias(
-    name = "proto_time",
-    actual = "//intrinsic_sdk/intrinsic/util:proto_time",
-    tags = ["go/intrinsic-ioc-transition-tdd"],
+    name = "subprocess",
+    srcs = ["subprocess.cc"],
+    hdrs = ["subprocess.h"],
+    deps = [
+        "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/container:flat_hash_map",
+        "@abseil-cpp//absl/log",
+        "@abseil-cpp//absl/log:check",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/synchronization",
+        "@abseil-cpp//absl/types:span",
+    ],
 )
 
 cc_library(
@@ -120,16 +89,4 @@ cc_library(
         "@abseil-cpp//absl/strings:string_view",
         "@abseil-cpp//absl/synchronization",
     ],
-)
-
-alias(
-    name = "log_lines",
-    actual = "//intrinsic_sdk/intrinsic/util:log_lines",
-    tags = ["go/intrinsic-ioc-transition-tdd"],
-)
-
-alias(
-    name = "flag",
-    actual = "//intrinsic_sdk/intrinsic/util:flag",
-    tags = ["go/intrinsic-ioc-transition-tdd"],
 )

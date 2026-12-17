@@ -49,6 +49,14 @@ service_def {
             add: POSIX_CAPABILITY_IPC_LOCK # Lock memory (mlock(2), mlockall(2), mmap(2), shmctl(2)).
           }
         }
+        {{- if .RequiresEtherlab }}
+        resource_requirements {
+          limits {
+            key: "etherlab.intrinsic.ai/ethercat-main-device"
+            value: "1"
+          }
+        }
+        {{- end }}
         requires_rtpc_node: {{ .RequiresRTPC }}
       }
     }

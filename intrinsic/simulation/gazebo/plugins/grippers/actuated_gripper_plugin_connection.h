@@ -15,7 +15,9 @@
 #ifndef INTRINSIC_SIMULATION_GAZEBO_PLUGINS_GRIPPERS_ACTUATED_GRIPPER_PLUGIN_CONNECTION_H_
 #define INTRINSIC_SIMULATION_GAZEBO_PLUGINS_GRIPPERS_ACTUATED_GRIPPER_PLUGIN_CONNECTION_H_
 
+#include <cstdint>
 #include <functional>
+#include <optional>
 #include <string>
 
 #include "absl/base/thread_annotations.h"
@@ -83,6 +85,9 @@ class ActuatedGripperConnection {
 
   absl::Mutex mutex_;
   bool command_executed_ ABSL_GUARDED_BY(mutex_) = false;
+  // Set while ExecuteCommand() is waiting for a completion notification;
+  // std::nullopt otherwise (including once a matching notification arrives).
+  std::optional<int64_t> expected_command_id_ ABSL_GUARDED_BY(mutex_);
   PinchGripperStatus status_ ABSL_GUARDED_BY(mutex_);
 
   absl::Mutex status_mutex_;

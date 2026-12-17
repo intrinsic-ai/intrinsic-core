@@ -14,6 +14,7 @@
 
 #include "intrinsic/world/conversion/sdf/geometry_component_from_sdf.h"
 
+#include <cstdint>
 #include <optional>
 #include <utility>
 
@@ -24,6 +25,7 @@
 #include "intrinsic/geometry/api/affine_transform_of_geometry.h"
 #include "intrinsic/geometry/api/io.h"
 #include "intrinsic/geometry/api/material.h"
+#include "intrinsic/geometry/storage/geometry_serializer.h"
 #include "intrinsic/scene/sdf/sdf_path_resolver.h"
 #include "intrinsic/scene/sdf/sdf_util.h"
 #include "intrinsic/util/status/status_builder.h"
@@ -35,8 +37,7 @@
 #include "sdf/Link.hh"
 #include "sdf/Visual.hh"
 
-namespace intrinsic {
-namespace sdf {
+namespace intrinsic::sdf {
 
 absl::StatusOr<intrinsic_proto::world::GeometryComponent>
 GeometryComponentFromSdfLink(const ::sdf::Link& sdf_link,
@@ -45,7 +46,7 @@ GeometryComponentFromSdfLink(const ::sdf::Link& sdf_link,
   auto geometry_component = GeometryComponent::Create();
   NamedGeometryProtoSet visual_geometry_set;
   const auto visual_count = sdf_link.VisualCount();
-  for (int i = 0; i < visual_count; ++i) {
+  for (uint64_t i = 0; i < visual_count; ++i) {
     const auto& visual = *sdf_link.VisualByIndex(i);
     INTR_ASSIGN_OR_RETURN(
         auto visual_geometry, GeometryFromSdfVisual(visual, uri_resolver),
@@ -69,7 +70,7 @@ GeometryComponentFromSdfLink(const ::sdf::Link& sdf_link,
 
   NamedGeometryProtoSet collision_geometry_set;
   const auto collision_count = sdf_link.CollisionCount();
-  for (int i = 0; i < collision_count; ++i) {
+  for (uint64_t i = 0; i < collision_count; ++i) {
     const auto& collision = *sdf_link.CollisionByIndex(i);
     INTR_ASSIGN_OR_RETURN(
         auto collision_geometry,
@@ -98,7 +99,7 @@ GeometryComponentFromSdfLink(const ::sdf::Link& sdf_link,
 absl::StatusOr<std::optional<TransformedGeometry>> GeometryFromSdfCollision(
     const ::sdf::Collision& sdf_collision, const UriResolver& uri_resolver) {
   // TODO(b/322555547): Handle <surface> when Geo Asset supports.
-  if (!sdf_collision.Geom()) {
+  if (sdf_collision.Geom() == nullptr) {
     return std::nullopt;
   }
   const auto& geometry = *sdf_collision.Geom();
@@ -152,5 +153,4 @@ absl::StatusOr<std::optional<TransformedGeometry>> GeometryFromSdfVisual(
       parent_link_t_this * transformed_geo->ref_t_shape());
 }
 
-}  // namespace sdf
-}  // namespace intrinsic
+}  // namespace intrinsic::sdf

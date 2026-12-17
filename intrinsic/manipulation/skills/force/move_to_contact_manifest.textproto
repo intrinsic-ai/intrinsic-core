@@ -35,16 +35,6 @@ options {
     create_skill: "intrinsic.manipulation.skills.force.move_to_contact.MoveToContact"
   }
 }
-dependencies {
-  required_equipment {
-    key: "robot"
-    value {
-      capability_names: "intrinsic_proto.icon.v1.IconApi"
-      capability_names: "Icon2PositionPart"
-      capability_names: "Icon2ForceTorqueSensorPart"
-    }
-  }
-}
 parameter {
   message_full_name: "intrinsic_proto.manipulation.skills.MoveToContactParams"
   default_value {

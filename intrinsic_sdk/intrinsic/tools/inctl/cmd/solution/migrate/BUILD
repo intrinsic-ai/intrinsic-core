@@ -12,25 +12,22 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:go_macros.bzl", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 go_library(
     name = "migrate",
     srcs = ["migrate.go"],
     importpath = "intrinsic/tools/inctl/cmd/solution/migrate/migrate",
-    visibility = [
-        "//intrinsic/tools:__subpackages__",
-        "//intrinsic_sdk/intrinsic/tools:__subpackages__",
-    ],
+    visibility = ["//intrinsic_sdk/intrinsic/tools:__subpackages__"],
     deps = [
-        "//intrinsic_sdk/intrinsic/solution_versions/proto/v1alpha1:motion_planner_service_migration_go_proto",
-        "//intrinsic_sdk/intrinsic/solution_versions/proto/v1alpha1:solution_migration_go_proto",
         "//intrinsic_sdk/intrinsic/tools/inctl/auth",
         "//intrinsic_sdk/intrinsic/tools/inctl/util:color",
         "//intrinsic_sdk/intrinsic/tools/inctl/util:orgutil",
         "//intrinsic_sdk/intrinsic/tools/inctl/util:printer",
         "@com_github_spf13_cobra//:go_default_library",
         "@com_github_spf13_viper//:go_default_library",
+        "@intrinsic_apis//intrinsic/solution_versions/proto/v1alpha1:motion_planner_service_migration_go_proto",
+        "@intrinsic_apis//intrinsic/solution_versions/proto/v1alpha1:solution_migration_go_proto",
         "@org_golang_google_grpc//:go_default_library",
         "@org_golang_google_protobuf//encoding/protojson",
         "@org_golang_google_protobuf//proto",

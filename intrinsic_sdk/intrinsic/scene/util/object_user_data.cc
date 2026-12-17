@@ -14,24 +14,20 @@
 
 #include "intrinsic/scene/util/object_user_data.h"
 
-#include <memory>
 #include <string>
 
 #include "absl/base/attributes.h"
 #include "absl/status/status.h"
 #include "absl/strings/str_cat.h"
 #include "google/protobuf/any.pb.h"
-#include "google/protobuf/descriptor_database.h"
-#include "google/protobuf/dynamic_message.h"
+#include "google/protobuf/descriptor.pb.h"
 #include "google/protobuf/map.h"
-#include "google/protobuf/message.h"
 #include "intrinsic/scene/conversion/user_data.h"
+#include "intrinsic/scene/proto/v1/scene_object.pb.h"
 #include "intrinsic/scene/proto/v1/scene_object_updates.pb.h"
-#include "intrinsic/util/proto/descriptors.h"
 #include "intrinsic/util/status/status_macros.h"
 
-namespace intrinsic {
-namespace scene_object {
+namespace intrinsic::scene_object {
 namespace {
 
 using ::intrinsic_proto::scene_object::v1::UpdateUserData;
@@ -51,25 +47,25 @@ absl::Status MergeSceneObjectUserData(
     case UpdateUserData::POLICY_UNSPECIFIED:
       ABSL_FALLTHROUGH_INTENDED;
     case UpdateUserData::POLICY_INSERT:
-      for (const auto& [k, _] : update.user_data()) {
-        if (user_data.contains(k)) {
+      for (const auto& [key, _] : update.user_data()) {
+        if (user_data.contains(key)) {
           return absl::InvalidArgumentError(
-              absl::StrCat("User data already exists for key: ", k));
+              absl::StrCat("User data already exists for key: ", key));
         }
       }
       ABSL_FALLTHROUGH_INTENDED;
     case UpdateUserData::POLICY_INSERT_OR_UPDATE:
-      for (const auto& [k, v] : update.user_data()) {
-        if (user_data.contains(k)) {
-          user_data.at(k) = v;
+      for (const auto& [key, val] : update.user_data()) {
+        if (user_data.contains(key)) {
+          user_data.at(key) = val;
         } else {
-          user_data.insert({k, v});
+          user_data.insert({key, val});
         }
       }
       return absl::OkStatus();
     case UpdateUserData::POLICY_REMOVE:
-      for (const auto& [k, _] : update.user_data()) {
-        user_data.erase(k);
+      for (const auto& [key, _] : update.user_data()) {
+        user_data.erase(key);
       }
       return absl::OkStatus();
     case UpdateUserData::POLICY_CLEAR_AND_REPLACE:
@@ -96,5 +92,4 @@ absl::Status MergeSceneObjectUserData(
   return MergeSceneObjectUserData(user_data, update);
 }
 
-}  // namespace scene_object
-}  // namespace intrinsic
+}  // namespace intrinsic::scene_object

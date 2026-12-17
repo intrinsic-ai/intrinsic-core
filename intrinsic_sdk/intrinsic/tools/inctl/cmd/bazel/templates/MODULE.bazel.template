@@ -39,7 +39,7 @@ local_path_override(
 {{- end }}
 
 # Direct dependencies
-bazel_dep(name = "abseil-cpp", version = "20250127.1", repo_name = "com_google_absl")
+bazel_dep(name = "abseil-cpp", version = "20260107.1", repo_name = "com_google_absl")
 bazel_dep(name = "abseil-py", version = "2.1.0", repo_name = "com_google_absl_py")
 bazel_dep(name = "bazel_skylib", version = "1.8.0")
 bazel_dep(name = "googletest", version = "1.17.0", repo_name = "com_google_googletest")
@@ -48,8 +48,15 @@ bazel_dep(name = "platforms", version = "1.0.0")
 bazel_dep(name = "protobuf", version = "33.6", repo_name = "com_google_protobuf")
 bazel_dep(name = "rules_go", version = "0.64.1", repo_name = "io_bazel_rules_go")
 bazel_dep(name = "rules_pkg", version = "1.1.0")
-bazel_dep(name = "rules_python", version = "2.3.3")
+bazel_dep(name = "rules_python", version = "2.4.5")
 bazel_dep(name = "rules_shell", version = "0.8.0")
+
+# Python toolchain (rules_python 2.4+ defaults to 3.14; pin 3.11 to match SDK wheels)
+python = use_extension("@rules_python//python/extensions:python.bzl", "python")
+python.toolchain(
+    is_default = True,
+    python_version = "3.11",
+)
 
 # C++ toolchain
 bazel_dep(name = "llvm", version = "0.8.24")
@@ -102,16 +109,3 @@ single_version_override(
         "sed -i 's|@system_python//:python_headers|@rules_python//python/cc:current_py_cc_headers|g' python/build_targets.bzl python/py_extension.bzl",
     ],
 )
-
-# Rust toolchain (required by transitive SDK dependencies such as zenoh-c)
-bazel_dep(name = "rules_rs", version = "0.0.109")
-
-rules_rs_toolchains = use_extension("@rules_rs//rs/toolchains:module_extension.bzl", "toolchains")
-rules_rs_toolchains.toolchain(
-    name = "rust_1_89_toolchains",
-    edition = "2021",
-    version = "1.89.0",
-)
-use_repo(rules_rs_toolchains, "rust_1_89_toolchains")
-
-register_toolchains("@rust_1_89_toolchains//...")

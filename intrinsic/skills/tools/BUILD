@@ -12,8 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:container.bzl", "container_image")
-load("//bazel:go_macros.bzl", "go_binary")
+load("//intrinsic_sdk/bazel:container.bzl", "container_image")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_binary")
 
 go_binary(
     name = "skillregistryservice_main",
@@ -26,22 +26,22 @@ go_binary(
         "//intrinsic/skills/internal:skillcomposer",
         "//intrinsic/skills/internal:skillregistryservice",
         "//intrinsic/skills/internal:skillruntime",
-        "//intrinsic/skills/internal/proto:behavior_tree_registry_internal_go_proto",
-        "//intrinsic/skills/internal/proto:skill_registry_internal_go_proto",
         "//intrinsic/util/go:shutdown",
-        "//intrinsic_sdk/intrinsic/assets/proto:installed_assets_go_proto",
-        "//intrinsic_sdk/intrinsic/skills/proto:behavior_tree_registry_go_proto",
-        "//intrinsic_sdk/intrinsic/skills/proto:skill_registry_config_go_proto",
         "//intrinsic_sdk/intrinsic/stats/go:telemetry",
         "@com_github_golang_glog//:go_default_library",
+        "@com_github_grpc_ecosystem_go_grpc_middleware_v2//interceptors/recovery:go_default_library",
+        "@intrinsic_apis//intrinsic/skills/internal/proto:behavior_tree_registry_internal_go_proto",
+        "@intrinsic_apis//intrinsic/skills/internal/proto:skill_registry_internal_go_proto",
+        "@intrinsic_apis//intrinsic/skills/proto:behavior_tree_registry_go_proto",
         "@intrinsic_apis//intrinsic/skills/proto:skill_registry_go_proto",
         "@io_k8s_client_go//informers:go_default_library",
         "@io_k8s_client_go//kubernetes:go_default_library",
         "@io_k8s_client_go//rest:go_default_library",
-        "@io_opencensus_go//plugin/ocgrpc:go_default_library",
         "@org_golang_google_grpc//:go_default_library",
+        "@org_golang_google_grpc//codes:go_default_library",
         "@org_golang_google_grpc//credentials/insecure:go_default_library",
         "@org_golang_google_grpc//reflection:go_default_library",
+        "@org_golang_google_grpc//status:go_default_library",
     ],
 )
 

@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:go_macros.bzl", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 package(default_visibility = [
     "//intrinsic/tools:__subpackages__",
@@ -30,19 +30,13 @@ go_library(
     importpath = "intrinsic/tools/inctl/cmd/process/process",
     deps = [
         "//intrinsic_sdk/intrinsic/assets:idutils",
-        "//intrinsic_sdk/intrinsic/assets/platformlevelswitch",
         "//intrinsic_sdk/intrinsic/assets/processes:processbundle",
-        "//intrinsic_sdk/intrinsic/assets/proto:installed_assets_go_proto",
         "//intrinsic_sdk/intrinsic/executive/go:behaviortree",
-        "//intrinsic_sdk/intrinsic/executive/proto:executive_service_go_proto",
-        "//intrinsic_sdk/intrinsic/executive/proto:run_metadata_go_proto",
-        "//intrinsic_sdk/intrinsic/frontend/solution_service/proto:solution_service_go_proto",
         "//intrinsic_sdk/intrinsic/proto_tools/registry/protoregistryclient",
         "//intrinsic_sdk/intrinsic/skills/tools/skill/cmd:dialerutil",
         "//intrinsic_sdk/intrinsic/skills/tools/skill/cmd:solutionutil",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd:root",
         "//intrinsic_sdk/intrinsic/tools/inctl/util:cobrautil",
-        "//intrinsic_sdk/intrinsic/tools/inctl/util:color",
         "//intrinsic_sdk/intrinsic/tools/inctl/util:orgutil",
         "//intrinsic_sdk/intrinsic/util/proto:fieldbehavior",
         "//intrinsic_sdk/intrinsic/util/proto:registryutil",
@@ -50,8 +44,12 @@ go_library(
         "@com_github_spf13_cobra//:go_default_library",
         "@com_github_spf13_viper//:go_default_library",
         "@com_google_cloud_go_longrunning//autogen/longrunningpb",
+        "@intrinsic_apis//intrinsic/assets/proto:installed_assets_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto:view_go_proto",
         "@intrinsic_apis//intrinsic/executive/proto:behavior_tree_go_proto",
+        "@intrinsic_apis//intrinsic/executive/proto:executive_service_go_proto",
+        "@intrinsic_apis//intrinsic/executive/proto:run_metadata_go_proto",
+        "@intrinsic_apis//intrinsic/frontend/solution_service/proto:solution_service_go_proto",
         "@intrinsic_apis//intrinsic/proto_tools/proto:proto_registry_go_proto",
         "@org_golang_google_grpc//:go_default_library",
         "@org_golang_google_grpc//codes:go_default_library",

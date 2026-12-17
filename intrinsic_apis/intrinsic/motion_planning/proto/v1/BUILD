@@ -230,6 +230,42 @@ py_proto_library(
 )
 
 proto_library(
+    name = "motion_specification_proto",
+    srcs = ["motion_specification.proto"],
+    deps = [
+        ":geometric_constraints_proto",
+        ":motion_blending_parameter_proto",
+        ":motion_events_proto",
+        ":motion_planning_limits_proto",
+        "@com_google_protobuf//:any_proto",
+        "@intrinsic_apis//intrinsic/world/proto:collision_settings_proto",
+    ],
+)
+
+cc_proto_library(
+    name = "motion_specification_cc_proto",
+    deps = [":motion_specification_proto"],
+)
+
+go_proto_library(
+    name = "motion_specification_go_proto",
+    importpath = "intrinsic/motion_planning/proto/v1/motion_specification_go_proto",
+    proto = ":motion_specification_proto",
+    deps = [
+        ":geometric_constraints_go_proto",
+        ":motion_blending_parameter_go_proto",
+        ":motion_events_go_proto",
+        ":motion_planning_limits_go_proto",
+        "@intrinsic_apis//intrinsic/world/proto:collision_settings_go_proto",
+    ],
+)
+
+py_proto_library(
+    name = "motion_specification_py_pb2",
+    deps = [":motion_specification_proto"],
+)
+
+proto_library(
     name = "robot_specification_proto",
     srcs = ["robot_specification.proto"],
     deps = [
@@ -256,4 +292,24 @@ go_proto_library(
 py_proto_library(
     name = "robot_specification_py_pb2",
     deps = [":robot_specification_proto"],
+)
+
+proto_library(
+    name = "motion_events_proto",
+    srcs = ["motion_events.proto"],
+    deps = [
+        "@com_google_protobuf//:any_proto",
+        "@com_google_protobuf//:duration_proto",
+    ],
+)
+
+cc_proto_library(
+    name = "motion_events_cc_proto",
+    deps = [":motion_events_proto"],
+)
+
+go_proto_library(
+    name = "motion_events_go_proto",
+    importpath = "intrinsic/motion_planning/proto/v1/motion_events_go_proto",
+    proto = ":motion_events_proto",
 )

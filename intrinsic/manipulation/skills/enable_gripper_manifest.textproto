@@ -1,0 +1,82 @@
+# proto-file: intrinsic/skills/proto/skill_manifest.proto
+# proto-message: Manifest
+
+# Copyright 2026 Intrinsic Innovation LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+
+id {
+  package: "ai.intrinsic"
+  name: "enable_gripper"
+}
+display_name: "Enable gripper"
+vendor {
+  display_name: "Intrinsic"
+}
+documentation {
+  description:
+    "The `enable_gripper` skill is used to enable a gripper so that it can be "
+    "controlled by another skill, for example, to grasp or release an object."
+    "For safety reasons, the gripper service typically restricts skills from "
+    "controlling a gripper unless explicitly enabled by the `enable_gripper` "
+    "skill."
+    "\n\n"
+    "It could also be in a faulted state, for example, due to failure "
+    "to establish connection with the underlying gripper driver."
+    "The `enable_gripper` skill allows process authors to make their "
+    "process robust against these ill-defined preconditions."
+    "It is recommended to invoke this skill once for every gripper "
+    "in the solution before it is controlled by another skill.\n"
+}
+extended_documentation {
+  prerequisites: "To use the skill, the solution needs to have at least one gripper."
+}
+options {
+  supports_cancellation: true
+  cancellation_ready_timeout {
+    seconds: 30
+  }
+  cc_config {
+    create_skill: "::intrinsic::skills::EnableGripper::CreateSkill"
+  }
+}
+parameter {
+  message_full_name: "intrinsic_proto.skills.EnableGripperParams"
+  default_value {
+    [type.googleapis.com/intrinsic_proto.skills.EnableGripperParams] {
+    }
+  }
+}
+status_info: [
+  {
+    code: 10300
+    title: "Gripper Service Error"
+    recovery_instructions:
+      "The gripper service could not be enabled. Its error message names the "
+      "underlying fault, for example an I/O (GPIO) service that is not running "
+      "or a faulted real-time control service. Resolve that fault, then retry."
+  },
+  {
+    code: 10304
+    title: "Gripper Service Unreachable"
+    recovery_instructions:
+      "Check that the gripper service instance is running and healthy, for "
+      "example in File > Service Manager."
+  },
+  {
+    code: 10306
+    title: "Gripper Service State Not Supported"
+    recovery_instructions: "Verify that the gripper service's manifest contains `service_state_config` with the `INTRINSIC_PROTO_SERVICES_V1_SERVICE_STATE` service version."
+  }
+]

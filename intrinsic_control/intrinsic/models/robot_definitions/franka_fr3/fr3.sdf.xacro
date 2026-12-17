@@ -1,0 +1,40 @@
+<?xml version="1.0" ?>
+
+<!--
+Copyright 2026 Intrinsic Innovation LLC
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    https://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+-->
+<sdf version="1.10" xmlns:xacro="http://www.ros.org/wiki/xacro" xmlns:intrinsic="https://intrinsic.ai/">
+  <xacro:include filename="$(cwd)/intrinsic_control/intrinsic/models/robot_definitions/franka_fr3/fr3.xacro"/>
+
+  <xacro:arg name="ik_solver" default="kinematic_chain"/>
+
+  <xacro:property name="fr3_ee_inertial_filename"
+                  value="$(cwd)/intrinsic_control/intrinsic/models/robot_definitions/franka_fr3/default_fr3_ee_inertial.yaml"/>
+
+  <xacro:property name="fr3_flange_to_tip_pose_filename"
+                  value="$(cwd)/intrinsic_control/intrinsic/models/robot_definitions/franka_fr3/default_fr3_flange_to_tip_pose.yaml"/>
+
+
+  <world name="fr3">
+    <xacro:fr3_sdf name="arm">
+      <model_options>
+        <intrinsic:ik_solver tip_link_name='fr3_link_tip'>$(arg ik_solver)</intrinsic:ik_solver>
+
+        <!-- Offset pose relative to the origin of the robot's Cartesian world frame -->
+        <xacro:property name="fr3_link_base_pose" value="0 0 0 0 0 0"/>
+      </model_options>
+    </xacro:fr3_sdf>
+  </world>
+</sdf>

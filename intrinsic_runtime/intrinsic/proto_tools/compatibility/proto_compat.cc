@@ -32,7 +32,6 @@
 #include "absl/container/flat_hash_set.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
-#include "absl/strings/ascii.h"
 #include "absl/strings/escaping.h"
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
@@ -47,6 +46,7 @@
 #include "google/protobuf/message.h"
 #include "google/protobuf/unknown_field_set.h"
 #include "google/protobuf/util/message_differencer.h"
+#include "intrinsic_runtime/intrinsic/proto_tools/util/json_name.h"
 #include "intrinsic/util/proto/descriptor_pools.h"
 #include "intrinsic/util/proto/descriptors.h"
 #include "intrinsic/util/status/status_macros.h"
@@ -172,26 +172,6 @@ absl::StatusOr<std::string> VerifyAndGetFieldTypeName(
   }
 
   return std::string(absl::StripPrefix(field.type_name(), "."));
-}
-
-// Converts a snake_case string to camelCase.
-std::string ToJsonName(const std::string& input) {
-  bool capitalize_next = false;
-  std::string result;
-  result.reserve(input.size());
-
-  for (char character : input) {
-    if (character == '_') {
-      capitalize_next = true;
-    } else if (capitalize_next) {
-      result.push_back(absl::ascii_toupper(character));
-      capitalize_next = false;
-    } else {
-      result.push_back(character);
-    }
-  }
-
-  return result;
 }
 
 class IgnoreDefaultJsonNameDifference

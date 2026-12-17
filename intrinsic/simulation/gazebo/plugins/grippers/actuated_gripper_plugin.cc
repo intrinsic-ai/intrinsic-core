@@ -15,6 +15,7 @@
 #include "intrinsic/simulation/gazebo/plugins/grippers/actuated_gripper_plugin.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdlib>
 #include <limits>
 #include <memory>
@@ -24,6 +25,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/container/flat_hash_set.h"
 #include "absl/log/check.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
@@ -44,6 +46,7 @@
 #include "gz/sim/components/JointAxis.hh"
 #include "gz/sim/components/JointForceCmd.hh"
 #include "gz/sim/components/JointPosition.hh"
+#include "gz/sim/components/JointPositionReset.hh"
 #include "gz/sim/components/JointVelocity.hh"
 #include "intrinsic/hardware/gripper/eoat/eoat_service.pb.h"
 #include "intrinsic/hardware/gripper/gripper.pb.h"
@@ -58,6 +61,7 @@
 #include "intrinsic/simulation/gazebo/plugins/grippers/pid_joint_util.h"
 #include "intrinsic/simulation/gazebo/plugins/grippers/pinch_gripper_server_impl.h"
 #include "intrinsic/simulation/gazebo/plugins/joint_device_util.h"
+#include "intrinsic/simulation/gazebo/plugins/link_device_util.h"
 #include "intrinsic/util/macros.h"
 #include "intrinsic/util/status/status_builder.h"
 #include "intrinsic/util/status/status_macros.h"
@@ -78,6 +82,7 @@ using ::gz::sim::components::ContactSensorData;
 using ::gz::sim::components::JointAxis;
 using ::gz::sim::components::JointForceCmd;
 using ::gz::sim::components::JointPosition;
+using ::gz::sim::components::JointPositionReset;
 using ::gz::sim::components::JointVelocity;
 
 namespace {
@@ -133,13 +138,22 @@ ActuatedGripperPlugin::ConfigureJoints(Entity gripper_entity,
 
     joints.push_back({.joint_entity = joint.joint_entity,
                       .pid = std::move(joint.pid),
-                      .gravity_compensator = std::move(gravity_compensator)});
+                      .gravity_compensator = std::move(gravity_compensator),
+                      .joint_name = std::move(joint.joint_name),
+                      .auto_compute_gains = joint.auto_compute_gains});
   }
 
   for (auto& joint : joints) {
+    double initial_position = 0.0;
+    if (const auto* pos_reset =
+            ecm.Component<JointPositionReset>(joint.joint_entity);
+        pos_reset != nullptr && !pos_reset->Data().empty()) {
+      initial_position = pos_reset->Data()[0];
+    }
     CreateECMComponent<JointPosition>(joint.joint_entity,
                                       /*joint_dof_count=*/1, ecm);
-    GetECMComponentData<JointPosition>(joint.joint_entity, ecm)[0] = 0.0;
+    GetECMComponentData<JointPosition>(joint.joint_entity, ecm)[0] =
+        initial_position;
     CreateECMComponent<JointVelocity>(joint.joint_entity,
                                       /*joint_dof_count=*/1, ecm);
     GetECMComponentData<JointVelocity>(joint.joint_entity, ecm)[0] = 0.0;
@@ -192,6 +206,11 @@ void ActuatedGripperPlugin::Configure(
   // The gripper is assumed to be symmetric if it has multiple joints.
   // Therefore we may use just the first joint for status calculations.
   feedback_joint_entity_ = joints_[0].joint_entity;
+  {
+    absl::MutexLock lock(command_mutex_);
+    desired_position_ =
+        GetECMComponentData<JointPosition>(feedback_joint_entity_, ecm)[0];
+  }
   INTR_ASSIGN_OR_RETURN(
       std::tie(feedback_joint_lower_limit_, feedback_joint_upper_limit_),
       ValidateGripperJointLimits(feedback_joint_entity_, ecm),
@@ -328,6 +347,58 @@ void ActuatedGripperPlugin::DestroyGPIOGripperConnection() {
   gpio_connection_ = nullptr;
 }
 
+void ActuatedGripperPlugin::MaybeUpdateAutoComputedPIDGains(
+    const UpdateInfo& info, const EntityComponentManager& ecm) {
+  const bool has_auto_joint = std::any_of(
+      joints_.begin(), joints_.end(),
+      [](const ControlledJoint& j) { return j.auto_compute_gains; });
+  if (!has_auto_joint) {
+    return;
+  }
+
+  const double dt_sec = std::chrono::duration<double>(info.dt).count();
+  const absl::flat_hash_set<Entity> exclude_joints =
+      fixed_joint_gripper_->ExcludedPayloadJoints();
+  std::vector<Entity> current_topology_signature =
+      GetRigidAttachmentTopologySignature(ecm, exclude_joints);
+
+  if (pid_gains_initialized_ &&
+      current_topology_signature == pid_topology_signature_ &&
+      dt_sec == last_pid_dt_sec_) {
+    return;
+  }
+
+  bool all_succeeded = true;
+  for (auto& joint : joints_) {
+    if (!joint.auto_compute_gains) {
+      continue;
+    }
+    absl::StatusOr<::gz::math::PID> updated_pid = ComputeDynamicStablePID(
+        joint.joint_entity, ecm, dt_sec, exclude_joints);
+    if (!updated_pid.ok()) {
+      all_succeeded = false;
+      LOG_EVERY_N_SEC(WARNING, 5)
+          << "Failed to recompute PID gains for joint '" << joint.joint_name
+          << "': " << updated_pid.status();
+      continue;
+    }
+    if (updated_pid->PGain() != joint.pid.PGain() ||
+        updated_pid->DGain() != joint.pid.DGain()) {
+      joint.pid.SetPGain(updated_pid->PGain());
+      joint.pid.SetDGain(updated_pid->DGain());
+      LOG(INFO) << "Updated PID gains for joint '" << joint.joint_name
+                << "', kp = " << joint.pid.PGain()
+                << ", kd = " << joint.pid.DGain();
+    }
+  }
+
+  if (all_succeeded) {
+    pid_topology_signature_ = std::move(current_topology_signature);
+    last_pid_dt_sec_ = dt_sec;
+    pid_gains_initialized_ = true;
+  }
+}
+
 void ActuatedGripperPlugin::PreUpdate(const UpdateInfo& info,
                                       EntityComponentManager& ecm) {
   {
@@ -337,8 +408,14 @@ void ActuatedGripperPlugin::PreUpdate(const UpdateInfo& info,
     }
   }
 
+  MaybeUpdateAutoComputedPIDGains(info, ecm);
+
   const double desired_position = [&]() {
     absl::MutexLock lock(command_mutex_);
+    // Capture before physics moves the jaws toward the new target.
+    if (command_.has_value() && !command_start_position_.has_value()) {
+      command_start_position_ = GetCurrentPosition(ecm);
+    }
     return desired_position_;
   }();
 
@@ -407,8 +484,32 @@ void ActuatedGripperPlugin::PostUpdate(const UpdateInfo& info,
     return;
   }
 
+  if (!command_start_position_.has_value()) {
+    command_start_position_ = current_position;
+  }
+
   const double position_delta = GetCurrentPositionDelta(current_position);
   const double requested_position = GetPositionFromCommand(command_.value());
+
+  const double full_stroke =
+      2.0 * (feedback_joint_upper_limit_ - feedback_joint_lower_limit_);
+  const double effective_sticky_threshold =
+      has_explicit_sticky_threshold_
+          ? sticky_grip_threshold_
+          : std::min(sticky_grip_threshold_, 0.5 * full_stroke);
+
+  const bool is_explicit_release =
+      explicit_gpio_command_ == GripperCommand::RELEASE;
+  const bool is_explicit_grasp =
+      explicit_gpio_command_ == GripperCommand::GRASP;
+  const bool is_opening =
+      is_explicit_release ||
+      (!is_explicit_grasp && requested_position > kDefaultJointEpsilon &&
+       requested_position > *command_start_position_ + kDefaultJointEpsilon);
+  const bool is_closing =
+      is_explicit_grasp ||
+      (!is_explicit_release &&
+       requested_position < *command_start_position_ - kDefaultJointEpsilon);
 
   const double position_eps = std::abs(current_position - requested_position);
   const bool position_reached = position_eps <= kDefaultJointEpsilon;
@@ -457,22 +558,25 @@ void ActuatedGripperPlugin::PostUpdate(const UpdateInfo& info,
           current_position * 1000.0, requested_position * 1000.0);
     }
 
-    // We only apply 'stickiness' if there is any likelihood for grasping
-    // success and not when the operation simply times out.
-    // This is quite brittle logic. We assume that all grasp operations with a
-    // commanded position < 2cm (the typical sticky threshold) have the
-    // semantics 'grasped object'. I.e. we cannot grasp in simulation by
-    // extending pinch grippers. It also means that for tiny objects, we might
-    // be in grasping mode before we actually grasp the object.
-    // TODO(b/208243294): The code below is too brittle and might fail if try
-    // to grasp an object with a command position which is larger than the
-    // sticky threshold.
-    if (requested_position <= sticky_grip_threshold_) {
+    // Apply stickiness when grasping:
+    // - Explicit GPIO GRASP always arms stickiness; explicit RELEASE never
+    //   does.
+    // - For position/percentage commands, opening never arms stickiness;
+    //   closing arms stickiness if the jaws stalled on an object
+    //   (!position_reached) or targeted a width within the effective sticky
+    //   threshold.
+    const bool should_grasp =
+        is_explicit_grasp ||
+        (!is_opening && ((is_closing && !position_reached) ||
+                         requested_position <= effective_sticky_threshold));
+    if (should_grasp) {
       sticky_command.set_command(GripperCommand::GRASP);
       fixed_joint_gripper_->OnCommand(sticky_command);
     }
     actuated_gripper_connection_->NotifyCommandExecuted(gripper_status);
     command_ = std::nullopt;
+    explicit_gpio_command_ = std::nullopt;
+    command_start_position_ = std::nullopt;
   } else {
     // Not yet terminated, still moving, check for timeout.
     const absl::Time execution_deadline =
@@ -480,6 +584,8 @@ void ActuatedGripperPlugin::PostUpdate(const UpdateInfo& info,
     if (absl::Now() >= execution_deadline) {
       // Resetting the command ensures early termination of PostUpdate().
       command_ = std::nullopt;
+      explicit_gpio_command_ = std::nullopt;
+      command_start_position_ = std::nullopt;
 
       // Log the different error cases which lead to the timeout.
       if (position_reached) {
@@ -499,7 +605,9 @@ void ActuatedGripperPlugin::PostUpdate(const UpdateInfo& info,
     }
   }
 
-  if (requested_position > sticky_grip_threshold_) {
+  if (is_opening ||
+      (!fixed_joint_gripper_->IsGrasping() && !is_explicit_grasp &&
+       !is_closing && requested_position > effective_sticky_threshold)) {
     sticky_command.set_command(GripperCommand::RELEASE);
     fixed_joint_gripper_->OnCommand(sticky_command);
   }
@@ -510,6 +618,7 @@ absl::Status ActuatedGripperPlugin::LoadSDF(sdf::Element* sdf,
   INTR_RETURN_IF_ERROR(SetupPubSub(sdf, ecm))
       .With(intrinsic::ExtraMessage() << "Failed to setup dds");
 
+  has_explicit_sticky_threshold_ = sdf->HasElement(kStickyThresholdElementName);
   sdf->Get(kStickyThresholdElementName, sticky_grip_threshold_,
            kDefaultStickyThreshold);
 
@@ -623,7 +732,7 @@ absl::Status ActuatedGripperPlugin::OnCommandGpio(
         absl::StrCat("Gripper command ", command,
                      " is not applicable for ActuatedGripperPlugin"));
   }
-  return SetCommand(pinch_gripper_command);
+  return SetCommandInternal(pinch_gripper_command, command.command());
 }
 
 double ActuatedGripperPlugin::GetPositionFromPercentage(
@@ -653,6 +762,12 @@ double ActuatedGripperPlugin::GetPositionFromCommand(
 
 absl::Status ActuatedGripperPlugin::SetCommand(
     const PinchGripperCommand& command) {
+  return SetCommandInternal(command, std::nullopt);
+}
+
+absl::Status ActuatedGripperPlugin::SetCommandInternal(
+    const PinchGripperCommand& command,
+    std::optional<GripperCommand::Command> explicit_gpio_command) {
   {
     absl::MutexLock lock(initialization_status_mutex_);
     if (absl::IsUnavailable(initialization_status_)) {
@@ -673,8 +788,10 @@ absl::Status ActuatedGripperPlugin::SetCommand(
   {
     absl::MutexLock lock(command_mutex_);
     command_ = command;
+    explicit_gpio_command_ = explicit_gpio_command;
     command_received_ = absl::Now();
     last_command_position_ = std::nullopt;
+    command_start_position_ = std::nullopt;
   }
   ControlCommand(GetPositionFromCommand(command));
   return absl::OkStatus();

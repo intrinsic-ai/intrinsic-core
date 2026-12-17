@@ -16,18 +16,27 @@ from intrinsic.solutions import deployments
 
 solution = deployments.connect(address="localhost:17080")
 
-assert "ai.intrinsic.adder" in solution.skills.get_skill_ids()
+assert "ai.intrinsic.calculate" in solution.skills.get_skill_ids()
 
 executive = solution.executive
 resources = solution.resources
 skills = solution.skills.ai.intrinsic
 
-cc_adder1 = skills.adder(calculator=resources.calculator_service, x=3, y=5)
-cc_adder2 = skills.adder(calculator=resources.calculator_service, x=2, y=4)
-cc_adder3 = skills.adder(calculator=resources.calculator_service, x=1, y=6)
+_OPERATIONS = skills.calculate.intrinsic_proto.services.CalculatorOperation
+_ADD = _OPERATIONS.CALCULATOR_OPERATION_ADD
 
-executive.run([cc_adder1, cc_adder2, cc_adder3])
+cc_calculate1 = skills.calculate(
+    calculator=resources.calculator_service, operation=_ADD, x=3, y=5
+)
+cc_calculate2 = skills.calculate(
+    calculator=resources.calculator_service, operation=_ADD, x=2, y=4
+)
+cc_calculate3 = skills.calculate(
+    calculator=resources.calculator_service, operation=_ADD, x=1, y=6
+)
 
-assert executive.get_value(cc_adder1.result).sum == 8
-assert executive.get_value(cc_adder2.result).sum == 6
-assert executive.get_value(cc_adder3.result).sum == 7
+executive.run([cc_calculate1, cc_calculate2, cc_calculate3])
+
+assert executive.get_value(cc_calculate1.result).result == 8
+assert executive.get_value(cc_calculate2.result).result == 6
+assert executive.get_value(cc_calculate3.result).result == 7

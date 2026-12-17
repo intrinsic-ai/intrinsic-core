@@ -37,6 +37,11 @@ class LineStrip : public ShapeBase {
    */
   explicit LineStrip(const std::vector<eigenmath::Vector3d>& vertices)
       : ShapeBase(type), vertices_(vertices) {}
+
+  LineStrip(const LineStrip&) = default;
+  LineStrip& operator=(const LineStrip&) = default;
+  LineStrip(LineStrip&&) noexcept = default;
+  LineStrip& operator=(LineStrip&&) noexcept = default;
   ~LineStrip() override = default;
 
   std::unique_ptr<ShapeBase> clone() const override {

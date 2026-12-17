@@ -43,11 +43,14 @@ template <>
 absl::StatusOr<::intrinsic::eigenmath::Pose2d>
 RiegeliCoder<::intrinsic::eigenmath::Pose2d>::Decode(
     riegeli::RecordReaderBase& reader) {
-  INTR_ASSIGN_OR_RETURN(double x, RiegeliCoder<double>::Decode(reader));
-  INTR_ASSIGN_OR_RETURN(double y, RiegeliCoder<double>::Decode(reader));
-  INTR_ASSIGN_OR_RETURN(double angle, RiegeliCoder<double>::Decode(reader));
-  return ::intrinsic::eigenmath::Pose2d(::intrinsic::eigenmath::Vector2d(x, y),
-                                        angle);
+  INTR_ASSIGN_OR_RETURN(const double pos_x,
+                        RiegeliCoder<double>::Decode(reader));
+  INTR_ASSIGN_OR_RETURN(const double pos_y,
+                        RiegeliCoder<double>::Decode(reader));
+  INTR_ASSIGN_OR_RETURN(const double angle,
+                        RiegeliCoder<double>::Decode(reader));
+  return ::intrinsic::eigenmath::Pose2d(
+      ::intrinsic::eigenmath::Vector2d(pos_x, pos_y), angle);
 }
 
 template <>
@@ -74,16 +77,19 @@ absl::Status RiegeliCoder<::intrinsic::Pose3d>::Encode(
 template <>
 absl::StatusOr<::intrinsic::Pose3d> RiegeliCoder<::intrinsic::Pose3d>::Decode(
     riegeli::RecordReaderBase& reader) {
-  INTR_ASSIGN_OR_RETURN(double x, RiegeliCoder<double>::Decode(reader));
-  INTR_ASSIGN_OR_RETURN(double y, RiegeliCoder<double>::Decode(reader));
-  INTR_ASSIGN_OR_RETURN(double z, RiegeliCoder<double>::Decode(reader));
-  INTR_ASSIGN_OR_RETURN(double q_w, RiegeliCoder<double>::Decode(reader));
-  INTR_ASSIGN_OR_RETURN(double q_x, RiegeliCoder<double>::Decode(reader));
-  INTR_ASSIGN_OR_RETURN(double q_y, RiegeliCoder<double>::Decode(reader));
-  INTR_ASSIGN_OR_RETURN(double q_z, RiegeliCoder<double>::Decode(reader));
+  INTR_ASSIGN_OR_RETURN(const double pos_x,
+                        RiegeliCoder<double>::Decode(reader));
+  INTR_ASSIGN_OR_RETURN(const double pos_y,
+                        RiegeliCoder<double>::Decode(reader));
+  INTR_ASSIGN_OR_RETURN(const double pos_z,
+                        RiegeliCoder<double>::Decode(reader));
+  INTR_ASSIGN_OR_RETURN(const double q_w, RiegeliCoder<double>::Decode(reader));
+  INTR_ASSIGN_OR_RETURN(const double q_x, RiegeliCoder<double>::Decode(reader));
+  INTR_ASSIGN_OR_RETURN(const double q_y, RiegeliCoder<double>::Decode(reader));
+  INTR_ASSIGN_OR_RETURN(const double q_z, RiegeliCoder<double>::Decode(reader));
   return ::intrinsic::Pose3d(
       ::intrinsic::eigenmath::Quaterniond(q_w, q_x, q_y, q_z),
-      ::intrinsic::eigenmath::Vector3d(x, y, z));
+      ::intrinsic::eigenmath::Vector3d(pos_x, pos_y, pos_z));
 }
 
 }  // namespace intrinsic

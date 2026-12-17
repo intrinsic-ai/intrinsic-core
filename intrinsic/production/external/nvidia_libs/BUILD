@@ -19,8 +19,7 @@ bzl_library(
     srcs = ["extensions.bzl"],
     visibility = ["//visibility:private"],
     deps = [
-        "//intrinsic/production/external/nvidia_libs/private:cuda_from_redist_bzl",
-        "//intrinsic/production/external/nvidia_libs/private:cudnn_from_redist_bzl",
         "//intrinsic/production/external/nvidia_libs/private:nccl_from_redist_bzl",
+        "//intrinsic/production/external/nvidia_libs/private:nvidia_redist_component_bzl",
     ],
 )

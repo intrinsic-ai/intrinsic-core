@@ -24,15 +24,97 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
-
-	"intrinsic/config/environments"
 
 	log "github.com/golang/glog"
 	"google.golang.org/grpc/metadata"
 )
+
+const (
+	// EnvProd is the production environment.
+	EnvProd = "prod"
+	// EnvStaging is the staging environment.
+	EnvStaging = "staging"
+	// EnvDev is the development environment.
+	EnvDev = "dev"
+
+	portalDomainProd      = "flowstate.intrinsic.ai"
+	portalDomainStaging   = "flowstate-qa.intrinsic.ai"
+	portalDomainDev       = "flowstate-dev.intrinsic.ai"
+	accountsDomainProd    = "accounts.intrinsic.ai"
+	accountsDomainStaging = "accounts-qa.intrinsic.ai"
+	accountsDomainDev     = "accounts-dev.intrinsic.ai"
+	assetsDomainProd      = "assets.intrinsic.ai"
+	assetsDomainStaging   = "assets-qa.intrinsic.ai"
+	assetsDomainDev       = "assets-dev.intrinsic.ai"
+)
+
+// AllEnvs is the list of all supported Intrinsic environments.
+var AllEnvs = []string{EnvProd, EnvStaging, EnvDev}
+
+// IsValidEnv reports whether env is one of the supported Intrinsic environments.
+func IsValidEnv(env string) bool {
+	switch env {
+	case EnvProd, EnvStaging, EnvDev:
+		return true
+	default:
+		return false
+	}
+}
+
+// PortalDomain returns the Flowstate portal domain for the given environment, or "" if unknown.
+func PortalDomain(env string) string {
+	switch env {
+	case EnvProd:
+		return portalDomainProd
+	case EnvStaging:
+		return portalDomainStaging
+	case EnvDev:
+		return portalDomainDev
+	default:
+		return ""
+	}
+}
+
+// AccountsDomain returns the accounts service domain for the given environment, or "" if unknown.
+func AccountsDomain(env string) string {
+	switch env {
+	case EnvProd:
+		return accountsDomainProd
+	case EnvStaging:
+		return accountsDomainStaging
+	case EnvDev:
+		return accountsDomainDev
+	default:
+		return ""
+	}
+}
+
+// AssetsDomain returns the asset catalog domain for the given environment, or "" if unknown.
+func AssetsDomain(env string) string {
+	switch env {
+	case EnvProd:
+		return assetsDomainProd
+	case EnvStaging:
+		return assetsDomainStaging
+	case EnvDev:
+		return assetsDomainDev
+	default:
+		return ""
+	}
+}
+
+// ComputeDomain returns the cloud endpoints domain for a compute project, or "" if project is empty.
+func ComputeDomain(project string) string {
+	if project == "" {
+		return ""
+	}
+	return fmt.Sprintf("www.endpoints.%s.cloud.goog", project)
+}
 
 const (
 	// LINT.IfChange
@@ -43,17 +125,17 @@ const (
 	storeDirectory      = "intrinsic/projects"
 	orgStoreDirectory   = "intrinsic/organizations"
 	envStoreDirectory   = "intrinsic/environments"
+	projectEnvIndexFile = "projects.json"
 	authConfigExtension = ".user-token"
 
 	// LINT.ThenChange(//intrinsic_sdk/intrinsic/util/grpc/auth.py, //intrinsic_sdk/intrinsic/util/grpc/auth.cc)
 
-	directoryMode  os.FileMode = 0o700
-	fileMode       os.FileMode = 0o600
-	writeFileFlags             = os.O_WRONLY | os.O_CREATE | os.O_TRUNC
+	directoryMode os.FileMode = 0o700
+	fileMode      os.FileMode = 0o600
 
 	// tokenExchangeServer is the address of the token exchange server.
 	// Points to the GRPC gateway.
-	tokenExchangeServer = "flowstate.intrinsic.ai"
+	tokenExchangeServer = portalDomainProd
 
 	// NoLoginHint is the hint shown when the user does not have an API key configured.
 	NoLoginHint = "\n\tIt seems like you don't have an API key configured. Did you run 'inctl auth login'?\n\n"
@@ -105,6 +187,7 @@ func (t *RFC3339Time) MarshalText() (text []byte, err error) {
 type OrgInfo struct {
 	Organization string `json:"org"`
 	Project      string `json:"project"`
+	Environment  string `json:"env,omitempty"`
 }
 
 // ProjectToken represents cloud project bound API Token for user authorization
@@ -187,6 +270,26 @@ func (p *ProjectToken) AsIDTokenCredentials(options ...AsIDTokenCredentialsOptio
 		return nil, fmt.Errorf("cannot create token exchange: %w", err)
 	}
 	return NewAPIKeyTokenSource(p.APIKey, tsc, opts.apiKeyTokenSourceOptions...), nil
+}
+
+// NewEnvTokenCredentials creates PerRPCCredentials that lazily exchange the given API key
+// for an ID token against the token exchange service of the specified environment.
+func NewEnvTokenCredentials(env, apiKey string, options ...APIKeyTokenSourceOption) (*APIKeyTokenSource, error) {
+	pt := &ProjectToken{APIKey: apiKey}
+	if err := pt.Validate(); err != nil {
+		return nil, err
+	}
+	// Token exchange uses the HTTP/JSON gRPC-gateway (/api/v1/accountstokens:idtoken)
+	// hosted on the portal domain (flowstate*.intrinsic.ai), which proxies requests
+	// to AccountsTokensService in the accounts service.
+	addr := PortalDomain(env)
+	if addr == "" {
+		return nil, fmt.Errorf("unknown environment %q", env)
+	}
+	return pt.AsIDTokenCredentials(
+		WithTokenExchangeServiceAddress(addr),
+		WithAPIKeyTokenSourceOptions(options...),
+	)
 }
 
 // ProjectConfiguration contains list of API tokens related to given project
@@ -290,19 +393,31 @@ func NewConfiguration(name string) *ProjectConfiguration {
 	}
 }
 
-// GetConfiguration infers environment of the project from the project name.
-// If there's no configuration for this environment, it returns
-// configuration for the given project.
+// GetConfiguration loads the credentials configuration for projectName. When
+// the project's environment is recorded in the local project-to-environment
+// index (or resolved by a registered fallback resolver), it prefers the
+// environment configuration and falls back to the per-project configuration.
+// When the environment is unknown locally, it checks for an existing
+// per-project configuration first before falling back to the prod environment
+// configuration so non-prod projects do not silently load prod credentials.
 func (s *Store) GetConfiguration(projectName string) (*ProjectConfiguration, error) {
-	env := environments.FromAnyProject(projectName)
-	if cfg, err := s.GetEnvConfiguration(env); err == nil {
-		return cfg, nil
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("failed to load environment configuration for %q: %w", env, err)
+	if env, ok := s.LookupProjectEnv(projectName); ok {
+		if cfg, err := s.GetEnvConfiguration(env); err == nil {
+			return cfg, nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("failed to load environment configuration for %q: %w", env, err)
+		}
+		// TODO: (b/530456416) remove fallback to project
+		return s.GetProjectConfiguration(projectName)
 	}
 
 	// TODO: (b/530456416) remove fallback to project
-	return s.GetProjectConfiguration(projectName)
+	if cfg, err := s.GetProjectConfiguration(projectName); err == nil {
+		return cfg, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
+	}
+	return s.GetEnvConfiguration(EnvProd)
 }
 
 // GetProjectConfiguration reads the configuration for a given project from persistent storage.
@@ -358,32 +473,51 @@ func (s *Store) WriteConfiguration(config *ProjectConfiguration) error {
 	return nil
 }
 
-func writeConfigToFile(config *ProjectConfiguration, filename string) error {
-	// we make sure we have whole directory structure before we create file.
-	// os.MkdirAll() calls os.Stat() on path, so there is no point to do it here.
-	if err := os.MkdirAll(filepath.Dir(filename), directoryMode); err != nil {
-		return fmt.Errorf("cannot create target directory: %w", err)
+// writeJSONFile atomically writes v as indented JSON to filename (0600) by
+// writing and syncing a temporary file in the same directory before renaming.
+func writeJSONFile(filename string, v any) (err error) {
+	dir := filepath.Dir(filename)
+	if err := os.MkdirAll(dir, directoryMode); err != nil {
+		return fmt.Errorf("create target directory: %w", err)
 	}
 
-	file, err := os.OpenFile(filename, writeFileFlags, fileMode)
+	tmp, err := os.CreateTemp(dir, ".tmp-*")
 	if err != nil {
-		return fmt.Errorf("cannot open configuration file: %w", err)
+		return fmt.Errorf("create temp file: %w", err)
 	}
+	tmpPath := tmp.Name()
+	defer func() {
+		if err != nil {
+			_ = tmp.Close()
+			_ = os.Remove(tmpPath)
+		}
+	}()
 
-	defer file.Close()
+	if err = tmp.Chmod(fileMode); err != nil {
+		return fmt.Errorf("chmod temp file: %w", err)
+	}
+	encoder := json.NewEncoder(tmp)
+	encoder.SetIndent("", "  ")
+	if err = encoder.Encode(v); err != nil {
+		return fmt.Errorf("serialize json: %w", err)
+	}
+	if err = tmp.Sync(); err != nil {
+		return fmt.Errorf("sync temp file: %w", err)
+	}
+	if err = tmp.Close(); err != nil {
+		return fmt.Errorf("close temp file: %w", err)
+	}
+	if err = os.Rename(tmpPath, filename); err != nil {
+		return fmt.Errorf("rename temp file: %w", err)
+	}
+	return nil
+}
 
+func writeConfigToFile(config *ProjectConfiguration, filename string) error {
 	// update last modified in UTC time
 	now := RFC3339Time(time.Now().UTC())
 	config.LastUpdated = &now
-
-	encoder := json.NewEncoder(file)
-	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(config); err != nil {
-		return fmt.Errorf("cannot serialize configuration: %w", err)
-	}
-
-	// if sync fails, we did not write into store.
-	return file.Sync()
+	return writeJSONFile(filename, config)
 }
 
 // ListConfigurations gives a list of known configurations. It works on
@@ -422,7 +556,11 @@ func (s *Store) RemoveConfiguration(name string) error {
 	if err != nil {
 		return fmt.Errorf("cannot remove configuration: %w", err)
 	}
-	return os.Remove(filename)
+	if err := os.Remove(filename); err != nil {
+		return err
+	}
+	_ = s.RemoveProjectEnv(name)
+	return nil
 }
 
 // AuthorizeContext retrieves the default credentials for the given project and adds authorization
@@ -480,28 +618,16 @@ func (s *Store) WriteOrgInfo(o *OrgInfo) error {
 	if err != nil {
 		return err
 	}
-
-	// we make sure we have whole directory structure before we create file.
-	// os.MkdirAll() calls os.Stat() on path, so there is no point to do it here.
-	if err = os.MkdirAll(filepath.Dir(filename), directoryMode); err != nil {
-		return fmt.Errorf("create target directory: %w", err)
+	if err := writeJSONFile(filename, o); err != nil {
+		return err
 	}
 
-	file, err := os.OpenFile(filename, writeFileFlags, fileMode)
-	if err != nil {
-		return fmt.Errorf("open configuration file: %w", err)
+	if o.Project != "" && IsValidEnv(o.Environment) {
+		if err := s.SetProjectEnv(o.Project, o.Environment); err != nil {
+			return fmt.Errorf("update project environment index: %w", err)
+		}
 	}
-
-	defer file.Close()
-
-	encoder := json.NewEncoder(file)
-	encoder.SetIndent("", "  ")
-	if err := encoder.Encode(o); err != nil {
-		return fmt.Errorf("serialize configuration: %w", err)
-	}
-
-	// if sync fails, we did not write into store.
-	return file.Sync()
+	return nil
 }
 
 // ReadOrgInfo reads the information about an organization previously written to the auth store.
@@ -525,6 +651,30 @@ func (s *Store) ReadOrgInfo(orgName string) (OrgInfo, error) {
 	}
 
 	return ret, nil
+}
+
+// ReadOrgInfoForProject reads the stored OrgInfo matching (org, project).
+// When org is unqualified and project is non-empty, it checks the qualified
+// "org@project" entry first before falling back to bare "org" (only when the
+// bare entry does not belong to a different project).
+func (s *Store) ReadOrgInfoForProject(org, project string) (OrgInfo, error) {
+	if project != "" && !strings.Contains(org, "@") {
+		qualified := org + "@" + project
+		info, err := s.ReadOrgInfo(qualified)
+		if err == nil {
+			return info, nil
+		}
+		if !errors.Is(err, os.ErrNotExist) {
+			return OrgInfo{}, err
+		}
+		if bareInfo, bareErr := s.ReadOrgInfo(org); bareErr == nil {
+			if bareInfo.Project == "" || bareInfo.Project == project {
+				return bareInfo, nil
+			}
+		}
+		return OrgInfo{}, err
+	}
+	return s.ReadOrgInfo(org)
 }
 
 // RemoveOrgInfo deletes the organization configuration file.
@@ -570,27 +720,87 @@ func (s *Store) ListOrgs() ([]string, error) {
 	return result, nil
 }
 
-// RemoveOrganization removes the named organization from the store and its
-// associated project if no other organization references it. Reference check
+// RemoveOrganization removes the named organization (and any paired short/qualified
+// alias pointing to the same organization and project) from the store, along with
+// its associated project if no other organization references it. Reference check
 // is done to ensure users belonging to multiple organizations in single
 // multi-tenancy project don't lose project credentials when removing
 // only one organization.
 func (s *Store) RemoveOrganization(name string) error {
-	info, err := s.ReadOrgInfo(name)
-	if err != nil {
-		return fmt.Errorf("organization not found: %w", err)
-	}
-
-	associatedProject := info.Project
-	deleteProject := true
-
 	orgs, err := s.ListOrgs()
 	if err != nil {
 		return err
 	}
 
+	shortName, reqProject, hasAt := strings.Cut(name, "@")
+	toRemove := make(map[string]bool)
+
+	var info OrgInfo
+	if hasAt {
+		if shortName == "" || reqProject == "" {
+			return fmt.Errorf("organization not found: %w", os.ErrNotExist)
+		}
+		if qInfo, qErr := s.ReadOrgInfo(name); qErr == nil {
+			info = qInfo
+			toRemove[name] = true
+			if sInfo, sErr := s.ReadOrgInfo(shortName); sErr == nil && sInfo.Project == info.Project {
+				toRemove[shortName] = true
+			}
+		} else if !errors.Is(qErr, os.ErrNotExist) {
+			return fmt.Errorf("organization not found: %w", qErr)
+		} else {
+			sInfo, sErr := s.ReadOrgInfo(shortName)
+			if sErr != nil || sInfo.Project != reqProject {
+				return fmt.Errorf("organization not found: %w", qErr)
+			}
+			info = sInfo
+			toRemove[shortName] = true
+		}
+	} else {
+		// Unqualified name: scan all matching bare and qualified entries so a
+		// legacy bare org.json cannot bypass multi-project ambiguity checks.
+		var matches []struct {
+			name string
+			info OrgInfo
+		}
+		projects := make(map[string]bool)
+		for _, candidate := range orgs {
+			candShort, _, _ := strings.Cut(candidate, "@")
+			if candShort != shortName {
+				continue
+			}
+			candInfo, cErr := s.ReadOrgInfo(candidate)
+			if cErr != nil {
+				continue
+			}
+			matches = append(matches, struct {
+				name string
+				info OrgInfo
+			}{name: candidate, info: candInfo})
+			projects[candInfo.Project] = true
+		}
+		if len(matches) == 0 {
+			return fmt.Errorf("organization not found: %w", os.ErrNotExist)
+		}
+		if len(projects) > 1 {
+			options := make([]string, 0, len(projects))
+			for project := range projects {
+				options = append(options, shortName+"@"+project)
+			}
+			slices.Sort(options)
+			return fmt.Errorf("organization %q is ambiguous; please specify one of: %s", name, strings.Join(options, ", "))
+		}
+		info = matches[0].info
+		for _, m := range matches {
+			toRemove[m.name] = true
+		}
+	}
+
+	associatedProject := info.Project
+	deleteProject := true
+
 	for _, orgName := range orgs {
-		if orgName == name {
+		if toRemove[orgName] {
 			continue
 		}
 		orgInfo, err := s.ReadOrgInfo(orgName)
@@ -603,13 +813,14 @@ func (s *Store) RemoveOrganization(name string) error {
 		}
 	}
 
-	filename, err := s.orgFilename(name)
-	if err != nil {
-		return err
-	}
-	err = os.Remove(filename)
-	if err != nil {
-		return fmt.Errorf("cannot remove organization: %w", err)
+	for orgName := range toRemove {
+		filename, err := s.orgFilename(orgName)
+		if err != nil {
+			return err
+		}
+		if err := os.Remove(filename); err != nil {
+			return fmt.Errorf("cannot remove organization %q: %w", orgName, err)
+		}
 	}
 
 	if deleteProject {
@@ -620,6 +831,7 @@ func (s *Store) RemoveOrganization(name string) error {
 			// failure to remove project is not considered failure to remove org.
 			log.Warningf("cannot remove project configuration: %s", err)
 		}
+		_ = s.RemoveProjectEnv(associatedProject)
 	}
 
 	return nil
@@ -768,4 +980,229 @@ func (s *Store) UpsertProjectConfig(projectName, alias, apiKey string) error {
 	}
 
 	return nil
+}
+
+func (s *Store) getProjectEnvIndexFilename() (string, error) {
+	storeDir, err := s.getEnvStoreLocation()
+	if err != nil {
+		return "", fmt.Errorf("cannot find env configurations: %w", err)
+	}
+	return filepath.Join(storeDir, projectEnvIndexFile), nil
+}
+
+func (s *Store) readProjectEnvIndex() (map[string]string, error) {
+	filename, err := s.getProjectEnvIndexFilename()
+	if err != nil {
+		return nil, err
+	}
+	authDebug("AUTHSTORE_READ_ATTEMPT=%s", filename)
+	data, err := os.ReadFile(filename)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return map[string]string{}, nil
+		}
+		return nil, fmt.Errorf("read project environment index: %w", err)
+	}
+	index := map[string]string{}
+	if err := json.Unmarshal(data, &index); err != nil {
+		return nil, fmt.Errorf("decode project environment index: %w", err)
+	}
+	if index == nil {
+		index = map[string]string{}
+	}
+	return index, nil
+}
+
+func (s *Store) writeProjectEnvIndex(index map[string]string) error {
+	filename, err := s.getProjectEnvIndexFilename()
+	if err != nil {
+		return err
+	}
+	if err := writeJSONFile(filename, index); err != nil {
+		return fmt.Errorf("write project environment index: %w", err)
+	}
+	return nil
+}
+
+// ProjectEnvResolver resolves the environment ("prod", "staging", or "dev") for
+// a GCP project ID when not yet present in the local project-to-environment index.
+type ProjectEnvResolver func(ctx context.Context, project string) (string, error)
+
+const projectEnvResolverTimeout = 5 * time.Second
+
+var (
+	projectEnvResolverMu sync.RWMutex
+	projectEnvResolver   ProjectEnvResolver
+	projectEnvIndexMu    sync.Mutex
+)
+
+// RegisterProjectEnvResolver registers an optional fallback resolver used by
+// Store.LookupProjectEnv when a project is not yet recorded in the local
+// project-to-environment index. Passing nil clears the resolver.
+func RegisterProjectEnvResolver(fn ProjectEnvResolver) {
+	projectEnvResolverMu.Lock()
+	defer projectEnvResolverMu.Unlock()
+	projectEnvResolver = fn
+}
+
+func getProjectEnvResolver() ProjectEnvResolver {
+	projectEnvResolverMu.RLock()
+	defer projectEnvResolverMu.RUnlock()
+	return projectEnvResolver
+}
+
+// LookupProjectEnv looks up the environment for projectName in the local
+// project-to-environment index. On a local miss, if a fallback resolver was
+// registered via RegisterProjectEnvResolver, it is queried and any valid result
+// is best-effort persisted to the local index.
+func (s *Store) LookupProjectEnv(projectName string) (string, bool) {
+	if s == nil || projectName == "" {
+		return "", false
+	}
+	if index, err := s.readProjectEnvIndex(); err == nil {
+		if env, ok := index[projectName]; ok && IsValidEnv(env) {
+			return env, true
+		}
+	}
+	if resolver := getProjectEnvResolver(); resolver != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), projectEnvResolverTimeout)
+		defer cancel()
+		if env, err := resolver(ctx, projectName); err == nil && IsValidEnv(env) {
+			_ = s.SetProjectEnv(projectName, env)
+			return env, true
+		}
+	}
+	return "", false
+}
+
+// ResolveEnv resolves the target environment name (one of EnvProd, EnvStaging,
+// or EnvDev), defaulting to EnvProd if none of the inputs specify a valid
+// environment.
+//
+// Arguments (checked in precedence order):
+//   - env: explicit environment override (e.g. from --env); if non-empty, it is
+//     returned verbatim so callers can validate it (e.g. via IsValidEnv or PortalDomain).
+//   - org: organization name ("org" or "org@project"); stored OrgInfo.Environment
+//     is checked first. When project is set and org is unqualified, "org@project"
+//     is tried before bare "org", and a bare "org" entry is only used if its
+//     stored project matches (or is empty).
+//   - project: GCP project ID looked up in the local project-to-environment index
+//     (or via the registered fallback resolver). If project is empty or misses,
+//     any project recorded in OrgInfo or the "@project" suffix of org is also checked.
+func (s *Store) ResolveEnv(env, org, project string) string {
+	// 1. Explicit environment override wins verbatim so callers can validate it.
+	if env != "" {
+		return env
+	}
+	if s == nil {
+		return EnvProd
+	}
+
+	// 2. Stored OrgInfo.Environment for the matching organization entry.
+	orgEnv, orgProject := s.resolveEnvFromOrg(org, project)
+	if orgEnv != "" {
+		return orgEnv
+	}
+
+	// 3. Project-to-environment index (and optional fallback resolver), checking
+	// the explicit project before any project derived from OrgInfo or "org@project".
+	if e, ok := s.resolveEnvFromProject(project, orgProject); ok {
+		return e
+	}
+
+	// 4. Default to production when no local metadata specifies an environment.
+	return EnvProd
+}
+
+// resolveEnvFromOrg looks up the stored OrgInfo matching (org, project). If the
+// matching entry records a valid Environment, it is returned; otherwise
+// orgProject carries any project ID discovered from the OrgInfo or an
+// "org@project" suffix so the caller can fall back to the project index.
+func (s *Store) resolveEnvFromOrg(org, project string) (env, orgProject string) {
+	if org == "" {
+		return "", ""
+	}
+	if info, err := s.ReadOrgInfoForProject(org, project); err == nil {
+		if IsValidEnv(info.Environment) {
+			return info.Environment, ""
+		}
+		if info.Project != "" {
+			return "", info.Project
+		}
+	}
+
+	// Fall back to the "@project" suffix when no OrgInfo provided a project.
+	if _, p, ok := strings.Cut(org, "@"); ok {
+		return "", p
+	}
+	return "", ""
+}
+
+// resolveEnvFromProject checks the local project-to-environment index (and any
+// registered fallback resolver) for project, falling back to fallbackProject if
+// different.
+func (s *Store) resolveEnvFromProject(project, fallbackProject string) (string, bool) {
+	if e, ok := s.LookupProjectEnv(project); ok {
+		return e, true
+	}
+	if fallbackProject != "" && fallbackProject != project {
+		return s.LookupProjectEnv(fallbackProject)
+	}
+	return "", false
+}
+
+// ResolveProjectEnv returns the locally recorded environment for projectName,
+// defaulting to EnvProd if the project is not present in the local index.
+func (s *Store) ResolveProjectEnv(projectName string) string {
+	return s.ResolveEnv("", "", projectName)
+}
+
+// SetProjectEnv records the environment associated with projectName in the
+// local project-to-environment index.
+func (s *Store) SetProjectEnv(projectName, env string) error {
+	if projectName == "" {
+		return fmt.Errorf("project name is required")
+	}
+	if !IsValidEnv(env) {
+		return fmt.Errorf("unknown environment %q", env)
+	}
+	projectEnvIndexMu.Lock()
+	defer projectEnvIndexMu.Unlock()
+
+	index, err := s.readProjectEnvIndex()
+	if err != nil {
+		var syntaxErr *json.SyntaxError
+		var typeErr *json.UnmarshalTypeError
+		if errors.As(err, &syntaxErr) || errors.As(err, &typeErr) {
+			log.Warningf("resetting corrupt project environment index: %v", err)
+			index = map[string]string{}
+		} else {
+			return err
+		}
+	}
+	if index[projectName] == env {
+		return nil
+	}
+	index[projectName] = env
+	return s.writeProjectEnvIndex(index)
+}
+
+// RemoveProjectEnv removes projectName from the local project-to-environment
+// index if present.
+func (s *Store) RemoveProjectEnv(projectName string) error {
+	if projectName == "" {
+		return nil
+	}
+	projectEnvIndexMu.Lock()
+	defer projectEnvIndexMu.Unlock()
+
+	index, err := s.readProjectEnvIndex()
+	if err != nil {
+		return err
+	}
+	if _, ok := index[projectName]; !ok {
+		return nil
+	}
+	delete(index, projectName)
+	return s.writeProjectEnvIndex(index)
 }

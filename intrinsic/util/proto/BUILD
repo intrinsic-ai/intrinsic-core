@@ -13,15 +13,9 @@
 # limitations under the License.
 
 load("//bazel:cc_macros.bzl", "cc_library")
-load("//bazel:go_macros.bzl", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 package(default_visibility = ["//visibility:public"])
-
-alias(
-    name = "repeated_field_util",
-    actual = "//intrinsic_sdk/intrinsic/util/proto:repeated_field_util",
-    tags = ["go/intrinsic-ioc-transition-tdd"],
-)
 
 cc_library(
     name = "compile_utils",
@@ -29,12 +23,15 @@ cc_library(
     hdrs = ["compile_utils.h"],
     deps = [
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "@abseil-cpp//absl/base:nullability",
+        "@abseil-cpp//absl/container:btree",
         "@abseil-cpp//absl/container:flat_hash_map",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
         "@abseil-cpp//absl/strings:str_format",
         "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/types:span",
         "@com_google_protobuf//:protobuf",
     ],
 )
@@ -49,18 +46,6 @@ go_library(
     ],
 )
 
-alias(
-    name = "descriptors",
-    actual = "//intrinsic_sdk/intrinsic/util/proto:descriptors",
-    tags = ["go/intrinsic-ioc-transition-tdd"],
-)
-
-alias(
-    name = "descriptor_pools",
-    actual = "//intrinsic_sdk/intrinsic/util/proto:descriptor_pools",
-    tags = ["go/intrinsic-ioc-transition-tdd"],
-)
-
 cc_library(
     name = "pb_hash",
     hdrs = ["pb_hash.h"],
@@ -71,22 +56,20 @@ cc_library(
     ],
 )
 
-alias(
-    name = "type_url",
-    actual = "//intrinsic_sdk/intrinsic/util/proto:type_url",
-    tags = ["go/intrinsic-ioc-transition-tdd"],
-)
-
-alias(
-    name = "parsed_type_url",
-    actual = "//intrinsic_sdk/intrinsic/util/proto:parsed_type_url",
-    tags = ["go/intrinsic-ioc-transition-tdd"],
-)
-
-alias(
-    name = "parse_text_proto",
-    actual = "//intrinsic_sdk/intrinsic/util/proto:parse_text_proto",
-    tags = ["go/intrinsic-ioc-transition-tdd"],
+cc_library(
+    name = "descriptor_proto_visitor",
+    srcs = ["descriptor_proto_visitor.cc"],
+    hdrs = ["descriptor_proto_visitor.h"],
+    deps = [
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "@abseil-cpp//absl/base:nullability",
+        "@abseil-cpp//absl/functional:any_invocable",
+        "@abseil-cpp//absl/log:check",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/types:span",
+        "@com_google_protobuf//:protobuf",
+    ],
 )
 
 cc_library(

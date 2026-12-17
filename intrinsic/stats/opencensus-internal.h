@@ -15,20 +15,24 @@
 #ifndef INTRINSIC_STATS_OPENCENSUS_INTERNAL_H_
 #define INTRINSIC_STATS_OPENCENSUS_INTERNAL_H_
 
+#include <memory>
+#include <string>
+#include <string_view>
+
 #include "absl/flags/declare.h"
-#include "opencensus/stats/stats.h"
+#include "absl/status/status.h"
+#include "opentelemetry/common/key_value_iterable.h"
 #include "opentelemetry/sdk/trace/sampler.h"
 #include "opentelemetry/trace/span_context.h"
+#include "opentelemetry/trace/span_context_kv_iterable.h"
+#include "opentelemetry/trace/span_metadata.h"
+#include "opentelemetry/trace/trace_id.h"
 
 // Exposed for testing.
 ABSL_DECLARE_FLAG(int, opencensus_metrics_port);
-ABSL_DECLARE_FLAG(bool, opencensus_tracing);
 
 namespace intrinsic {
 namespace internal {
-
-// Exposed for testing.
-::opencensus::stats::ViewDescriptor RpcCountViewDescriptor();
 
 class InPlaceSampler : public opentelemetry::sdk::trace::Sampler {
  public:
@@ -50,7 +54,12 @@ class InPlaceSampler : public opentelemetry::sdk::trace::Sampler {
   const std::string description_;
 };
 
+// Registers the global gRPC OpenTelemetry plugin using the currently installed
+// global TracerProvider and MeterProvider and Intrinsic's composite trace
+// context propagator (grpc-trace-bin + W3C TraceContext).
+absl::Status RegisterGrpcOpenTelemetryPlugin();
+
 }  // namespace internal
-}  // namespace  intrinsic
+}  // namespace intrinsic
 
 #endif  // INTRINSIC_STATS_OPENCENSUS_INTERNAL_H_

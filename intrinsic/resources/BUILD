@@ -12,8 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:container.bzl", "container_image")
-load("//bazel:go_macros.bzl", "go_binary", "go_library")
+load("//intrinsic_sdk/bazel:container.bzl", "container_image")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_binary", "go_library")
 
 filegroup(
     name = "resource-registry-template",
@@ -84,9 +84,9 @@ go_library(
         "//intrinsic_sdk/intrinsic/assets/errors:report",
         "//intrinsic_sdk/intrinsic/assets/hardware_devices:hardwaredevicevalidate",
         "//intrinsic_sdk/intrinsic/assets/processes:processvalidate",
-        "//intrinsic_sdk/intrinsic/assets/proto/v1:asset_go_proto",
         "//intrinsic_sdk/intrinsic/assets/scene_objects:sceneobjectvalidate",
         "//intrinsic_sdk/intrinsic/assets/services:servicevalidate",
         "//intrinsic_sdk/intrinsic/skills:skillvalidate",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:asset_go_proto",
     ],
 )

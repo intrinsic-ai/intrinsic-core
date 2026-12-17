@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:go_macros.bzl", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 go_library(
     name = "inspection",
@@ -39,16 +39,15 @@ go_library(
         # LINT.ThenChange(//intrinsic/assets/deploy/renderutil.go:supported_service_state_versions)
         "@intrinsic_apis//intrinsic/assets/services/proto/v1:system_service_state_go_proto",
         "//intrinsic/skills/internal:configmapwatcher",
+        "//intrinsic_sdk/intrinsic/stats/go:telemetry",
         "//intrinsic_sdk/intrinsic/util/status:extstatus",
         "@com_github_golang_glog//:go_default_library",
         "@io_k8s_api//core/v1:go_default_library",
         "@io_k8s_apimachinery//pkg/apis/meta/v1:go_default_library",
         "@io_k8s_client_go//informers:go_default_library",
-        "@io_k8s_client_go//informers/core/v1:go_default_library",
         "@io_k8s_client_go//kubernetes:go_default_library",
         "@io_k8s_client_go//listers/core/v1:go_default_library",
         "@io_k8s_client_go//tools/cache:go_default_library",
-        "@io_opencensus_go//plugin/ocgrpc:go_default_library",
         "@org_golang_google_grpc//:go_default_library",
         "@org_golang_google_grpc//codes:go_default_library",
         "@org_golang_google_grpc//credentials/insecure:go_default_library",

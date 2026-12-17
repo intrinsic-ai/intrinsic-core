@@ -452,11 +452,14 @@ RealtimeStatus MainLoop::FinishCycle(const TimeSlice& time_slice) {
       // tick.
       cycle_end_ = FindNextCycleEnd(cycle_start_, cycle_end_, cycle_period_);
     } else {
-      // Blocking behavior is intended here.
-      [this]() INTRINSIC_SUPPRESS_REALTIME_CHECK {
-        absl::SleepFor(
-            absl::Nanoseconds(ToDoubleNanoseconds(cycle_end_ - Clock::now())));
-      }();
+      // Sleep until the absolute cycle deadline on `CLOCK_MONOTONIC` so wakeup
+      // phase does not drift with relative duration math.
+      if (const RealtimeStatus status =
+              SleepUntil(cycle_end_, &shutdown_notification_);
+          !status.ok() && !IsCancelled(status)) {
+        INTRINSIC_RT_LOG_THROTTLED(WARNING)
+            << "Failed to sleep until cycle end: " << status.message();
+      }
 
       // Ideally, the next cycle should start one tick after the last cycle.
       cycle_start_ = cycle_end_;

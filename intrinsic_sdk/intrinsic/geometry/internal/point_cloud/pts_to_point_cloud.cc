@@ -22,6 +22,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/string_view.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/geometry/internal/point_cloud/validate_pts.h"
 #include "intrinsic/geometry/shapes/point_cloud.h"
@@ -29,14 +30,13 @@
 
 namespace intrinsic::geo {
 
-absl::StatusOr<PointCloud> PtsFileToPointCloud(
-    const std::string& file_content) {
+absl::StatusOr<PointCloud> PtsFileToPointCloud(absl::string_view file_content) {
   return PtsFileToPointCloud(file_content, eigenmath::Vector3d::Ones());
 }
 
 absl::StatusOr<PointCloud> PtsFileToPointCloud(
-    const std::string& file_content, const eigenmath::Vector3d& scale) {
-  std::stringstream stream(file_content);
+    absl::string_view file_content, const eigenmath::Vector3d& scale) {
+  std::istringstream stream{std::string(file_content)};
   INTR_ASSIGN_OR_RETURN(
       const int num_vertices,
       ParseAndValidatePtsPointCount(stream, file_content.size()));
@@ -44,17 +44,22 @@ absl::StatusOr<PointCloud> PtsFileToPointCloud(
   points.reserve(num_vertices);
 
   for (int i = 0; i < num_vertices; ++i) {
-    float x, y, z;
-    int r, g, b;
-    int intensity;
-    stream >> x >> y >> z;
+    float pos_x = 0.0F;
+    float pos_y = 0.0F;
+    float pos_z = 0.0F;
+    int red = 0;
+    int green = 0;
+    int blue = 0;
+    int intensity = 0;
+    stream >> pos_x >> pos_y >> pos_z;
     stream >> intensity;
-    stream >> r >> g >> b;
+    stream >> red >> green >> blue;
     if (stream.bad() || stream.fail()) {
       return absl::InvalidArgumentError(
           absl::StrCat("Bad point cloud data on line ", i + 1));
     }
-    points.emplace_back(x * scale.x(), y * scale.y(), z * scale.z());
+    points.emplace_back(pos_x * scale.x(), pos_y * scale.y(),
+                        pos_z * scale.z());
   }
 
   return PointCloud(std::move(points), {});

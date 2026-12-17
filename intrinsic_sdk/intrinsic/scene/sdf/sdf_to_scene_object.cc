@@ -12,14 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include <cmath>
 #include <memory>
 #include <optional>
 #include <string>
 #include <utility>
 
 #include "absl/base/log_severity.h"
-#include "absl/container/flat_hash_map.h"
 #include "absl/flags/flag.h"
 #include "absl/log/check.h"
 #include "absl/log/globals.h"
@@ -29,20 +27,19 @@
 #include "absl/strings/str_split.h"
 #include "absl/strings/string_view.h"
 #include "google/protobuf/descriptor.pb.h"
-#include "intrinsic/geometry/api/axis_aligned_bounding_box_3d.h"
-#include "intrinsic/geometry/api/compute_axis_aligned_bounding_box_3d.h"
 #include "intrinsic/geometry/api/geometry.h"
-#include "intrinsic/geometry/api/geometry_options.h"
-#include "intrinsic/geometry/proto/geometry_storage_refs.pb.h"
+#include "intrinsic/geometry/proto/v1/geometry_storage_refs.pb.h"
+#include "intrinsic/geometry/proto/v1/material.pb.h"
 #include "intrinsic/geometry/storage/geometry_deserializer.h"
 #include "intrinsic/geometry/storage/geometry_library.h"
 #include "intrinsic/geometry/storage/geometry_serializer.h"
 #include "intrinsic/geometry/storage/gzf_storage.h"
 #include "intrinsic/geometry/storage/in_memory_storage.h"
 #include "intrinsic/icon/release/portable/init_intrinsic.h"
+#include "intrinsic/scene/gzfile/gzfile.h"
+#include "intrinsic/scene/proto/v1/scene_object.pb.h"
 #include "intrinsic/scene/sdf/scene_object_from_sdf.h"
 #include "intrinsic/scene/sdf/sdf_path_resolver.h"
-#include "intrinsic/scene/sdf/sim_spec_from_sdf.h"
 #include "intrinsic/scene/util/object_user_data.h"
 #include "intrinsic/scene/util/scene_object_gzf.h"
 #include "intrinsic/scene/validate/large_mesh.h"
@@ -50,9 +47,7 @@
 #include "intrinsic/scene/validate/scene_object_validation.h"
 #include "intrinsic/util/macros.h"
 #include "intrinsic/util/status/status_macros.h"
-#include "intrinsic/world/gzfile/gzfile.h"
 #include "ortools/base/helpers.h"
-#include "ortools/base/options.h"
 
 ABSL_FLAG(std::string, input_sdf_file, "",
           "The input sdf file to read the scene object from.");
@@ -73,10 +68,11 @@ ABSL_FLAG(double, large_mesh_checks_max_mesh_diagonal, 100,
 ABSL_FLAG(bool, skip_validate_referenced_geos, false,
           "If true, skips the ValidateReferencedGeos check.");
 
-namespace intrinsic {
-namespace scene_object {
+namespace intrinsic::scene_object {
 
 namespace {
+
+using ::intrinsic::geo::SaveGeometryOptions;
 
 absl::Status ValidateGeneratedSceneObject(
     const intrinsic_proto::scene_object::v1::SceneObject& scene_object,
@@ -109,15 +105,9 @@ class WriteOnlyMapAndOtherGeometryLibrary : public GeometryLibrary,
         other_library_(std::move(other_library)) {}
 
   GeometrySerializer& Serializer() override { return *this; }
-  const GeometryDeserializer& Deserializer() const override { return *this; }
-
-
-  absl::StatusOr<Geometry> GetGeometry(
-      const intrinsic_proto::geometry::GeometryStorageRefs& geo_storage_refs,
-      const GeometryOptions& options) const override {
-    return map_library_->Deserializer().GetGeometry(geo_storage_refs, options);
+  [[nodiscard]] const GeometryDeserializer& Deserializer() const override {
+    return *this;
   }
-
 
   absl::StatusOr<Geometry> GetGeometry(
       const intrinsic_proto::geometry::v1::GeometryStorageRefs&
@@ -128,24 +118,15 @@ class WriteOnlyMapAndOtherGeometryLibrary : public GeometryLibrary,
                                                     material_properties);
   }
 
-
-  absl::StatusOr<intrinsic_proto::geometry::GeometryStorageRefs> SaveGeometry(
-      const Geometry& geometry) override {
-    if (other_library_) {
-      INTR_RETURN_IF_ERROR(
-          other_library_->Serializer().SaveGeometry(geometry).status());
-    }
-    return map_library_->Serializer().SaveGeometry(geometry);
-  }
-
-
   absl::StatusOr<intrinsic_proto::geometry::v1::GeometryStorageRefs>
-  SaveGeometryV1(const Geometry& geometry) override {
+  SaveGeometry(const Geometry& geometry,
+               const SaveGeometryOptions& options) override {
     if (other_library_) {
-      INTR_RETURN_IF_ERROR(
-          other_library_->Serializer().SaveGeometryV1(geometry).status());
+      INTR_RETURN_IF_ERROR(other_library_->Serializer()
+                               .SaveGeometry(geometry, options)
+                               .status());
     }
-    return map_library_->Serializer().SaveGeometryV1(geometry);
+    return map_library_->Serializer().SaveGeometry(geometry, options);
   }
 
   MapGeometryLibrary& MapLibrary() { return *map_library_; }
@@ -174,8 +155,6 @@ GetDescriptorSetFromFlags() {
   return fds;
 }
 
-}  // namespace
-
 // This will load a world into memory from some format (supported by world_load)
 // and it will output the world into a pbtxt file and optionally a gzf file.
 absl::Status MainImpl() {
@@ -202,7 +181,7 @@ absl::Status MainImpl() {
 
   INTR_ASSIGN_OR_RETURN(const auto fds, GetDescriptorSetFromFlags());
 
-  SceneObjectFromSdfOptions options = {
+  const SceneObjectFromSdfOptions options = {
       .user_data_fds = fds,
   };
 
@@ -246,8 +225,8 @@ absl::Status MainImpl() {
   return absl::OkStatus();
 }
 
-}  // namespace scene_object
-}  // namespace intrinsic
+}  // namespace
+}  // namespace intrinsic::scene_object
 
 int main(int argc, char** argv) {
   InitIntrinsic(argv[0], argc, argv);

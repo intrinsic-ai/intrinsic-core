@@ -15,16 +15,21 @@
 #ifndef INTRINSIC_PERCEPTION_CORE_RECTANGLE_H_
 #define INTRINSIC_PERCEPTION_CORE_RECTANGLE_H_
 
+#include <algorithm>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
 #include <istream>
+#include <limits>
 #include <ostream>
 #include <sstream>
 #include <string>
+#include <type_traits>
+#include <utility>
 #include <vector>
 
+#include "absl/base/attributes.h"
 #include "absl/log/absl_check.h"
 #include "intrinsic/perception/core/coordinate.h"
 #include "intrinsic/perception/core/dimensions.h"
@@ -64,11 +69,30 @@ struct Rectangle {
   explicit Rectangle(const Dimensions& dimensions)
       : origin(0, 0), dimensions(dimensions) {}
 
-  Coordinate TopLeft() const { return origin; }
+  [[nodiscard]] ABSL_DEPRECATED("Use origin or ColBegin()/RowBegin() instead.")
+      Coordinate TopLeft() const {
+    return origin;
+  }
 
-  Coordinate BottomRight() const {
-    return Coordinate(origin.col + dimensions.cols - 1,
-                      origin.row + dimensions.rows - 1);
+  // Returns the inclusive bottom-right coordinate.
+  [[nodiscard]] ABSL_DEPRECATED(
+      "Use ColEnd()/RowEnd() (half-open int64_t bounds) instead; "
+      "BottomRight() uses inclusive int32_t arithmetic and can overflow.")
+      Coordinate BottomRight() const {
+    return {origin.col + dimensions.cols - 1, origin.row + dimensions.rows - 1};
+  }
+
+  // Half-open 64-bit bounds [ColBegin, ColEnd) x [RowBegin, RowEnd).
+  // Prefer these over BottomRight(), which computes inclusive 32-bit
+  // coordinates and can overflow int32_t when `origin + dimensions >
+  // INT32_MAX`.
+  [[nodiscard]] int64_t ColBegin() const { return origin.col; }
+  [[nodiscard]] int64_t RowBegin() const { return origin.row; }
+  [[nodiscard]] int64_t ColEnd() const {
+    return static_cast<int64_t>(origin.col) + dimensions.cols;
+  }
+  [[nodiscard]] int64_t RowEnd() const {
+    return static_cast<int64_t>(origin.row) + dimensions.rows;
   }
 
   // Returns true, if the rectangle is empty.
@@ -138,59 +162,83 @@ Rectangle CreateBoundingRectangle(
 }
 
 // Checks if a point is inside the region of interest rectangle.
+template <typename ColT, typename RowT>
+[[nodiscard]] inline bool IsInBounds(const Rectangle& r, ColT col, RowT row) {
+  static_assert(std::is_arithmetic_v<ColT> && std::is_arithmetic_v<RowT>,
+                "col and row must be arithmetic types.");
+  if (Rectangle::IsInvalid(r)) return false;
+  const auto in_axis = [](auto val, int64_t begin, int64_t end) {
+    if constexpr (std::is_floating_point_v<decltype(val)>) {
+      return val >= begin && val < end;
+    } else {
+      return std::cmp_greater_equal(val, begin) && std::cmp_less(val, end);
+    }
+  };
+  return in_axis(col, r.ColBegin(), r.ColEnd()) &&
+         in_axis(row, r.RowBegin(), r.RowEnd());
+}
+
+// Checks if a point is inside the region of interest rectangle.
 inline bool IsInBounds(const Rectangle& r, const Coordinate& point) {
-  return point.col >= r.origin.col &&
-         point.col < r.origin.col + r.dimensions.cols &&
-         point.row >= r.origin.row &&
-         point.row < r.origin.row + r.dimensions.rows;
+  return IsInBounds(r, point.col, point.row);
 }
 
 // Checks if a point is inside the region of interest rectangle.
 inline bool IsInBounds(const Rectangle& r, const Vector2f& point) {
-  return point[0] >= r.origin.col &&
-         point[0] < r.origin.col + r.dimensions.cols &&
-         point[1] >= r.origin.row &&
-         point[1] < r.origin.row + r.dimensions.rows;
+  return IsInBounds(r, point[0], point[1]);
 }
 
 // Returns true, if the first rectangle contains the second.
 inline bool Contains(const Rectangle& a, const Rectangle& b) {
-  return IsInBounds(a, b.TopLeft()) && IsInBounds(a, b.BottomRight());
+  if (Rectangle::IsInvalid(a) || Rectangle::IsInvalid(b)) return false;
+  return a.ColBegin() <= b.ColBegin() && b.ColEnd() <= a.ColEnd() &&
+         a.RowBegin() <= b.RowBegin() && b.RowEnd() <= a.RowEnd();
 }
 
 template <typename T, int Options>
 bool Contains(const Rectangle& r,
               const Eigen::Matrix<T, 2, 1, Options>& point) {
-  return point[0] >= r.origin.col &&
-         point[0] < r.origin.col + r.dimensions.cols &&
-         point[1] >= r.origin.row &&
-         point[1] < r.origin.row + r.dimensions.rows;
+  return IsInBounds(r, point[0], point[1]);
 }
 
 // Returns true, if the two rectangles intersect.
 inline bool Intersect(const Rectangle& a, const Rectangle& b) {
-  if (a.Empty() || b.Empty()) return false;
-  return a.origin.col < (b.origin.col + b.dimensions.cols) &&
-         b.origin.col < (a.origin.col + a.dimensions.cols) &&  // cols intersect
-         a.origin.row < (b.origin.row + b.dimensions.rows) &&
-         b.origin.row < (a.origin.row + a.dimensions.rows);  // rows intersect
+  if (Rectangle::IsInvalid(a) || Rectangle::IsInvalid(b)) return false;
+  return a.ColBegin() < b.ColEnd() && b.ColBegin() < a.ColEnd() &&
+         a.RowBegin() < b.RowEnd() && b.RowBegin() < a.RowEnd();
 }
 
 // Returns the union of the two rectangles.
 inline Rectangle Union(const Rectangle& a, const Rectangle& b) {
-  if (a.Empty()) return b;
-  if (b.Empty()) return a;
-  const Coordinate top_left = CwiseMin(a.TopLeft(), b.TopLeft());
-  const Coordinate bottom_right = CwiseMax(a.BottomRight(), b.BottomRight());
-  return {top_left, bottom_right};
+  if (Rectangle::IsInvalid(a)) {
+    if (Rectangle::IsInvalid(b)) return {};
+    return b;
+  }
+  if (Rectangle::IsInvalid(b)) return a;
+  const int64_t left = std::min(a.ColBegin(), b.ColBegin());
+  const int64_t top = std::min(a.RowBegin(), b.RowBegin());
+  const int64_t right = std::max(a.ColEnd(), b.ColEnd());
+  const int64_t bottom = std::max(a.RowEnd(), b.RowEnd());
+  const int64_t width = right - left;
+  const int64_t height = bottom - top;
+  ABSL_CHECK_LE(width,
+                static_cast<int64_t>(std::numeric_limits<int32_t>::max()));
+  ABSL_CHECK_LE(height,
+                static_cast<int64_t>(std::numeric_limits<int32_t>::max()));
+  return {static_cast<int32_t>(left), static_cast<int32_t>(top),
+          static_cast<int32_t>(width), static_cast<int32_t>(height)};
 }
 
 // Returns the intersection of the two rectangles.
 inline Rectangle Intersected(const Rectangle& a, const Rectangle& b) {
-  if (!Intersect(a, b)) return Rectangle();
-  const Coordinate top_left = CwiseMax(a.TopLeft(), b.TopLeft());
-  const Coordinate bottom_right = CwiseMin(a.BottomRight(), b.BottomRight());
-  return {top_left, bottom_right};
+  if (!Intersect(a, b)) return {};
+  const int64_t left = std::max(a.ColBegin(), b.ColBegin());
+  const int64_t top = std::max(a.RowBegin(), b.RowBegin());
+  const int64_t right = std::min(a.ColEnd(), b.ColEnd());
+  const int64_t bottom = std::min(a.RowEnd(), b.RowEnd());
+  return {static_cast<int32_t>(left), static_cast<int32_t>(top),
+          static_cast<int32_t>(right - left),
+          static_cast<int32_t>(bottom - top)};
 }
 
 // Returns the intersection over union of the two rectangles.

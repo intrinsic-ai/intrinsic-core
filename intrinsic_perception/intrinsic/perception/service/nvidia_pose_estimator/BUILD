@@ -17,8 +17,8 @@ load("@bazel_skylib//rules:write_file.bzl", "write_file")
 load("@nvidia_pose_estimator_models//:files.bzl", "FOUNDATIONPOSE_PLANS", "FOUNDATIONSTEREO_PLANS")
 load("@rules_pkg//pkg:tar.bzl", "pkg_tar")
 load("@rules_python//python:defs.bzl", "py_binary", "py_library")
-load("//bazel:python_oci_image.bzl", "python_oci_image")
-load("//intrinsic/assets/services/build_defs:services.bzl", "intrinsic_service")
+load("//intrinsic_sdk/intrinsic/assets/services/build_defs:services.bzl", "intrinsic_service")
+load("//intrinsic_sdk/bazel:python_oci_image.bzl", "python_oci_image")
 load(":model_data_asset.bzl", "perception_model_data_asset", "sam3_model_data_asset")
 
 package(default_visibility = ["//visibility:public"])
@@ -84,7 +84,7 @@ py_library(
         "//conditions:default": [],
     }),
     deps = [
-        "//incode/util/runfiles",
+        "@rules_python//python/runfiles",
     ],
 )
 
@@ -144,21 +144,25 @@ py_library(
     name = "nvidia_pose_estimator_asset_utils_lib",
     srcs = ["util/asset_utils.py"],
     deps = [
-        ":nvidia_pose_estimator_model_asset_utils_lib",
-        "//intrinsic/assets:id_utils_py",
-        "//intrinsic/assets/proto:installed_assets_py_pb2",
         "//intrinsic/storage/content_addressable_storage/python:client_helpers",
         "//intrinsic_perception/intrinsic/perception/service/ioc_train_service/proto:ioc_pose_estimator_params_py_pb2",
-        "//intrinsic_sdk/intrinsic/assets/install:installed_assets_client",
+        "//intrinsic_sdk/intrinsic/assets:id_utils_py",
         "@ai_intrinsic_sdks_pip_deps//numpy",
         "@ai_intrinsic_sdks_pip_deps//trimesh",
         "@com_github_grpc_grpc//src/python/grpcio/grpc:grpcio",
-        "@com_google_protobuf//:protobuf_python",
         "@intrinsic_apis//intrinsic/assets/proto:id_py_pb2",
+        "@intrinsic_apis//intrinsic/assets/proto:installed_assets_pb2_grpc",
+        "@intrinsic_apis//intrinsic/assets/proto:installed_assets_py_pb2",
         "@intrinsic_apis//intrinsic/assets/proto:view_py_pb2",
         "@intrinsic_apis//intrinsic/perception/proto/v1:perception_model_py_pb2",
         "@intrinsic_apis//intrinsic/storage/content_addressable_storage/proto:cas_service_py_pb2_grpc",
     ],
+)
+
+py_library(
+    name = "nvidia_pose_estimator_asset_cache_lib",
+    srcs = ["util/asset_cache.py"],
+    deps = ["//intrinsic_sdk/intrinsic/assets:id_utils_py"],
 )
 
 py_library(
@@ -170,9 +174,9 @@ py_library(
     name = "nvidia_pose_estimator_model_asset_utils_lib",
     srcs = ["util/model_asset_utils.py"],
     deps = [
-        "//intrinsic/assets:id_utils_py",
         "//intrinsic/storage/content_addressable_storage/python:client_helpers",
         "//intrinsic_perception/intrinsic/perception/service/nvidia_pose_estimator/proto:nvidia_service_config_py_pb2",
+        "//intrinsic_sdk/intrinsic/assets:id_utils_py",
         "//intrinsic_sdk/intrinsic/assets/install:installed_assets_client",
         "@com_github_grpc_grpc//src/python/grpcio/grpc:grpcio",
         "@intrinsic_apis//intrinsic/assets/data/proto/v1:referenced_data_py_pb2",
@@ -193,8 +197,8 @@ py_library(
     deps = [
         ":perception_pipeline_lib",
         "//intrinsic_perception/intrinsic/perception/service/nvidia_pose_estimator/proto:nvidia_service_config_py_pb2",
-        "//incode/util/runfiles",
         "@com_google_protobuf//:protobuf_python",
+        "@rules_python//python/runfiles",
     ],
 )
 
@@ -215,6 +219,7 @@ py_library(
         "configs/default_config.textproto",
     ],
     deps = [
+        ":nvidia_pose_estimator_asset_cache_lib",
         ":nvidia_pose_estimator_asset_utils_lib",
         ":nvidia_pose_estimator_config_utils_lib",
         ":nvidia_pose_estimator_data_classes_lib",
@@ -227,15 +232,17 @@ py_library(
         ":nvidia_pose_estimator_path_resolver_lib",
         ":nvidia_pose_estimator_pose_utils_lib",
         ":perception_pipeline_lib",
-        "//intrinsic/assets:id_utils_py",
+        "//intrinsic/storage/content_addressable_storage/python:client_helpers",
         "//intrinsic_perception/intrinsic/perception/service/nvidia_pose_estimator/proto:nvidia_service_config_py_pb2",
         "//intrinsic_perception/intrinsic/perception/utils:point_cloud_utils",
+        "//intrinsic_sdk/intrinsic/assets:id_utils_py",
         "//intrinsic_sdk/intrinsic/assets/dependencies:utils_py",
         "//intrinsic_sdk/intrinsic/assets/install:installed_assets_client",
         "//intrinsic_sdk/intrinsic/math/python:pose3",
         "//intrinsic_sdk/intrinsic/math/python:proto_conversion",
         "//intrinsic_sdk/intrinsic/math/python:rotation3",
         "//intrinsic_sdk/intrinsic/platform/pubsub/python:pubsub",
+        "//intrinsic_sdk/intrinsic/util/grpc:error_handling",
         "@ai_intrinsic_sdks_pip_deps//ftfy",
         "@ai_intrinsic_sdks_pip_deps//numpy",
         "@ai_intrinsic_sdks_pip_deps//opencv_python_headless",
@@ -251,6 +258,8 @@ py_library(
         "@com_github_grpc_grpc//src/python/grpcio/grpc:grpcio",
         "@com_google_protobuf//:protobuf_python",
         "@intrinsic_apis//intrinsic/assets/proto:id_py_pb2",
+        "@intrinsic_apis//intrinsic/assets/proto:installed_assets_pb2_grpc",
+        "@intrinsic_apis//intrinsic/perception/proto/v1:perception_model_py_pb2",
         "@intrinsic_apis//intrinsic/perception/proto/v1:pose_estimation_service_py_pb2",
         "@intrinsic_apis//intrinsic/perception/proto/v1:pose_estimation_service_py_pb2_grpc",
         "@intrinsic_apis//intrinsic/storage/content_addressable_storage/proto:cas_service_py_pb2_grpc",

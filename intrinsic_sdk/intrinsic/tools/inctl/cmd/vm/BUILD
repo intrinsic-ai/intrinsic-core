@@ -12,12 +12,11 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:go_macros.bzl", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library")
 
 package(default_visibility = [
     "//intrinsic/production:__subpackages__",
     "//intrinsic/tools:__subpackages__",
-    "//intrinsic/tools/inctl/cmd/vm:__pkg__",
     "//intrinsic_sdk/intrinsic/tools:__subpackages__",
 ])
 
@@ -28,7 +27,7 @@ go_library(
         "lease.go",
         "return.go",
         "vm.go",
-    ],
+    ] + [],
     importpath = "intrinsic/tools/inctl/cmd/vm/vm",
     visibility = [
         "//intrinsic/assets:__pkg__",
@@ -37,7 +36,6 @@ go_library(
     ],
     deps = [
         "//intrinsic_sdk/intrinsic/assets:cmdutils",
-        "//intrinsic_sdk/intrinsic/config:environments",
         "//intrinsic_sdk/intrinsic/kubernetes/vmpool/service/pkg/defaults",
         "//intrinsic_sdk/intrinsic/tools/inctl/auth",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd:root",

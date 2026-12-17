@@ -17,9 +17,9 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
-#include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "absl/time/time.h"
@@ -44,27 +44,12 @@ absl::StatusOr<std::string> LogSensorImage(
       sensor_image.sensor_id(), "_",
       absl::ToUnixMillis(sensor_image.acquisition_time()));
 
-  if (sensor_image.gray8u().has_value()) {
-    return LogImage(executor, *sensor_image.gray8u(), filename_prefix, context,
-                    event_source);
-  } else if (sensor_image.rgb8u().has_value()) {
-    return LogImage(executor, *sensor_image.rgb8u(), filename_prefix, context,
-                    event_source);
-  } else if (sensor_image.gray32f().has_value()) {
-    return LogImage(executor, *sensor_image.gray32f(), filename_prefix, context,
-                    event_source);
-  } else if (sensor_image.depth32f().has_value()) {
-    return LogImage(executor, *sensor_image.depth32f(), filename_prefix,
-                    context, event_source);
-  } else if (sensor_image.point32f().has_value()) {
-    return LogImage(executor, *sensor_image.point32f(), filename_prefix,
-                    context, event_source);
-  } else if (sensor_image.normal32f().has_value()) {
-    return LogImage(executor, *sensor_image.normal32f(), filename_prefix,
-                    context, event_source);
-  } else {
-    return absl::InvalidArgumentError("No image found in sensor image.");
-  }
+  return std::visit(
+      [&](const auto& image) {
+        return LogImage(executor, image, filename_prefix, context,
+                        event_source);
+      },
+      sensor_image.image());
 }
 
 absl::StatusOr<std::vector<std::string>> LogSensorImages(

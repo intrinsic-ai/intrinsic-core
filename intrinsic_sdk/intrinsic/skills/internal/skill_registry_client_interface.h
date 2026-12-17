@@ -92,25 +92,6 @@ class SkillRegistryClientInterface {
       intrinsic_proto::skills::SkillRegistration skill_registration,
       absl::Duration timeout) const = 0;
 
-  // Registers a BehaviorTree (or updates an existing one) in the skill
-  // registry. The BehaviorTree is registered by its skill description's skill
-  // id. If the registry already has a behavior tree registered by the skill id
-  // then this call will update its registration.
-  //
-  // This makes a blocking GRPC request.
-  //
-  // Returns `FailedPreconditionError` if the registration is invalid.
-  //
-  // Returns any errors from the GRPC invocation; Returns any errors reported by
-  // the Skill Registry Service.
-  virtual absl::Status RegisterOrUpdateBehaviorTree(
-      intrinsic_proto::skills::BehaviorTreeRegistration
-          behavior_tree_registration) const = 0;
-  virtual absl::Status RegisterOrUpdateBehaviorTree(
-      intrinsic_proto::skills::BehaviorTreeRegistration
-          behavior_tree_registration,
-      absl::Duration timeout) const = 0;
-
   // Unregisters a BehaviorTree from the skill registry.
   //
   // This makes a blocking GRPC request.

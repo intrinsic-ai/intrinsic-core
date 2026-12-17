@@ -16,21 +16,26 @@
 package organization
 
 import (
-	"bytes"
 	"fmt"
+	"io"
+	"os"
 	"slices"
 	"strings"
 
 	"intrinsic/tools/inctl/cmd/root"
+	"intrinsic/tools/inctl/util/accounts/accounts"
 	"intrinsic/tools/inctl/util/cobrautil"
 	"intrinsic/tools/inctl/util/orgutil"
+	"intrinsic/tools/inctl/util/viperutil"
 
 	"github.com/spf13/viper"
-	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
 
-var vipr = viper.New()
+var (
+	vipr               = viper.New()
+	protoOut io.Writer = os.Stdout
+)
 
 // organizationCmd is the `inctl organization` command.
 var organizationCmd = cobrautil.ParentOfNestedSubcommands("organization", "Manage your Flowstate organizations.")
@@ -39,7 +44,9 @@ var (
 	flagDebugRequests   bool
 	flagName            string
 	flagEmail           string
+	flagInvitationName  string
 	flagInvitationToken string
+	flagJoinToken       string
 	flagRoleCSV         string
 	flagRole            string
 	flagParent          string
@@ -52,6 +59,20 @@ func init() {
 	organizationCmd.Aliases = []string{"organizations"}
 	connectInit()
 	root.RootCmd.AddCommand(organizationCmd)
+}
+
+func connectInit() {
+	organizationCmd.PersistentFlags().BoolVar(&flagDebugRequests, "debug-requests", false, "If true, print the full request and response for each API call.")
+	_ = organizationCmd.PersistentFlags().MarkHidden("debug-requests")
+
+	// Register --org and --env flags.
+	// We are not using orgutil.Wrap here because that enforced org->project validation
+	// which we do not require here.
+	organizationCmd.PersistentFlags().String(orgutil.KeyOrganization, "", "The Intrinsic organization to use (can also be set via INTRINSIC_ORG env var).")
+	organizationCmd.PersistentFlags().String(orgutil.KeyEnvironment, "", "Auth environment to use (can also be set via INTRINSIC_ENV env var).")
+	_ = organizationCmd.PersistentFlags().MarkHidden(orgutil.KeyEnvironment)
+	// Bind --org and --env flags to INTRINSIC_ORG and INTRINSIC_ENV environment variables.
+	viperutil.BindFlags(vipr, organizationCmd.PersistentFlags(), viperutil.BindToListEnv(orgutil.KeyOrganization, orgutil.KeyEnvironment))
 }
 
 const (
@@ -112,34 +133,5 @@ func resolveOrgArgOrFlag(args []string) (string, error) {
 }
 
 func protoPrint(p proto.Message) {
-	ms, err := protojson.MarshalOptions{
-		Multiline:         true,
-		UseProtoNames:     true,
-		EmitUnpopulated:   true,
-		EmitDefaultValues: true,
-	}.Marshal(p)
-	if err != nil {
-		fmt.Println(err)
-	}
-	fmt.Println(string(ms))
-}
-
-// marshalProtoSlice marshals a slice of protobuf messages directly to JSON array bytes
-// using protojson so all proto fields are serialized with their official proto names.
-func marshalProtoSlice[T proto.Message](items []T) ([]byte, error) {
-	mo := protojson.MarshalOptions{UseProtoNames: true}
-	var buf bytes.Buffer
-	buf.WriteByte('[')
-	for i, item := range items {
-		if i > 0 {
-			buf.WriteByte(',')
-		}
-		b, err := mo.Marshal(item)
-		if err != nil {
-			return nil, err
-		}
-		buf.Write(b)
-	}
-	buf.WriteByte(']')
-	return buf.Bytes(), nil
+	accounts.PrintProto(protoOut, p)
 }

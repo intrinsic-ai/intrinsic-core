@@ -45,3 +45,17 @@ cc_library(
 #
 # Doing that makes the test robust against running in different environments
 # (locally, on cloud build farms, as part of another bazel workspace...).
+
+cc_library(
+    name = "zip",
+    srcs = ["zip.cc"],
+    hdrs = ["zip.h"],
+    visibility = ["//intrinsic:intrinsic_internal"],
+    deps = [
+        "@abseil-cpp//absl/cleanup",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/strings:string_view",
+        "@libzip",
+    ],
+)

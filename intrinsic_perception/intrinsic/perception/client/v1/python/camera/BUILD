@@ -37,6 +37,7 @@ py_library(
     srcs = ["data_classes.py"],
     deps = [
         ":_camera_utils",
+        "//intrinsic_perception/intrinsic/perception/client/v1/python:_kvstore_utils",
         "//intrinsic_perception/intrinsic/perception/client/v1/python:image_utils",
         "//intrinsic_sdk/intrinsic/math/python:pose3",
         "//intrinsic_sdk/intrinsic/math/python:proto_conversion",
@@ -51,6 +52,23 @@ py_library(
 )
 
 py_library(
+    name = "capture_result_storage",
+    srcs = ["capture_result_storage.py"],
+    deps = [
+        ":data_classes",
+        "//intrinsic_perception/intrinsic/perception/client/v1/python:_kvstore_utils",
+        "//intrinsic_perception/intrinsic/perception/client/v1/python:image_utils",
+        "//intrinsic_sdk/intrinsic/math/python:pose3",
+        "//intrinsic_sdk/intrinsic/math/python:proto_conversion",
+        "@intrinsic_apis//intrinsic/perception/proto/v1:capture_data_py_pb2",
+        "@intrinsic_apis//intrinsic/perception/proto/v1:capture_result_py_pb2",
+        "@intrinsic_apis//intrinsic/perception/proto/v1:image_buffer_py_pb2",
+        "@intrinsic_apis//intrinsic/perception/proto/v1:sensor_image_py_pb2",
+        "@intrinsic_apis//intrinsic/platform/pubsub:storage_location_py_pb2",
+    ],
+)
+
+py_library(
     name = "camera_client",
     srcs = ["camera_client.py"],
     deps = [
@@ -60,6 +78,7 @@ py_library(
         "//intrinsic_sdk/intrinsic/util/grpc:error_handling",
         "//intrinsic_sdk/intrinsic/util/grpc:interceptor",
         "@com_github_grpc_grpc//src/python/grpcio/grpc:grpcio",
+        "@com_google_absl_py//absl/logging",
         "@intrinsic_apis//intrinsic/assets/proto/v1:resolved_dependency_py_pb2",
         "@intrinsic_apis//intrinsic/perception/proto/v1:camera_config_py_pb2",
         "@intrinsic_apis//intrinsic/perception/proto/v1:camera_identifier_py_pb2",
@@ -80,7 +99,6 @@ py_library(
         "//intrinsic_sdk/intrinsic/assets:interface_utils_py",
         "//intrinsic_sdk/intrinsic/assets/dependencies:utils_py",
         "//intrinsic_sdk/intrinsic/math/python:pose3",
-        "//intrinsic_sdk/intrinsic/resources/client:resource_registry_client",
         "//intrinsic_sdk/intrinsic/skills/python:skill_interface",
         "//intrinsic_sdk/intrinsic/util/grpc:connection",
         "//intrinsic_sdk/intrinsic/util/grpc:error_handling",

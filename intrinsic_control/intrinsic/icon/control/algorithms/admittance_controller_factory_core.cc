@@ -25,10 +25,11 @@
 namespace intrinsic::icon {
 
 absl::StatusOr<std::unique_ptr<AdmittanceControllerInterface>>
-CreateAdmittanceController(size_t njoints, double control_frequency_hz,
-                           const CartesianImpedanceParameters&) {
+CreateAdmittanceController(size_t num_joints, double control_frequency_hz,
+                           const cartesian_impedance::Constraints&) {
   LOG(INFO) << "Using classical admittance controller";
-  return CartesianAdmittanceController::Create(njoints, control_frequency_hz);
+  return CartesianAdmittanceController::Create(num_joints,
+                                               control_frequency_hz);
 }
 
 }  // namespace intrinsic::icon

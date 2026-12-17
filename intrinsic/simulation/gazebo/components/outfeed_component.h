@@ -17,21 +17,19 @@
 
 #include <functional>
 #include <istream>
-#include <optional>
 #include <ostream>
 #include <string>
+#include <variant>
 
 #include "absl/log/log.h"
-#include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "gz/math/Vector3.hh"
 #include "gz/sim/components/Component.hh"
 
 namespace intrinsic {
 namespace simulation {
 
-// When set on an entity, the outfeed manager will use this data to manage the
-// outfeed operation.
-struct OutfeedCmdData {
+struct OutfeedByBounds {
   // The world-space center of the bounds from which we will outfeed objects.
   gz::math::Vector3d world_pos;
 
@@ -41,9 +39,23 @@ struct OutfeedCmdData {
 
   // The Intrinsic world object name prefix for which objects to remove.
   std::string prefix;
+};
 
-  // The callback to notify the calling RPC of outfeed status.
-  std::function<void(absl::Status)> callback;
+struct OutfeedByName {
+  // Removes only the object with this exact Intrinsic world object name.
+  std::string object_name;
+};
+
+using OutfeedTarget = std::variant<OutfeedByBounds, OutfeedByName>;
+
+// When set on an entity, the outfeed manager will use this data to manage the
+// outfeed operation.
+struct OutfeedCmdData {
+  OutfeedTarget target;
+
+  // The callback to notify the calling RPC of outfeed status (true if any
+  // object was removed).
+  std::function<void(absl::StatusOr<bool>)> callback;
 };
 
 namespace details {
@@ -57,8 +69,8 @@ class OutfeedCmdDataSerializer {
   static std::istream& Deserialize(std::istream& _in, OutfeedCmdData& _cmd) {
     // Make sure bounds are empty and that the callback does nothing but logs
     // that we serialized this awkwardly.
-    _cmd.bounds = gz::math::Vector3d(0, 0, 0);
-    _cmd.callback = [](absl::Status) {
+    _cmd.target = OutfeedByBounds{.bounds = gz::math::Vector3d(0, 0, 0)};
+    _cmd.callback = [](absl::StatusOr<bool>) {
       LOG(WARNING) << "Serialized the OutfeedCmd component. Ignoring command.";
     };
     return _in;

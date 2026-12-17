@@ -29,9 +29,11 @@ absl::StatusOr<std::multimap<std::string, std::string>> GetRequestMetadata(
     std::string_view project_name);
 
 // Retrieves the API key for project `project_name`.
-// It first infers the environment of the project from its name and tries to
-// get the API key for the environment.
-// If there's no API key for the environment, it falls back to the project key.
+// When `project_name` is present in the local project-to-environment index,
+// it prefers that environment's API key and falls back to the per-project key.
+// When unindexed, it prefers an existing per-project key before falling back
+// to the "prod" environment API key so non-prod projects do not silently load
+// prod credentials.
 absl::StatusOr<std::string> GetApiKey(std::string_view project_name);
 
 }  // namespace auth

@@ -46,7 +46,6 @@
 #include "intrinsic/world/proto/entity_search.pb.h"
 #include "intrinsic/world/proto/object_world_service.pb.h"
 #include "intrinsic/world/proto/object_world_updates.pb.h"
-#include "intrinsic/world/proto/world_updates.pb.h"
 
 namespace intrinsic {
 namespace simulation {
@@ -257,7 +256,7 @@ std::vector<absl::Duration> EstimateTimesToVisualize(
 std::vector<double> GetNormalizedInterpolatedTimes(absl::Duration t) {
   const absl::Duration dt = kMinVisualizationStepSize;
   const int num_steps = t / dt;
-  if (num_steps == 0) {
+  if (num_steps <= 0) {
     return {};
   }
 
@@ -286,6 +285,12 @@ absl::StatusOr<std::unique_ptr<WorldVisualizer>> WorldVisualizer::Create() {
 absl::Status WorldVisualizer::Visualize(
     const world::ObjectWorldClient& world, const ObjectWorldUpdates& updates,
     std::optional<absl::Duration> animation_time) {
+  if (animation_time.has_value() && *animation_time < absl::ZeroDuration()) {
+    return absl::InvalidArgumentError(
+        absl::StrCat("animation_time must be non-negative, got ",
+                     absl::FormatDuration(*animation_time)));
+  }
+
   const int num_updates = updates.updates_size();
 
   // Visualize the result

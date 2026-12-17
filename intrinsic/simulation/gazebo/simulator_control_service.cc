@@ -14,11 +14,15 @@
 
 #include "intrinsic/simulation/gazebo/simulator_control_service.h"
 
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
+
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <utility>
 
-#include "absl/flags/flag.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -29,7 +33,7 @@
 #include "grpcpp/support/status.h"
 #include "gz/sim/Entity.hh"
 #include "gz/sim/System.hh"
-#include "intrinsic/simulation/gazebo/asset_instances_service_address_flag.h"
+#include "intrinsic/simulation/gazebo/asset_instances_client.h"
 #include "intrinsic/simulation/gazebo/gazebo_runner.h"
 #include "intrinsic/simulation/gazebo/plugins/add_hardware_module_launchers_system.h"
 #include "intrinsic/simulation/gazebo/profiler.h"
@@ -40,11 +44,6 @@
 #include "intrinsic/util/status/status_conversion_rpc.h"
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/util/status/status_macros_grpc.h"
-
-ABSL_FLAG(
-    bool, skip_asset_instances_lookup_testonly, false,
-    "If true, skip querying Asset instances service for hardware module and "
-    "gripper plugin specs");
 
 namespace intrinsic {
 namespace simulation {
@@ -63,9 +62,11 @@ namespace {
 // Forwards any errors from
 // `add_hwm_launchers_system->AddHardwareModuleLaunchers()`.
 absl::Status AddHardwareModuleLaunchersToSimServer(
-    GazeboRunner& gazebo_runner) {
+    GazeboRunner& gazebo_runner,
+    const std::shared_ptr<AssetInstancesClient>& asset_instances_client) {
   auto add_hwm_launchers_system =
-      std::make_shared<AddHardwareModuleLaunchersSystem>();
+      std::make_shared<AddHardwareModuleLaunchersSystem>(
+          asset_instances_client);
   INTR_RET_CHECK_OK(gazebo_runner.AddSystem(add_hwm_launchers_system))
           .LogError()
       << "Failed to add AddHardwareModuleLaunchersSystem to Gazebo.";
@@ -90,12 +91,7 @@ SimulatorControlService::Create(
     const Config& config) {
   absl::StatusOr<std::unique_ptr<GazeboRunner>> gazebo_runner_maybe =
       gazebo_runner_factory_fn(GazeboRunnerInitParams{
-          .is_reset = false,
-          .simulator_world_id = config.simulator_world_id,
-          .asset_instances_service_address_flag =
-              absl::GetFlag(FLAGS_skip_asset_instances_lookup_testonly)
-                  ? ""
-                  : absl::GetFlag(FLAGS_asset_instances_service_address)});
+          .is_reset = false, .simulator_world_id = config.simulator_world_id});
   if (!gazebo_runner_maybe.ok() &&
       !config.ignore_server_create_error_at_startup) {
     return gazebo_runner_maybe.status();
@@ -124,27 +120,36 @@ SimulatorControlService::Create(
   }
 
   if (gazebo_runner != nullptr) {
-    if (!absl::GetFlag(FLAGS_skip_asset_instances_lookup_testonly) &&
-        !absl::GetFlag(FLAGS_asset_instances_service_address).empty()) {
-      INTR_RETURN_IF_ERROR(
-          AddHardwareModuleLaunchersToSimServer(*gazebo_runner));
+    if (config.asset_instances_client != nullptr) {
+      INTR_RETURN_IF_ERROR(AddHardwareModuleLaunchersToSimServer(
+          *gazebo_runner, config.asset_instances_client));
     }
     INTR_RET_CHECK_OK(gazebo_runner->Run(config.start_paused));
   }
 
   return absl::WrapUnique(new SimulatorControlService(
-      std::move(gazebo_runner), gazebo_runner_factory_fn, sim_step_profiler,
-      std::move(create_gazebo_error_status)));
+      std::move(gazebo_runner), gazebo_runner_factory_fn,
+      config.asset_instances_client, sim_step_profiler,
+      std::move(create_gazebo_error_status), config.simulator_world_id));
 }
 
 SimulatorControlService::SimulatorControlService(
     std::unique_ptr<GazeboRunner> gazebo_runner,
     const GazeboRunnerFactoryFunction& gazebo_runner_factory_fn,
-    Profiler* sim_step_profiler, absl::Status run_gazebo_status)
+    std::shared_ptr<AssetInstancesClient> asset_instances_client,
+    Profiler* sim_step_profiler, absl::Status run_gazebo_status,
+    std::string simulator_world_id)
     : gazebo_runner_(std::move(gazebo_runner)),
       gazebo_runner_factory_fn_(gazebo_runner_factory_fn),
+      asset_instances_client_(std::move(asset_instances_client)),
       sim_step_profiler_(sim_step_profiler),
-      last_run_gazebo_status_(std::move(run_gazebo_status)) {}
+      last_run_gazebo_status_(std::move(run_gazebo_status)),
+      simulator_world_id_(std::move(simulator_world_id)) {}
+
+std::string SimulatorControlService::GetSimulatorWorldId() {
+  absl::MutexLock lock(gazebo_mutex_);
+  return simulator_world_id_;
+}
 
 SimulatorControlService::~SimulatorControlService() = default;
 
@@ -158,6 +163,12 @@ SimulatorControlService::~SimulatorControlService() = default;
   // Create and run a new simulation server. But need to delete the current
   // one first to clean up shared resources properly.
   gazebo_runner_.reset();
+#ifdef __GLIBC__
+  // Force glibc to return freed arena pages to the OS after tearing down
+  // Gazebo; otherwise repeated resets on new threads accumulate hundreds of
+  // MiB of unreturned freed memory in glibc thread arenas (b/596903853).
+  malloc_trim(0);
+#endif
 
   if (sim_step_profiler_ != nullptr) {
     // Reset the profiler before starting a new simulation server.
@@ -168,6 +179,8 @@ SimulatorControlService::~SimulatorControlService() = default;
     LOG(INFO) << "Simulation reset was cancelled after Gazebo was stopped.";
     return ToGrpcStatus(absl::CancelledError());
   }
+
+  simulator_world_id_ = request->simulator_world_id();
 
   auto set_last_error = [this](absl::Status status) {
     if (!status.ok()) {
@@ -180,16 +193,11 @@ SimulatorControlService::~SimulatorControlService() = default;
       gazebo_runner_,
       gazebo_runner_factory_fn_(GazeboRunnerInitParams{
           .is_reset = true,
-          .simulator_world_id = request->simulator_world_id(),
-          .asset_instances_service_address_flag =
-              absl::GetFlag(FLAGS_skip_asset_instances_lookup_testonly)
-                  ? ""
-                  : absl::GetFlag(FLAGS_asset_instances_service_address)}),
+          .simulator_world_id = request->simulator_world_id()}),
       _.With(set_last_error));
-  if (!absl::GetFlag(FLAGS_skip_asset_instances_lookup_testonly) &&
-      !absl::GetFlag(FLAGS_asset_instances_service_address).empty()) {
-    INTR_RETURN_IF_ERROR_GRPC(
-        AddHardwareModuleLaunchersToSimServer(*gazebo_runner_))
+  if (asset_instances_client_ != nullptr) {
+    INTR_RETURN_IF_ERROR_GRPC(AddHardwareModuleLaunchersToSimServer(
+                                  *gazebo_runner_, asset_instances_client_))
         .With(set_last_error);
   }
   INTR_RET_CHECK_OK_GRPC(

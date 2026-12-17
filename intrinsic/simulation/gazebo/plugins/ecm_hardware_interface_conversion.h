@@ -263,12 +263,18 @@ absl::Status ApplyCurrentPositionJointResetToEcm(
 // Returns FailedPrecondition if any of `joint_entities` do not have a
 // JointPosition Component, or its JointPosition Component does not have any
 // data in it.
+// If `command_remaining_seconds` is provided and greater than `dt_seconds`
+// (e.g. when the HWM control period is larger than Gazebo's step size), the
+// joint is interpolated smoothly across `command_remaining_seconds` at constant
+// velocity rather than completing the full step in a single `dt_seconds` tick
+// and stalling on subsequent ticks.
 absl::Status ApplyJointPositionCommandsToEcmUsingPositionResetAndVelocityReset(
     double dt_seconds, absl::Span<const double> previous_position_setpoints,
     absl::Span<const std::unique_ptr<GravityCompensator>> gravity_compensators,
     const intrinsic_fbs::JointPositionCommand& position_command_interface,
     absl::Span<const ::gz::sim::Entity> joint_entities,
-    ::gz::sim::EntityComponentManager& ecm);
+    ::gz::sim::EntityComponentManager& ecm,
+    std::optional<double> command_remaining_seconds = std::nullopt);
 
 // Applies torque commands from a hardware module interface flatbuffer to the
 // ECM.

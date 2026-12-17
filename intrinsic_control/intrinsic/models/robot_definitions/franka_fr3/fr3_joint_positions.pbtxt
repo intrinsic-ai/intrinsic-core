@@ -1,0 +1,51 @@
+# proto-file: intrinsic/scene/proto/v1/scene_object_updates.proto
+# proto-message: intrinsic_proto.scene_object.v1.SceneObjectUpdates
+
+# Copyright 2026 Intrinsic Innovation LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+
+# Initial joint positions (in radians).
+updates {
+  update_joints {
+    joint_positions {
+      key: "fr3_joint1"
+      value: 0.0
+    }
+    joint_positions {
+      key: "fr3_joint2"
+      value: -0.7854
+    }
+    joint_positions {
+      key: "fr3_joint3"
+      value: 0.0
+    }
+    joint_positions {
+      key: "fr3_joint4"
+      value: -2.1817
+    }
+    joint_positions {
+      key: "fr3_joint5"
+      value: 0.0
+    }
+    joint_positions {
+      key: "fr3_joint6"
+      value: 1.3962
+    }
+    joint_positions {
+      key: "fr3_joint7"
+      value: 0.0
+    }
+  }
+}

@@ -136,8 +136,8 @@ bool AreObjectsInCollision(const CollisionCheckerWorld& world,
                            PhysicalEntityId left_id, PhysicalEntityId right_id);
 
 // Checks whether two TransformedGeometries are in collision using Coal.
-bool AreGeometriesInCollision(const TransformedGeometry& left,
-                              const TransformedGeometry& right);
+absl::StatusOr<bool> AreGeometriesInCollision(const TransformedGeometry& left,
+                                              const TransformedGeometry& right);
 
 }  // namespace intrinsic
 

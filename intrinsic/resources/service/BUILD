@@ -12,8 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:container.bzl", "container_image")
-load("//bazel:go_macros.bzl", "go_binary", "go_library")
+load("//intrinsic_sdk/bazel:container.bzl", "container_image")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_binary", "go_library")
 
 filegroup(
     name = "runtime_db_template",
@@ -31,7 +31,6 @@ go_library(
     deps = [
         ":resourceregistryutil",
         "//intrinsic/resources/proto:resource_type_runtime_go_proto",
-        "//intrinsic/skills/internal:skillcomposer",
         "//intrinsic/util/pagination:pagetoken",
         "@intrinsic_apis//intrinsic/resources/proto:resource_registry_go_proto",
         "@io_opencensus_go//trace:go_default_library",
@@ -108,18 +107,18 @@ go_library(
         ":handles",
         ":resourcetyperuntime",
         "//intrinsic/assets/services:inspection",
-        "//intrinsic/config/proto:resource_set_go_proto",
         "//intrinsic/resources/proto:geometric_resource_data_go_proto",
-        "//intrinsic/resources/proto:resource_instance_go_proto",
         "//intrinsic/resources/proto:resource_type_runtime_go_proto",
         "//intrinsic/storage/hot_shared_state/proto/v1:resource_set_service_go_proto",
         "//intrinsic_sdk/intrinsic/assets:idutils",
-        "//intrinsic_sdk/intrinsic/world/proto:object_world_updates_go_proto",
         "@com_github_pkg_errors//:go_default_library",
         "@intrinsic_apis//intrinsic/assets/proto:asset_tag_go_proto",
+        "@intrinsic_apis//intrinsic/config/proto:resource_set_go_proto",
+        "@intrinsic_apis//intrinsic/resources/proto:resource_instance_go_proto",
         "@intrinsic_apis//intrinsic/resources/proto:resource_registry_go_proto",
         "@intrinsic_apis//intrinsic/resources/proto:resource_service_definition_go_proto",
         "@intrinsic_apis//intrinsic/scene/proto/v1:scene_object_config_go_proto",
+        "@intrinsic_apis//intrinsic/world/proto:object_world_updates_go_proto",
         "@org_golang_google_grpc//codes:go_default_library",
         "@org_golang_google_grpc//status:go_default_library",
         "@org_golang_google_protobuf//types/known/anypb",
@@ -132,13 +131,13 @@ go_library(
     importpath = "intrinsic/resources/service/resourceworld",
     visibility = ["//intrinsic:intrinsic_internal"],
     deps = [
-        "//intrinsic/config/proto:resource_set_go_proto",
         "//intrinsic/resources/proto:geometric_resource_data_go_proto",
         "//intrinsic/storage/hot_shared_state/proto/v1:resource_set_service_go_proto",
-        "//intrinsic/world/proto:object_world_service_go_proto",
-        "//intrinsic_sdk/intrinsic/world/proto:object_world_updates_go_proto",
+        "//intrinsic_sdk/intrinsic/world/proto:object_world_service_go_proto",
         "@com_github_golang_glog//:go_default_library",
         "@com_github_pkg_errors//:go_default_library",
+        "@intrinsic_apis//intrinsic/config/proto:resource_set_go_proto",
+        "@intrinsic_apis//intrinsic/world/proto:object_world_updates_go_proto",
         "@org_golang_google_grpc//status:go_default_library",
     ],
 )
@@ -217,6 +216,8 @@ go_library(
         "//intrinsic/modified_solution:__subpackages__",
         "//intrinsic/skills/internal:__pkg__",
         "//intrinsic/skills/tools:__pkg__",
+        "//intrinsic_sdk/intrinsic/assets:__pkg__",
+        "//intrinsic_sdk/intrinsic/assets/inctl/instance:__subpackages__",
         "//intrinsic_sdk/intrinsic/skills/internal:__pkg__",
     ],
     deps = [
@@ -225,6 +226,7 @@ go_library(
         "//intrinsic/resources/proto:runtime_db_go_proto",
         "//intrinsic_sdk/intrinsic/assets:idutils",
         "//intrinsic_sdk/intrinsic/util/grpc:statusutil",
+        "@com_github_cenkalti_backoff_v4//:go_default_library",
         "@com_github_golang_glog//:go_default_library",
         "@org_golang_google_grpc//codes",
         "@org_golang_google_grpc//status",

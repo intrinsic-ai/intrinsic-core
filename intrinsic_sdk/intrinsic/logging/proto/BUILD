@@ -16,8 +16,8 @@ load("@com_github_grpc_grpc//bazel:cc_grpc_library.bzl", "cc_grpc_library")
 load("@com_github_grpc_grpc//bazel:python_rules.bzl", "py_grpc_library")
 load("@com_google_protobuf//bazel:cc_proto_library.bzl", "cc_proto_library")
 load("@com_google_protobuf//bazel:py_proto_library.bzl", "py_proto_library")
-load("//bazel:go_macros.bzl", "go_library", "go_proto_library")
 load("//bazel:protos.bzl", "proto_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_library", "go_proto_library")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -77,7 +77,6 @@ proto_library(
     name = "log_item_proto",
     srcs = ["log_item.proto"],
     deps = [
-        "//intrinsic_sdk/intrinsic/skills/proto:skill_service_proto",
         "//third_party/ros2/ros_interfaces/jazzy/visualization_msgs/msg:marker_array_proto",
         "@com_google_googleapis//google/api:annotations_proto",
         "@com_google_protobuf//:any_proto",
@@ -91,6 +90,7 @@ proto_library(
         "@intrinsic_apis//intrinsic/logging/proto:context_proto",
         "@intrinsic_apis//intrinsic/logging/proto:critical_event_log",
         "@intrinsic_apis//intrinsic/logging/proto:flowstate_event",
+        "@intrinsic_apis//intrinsic/skills/proto:skill_service_proto",
         "@intrinsic_apis//intrinsic/util/status:extended_status_proto",
     ],
 )
@@ -106,9 +106,6 @@ go_proto_library(
     protos = [":log_item_proto"],
     deps = [
         ":visualization_context_go_proto",
-        "//intrinsic_sdk/intrinsic/skills/proto:prediction_go_proto",
-        "//intrinsic_sdk/intrinsic/skills/proto:skill_service_go_proto",
-        "//intrinsic_sdk/intrinsic/world/proto:object_world_updates_go_proto",
         "//third_party/ros2/ros_interfaces/jazzy/visualization_msgs/msg:marker_array_go_proto",
         "@intrinsic_apis//intrinsic/executive/proto:log_items_go_proto",
         "@intrinsic_apis//intrinsic/hardware/gpio/v1:signal_go_proto",
@@ -151,13 +148,16 @@ go_proto_library(
         "@intrinsic_apis//intrinsic/skills/proto:equipment_go_proto",
         "@intrinsic_apis//intrinsic/skills/proto:error_go_proto",
         "@intrinsic_apis//intrinsic/skills/proto:footprint_go_proto",
+        "@intrinsic_apis//intrinsic/skills/proto:prediction_go_proto",
         "@intrinsic_apis//intrinsic/skills/proto:skill_parameter_metadata_go_proto",
+        "@intrinsic_apis//intrinsic/skills/proto:skill_service_go_proto",
         "@intrinsic_apis//intrinsic/skills/proto:skills_go_proto",
         "@intrinsic_apis//intrinsic/util/status:extended_status_go_proto",
         "@intrinsic_apis//intrinsic/world/proto:collision_action_go_proto",
         "@intrinsic_apis//intrinsic/world/proto:collision_settings_go_proto",
         "@intrinsic_apis//intrinsic/world/proto:geometry_component_go_proto",
         "@intrinsic_apis//intrinsic/world/proto:object_world_refs_go_proto",
+        "@intrinsic_apis//intrinsic/world/proto:object_world_updates_go_proto",
     ],
 )
 
@@ -199,7 +199,7 @@ go_proto_library(
     compilers = [
         "@io_bazel_rules_go//proto:go_grpc_v2",
         "@io_bazel_rules_go//proto:go_proto",
-        "//bazel:go_gen_grpc_gateway",
+        "//intrinsic_sdk/bazel:go_gen_grpc_gateway",
     ],
     importpath = "intrinsic/logging/proto/logger_service_go_proto",
     protos = [":logger_service"],
@@ -240,7 +240,7 @@ proto_library(
     srcs = ["visualization_context.proto"],
     deps = [
         "//intrinsic/config/proto:cluster_proto",
-        "//intrinsic/world/service:world_service_proto",
+        "//intrinsic_runtime/intrinsic/world/service:world_service_proto",
         "@intrinsic_apis//intrinsic/geometry/proto:renderable_proto",
         "@intrinsic_apis//intrinsic/geometry/proto/v1:renderable_proto",
         "@intrinsic_apis//intrinsic/logging/proto:blob_proto",
@@ -259,7 +259,7 @@ go_proto_library(
     protos = [":visualization_context_proto"],
     deps = [
         "//intrinsic/config/proto:cluster_go_proto",
-        "//intrinsic/world/service:world_service_go_proto",
+        "//intrinsic_runtime/intrinsic/world/service:world_service_go_proto",
         "@intrinsic_apis//intrinsic/geometry/proto:renderable_go_proto",
         "@intrinsic_apis//intrinsic/geometry/proto/v1:renderable_go_proto",
         "@intrinsic_apis//intrinsic/logging/proto:blob_go_proto",
