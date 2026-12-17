@@ -85,11 +85,7 @@ func (s *dataAssetsService) ListDataAssets(ctx context.Context, req *daspb.ListD
 	// Filter for the specified proto name, if any.
 	if filter := req.GetStrictFilter().GetProtoName(); filter != "" {
 		das = slices.DeleteFunc(das, func(o *dapb.DataAsset) bool {
-			protoName, err := protoNameFromTypeURL(o.GetData().GetTypeUrl())
-			if err != nil {
-				return false
-			}
-			return protoName != filter
+			return string(o.GetData().MessageName()) != filter
 		})
 	}
 
@@ -242,6 +238,9 @@ func (s *dataAssetsService) StreamReferencedData(req *daspb.StreamReferencedData
 // extractReferencedDataField extracts the ReferencedData value at the specified field path within
 // the input message.
 func extractReferencedDataField(msg protoreflect.Message, fieldPath []*daspb.StreamReferencedDataRequest_ReferencedDataPath_FieldPathElement) (*rdpb.ReferencedData, error) {
+	if msg == nil {
+		return nil, status.Error(codes.InvalidArgument, "message cannot be nil")
+	}
 	for _, pe := range fieldPath {
 		descriptor := msg.Descriptor().Fields().ByName(protoreflect.Name(pe.GetField()))
 		if descriptor == nil {
@@ -253,13 +252,40 @@ func extractReferencedDataField(msg protoreflect.Message, fieldPath []*daspb.Str
 			if !descriptor.IsList() {
 				return nil, status.Errorf(codes.InvalidArgument, "field %q is not a list", pe.GetField())
 			}
-			msg = msg.Get(descriptor).List().Get(int(pe.GetIndex())).Message()
+			if descriptor.Kind() != protoreflect.MessageKind {
+				return nil, status.Errorf(codes.InvalidArgument, "list field %q does not contain messages", pe.GetField())
+			}
+			list := msg.Get(descriptor).List()
+			idx := pe.GetIndex()
+			if idx < 0 || idx >= int64(list.Len()) {
+				return nil, status.Errorf(codes.InvalidArgument, "index %d out of range for list field %q (len %d)", idx, pe.GetField(), list.Len())
+			}
+			msg = list.Get(int(idx)).Message()
 		case *daspb.StreamReferencedDataRequest_ReferencedDataPath_FieldPathElement_Key:
 			if !descriptor.IsMap() {
 				return nil, status.Errorf(codes.InvalidArgument, "field %q is not a map", pe.GetField())
 			}
-			msg = msg.Get(descriptor).Map().Get(protoreflect.ValueOfString(pe.GetKey()).MapKey()).Message()
+			if descriptor.MapKey().Kind() != protoreflect.StringKind {
+				return nil, status.Errorf(codes.InvalidArgument, "map field %q does not have string keys", pe.GetField())
+			}
+			if descriptor.MapValue().Kind() != protoreflect.MessageKind {
+				return nil, status.Errorf(codes.InvalidArgument, "map field %q does not contain messages", pe.GetField())
+			}
+			v := msg.Get(descriptor).Map().Get(protoreflect.ValueOfString(pe.GetKey()).MapKey())
+			if !v.IsValid() {
+				return nil, status.Errorf(codes.InvalidArgument, "key %q not found in map field %q", pe.GetKey(), pe.GetField())
+			}
+			msg = v.Message()
 		case nil:
+			if descriptor.IsList() || descriptor.IsMap() {
+				return nil, status.Errorf(codes.InvalidArgument, "field %q is a list or map and requires an index or key", pe.GetField())
+			}
+			if descriptor.Kind() != protoreflect.MessageKind {
+				return nil, status.Errorf(codes.InvalidArgument, "field %q is not a message", pe.GetField())
+			}
+			if !msg.Has(descriptor) {
+				return nil, status.Errorf(codes.InvalidArgument, "field %q is not set", pe.GetField())
+			}
 			msg = msg.Get(descriptor).Message()
 		default:
 			return nil, status.Errorf(codes.InvalidArgument, "unknown element type: %v", pe.GetElement())
@@ -278,15 +304,6 @@ func extractReferencedDataField(msg protoreflect.Message, fieldPath []*daspb.Str
 	}
 
 	return ref, nil
-}
-
-func protoNameFromTypeURL(typeURL string) (string, error) {
-	// Any.type_url is of the form "type.googleapis.com/package.name.ProtoName".
-	lastPathSep := strings.LastIndex(typeURL, "/")
-	if lastPathSep == -1 {
-		return "", status.Errorf(codes.InvalidArgument, "invalid type URL: %q", typeURL)
-	}
-	return typeURL[lastPathSep+1:], nil
 }
 
 func idVersionAsKey(idv *idpb.IdVersion) []string {
