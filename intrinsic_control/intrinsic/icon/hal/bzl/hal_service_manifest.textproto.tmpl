@@ -30,31 +30,24 @@ service_def {
     image {
       archive_filename: "{{ .Image }}"
       settings {
-        {{- if .RunningEthercatOss }}
-        volume_mounts {
-          name: "etherlab"
-          mount_path: "/dev/EtherCAT0"
-        }
-        {{- end }}
         volume_mounts {
           name: "intrinsic-icon"
           mount_path: "{{ .IntrinsicIconPath }}"
         }
         security_context {
-          {{- if .RunningEthercatOss }}
-          privileged: true # Required to access Etherlab device file /dev/EtherCAT0.
-          {{- end }}
           posix_capabilities {
             add: POSIX_CAPABILITY_SYS_NICE # Required for realtime execution.
             add: POSIX_CAPABILITY_IPC_LOCK # Lock memory (mlock(2), mlockall(2), mmap(2), shmctl(2)).
           }
         }
-        {{- if .RequiresEtherlab }}
+        {{- if .ResourceLimits }}
         resource_requirements {
+          {{- range .ResourceLimits }}
           limits {
-            key: "etherlab.intrinsic.ai/ethercat-main-device"
-            value: "1"
+            key: "{{ .Key }}"
+            value: "{{ .Value }}"
           }
+          {{- end }}
         }
         {{- end }}
         requires_rtpc_node: {{ .RequiresRTPC }}
@@ -62,15 +55,6 @@ service_def {
     }
     settings {
       host_network: true
-      {{- if .RunningEthercatOss }}
-      volumes {
-        name: "etherlab"
-        host_path {
-          path: "/dev/EtherCAT0"
-          type: HOST_PATH_VOLUME_SOURCE_TYPE_CHAR_DEVICE # Required so that no directory is created by k8s if the device is not available.
-        }
-      }
-      {{- end }}
       volumes {
         name: "intrinsic-icon"
         host_path {

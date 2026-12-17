@@ -49,7 +49,6 @@ var (
 	serviceProtoPrefixes      = intrinsicflag.MultiString("service_proto_prefix", nil, "Output file name")
 	requiresEtherlab          = flag.Bool("requires_etherlab", false, "Whether or not the hardware module requires an EtherLab main-device from ethercat-device-plugin")
 	requiresRTPCNode          = flag.Bool("requires_rtpc_node", false, "Whether or not the hardware module requires an RTPC Node")
-	runningEthercatOss        = flag.Bool("running_ethercat_oss", false, "Whether or not the hardware module is running ethercat oss")
 	//go:embed hal_service_manifest.textproto.tmpl
 	serviceManifestTemplateText string
 	serviceManifestTemplate     = template.Must(template.New("manifest").Parse(serviceManifestTemplateText))
@@ -98,13 +97,38 @@ func fileBaseLeaveEmpty(filename string) string {
 	return filepath.Base(filename)
 }
 
-// validateEtherCATFlags rejects combining direct hostPath EtherLab access with device-plugin
-// allocation.
-func validateEtherCATFlags(runningOss, ethercatPlugin bool) error {
-	if runningOss && ethercatPlugin {
-		return fmt.Errorf("--running_ethercat_oss and --requires_etherlab cannot both be true")
+type resourceLimit struct {
+	Key   string
+	Value string
+}
+
+// resourceLimitFlags groups device-plugin flags for a hardware module.
+type resourceLimitFlags struct {
+	requiresEtherlab bool
+}
+
+type manifestTemplateData struct {
+	PartialManifest           string
+	Image                     string
+	ImageSim                  string
+	ProvidesServiceInspection bool
+	RequiresRTPC              bool
+	ResourceLimits            []resourceLimit
+	ServiceProtoPrefixes      []string
+	IntrinsicIconPath         string
+}
+
+// buildResourceLimits returns the Kubernetes device-plugin resource limits
+// requested by the hardware module flags.
+func buildResourceLimits(flags resourceLimitFlags) []resourceLimit {
+	var limits []resourceLimit
+	if flags.requiresEtherlab {
+		limits = append(limits, resourceLimit{
+			Key:   "etherlab.intrinsic.ai/ethercat-main-device",
+			Value: "1",
+		})
 	}
-	return nil
+	return limits
 }
 
 func halManifest() error {
@@ -116,9 +140,6 @@ func halManifest() error {
 	}
 	if *output == "" {
 		return fmt.Errorf("output file not specified")
-	}
-	if err := validateEtherCATFlags(*runningEthercatOss, *requiresEtherlab); err != nil {
-		return err
 	}
 
 	partialManifest, err := os.ReadFile(*manifest)
@@ -141,26 +162,18 @@ func halManifest() error {
 	}
 	defer outFile.Close()
 
-	data := struct {
-		PartialManifest           string
-		Image                     string
-		ImageSim                  string
-		ProvidesServiceInspection bool
-		RequiresEtherlab          bool
-		RequiresRTPC              bool
-		RunningEthercatOss        bool
-		ServiceProtoPrefixes      []string
-		IntrinsicIconPath         string
-	}{
+	limitFlags := resourceLimitFlags{
+		requiresEtherlab: *requiresEtherlab,
+	}
+	data := manifestTemplateData{
 		// The bundle rule always puts the files into the root of the archive,
 		// so just take the base image the filename here.
 		Image:                     fileBaseLeaveEmpty(*image),
 		ImageSim:                  fileBaseLeaveEmpty(*imageSim),
 		PartialManifest:           string(partialManifest),
 		ProvidesServiceInspection: *providesServiceInspection,
-		RequiresEtherlab:          *requiresEtherlab,
 		RequiresRTPC:              *requiresRTPCNode,
-		RunningEthercatOss:        *runningEthercatOss,
+		ResourceLimits:            buildResourceLimits(limitFlags),
 		ServiceProtoPrefixes:      *serviceProtoPrefixes,
 		IntrinsicIconPath:         intrinsicIconPath,
 	}

@@ -63,9 +63,6 @@ wrap_in_any_textproto = rule(
 
 
 def _hal_manifest_impl(ctx):
-    if ctx.attr.running_ethercat_oss and ctx.attr.requires_etherlab:
-        fail("running_ethercat_oss and requires_etherlab are mutually exclusive")
-
     out = ctx.actions.declare_file("%s.textproto" % ctx.label.name)
 
     args = ctx.actions.args().add(
@@ -80,9 +77,6 @@ def _hal_manifest_impl(ctx):
     ).add(
         ctx.attr.requires_rtpc_node,
         format = "--requires_rtpc_node=%s",
-    ).add(
-        ctx.attr.running_ethercat_oss,
-        format = "--running_ethercat_oss=%s",
     ).add_all(
         ctx.attr.service_proto_prefixes,
         format_each = "--service_proto_prefix=%s",
@@ -146,17 +140,12 @@ hardware_module_manifest = rule(
         "requires_etherlab": attr.bool(
             default = False,
             doc = """If the hardware module requires an EtherLab main-device allocated via the
-            ethercat-device-plugin Kubernetes DaemonSet (mutually exclusive with
-            running_ethercat_oss). Target clusters must deploy ethercat-device-plugin in
-            intrinsic-base.""",
+            ethercat-device-plugin Kubernetes DaemonSet. Target clusters must deploy
+            ethercat-device-plugin in intrinsic-base.""",
         ),
         "requires_rtpc_node": attr.bool(
             default = True,
             doc = "If the hardware module requires a real-time PC or not",
-        ),
-        "running_ethercat_oss": attr.bool(
-            default = False,
-            doc = "If the hardware module is running ethercat oss",
         ),
         "service_proto_prefixes": attr.string_list(
             doc = """The services the module exposes, if any. The ServiceState service is always
