@@ -16,9 +16,11 @@
 
 #include <memory>
 #include <string>
+#include <utility>
 
 #include "absl/algorithm/container.h"
 #include "absl/base/no_destructor.h"
+#include "absl/log/check.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -28,9 +30,9 @@
 #include "grpcpp/client_context.h"
 #include "intrinsic/assets/data/proto/v1/data_assets.grpc.pb.h"
 #include "intrinsic/assets/data/proto/v1/data_assets.pb.h"
-#include "intrinsic/assets/dependencies/utils.h"
+#include "intrinsic/assets/dependencies/cached_channel_factory.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/assets/proto/v1/resolved_dependency.pb.h"
-#include "intrinsic/connect/cc/grpc/channel.h"
 #include "intrinsic/icon/equipment/resolved_dependency_utils.h"
 #include "intrinsic/perception/asset_utils.h"
 #include "intrinsic/perception/cameras/camera.h"
@@ -68,17 +70,16 @@ constexpr char kDataAssetsInterface[] =
 absl::StatusOr<intrinsic_proto::perception::v1::PatternDetectionConfig>
 GetPatternDetectionConfigFromDataAssets(
     const intrinsic_proto::perception::v1::PoseEstimatorId& pose_estimator,
-    const intrinsic_proto::assets::v1::ResolvedDependency&
-        data_assets_service) {
+    const intrinsic_proto::assets::v1::ResolvedDependency& data_assets_service,
+    const assets::dependencies::ChannelFactory& channel_factory) {
   intrinsic_proto::assets::Id asset_id;
   asset_id.set_name(pose_estimator.id());
   asset_id.set_package(pose_estimator.package());
 
   grpc::ClientContext data_assets_context;
-  INTR_ASSIGN_OR_RETURN(std::shared_ptr<grpc::Channel> channel,
-                        intrinsic::assets::dependencies::Connect(
-                            data_assets_service, kDataAssetsInterface,
-                            connect::UnlimitedMessageSizeGrpcChannelArgs()));
+  INTR_ASSIGN_OR_RETURN(
+      std::shared_ptr<grpc::Channel> channel,
+      channel_factory.Connect(data_assets_service, kDataAssetsInterface));
   auto data_assets_stub =
       intrinsic_proto::data::v1::DataAssets::NewStub(channel);
 
@@ -191,6 +192,17 @@ std::unique_ptr<SkillInterface> InitializeCalibration::CreateSkill() {
   return std::make_unique<InitializeCalibration>();
 }
 
+InitializeCalibration::InitializeCalibration()
+    : InitializeCalibration(
+          assets::dependencies::
+              SharedCachedChannelFactoryWithUnlimitedMessageSize()) {}
+
+InitializeCalibration::InitializeCalibration(
+    std::shared_ptr<assets::dependencies::ChannelFactory> channel_factory)
+    : channel_factory_(std::move(channel_factory)) {
+  CHECK_NE(channel_factory_, nullptr);
+}
+
 absl::StatusOr<std::unique_ptr<google::protobuf::Message>>
 InitializeCalibration::Execute(const ExecuteRequest& request,
                                ExecuteContext& context) {
@@ -202,9 +214,8 @@ InitializeCalibration::Execute(const ExecuteRequest& request,
   // Connect to the Calibration service.
   grpc::ClientContext ctx;
   INTR_ASSIGN_OR_RETURN(std::shared_ptr<grpc::Channel> channel,
-                        intrinsic::assets::dependencies::Connect(
-                            params.calibration_service(), kCalibrationInterface,
-                            connect::UnlimitedMessageSizeGrpcChannelArgs()));
+                        channel_factory_->Connect(params.calibration_service(),
+                                                  kCalibrationInterface));
   auto calibration_service_stub =
       intrinsic_proto::perception::v1::CalibrationService::NewStub(channel);
 
@@ -219,7 +230,8 @@ InitializeCalibration::Execute(const ExecuteRequest& request,
     INTR_ASSIGN_OR_RETURN(
         *initialize_request.mutable_pattern_detection_config(),
         GetPatternDetectionConfigFromDataAssets(pose_estimator_id,
-                                                params.data_assets_service()));
+                                                params.data_assets_service(),
+                                                *channel_factory_));
   }
   initialize_request.mutable_pattern_detection_config()
       ->set_publish_annotated_image(true);
@@ -230,8 +242,9 @@ InitializeCalibration::Execute(const ExecuteRequest& request,
   // Extract the robot arm with respect to which the camera pose will be
   // defined.
   world::ObjectWorldClient& world = context.object_world();
-  INTR_ASSIGN_OR_RETURN(icon::IconResolvedDependency icon_resolved_dependency,
-                        icon::ConnectToIconResolvedDependency(params.robot()));
+  INTR_ASSIGN_OR_RETURN(
+      icon::IconResolvedDependency icon_resolved_dependency,
+      icon::ConnectToIconResolvedDependency(params.robot(), *channel_factory_));
   INTR_ASSIGN_OR_RETURN(
       icon::PositionPartWithObject part_with_object,
       icon_resolved_dependency.GetPositionPartAndKinematicObject(

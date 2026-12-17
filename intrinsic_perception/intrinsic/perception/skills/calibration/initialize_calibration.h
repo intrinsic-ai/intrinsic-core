@@ -19,6 +19,7 @@
 
 #include "absl/status/statusor.h"
 #include "google/protobuf/message.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/skills/cc/skill_interface.h"
 #include "intrinsic/skills/proto/footprint.pb.h"
 
@@ -38,8 +39,17 @@ class InitializeCalibration : public SkillInterface {
       GetFootprintContext& context) const override;
 
   static std::unique_ptr<SkillInterface> CreateSkill();
-  InitializeCalibration() = default;
+  InitializeCalibration();
+  explicit InitializeCalibration(
+      std::shared_ptr<assets::dependencies::ChannelFactory> channel_factory);
   ~InitializeCalibration() override = default;
+
+ private:
+  // Factory used to create gRPC channels for resolved dependencies (ICON,
+  // CalibrationService, and DataAssets). Shared across default-constructed
+  // skill instances (including those created via `CreateSkill()`), and
+  // injectable in tests via `assets::dependencies::FakeChannelFactory`.
+  std::shared_ptr<assets::dependencies::ChannelFactory> channel_factory_;
 };
 
 }  // namespace skills
