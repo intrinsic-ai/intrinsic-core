@@ -21,10 +21,14 @@
 #include <vector>
 
 #include "absl/base/attributes.h"
+#include "absl/base/nullability.h"
+#include "absl/log/check.h"
 #include "absl/log/log.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "google/protobuf/message.h"
+#include "intrinsic/assets/dependencies/cached_channel_factory.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/icon/cc_client/client.h"
 #include "intrinsic/icon/cc_client/operational_status.h"
 #include "intrinsic/icon/equipment/resolved_dependency_utils.h"
@@ -49,6 +53,18 @@ std::unique_ptr<SkillInterface> EnableRealtimeControl::CreateSkill() {
   return std::make_unique<EnableRealtimeControl>();
 }
 
+EnableRealtimeControl::EnableRealtimeControl()
+    : EnableRealtimeControl(
+          assets::dependencies::
+              SharedCachedChannelFactoryWithUnlimitedMessageSize()) {}
+
+EnableRealtimeControl::EnableRealtimeControl(
+    absl_nonnull std::shared_ptr<assets::dependencies::ChannelFactory>
+        channel_factory)
+    : channel_factory_(std::move(channel_factory)) {
+  CHECK_NE(channel_factory_, nullptr);
+}
+
 absl::StatusOr<intrinsic_proto::skills::Footprint>
 EnableRealtimeControl::GetFootprint(const GetFootprintRequest& request,
                                     GetFootprintContext& context) const {
@@ -66,9 +82,10 @@ EnableRealtimeControl::Execute(const ExecuteRequest& request,
       auto params,
       request.params<intrinsic_proto::skills::EnableRealtimeControlParams>());
 
-  INTR_ASSIGN_OR_RETURN(icon::IconResolvedDependency icon_resolved_dependency,
-                        icon::ConnectToIconResolvedDependency(params.robot()),
-                        _.LogError());
+  INTR_ASSIGN_OR_RETURN(
+      icon::IconResolvedDependency icon_resolved_dependency,
+      icon::ConnectToIconResolvedDependency(params.robot(), *channel_factory_),
+      _.LogError());
   const std::string& server_name = icon_resolved_dependency.server_name;
 
   LOG(INFO) << "Executing EnableRealtimeControl with [ clear_faults = "

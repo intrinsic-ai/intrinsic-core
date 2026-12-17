@@ -16,12 +16,16 @@
 
 #include <memory>
 #include <string>
+#include <utility>
 
+#include "absl/base/nullability.h"
+#include "absl/log/check.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "google/protobuf/message.h"
 #include "grpcpp/channel.h"
-#include "intrinsic/assets/dependencies/utils.h"
+#include "intrinsic/assets/dependencies/cached_channel_factory.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/assets/interface_utils.h"
 #include "intrinsic/assets/proto/v1/resolved_dependency.pb.h"
 #include "intrinsic/icon/cc_client/client.h"
@@ -49,6 +53,18 @@ std::unique_ptr<SkillInterface> DisableRealtimeControl::CreateSkill() {
   return std::make_unique<DisableRealtimeControl>();
 }
 
+DisableRealtimeControl::DisableRealtimeControl()
+    : DisableRealtimeControl(
+          assets::dependencies::
+              SharedCachedChannelFactoryWithUnlimitedMessageSize()) {}
+
+DisableRealtimeControl::DisableRealtimeControl(
+    absl_nonnull std::shared_ptr<assets::dependencies::ChannelFactory>
+        channel_factory)
+    : channel_factory_(std::move(channel_factory)) {
+  CHECK_NE(channel_factory_, nullptr);
+}
+
 absl::StatusOr<intrinsic_proto::skills::Footprint>
 DisableRealtimeControl::GetFootprint(const GetFootprintRequest& request,
                                      GetFootprintContext& context) const {
@@ -63,7 +79,7 @@ DisableRealtimeControl::Execute(const ExecuteRequest& request,
       request.params<intrinsic_proto::skills::DisableRealtimeControlParams>());
   INTR_ASSIGN_OR_RETURN(
       std::shared_ptr<grpc::Channel> channel,
-      assets::dependencies::Connect(params.robot(), IconApiInterfaceUri()));
+      channel_factory_->Connect(params.robot(), IconApiInterfaceUri()));
 
   icon::Client icon_client(std::make_shared<intrinsic::Channel>(channel));
   icon::Client::HardwareGroup group = icon::Client::kAllHardware;

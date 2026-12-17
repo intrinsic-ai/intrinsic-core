@@ -18,8 +18,10 @@
 #include <memory>
 #include <utility>
 
+#include "absl/base/nullability.h"
 #include "absl/status/statusor.h"
 #include "google/protobuf/message.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/skills/cc/skill_interface.h"
 #include "intrinsic/skills/proto/footprint.pb.h"
 #include "intrinsic/skills/proto/skill_service.pb.h"
@@ -32,7 +34,12 @@ class DisableRealtimeControl : public SkillInterface {
   // Creates a DisableRealtimeControl skill
   static std::unique_ptr<SkillInterface> CreateSkill();
 
-  DisableRealtimeControl() = default;
+  DisableRealtimeControl();
+  // Constructs the skill with a custom `channel_factory`, e.g., to inject an
+  // `assets::dependencies::FakeChannelFactory` in tests.
+  explicit DisableRealtimeControl(
+      absl_nonnull std::shared_ptr<assets::dependencies::ChannelFactory>
+          channel_factory);
 
   // Disallow copy- and move- construction and assignment
   DisableRealtimeControl(const DisableRealtimeControl&) = delete;
@@ -50,6 +57,13 @@ class DisableRealtimeControl : public SkillInterface {
 
   absl::StatusOr<std::unique_ptr<::google::protobuf::Message>> Preview(
       const PreviewRequest& request, PreviewContext& context) override;
+
+ private:
+  // Factory used to create gRPC channels for resolved dependencies (ICON).
+  // Shared across default-constructed skill instances (including those created
+  // via `CreateSkill()`).
+  absl_nonnull std::shared_ptr<assets::dependencies::ChannelFactory>
+      channel_factory_;
 };
 
 }  // namespace skills
