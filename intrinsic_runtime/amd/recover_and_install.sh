@@ -173,7 +173,7 @@ fi
 # camera image ("Known limits" in amd_port_report.md), hence these defaults.
 say "register the workpiece pose estimator"
 (cd "${OMTS_DIR}" && bazel run -c opt "--override_module=intrinsic-core=${CORE_DIR}" \
-  "@intrinsic-core//intrinsic_perception/intrinsic/perception/service/ioc_train_service/tools:register_using_ioc_train_service" -- \
+  "@intrinsic-core//intrinsic_perception/intrinsic/perception/service/tools:register_using_ioc_train_service" -- \
   "--address=${ADDRESS}" --scene_object_id=ai.intrinsic.raw_stock_2x3x5 \
   --pose_estimator_id=ai.intrinsic.raw_stock_2x3x5_estimator_text \
   --refinement_iters=5 "--confidence_threshold=${ESTIMATOR_CONFIDENCE}" \

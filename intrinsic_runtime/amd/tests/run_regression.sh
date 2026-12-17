@@ -160,9 +160,9 @@ check_pose() {
   local log="${LOG_DIR}/cluster-pose.log" score pose
   omts_bazel run //tools/world:apply_scene_updates -- "--address=${ADDRESS}" \
     --setup omts --reset_sim > "${LOG_DIR}/cluster-reset.log" 2>&1
-  omts_bazel run "@intrinsic-core//${PE}/ioc_pose_estimator:run_pose_estimation" -- \
+  omts_bazel run "@intrinsic-core//${PE}/tools:run_pose_estimation" -- \
     "--address=${ADDRESS}" --service_name=nvidia_pose_estimator_service \
-    --camera_name=orbbec_camera "--pose_estimator_id=${ESTIMATOR}" > "${log}" 2>&1
+    --cameras=orbbec_camera:1,4 "--pose_estimator_id=${ESTIMATOR}" > "${log}" 2>&1
   score="$(grep -A2 'Detection #1' "${log}" | awk '/Score:/{print $2}')"
   pose="$(grep -A4 'Detection #1' "${log}" | grep -A1 'Translation' | tail -1 | tr -d '[],')"
   if [[ -z "${score}" ]]; then
