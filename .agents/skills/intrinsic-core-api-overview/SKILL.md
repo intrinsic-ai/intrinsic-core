@@ -31,10 +31,10 @@ External and inter-service gRPC traffic routes through the Envoy ingress gateway
 
 | Dimension | Intrinsic asset (service instance) | Intrinsic Core platform service (workcell singleton) |
 | :--- | :--- | :--- |
-| **Examples** | Custom microservices, camera drivers (`basler_camera`), grippers, hardware modules (`ur_module`, `icon`). | `ObjectWorldService`, `MotionPlannerService`, `ExecutiveService`, `Operations`, `SystemServiceState`. |
+| **Examples** | Custom microservices, `MotionPlannerService`, camera drivers (`basler_camera`), grippers, hardware modules (`ur_module`, `icon`). | `ObjectWorldService`, `ExecutiveService`, `Operations`, `SystemServiceState`. |
 | **Envoy routing key** | Requires **`x-resource-instance-name: <instance_name>`** metadata header on every RPC. | Routed by **gRPC URI path prefix** (`/intrinsic_proto.<pkg>.<Service>/<Method>`). Omit instance header. |
 | **Connection mode** | Use `connection.ConnectionParams(address=..., instance_name="<name>", header="x-resource-instance-name")`. | Plain `grpc.insecure_channel(address)` passed directly to the generated gRPC service stub. |
-| **Inside `Skill.execute()`** | Read `context.resource_handles["<slot>"]` and extract `handle.connection_info.grpc`. | Access `context.object_world` and `context.motion_planner` directly (`context.grpc_channel` does not exist). |
+| **Inside `Skill.execute()`** | Read `context.resource_handles["<slot>"]` and extract `handle.connection_info.grpc`, or connect via a `ResolvedDependency` parameter (e.g. `get_motion_planner_service_asset_client` for `MotionPlannerService`). | Access `context.object_world` directly (`context.grpc_channel` does not exist). |
 | **Inside `Skill.preview()`** | Hardware handles not leased; use `context.get_object_for_equipment("<slot>")`. | `context.object_world` is read-only; record speculative changes via `context.record_world_update(...)`. |
 
 ```python

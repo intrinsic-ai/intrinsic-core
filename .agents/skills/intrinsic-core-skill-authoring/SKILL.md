@@ -19,7 +19,7 @@ In the Intrinsic platform, a skill operates as a modular robot action leaf node 
 ### Core lifecycle contracts
 
 Skills inherit from `skill_interface.Skill` (`from intrinsic.skills.python import skill_interface`) and implement four lifecycle methods:
-- **`execute(self, request, context)`**: Runtime entrypoint executed on node tick. Read parameters from `request.params`, access leased equipment handles via `context.resource_handles["<slot>"]`, and interact with `context.object_world` or `context.motion_planner`.
+- **`execute(self, request, context)`**: Runtime entrypoint executed on node tick. Read parameters from `request.params` (including `ResolvedDependency` Service Assets such as `motion_planner_service`), access leased equipment handles via `context.resource_handles["<slot>"]`, and interact with `context.object_world`.
 - **`preview(self, request, context)`**: Speculative dry-run entrypoint. `PreviewContext` lacks physical hardware handles (`resource_handles`). Use `context.get_object_for_equipment("<slot>")` and record speculative scene updates via `context.record_world_update(update, elapsed, duration)`.
 - **`get_footprint(self, request, context)`**: Resource lock declaration. Return `footprint_pb2.Footprint` (`from intrinsic.skills.proto import footprint_pb2`). Evaluate whether `lock_the_universe=True` is needed for motion safety and collision-free guarantees, or `lock_the_universe=False` with explicit equipment locks for parallel branch execution.
 - **`@classmethod def required_equipment(cls) -> dict[str, str]`**: Declares the mapping of logical equipment slot names to selector requirements needed by the skill.
