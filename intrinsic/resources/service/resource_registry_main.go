@@ -32,7 +32,6 @@ import (
 	"intrinsic/util/go/shutdown"
 
 	log "github.com/golang/glog"
-	"go.opencensus.io/plugin/ocgrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/reflection"
@@ -77,28 +76,25 @@ func main() {
 	telem := telemetry.Initialize(
 		telemetry.WithTracing(*opencensusTracing), // on-prem!
 		telemetry.EnableMetrics(*prometheusPort),
-		telemetry.WithViews(append(ocgrpc.DefaultClientViews, ocgrpc.DefaultServerViews...)),
 	)
 
-	hssConn, err := grpc.NewClient(
-		*hssServiceAddress,
+	hssOpts := append(telemetry.NewOtelGRPCClientOptions(),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithStatsHandler(new(ocgrpc.ClientHandler)),
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(1024*1024*1024)),
 	)
+	hssConn, err := grpc.NewClient(*hssServiceAddress, hssOpts...)
 	if err != nil {
 		log.ExitContextf(ctx, "Failed to establish connection to the hot shared state service %q: %v", *hssServiceAddress, err)
 	}
 	resourceSetClient := resourcesetservicepb.NewHotSharedStateResourceSetServiceClient(hssConn)
 	appClient := asgrpcpb.NewHotSharedStateApplicationServiceClient(hssConn)
 
-	runtimeDBConn, err := grpc.NewClient(
-		*runtimeDbServiceAddress,
+	runtimeDBOpts := append(telemetry.NewOtelGRPCClientOptions(),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithStatsHandler(new(ocgrpc.ClientHandler)),
 		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(math.MaxInt)),
 		grpc.WithDefaultCallOptions(grpc.MaxCallSendMsgSize(math.MaxInt)),
 	)
+	runtimeDBConn, err := grpc.NewClient(*runtimeDbServiceAddress, runtimeDBOpts...)
 	if err != nil {
 		log.ExitContextf(ctx, "Failed to establish connection to the runtime db service %q: %v", *runtimeDbServiceAddress, err)
 	}
@@ -125,7 +121,7 @@ func main() {
 		SkillComposer: composerClient,
 	})
 
-	s := grpc.NewServer(grpc.StatsHandler(&ocgrpc.ServerHandler{}))
+	s := grpc.NewServer(telemetry.NewOtelGRPCServerOptions()...)
 	resourcespb.RegisterResourceRegistryServer(s, server)
 	rrintpb.RegisterResourceRegistryInternalServer(s, server)
 	reflection.Register(s)
@@ -137,7 +133,7 @@ func main() {
 		go s.Serve(lis)
 	}
 
-	assetInfoServer := grpc.NewServer(grpc.StatsHandler(&ocgrpc.ServerHandler{}))
+	assetInfoServer := grpc.NewServer(telemetry.NewOtelGRPCServerOptions()...)
 	assetinfointernalgrpcpb.RegisterAssetInfoInternalServer(assetInfoServer, internalserver)
 	reflection.Register(assetInfoServer)
 

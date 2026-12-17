@@ -27,7 +27,6 @@ import (
 	"intrinsic/util/go/shutdown"
 
 	log "github.com/golang/glog"
-	"go.opencensus.io/plugin/ocgrpc"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/reflection"
 
@@ -72,13 +71,12 @@ func main() {
 
 	telem := telemetry.Initialize(
 		telemetry.EnableMetrics(*prometheusPort),
-		telemetry.WithViews(ocgrpc.DefaultServerViews),
 	)
 
-	grpcServer := grpc.NewServer(
-		grpc.StatsHandler(&ocgrpc.ServerHandler{}),
+	serverOpts := append(telemetry.NewOtelGRPCServerOptions(),
 		grpc.MaxRecvMsgSize(numBytesInGiB),
 	)
+	grpcServer := grpc.NewServer(serverOpts...)
 
 	server, runtimeDBCleanup, err := runtimedb.NewServer(*path, strings.Split(*buckets, ","))
 	if err != nil {
