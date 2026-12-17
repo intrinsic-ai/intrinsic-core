@@ -732,7 +732,6 @@ use_repo(
     "kubebuilder_test_tools",
     "kubernetes_json_schema",
     "nvidia_pose_estimator_models",  # TODO(b/572956581): Remove NVIDIA Pose Estimator out of insrc
-    "sysroot_glvnd_stubs",
     "tao_pytorch_backend",
     "ur_calibration",
 )
