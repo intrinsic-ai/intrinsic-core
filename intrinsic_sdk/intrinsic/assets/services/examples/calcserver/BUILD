@@ -12,9 +12,15 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+load("@com_github_grpc_grpc//bazel:cc_grpc_library.bzl", "cc_grpc_library")
+load("@com_github_grpc_grpc//bazel:python_rules.bzl", "py_grpc_library")
+load("@com_google_protobuf//bazel:cc_proto_library.bzl", "cc_proto_library")
+load("@com_google_protobuf//bazel:py_proto_library.bzl", "py_proto_library")
 load("//bazel:cc_macros.bzl", "cc_binary", "cc_library")
+load("//bazel:protos.bzl", "proto_library")
 load("//intrinsic_sdk/intrinsic/assets/services/build_defs:services.bzl", "intrinsic_service")
 load("//intrinsic_sdk/bazel:container.bzl", "container_image")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_proto_library")
 
 package(default_visibility = [
     "//visibility:public",
@@ -35,14 +41,14 @@ cc_library(
     srcs = ["calc_server.cc"],
     hdrs = ["calc_server.h"],
     deps = [
+        ":calc_server_cc_grpc_proto",
+        ":calc_server_cc_proto",
         "//intrinsic_sdk/intrinsic/assets/dependencies:utils_cc",
         "//intrinsic_sdk/intrinsic/util/status:status_conversion_grpc",
         "//intrinsic_sdk/intrinsic/util/status:status_macros_grpc",
         "@abseil-cpp//absl/log",
         "@com_github_grpc_grpc//:grpc++",
         "@intrinsic_apis//intrinsic/assets/proto/v1:resolved_dependency_cc_proto",
-        "@intrinsic_apis//intrinsic/assets/services/examples/calcserver:calc_server_cc_grpc_proto",
-        "@intrinsic_apis//intrinsic/assets/services/examples/calcserver:calc_server_cc_proto",
         "@intrinsic_apis//intrinsic/resources/proto:runtime_context_cc_proto",
     ],
 )
@@ -52,6 +58,7 @@ cc_binary(
     srcs = ["calc_server_main.cc"],
     deps = [
         ":calc_server",
+        ":calc_server_cc_proto",
         "//intrinsic_control/intrinsic/icon/release:file_helpers",
         "//intrinsic_control/intrinsic/icon/release/portable:init_intrinsic",
         "//intrinsic_sdk/intrinsic/util/proto:any",
@@ -63,7 +70,6 @@ cc_binary(
         "@abseil-cpp//absl/strings:string_view",
         "@com_github_grpc_grpc//:grpc++",
         "@com_github_grpc_grpc//:grpc_security_base",
-        "@intrinsic_apis//intrinsic/assets/services/examples/calcserver:calc_server_cc_proto",
         "@intrinsic_apis//intrinsic/resources/proto:runtime_context_cc_proto",
     ],
 )
@@ -84,6 +90,53 @@ intrinsic_service(
     ],
     manifest = ":calc_manifest.textproto",
     deps = [
-        "@intrinsic_apis//intrinsic/assets/services/examples/calcserver:calc_server_proto",
+        ":calc_server_proto",
     ],
+)
+
+proto_library(
+    name = "calc_server_proto",
+    srcs = ["calc_server.proto"],
+    deps = [
+        "@intrinsic_apis//intrinsic/assets/proto:field_metadata_proto",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:resolved_dependency_proto",
+    ],
+)
+
+cc_proto_library(
+    name = "calc_server_cc_proto",
+    deps = [":calc_server_proto"],
+)
+
+cc_grpc_library(
+    name = "calc_server_cc_grpc_proto",
+    srcs = [":calc_server_proto"],
+    generate_mocks = True,
+    grpc_only = True,
+    deps = [":calc_server_cc_proto"],
+)
+
+go_proto_library(
+    name = "calc_server_go_proto",
+    compilers = [
+        "@io_bazel_rules_go//proto:go_grpc_v2",
+        "@io_bazel_rules_go//proto:go_proto",
+    ],
+    importpath = "intrinsic/assets/services/examples/calcserver/calc_server_go_proto",
+    protos = [":calc_server_proto"],
+    deps = [
+        "@intrinsic_apis//intrinsic/assets/proto:field_metadata_go_proto",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:resolved_dependency_go_proto",
+    ],
+)
+
+py_proto_library(
+    name = "calc_server_py_pb2",
+    deps = [":calc_server_proto"],
+)
+
+py_grpc_library(
+    name = "calc_server_py_pb2_grpc",
+    srcs = [":calc_server_proto"],
+    deps = [":calc_server_py_pb2"],
 )
