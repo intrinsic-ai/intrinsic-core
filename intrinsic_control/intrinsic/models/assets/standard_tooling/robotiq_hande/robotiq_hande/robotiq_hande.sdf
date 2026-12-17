@@ -132,20 +132,30 @@ limitations under the License.
           </mesh>
         </geometry>
       </visual>
-      <!-- Simplified fingertip collision geometry carried over from legacy SDF. See b/202207868 -->
-      <collision name="collision1">
-        <pose>0.028 0 0.15 0 0 0</pose>
-        <geometry>
-          <sphere>
-            <radius>0.003</radius>
-          </sphere>
-        </geometry>
-      </collision>
-      <collision name="collision2">
-        <pose>0.033 0 0.127 0 0 0</pose>
+      <!-- Primitive box colliders matching flat_al_finger_visual.glb at the original Hand-E
+           position (Z in [0.1115, 0.157] m, full 21 mm Y pad width) with 8 mm tip thickness
+           (X in [0.024, 0.032] m, 48 mm open gap) to account for 1 mm rubber per inner pad. -->
+      <collision name="collision_finger_tip">
+        <pose>0.028 0 0.1455 0 0 0</pose>
         <geometry>
           <box>
-            <size>0.005 0.02 0.02</size>
+            <size>0.008 0.021 0.023</size>
+          </box>
+        </geometry>
+      </collision>
+      <collision name="collision_finger_stem">
+        <pose>0.0309 0 0.12275 0 0 0</pose>
+        <geometry>
+          <box>
+            <size>0.0098 0.021 0.0225</size>
+          </box>
+        </geometry>
+      </collision>
+      <collision name="collision_finger_mount">
+        <pose>0.027075 -0.014625 0.115 0 0 0</pose>
+        <geometry>
+          <box>
+            <size>0.01745 0.00825 0.007</size>
           </box>
         </geometry>
       </collision>
@@ -188,20 +198,28 @@ limitations under the License.
           </mesh>
         </geometry>
       </visual>
-      <!-- Simplified collision geometry. See b/202207868 -->
-      <collision name="collision1">
-        <pose>-0.028 0 0.15 0 0 0</pose>
-        <geometry>
-          <sphere>
-            <radius>0.003</radius>
-          </sphere>
-        </geometry>
-      </collision>
-      <collision name="collision2">
-        <pose>-0.033 0 0.127 0 0 0</pose>
+      <!-- Primitive box colliders matching flat_al_finger_visual.glb (180 deg Z-mirror of gripper_finger1). -->
+      <collision name="collision_finger_tip">
+        <pose>-0.028 0 0.1455 0 0 0</pose>
         <geometry>
           <box>
-            <size>0.005 0.02 0.02</size>
+            <size>0.008 0.021 0.023</size>
+          </box>
+        </geometry>
+      </collision>
+      <collision name="collision_finger_stem">
+        <pose>-0.0309 0 0.12275 0 0 0</pose>
+        <geometry>
+          <box>
+            <size>0.0098 0.021 0.0225</size>
+          </box>
+        </geometry>
+      </collision>
+      <collision name="collision_finger_mount">
+        <pose>-0.027075 0.014625 0.115 0 0 0</pose>
+        <geometry>
+          <box>
+            <size>0.01745 0.00825 0.007</size>
           </box>
         </geometry>
       </collision>
@@ -223,7 +241,7 @@ limitations under the License.
         <xyz>-1 0 0</xyz>
         <limit>
           <lower>0</lower>
-          <upper>0.025</upper>
+          <upper>0.024</upper>
         </limit>
       </axis>
     </joint>
@@ -235,7 +253,7 @@ limitations under the License.
         <xyz>1 0 0</xyz>
         <limit>
           <lower>0</lower>
-          <upper>0.025</upper>
+          <upper>0.024</upper>
         </limit>
       </axis>
     </joint>
