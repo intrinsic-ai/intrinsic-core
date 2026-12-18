@@ -53,7 +53,6 @@ import (
 	"google.golang.org/grpc"
 	grpccodes "google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/oauth"
-	grpcotel "google.golang.org/grpc/stats/opentelemetry"
 	"google.golang.org/grpc/status"
 )
 
@@ -131,6 +130,8 @@ type metricsConfig struct {
 	MetricsPath string
 	MetricsPort int64
 	Views       []*view.View
+	// OtelViews are the OpenTelemetry views for metrics.
+	OtelViews []metric.View
 }
 
 // String returns the string representation of the metrics config.
@@ -265,6 +266,18 @@ func WithViews(Views []*view.View) ConfigOption {
 	return func(c *config) {
 		cfg := c.getMetricsConfig()
 		cfg.Views = Views
+	}
+}
+
+// WithOtelViews adds OpenTelemetry views for metrics.
+//
+// Passing this option multiple times adds additional views.
+//
+// Default: none
+func WithOtelViews(views ...metric.View) ConfigOption {
+	return func(c *config) {
+		cfg := c.getMetricsConfig()
+		cfg.OtelViews = append(cfg.OtelViews, views...)
 	}
 }
 
@@ -441,13 +454,7 @@ func (t *Telemetry) enableMetrics(c metricsConfig) {
 
 	t.mp = metric.NewMeterProvider(
 		metric.WithReader(pe),
-		// gRPC asks the MeterProvider to set the bucket boundaries of its size metrics.
-		metric.WithView(metric.NewView(
-			metric.Instrument{Name: "grpc.*_total_compressed_message_size"},
-			metric.Stream{Aggregation: metric.AggregationExplicitBucketHistogram{
-				Boundaries: grpcotel.DefaultSizeBounds,
-			}},
-		)),
+		metric.WithView(c.OtelViews...),
 	)
 	otel.SetMeterProvider(t.mp)
 
