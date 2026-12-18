@@ -95,10 +95,10 @@ type Interface struct {
 	// Nameservers sets DNS servers and search domains.
 	Nameservers Nameservers `json:"nameservers"`
 
-	// Addresses specifies the IP addresses. It is required if DHCP4 is
-	// disabled. If DHCP4 is enabled it can be optionally used for additional
+	// Addresses specifies the IP addresses. For IP interfaces, it is required
+	// if DHCP4 is disabled, and optional if DHCP4 is enabled for additional
 	// addresses.
-	Addresses []string `json:"addresses" validate:"required_without=DHCP4,excluded_without=DHCP4|min=1" jsonschema:"format=ipv4"`
+	Addresses []string `json:"addresses" jsonschema:"format=ipv4"`
 
 	// Realtime identifies this interface to be used for realtime communication
 	// with the robot.
