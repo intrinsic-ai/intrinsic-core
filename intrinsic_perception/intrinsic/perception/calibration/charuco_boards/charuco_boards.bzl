@@ -15,6 +15,7 @@
 """ChArUco board macro for 3D models, scene objects, and estimators."""
 
 load("@bazel_skylib//rules:expand_template.bzl", "expand_template")
+load("//intrinsic_perception/intrinsic/perception/build_defs:catalog_defs.bzl", "catalog_entry")
 load("//intrinsic_sdk/intrinsic/assets/data/build_defs:data.bzl", "intrinsic_data")
 load("//intrinsic_sdk/intrinsic/assets/scene_objects/build_defs:scene_object.bzl", "intrinsic_scene_object")
 load("//intrinsic_sdk/intrinsic/scene/build_defs:sdf_scene_object.bzl", "sdf_scene_object")
@@ -37,6 +38,7 @@ def charuco_board(
       - `:{name}_resource_manifest`: expanded resource manifest textproto
       - `:{name}_scene_object`: SDF scene object node
       - `:{name}_asset_manifest_gen`: expanded CharucoMarkerPoseEstimationConfigProto
+      - `:{name}_catalog_entry`: serialized JSON metadata provider for `json_catalog`
 
     Args:
         name: Target name (e.g. 'charuco_9x12_15mm_12mm_dict_5x5').
@@ -150,4 +152,22 @@ def charuco_board(
         ],
         manifest = ":%s_asset_manifest_gen" % name,
         visibility = ["//visibility:public"],
+    )
+
+    # 4. Catalog Metadata Provider
+    catalog_entry(
+        name = "%s_catalog_entry" % name,
+        payload = json.encode({
+            "checker_mm": checker_mm,
+            "dict_id": dict_id,
+            "dictionary": dictionary,
+            "display_name": display_name,
+            "estimator_asset_id": "ai.intrinsic.%s_estimator" % name,
+            "grid": grid,
+            "id": name,
+            "intrinsic_asset_id": "ai.intrinsic.%s" % name,
+            "marker_mm": marker_mm,
+            "size_mm": size_mm,
+        }),
+        visibility = ["//visibility:private"],
     )
