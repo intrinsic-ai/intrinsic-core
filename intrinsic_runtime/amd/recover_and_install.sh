@@ -101,6 +101,9 @@ fi
   --@intrinsic-core//bazel:gpu_backend=hip ${STEREO_FLAG} \
   -- --address=${ADDRESS} --operation_mode=sim") > "${LOG_DIR}/recover-omts.log" 2>&1
 say "omts exit $?"
+# Redeploying on a running cluster resets the belief world without restarting
+# Gazebo; reset both worlds so the workpiece returns to the infeed tray.
+inctl world reset "--address=${ADDRESS}" 2>&1 | tail -1 | cut -c1-160 | tee -a "${LOG}"
 # The deployed image is in the cluster registry; its two packaging copies
 # (7 GB each with PyTorch) are only rebuilt when the image changes.
 readonly PE_BIN="${OMTS_DIR}/bazel-bin/external/intrinsic-core+/${PE}"
