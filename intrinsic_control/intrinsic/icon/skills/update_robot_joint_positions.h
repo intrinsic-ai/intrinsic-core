@@ -17,8 +17,10 @@
 
 #include <memory>
 
+#include "absl/base/nullability.h"
 #include "absl/status/statusor.h"
 #include "google/protobuf/message.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/skills/cc/skill_interface.h"
 #include "intrinsic/skills/proto/skill_service.pb.h"
 
@@ -31,7 +33,12 @@ class UpdateRobotJointPositions : public SkillInterface {
  public:
   static std::unique_ptr<SkillInterface> CreateSkill();
 
-  UpdateRobotJointPositions() = default;
+  UpdateRobotJointPositions();
+  // Constructs the skill with a custom `channel_factory`, e.g., to inject an
+  // `assets::dependencies::FakeChannelFactory` in tests.
+  explicit UpdateRobotJointPositions(
+      absl_nonnull std::shared_ptr<assets::dependencies::ChannelFactory>
+          channel_factory);
 
   // Disallow copy- and move- construction and assignment.
   UpdateRobotJointPositions(const UpdateRobotJointPositions&) = delete;
@@ -42,6 +49,13 @@ class UpdateRobotJointPositions : public SkillInterface {
   // the world differs from the one read from ICON, and update the world state.
   absl::StatusOr<std::unique_ptr<google::protobuf::Message>> Execute(
       const ExecuteRequest& request, ExecuteContext& context) override;
+
+ private:
+  // Factory used to create gRPC channels for resolved dependencies (ICON).
+  // Shared across default-constructed skill instances (including those created
+  // via `CreateSkill()`).
+  absl_nonnull std::shared_ptr<assets::dependencies::ChannelFactory>
+      channel_factory_;
 };
 
 }  // namespace skills

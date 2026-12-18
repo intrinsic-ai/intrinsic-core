@@ -20,12 +20,16 @@
 #include <utility>
 #include <vector>
 
+#include "absl/base/nullability.h"
+#include "absl/log/check.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_join.h"
 #include "google/protobuf/message.h"
+#include "intrinsic/assets/dependencies/cached_channel_factory.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/icon/cc_client/client.h"
 #include "intrinsic/icon/equipment/resolved_dependency_utils.h"
@@ -114,6 +118,18 @@ std::unique_ptr<SkillInterface> UpdateRobotJointPositions::CreateSkill() {
   return std::make_unique<UpdateRobotJointPositions>();
 }
 
+UpdateRobotJointPositions::UpdateRobotJointPositions()
+    : UpdateRobotJointPositions(
+          assets::dependencies::
+              SharedCachedChannelFactoryWithUnlimitedMessageSize()) {}
+
+UpdateRobotJointPositions::UpdateRobotJointPositions(
+    absl_nonnull std::shared_ptr<assets::dependencies::ChannelFactory>
+        channel_factory)
+    : channel_factory_(std::move(channel_factory)) {
+  CHECK_NE(channel_factory_, nullptr);
+}
+
 absl::StatusOr<std::unique_ptr<google::protobuf::Message>>
 UpdateRobotJointPositions::Execute(const ExecuteRequest& request,
                                    ExecuteContext& context) {
@@ -122,8 +138,9 @@ UpdateRobotJointPositions::Execute(const ExecuteRequest& request,
       request.params<
           intrinsic_proto::skills::UpdateRobotJointPositionsParameters>());
 
-  INTR_ASSIGN_OR_RETURN(icon::IconResolvedDependency icon_resolved_dependency,
-                        icon::ConnectToIconResolvedDependency(params.robot()));
+  INTR_ASSIGN_OR_RETURN(
+      icon::IconResolvedDependency icon_resolved_dependency,
+      icon::ConnectToIconResolvedDependency(params.robot(), *channel_factory_));
   LOG(INFO) << "Using ICON instance: " << icon_resolved_dependency.server_name
             << ".";
 
