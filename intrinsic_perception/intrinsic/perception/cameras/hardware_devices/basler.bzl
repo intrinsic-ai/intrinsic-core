@@ -16,6 +16,7 @@
 
 load("@bazel_skylib//rules:expand_template.bzl", "expand_template")
 load("//bazel:xacro.bzl", "xacro_file")
+load("//intrinsic_perception/intrinsic/perception/build_defs:catalog_defs.bzl", "catalog_entry")
 load("//intrinsic_sdk/intrinsic/assets/hardware_devices/build_defs:hardware_device.bzl", "intrinsic_hardware_device")
 load("//intrinsic_sdk/intrinsic/assets/scene_objects/build_defs:scene_object.bzl", "intrinsic_scene_object")
 load("//intrinsic_sdk/intrinsic/scene/build_defs:sdf_scene_object.bzl", "sdf_scene_object")
@@ -48,6 +49,7 @@ def basler_hardware_device(
       - `:basler_{series}_gen`: procedural GLB mesh generator genrule
       - `:basler_{series}_body_xacro`: xacro generation of `:basler_{series}_body.sdf`
       - `:basler_{series}_assets`: filegroup containing body SDFs and mesh GLBs
+      - `:{model}_catalog_entry`: serialized JSON metadata provider for `json_catalog`
 
     Args:
         name: Model identifier (e.g. 'basler_ace', 'basler_ace2').
@@ -203,4 +205,23 @@ def basler_hardware_device(
         ],
         manifest = ":%s_hardware_device_manifest.textproto" % model_name,
         visibility = visibility,
+    )
+
+    # 8. Catalog Metadata Provider
+    # Mesh origin is the C-mount flange mounting plane (unlike
+    # basler_body.sdf.xacro, which adds a -0.05 m clearance offset for a
+    # generic simulated sensor without a modeled lens).
+    catalog_entry(
+        name = "%s_catalog_entry" % model_name,
+        category = "bodies",
+        payload = json.encode({
+            "bounds_source": {"glb": "basler_%s_collision.glb" % model},
+            "display_name": display_name,
+            "id": model_name,
+            "interface": {"gige": "1gbe", "usb": "usb3"}[interface],
+            "intrinsic_asset_id": "ai.intrinsic.%s" % asset_name,
+            "mass_kg": mass,
+            "vendor": "Basler",
+        }),
+        visibility = ["//visibility:private"],
     )
