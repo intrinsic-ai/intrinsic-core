@@ -117,6 +117,8 @@ spec:
   selector:
     app: {{ printf "rs-%s" .name | quote }}
   type: ClusterIP
+# Istio rejects a VirtualService without routes, so only create one if there is something to route.
+{{- if or (and .service .service.proto_prefixes) .http }}
 ---
 apiVersion: networking.istio.io/v1beta1
 kind: VirtualService
@@ -178,5 +180,6 @@ spec:
             port:
               number: {{ .http.port }}
     {{- end }}
+{{- end }}
 {{- end }}
 {{- end }}  # range .Values.resource_instances
