@@ -14,22 +14,26 @@
 
 #include "intrinsic/world/objects/print_object_world.h"
 
-#include <set>
+#include <cstddef>
+#include <optional>
 #include <string>
+#include <utility>
+#include <variant>
 #include <vector>
 
+#include "absl/functional/overload.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/str_join.h"
 #include "absl/strings/string_view.h"
-#include "intrinsic/util/aggregate_type.h"
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/world/entity.h"
 #include "intrinsic/world/entity_id.h"
 #include "intrinsic/world/hashing/hashing.h"
 #include "intrinsic/world/objects/frame_internal.h"
 #include "intrinsic/world/objects/kinematic_object_internal.h"
+#include "intrinsic/world/objects/object_tree.h"
 #include "intrinsic/world/objects/object_world.h"
 #include "intrinsic/world/objects/object_world_ids.h"
 #include "intrinsic/world/objects/physical_object.h"
@@ -44,6 +48,91 @@ namespace {
 const char* BeginColor(const char color[], bool enable_colors) { return ""; }
 
 const char* EndColor(bool enable_colors) { return ""; }
+
+absl::string_view ProtoEnumName(WorldObjectType type) {
+  switch (type) {
+    case WorldObjectType::kRoot:
+      return "ROOT";
+    case WorldObjectType::kPhysicalObject:
+      return "PHYSICAL_OBJECT";
+    case WorldObjectType::kKinematicObject:
+      return "KINEMATIC_OBJECT";
+  }
+  return "OBJECT_TYPE_UNSPECIFIED";
+}
+
+std::string NodeLabel(const ObjectTreeNode& node,
+                      const FormatObjectTreeOptions& options) {
+  std::string label =
+      std::visit(absl::Overload(
+                     [&](const ObjectTreeNode::ObjectData& object) {
+                       return absl::StrCat(node.name, " (",
+                                           ProtoEnumName(object.type), ")");
+                     },
+                     [&](const ObjectTreeNode::FrameData&) {
+                       return absl::StrCat("[frame] ", node.name);
+                     },
+                     [&](const ObjectTreeNode::EntityData&) {
+                       return absl::StrCat("[entity] ", node.name);
+                     }),
+                 node.data);
+  if (options.show_ids) {
+    absl::StrAppend(&label, " [id=", node.id.value(), "]");
+  }
+  return label;
+}
+
+// A node still to be rendered by RenderTree().
+struct PendingNode {
+  const ObjectTreeNode* node;
+  // Depth of `node` below the rendered root.
+  int depth;
+  // Prefix of the connector lines before `node` (unused for the root).
+  std::string parent_prefix;
+  // Whether `node` is the last child of its parent (unused for the root).
+  bool is_last;
+};
+
+// Appends `tree` to `out` using `|` and `--` connectors. Children beyond
+// `options.max_depth` are replaced with a single "..." placeholder.
+//
+// Renders depth-first with an explicit stack so that stack usage does not
+// depend on the depth of the tree.
+void RenderTree(const ObjectTreeNode& tree,
+                const FormatObjectTreeOptions& options, std::string& out) {
+  std::vector<PendingNode> stack;
+  stack.push_back(PendingNode{
+      .node = &tree, .depth = 0, .parent_prefix = "", .is_last = true});
+  while (!stack.empty()) {
+    const PendingNode pending = std::move(stack.back());
+    stack.pop_back();
+    if (pending.depth > 0) {
+      absl::StrAppend(&out, pending.parent_prefix, "|\n", pending.parent_prefix,
+                      "-- ");
+    }
+    const ObjectTreeNode& node = *pending.node;
+    absl::StrAppend(&out, NodeLabel(node, options), "\n");
+    if (node.children.empty()) {
+      continue;
+    }
+
+    const std::string child_prefix =
+        pending.depth == 0 ? std::string()
+                           : absl::StrCat(pending.parent_prefix,
+                                          pending.is_last ? "   " : "|  ");
+    if (options.max_depth.has_value() && pending.depth >= *options.max_depth) {
+      absl::StrAppend(&out, child_prefix, "|\n", child_prefix, "-- ...\n");
+      continue;
+    }
+    // Pushes in reverse order so that the first child is rendered first.
+    for (std::size_t i = node.children.size(); i-- > 0;) {
+      stack.push_back(PendingNode{.node = &node.children[i],
+                                  .depth = pending.depth + 1,
+                                  .parent_prefix = child_prefix,
+                                  .is_last = i + 1 == node.children.size()});
+    }
+  }
+}
 
 }  // namespace
 
@@ -181,6 +270,17 @@ absl::StatusOr<std::string> PrintEntityToObjectMapping(const ObjectWorld& world,
       " <entity id> <further entity details>\n  where <object/frame name> == "
       "<object name> or <object name>.<frame name>\n\n",
       output);
+}
+
+absl::StatusOr<std::string> FormatObjectTree(
+    const ObjectTreeNode& tree, const FormatObjectTreeOptions& options) {
+  if (options.max_depth.has_value() && *options.max_depth < 0) {
+    return absl::InvalidArgumentError(absl::StrCat(
+        "max_depth must not be negative, got ", *options.max_depth, "."));
+  }
+  std::string out;
+  RenderTree(tree, options, out);
+  return out;
 }
 
 }  // namespace intrinsic::object_world

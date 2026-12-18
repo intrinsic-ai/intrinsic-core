@@ -251,18 +251,40 @@ cc_library(
 )
 
 cc_library(
-    name = "print_object_world",
-    srcs = ["print_object_world.cc"],
-    hdrs = ["print_object_world.h"],
+    name = "object_tree",
+    srcs = ["object_tree.cc"],
+    hdrs = ["object_tree.h"],
     deps = [
         ":object_world",
+        ":object_world_creation_utils",
         "//intrinsic/world",
         "//intrinsic/world:entity",
-        "//intrinsic_sdk/intrinsic/util:aggregate_type",
+        "//intrinsic/world/component:attachment_component",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "//intrinsic_sdk/intrinsic/world:entity_id",
         "//intrinsic_sdk/intrinsic/world/hashing",
         "//intrinsic_sdk/intrinsic/world/objects:object_world_ids",
+        "@abseil-cpp//absl/algorithm:container",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings",
+    ],
+)
+
+cc_library(
+    name = "print_object_world",
+    srcs = ["print_object_world.cc"],
+    hdrs = ["print_object_world.h"],
+    deps = [
+        ":object_tree",
+        ":object_world",
+        "//intrinsic/world",
+        "//intrinsic/world:entity",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "//intrinsic_sdk/intrinsic/world:entity_id",
+        "//intrinsic_sdk/intrinsic/world/hashing",
+        "//intrinsic_sdk/intrinsic/world/objects:object_world_ids",
+        "@abseil-cpp//absl/functional:overload",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",

@@ -1203,5 +1203,22 @@ absl::StatusOr<World> CreateTestWorldWith7DofRobot(
   return world;
 }
 
+absl::StatusOr<World> CreateTestWorldWith3DofRobotAndGripper() {
+  World world = World::CreateEmptyWorld();
+  INTR_RETURN_IF_ERROR(
+      Create3DofRobotObject(&world, {.name = WorldObjectName("robot")})
+          .status());
+  INTR_RETURN_IF_ERROR(
+      CreateEntityForFrame(&world, {.name = FrameName("tcp"),
+                                    .parent_name = WorldObjectName("robot"),
+                                    .parent_frame_name = FrameName("flange")})
+          .status());
+  INTR_RETURN_IF_ERROR(
+      CreateEntitiesForObject(&world, {.name = WorldObjectName("gripper"),
+                                       .parent_name = WorldObjectName("robot")})
+          .status());
+  return world;
+}
+
 }  // namespace object_world
 }  // namespace intrinsic

@@ -15,9 +15,11 @@
 #ifndef INTRINSIC_WORLD_OBJECTS_PRINT_OBJECT_WORLD_H_
 #define INTRINSIC_WORLD_OBJECTS_PRINT_OBJECT_WORLD_H_
 
+#include <optional>
 #include <string>
 
 #include "absl/status/statusor.h"
+#include "intrinsic/world/objects/object_tree.h"
 #include "intrinsic/world/objects/object_world.h"
 
 namespace intrinsic::object_world {
@@ -70,6 +72,33 @@ absl::StatusOr<std::string> PrintObjectWorldSummary(const ObjectWorld& world,
 // """
 absl::StatusOr<std::string> PrintEntityToObjectMapping(
     const ObjectWorld& world, bool enable_colors = false);
+
+// Options controlling the output of FormatObjectTree().
+struct FormatObjectTreeOptions {
+  // Whether object, frame and entity ids are included in the output.
+  bool show_ids = false;
+  // If set, maximum depth of the rendered tree below the root (0 prints only
+  // the root node, with "..." if it has children).
+  std::optional<int> max_depth;
+};
+
+// Returns a human-readable rendering of the given tree.
+// Example result:
+//
+// root (ROOT)
+// |
+// -- robot (KINEMATIC_OBJECT)
+// |  |
+// |  -- [frame] flange
+// |  |
+// |  -- gripper (PHYSICAL_OBJECT)
+// |
+// -- workpiece (PHYSICAL_OBJECT)
+//    |
+//    -- [frame] grasp
+//
+absl::StatusOr<std::string> FormatObjectTree(
+    const ObjectTreeNode& tree, const FormatObjectTreeOptions& options = {});
 
 }  // namespace intrinsic::object_world
 

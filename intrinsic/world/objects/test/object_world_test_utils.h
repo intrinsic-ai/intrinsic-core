@@ -361,6 +361,12 @@ absl::StatusOr<World> CreateTestWorldWith7DofRobot(
     absl::string_view robot_name = "my_robot",
     const JointLimitsXd& application_limits = GetDefault7DofLimits());
 
+// Creates a test world with a 3-DoF robot object named "robot" (see
+// Create3DofRobotObject()) with an additional "tcp" frame attached to its
+// "flange" frame, and a child object named "gripper" of the robot. Results in
+// a single chain of objects below the root object.
+absl::StatusOr<World> CreateTestWorldWith3DofRobotAndGripper();
+
 // Matches a container which contains the expected_elements in the given order
 // but migh also contain any additional elements. 'expected_elements' has to be
 // an iterable container of matchers for the elements in 'arg'.
