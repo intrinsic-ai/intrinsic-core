@@ -155,12 +155,34 @@ ControlLoopSynchronizer::CommunicationThreadLoop(
   INTRINSIC_RT_RETURN_IF_ERROR(
       started_futex_.WaitFor(absl::InfiniteDuration()));
 
+  // Decouple clock alignment from phase shift offset. The `PhaseLockedLoop`
+  // handles frequency and phase synchronization to the external clock (we
+  // pass in zero target phase shift duration to the PLL constructor below),
+  // while the `desired_phase_shift_` is applied separately during the
+  // control loop tick.
+  // It is important to not have a large correction over time after connecting
+  // to the remote cycle. EtherCAT does not like manipulating the clock so
+  // much over a few thousand cycles. Therefore, we sync hard in the first
+  // cycle and then stay synced to that.
+  // The PLL lives for the whole thread so that its estimate of the clock rate
+  // mismatch survives resyncs (see `ResetPhase()` below).
+  INTRINSIC_RT_ASSIGN_OR_RETURN(
+      auto phase_locked_loop,
+      intrinsic::icon::PhaseLockedLoop::Create(
+          cycle_duration_, kPhaseShiftAlignmentGain, absl::ZeroDuration()));
+
   int64_t iteration = 0;
   INTRINSIC_RT_LOG_BACKOFF(INFO, false) << "Starting com RT loop";
   while (!stop_token.stop_requested()) {
     // Reset the value here since the clock loop watches for this variable to
     // become zero.
     initial_cycle_start_ns_ = 0;
+    // Every (re)sync starts a new phase model by syncing hard to the first
+    // packet, so the PLL's phase state is reset here as well. Its drift
+    // estimate is kept, so the first corrections after the resync already
+    // compensate the clock rate mismatch instead of re-learning it (which takes
+    // about 16 s and up to about 200 us of phase error with the default gain).
+    phase_locked_loop.ResetPhase();
     std::optional<absl::Time> read_status_receive_time;
     // Wait to receive first package to avoid log spam after disconnect.
     INTRINSIC_RT_LOG_THROTTLED(INFO) << "Waiting for first packet.";
@@ -190,19 +212,6 @@ ControlLoopSynchronizer::CommunicationThreadLoop(
              "lead to inaccurate cycle phase estimation! Will measure time "
              "after read_motion_status() returns as fallback.";
     }
-    // Decouple clock alignment from phase shift offset. The PhaseLockedLoop
-    // handles frequency and phase synchronization to the external clock (we
-    // pass in zero target phase shift duration to the PLL constructor below),
-    // while the `desired_phase_shift_` is applied separately during the
-    // control loop tick.
-    // It is important to not have a large correction over time after connecting
-    // to the remote cycle. EtherCAT does not like manipulating the clock so
-    // much over a few thousand cycles. Therefore, we sync hard in the first
-    // cycle and then stay synced to that.
-    INTRINSIC_RT_ASSIGN_OR_RETURN(
-        auto phase_locked_loop,
-        intrinsic::icon::PhaseLockedLoop::Create(
-            cycle_duration_, kPhaseShiftAlignmentGain, absl::ZeroDuration()));
     auto filtered_phase_diff = absl::ZeroDuration();
     DurationMetrics cycle_jitter_metrics;
     auto measured_cycle_start = now_();

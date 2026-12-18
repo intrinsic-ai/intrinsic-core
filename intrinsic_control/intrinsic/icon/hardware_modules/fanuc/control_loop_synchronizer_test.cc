@@ -204,6 +204,71 @@ TEST_F(ControlLoopSynchronizerTest, RestartCommunicationLoopOnReadFailure) {
   synchronizer_.reset();
 }
 
+// Verifies that the integral action of the PLL compensates a constant clock
+// rate mismatch between the external cycle and the local clock: the loop
+// settles with zero phase error instead of the permanent error of
+// 4 * 500 ms * 100 ppm = 200 us that a proportional-only loop would leave.
+TEST_F(ControlLoopSynchronizerTest, CompensatesClockDrift) {
+  // The external cycle is 100 ppm shorter than the nominal cycle duration.
+  constexpr double kClockRateMismatch = 100.0e-6;
+  // 40 s of simulated time. With the default time constant of 500 ms the drift
+  // transient of the PLL has settled after about 16 s.
+  constexpr int kNumCycles = 10000;
+  // Tolerance for the phase error (with integral action the residual is below
+  // 1 us).
+  constexpr absl::Duration kPhaseErrorTolerance = absl::Microseconds(20);
+  // Relative tolerance for the accumulated cycle correction (measured: 0.01 %
+  // off with integral action).
+  constexpr double kRelativeCorrectionTolerance = 0.01;
+
+  // We need to override the read_func set up in SetUp() to simulate the
+  // shorter external cycle.
+  const auto read_func = [this](intrinsic::icon::RealtimeStatus,
+                                std::optional<absl::Time>& read_time)
+      -> intrinsic::icon::RealtimeStatus {
+    com_clock_->SleepFor(cycle_duration_ * (1.0 - kClockRateMismatch));
+    read_time = fake_clock_registry_.Now();
+    return intrinsic::icon::OkStatus();
+  };
+
+  const intrinsic::ThreadOptions thread_options;
+  const auto tick_func = [this](absl::Time) -> intrinsic::icon::RealtimeStatus {
+    control_clock_->SleepFor(kTickDuration);
+    return intrinsic::icon::OkStatus();
+  };
+  // Re-create the synchronizer with the new read_func.
+  synchronizer_ = std::make_unique<ControlLoopSynchronizer>(
+      read_func, tick_func,
+      /*now=*/[this]() -> absl::Time { return fake_clock_registry_.Now(); },
+      /*sleep_for=*/[this](absl::Duration d) { control_clock_->SleepFor(d); },
+      thread_options, cycle_duration_, desired_phase_shift_);
+
+  ASSERT_OK(synchronizer_->LaunchThreads());
+  ASSERT_OK(synchronizer_->Start());
+
+  test_observer_->SleepFor(cycle_duration_ * kNumCycles);
+
+  const absl::Duration phase_error =
+      synchronizer_->CurrentPhaseShift() - desired_phase_shift_;
+  EXPECT_LT(absl::AbsDuration(phase_error), kPhaseErrorTolerance)
+      << "Phase error: " << phase_error;
+  // To keep up with the shorter external cycle, the control loop has to run
+  // faster, i.e. the accumulated correction is negative and amounts to the
+  // total clock mismatch.
+  const absl::Duration expected_cycle_correction =
+      -kClockRateMismatch * kNumCycles * cycle_duration_;
+  const absl::Duration cycle_correction = synchronizer_->CycleCorrection();
+  EXPECT_LT(cycle_correction, absl::ZeroDuration());
+  EXPECT_LT(absl::AbsDuration(cycle_correction - expected_cycle_correction),
+            kRelativeCorrectionTolerance *
+                absl::AbsDuration(expected_cycle_correction))
+      << "Cycle correction: " << cycle_correction
+      << " Expected: " << expected_cycle_correction;
+
+  // Reset before the lambdas' captured variables go out of scope.
+  synchronizer_.reset();
+}
+
 TEST_F(ControlLoopSynchronizerTest, ReportsFaultToReadFunction) {
   std::atomic<bool> fail_send = false;
   std::atomic<bool> fault_received = false;

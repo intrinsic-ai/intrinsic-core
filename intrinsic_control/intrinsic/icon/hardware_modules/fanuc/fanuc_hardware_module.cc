@@ -139,8 +139,11 @@ static constexpr int kCyclesUntilCheckingForStaleData = 50;
 
 // Precision of phase alignment needed for EnableMotion to proceed.
 constexpr absl::Duration kPhaseAlignmentPrecision = absl::Microseconds(100);
-// Time until phase alignment needs to reach kPhaseAlignmentPrecision.
-constexpr absl::Duration kPhaseAlignementTimeout = absl::Seconds(10);
+// Time until phase alignment needs to reach kPhaseAlignmentPrecision. With the
+// default PLL time constant of 500 ms and a 1000 ppm host clock slew (e.g.
+// chrony maxslewrate), settling into the 100 us window takes about 10 s, so
+// 15 s provides margin while staying well within ICON's 60 s request timeout.
+constexpr absl::Duration kPhaseAlignementTimeout = absl::Seconds(15);
 // Default phase shift between FANUC communication loop and ICON control loop. A
 // positive value means the ICON phase is later than FANUC phase.
 constexpr absl::Duration kDefaultDesiredPhaseShift = absl::Microseconds(200);
