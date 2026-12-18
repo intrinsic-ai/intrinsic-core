@@ -1493,6 +1493,7 @@ cc_test(
 filegroup(
     name = "fanuc_robots_core",
     srcs = [
+        "README.md",
         ":crx_10ia_hardware_module_type",
         ":crx_10ia_l_hardware_module_type",
         ":crx_20ia_l_hardware_module_type",
