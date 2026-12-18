@@ -16,7 +16,10 @@
 // and derives canonical service FQDNs from project IDs and Cloud Labels without hardcoded project lists.
 package labels
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // GCP Cloud Labels taxonomy constants matching http://go/intrinsic-cloud-labels
 // (provisioned in github.com/intrinsic-ai/infrastructure/blob/main/terraform/gcp/org/labels.tf).
@@ -73,6 +76,9 @@ func IsValidEnvironment(env string) bool {
 // Because GCP label values only permit [a-z0-9_-]{0,63} (no dots '.'), canonical FQDNs are
 // derived here from the http://go/intrinsic-cloud-labels environment and subcomponent values.
 func intrinsicAIDomain(prefix, env string) string {
+	if prefix == "" {
+		return ""
+	}
 	switch env {
 	case Prod:
 		return fmt.Sprintf("%s.intrinsic.ai", prefix)
@@ -114,27 +120,58 @@ func EquipmentDomain(env string) string {
 	}
 }
 
+// ivmProjectDomain resolves regional Cloud IVM compute projects (intrinsic-ivm-{na,eu,as})
+// to their <region>.ivm.intrinsic.ai ingress domains. IVM projects are compute projects without
+// a subcomponent label, so this check also applies when callers omit labels (projectLabels == nil).
+//
+// TODO(b/598568810): Remove this special handling once we have a long-term solution for discovering
+// custom project endpoints.
+func ivmProjectDomain(projectID string, projectLabels map[string]string) string {
+	if comp := projectLabels[LabelComponent]; comp != "" && comp != ComponentCompute {
+		return ""
+	}
+	if env := projectLabels[LabelEnvironment]; env != "" && env != Prod {
+		return ""
+	}
+	region, ok := strings.CutPrefix(projectID, "intrinsic-ivm-")
+	if !ok {
+		return ""
+	}
+	switch region {
+	case "na", "eu", "as":
+		return fmt.Sprintf("%s.ivm.intrinsic.ai", region)
+	default:
+		return ""
+	}
+}
+
 // ProjectDomain returns the canonical primary service domain for projectID given its GCP Cloud Labels
-// (http://go/intrinsic-cloud-labels). Global accounts, assets, and portal projects resolve to their
-// *.intrinsic.ai service domains when projectLabels["environment"] is valid; all other projects resolve
-// to www.endpoints.<projectID>.cloud.goog.
+// (http://go/intrinsic-cloud-labels). Global accounts, assets, devhub, and portal projects resolve to
+// their *.intrinsic.ai ingress domains (accounts*, assets*, developer*, and portal*) when
+// projectLabels["environment"] is valid; regional Cloud IVM compute projects (intrinsic-ivm-{na,eu,as})
+// resolve to <region>.ivm.intrinsic.ai; all other projects resolve to
+// www.endpoints.<projectID>.cloud.goog.
 func ProjectDomain(projectID string, projectLabels map[string]string) string {
 	if projectLabels[LabelComponent] == ComponentGlobal {
-		env := projectLabels[LabelEnvironment]
+		var prefix string
 		switch projectLabels[LabelSubcomponent] {
 		case SubcomponentAccounts:
-			if d := AccountsDomain(env); d != "" {
-				return d
-			}
+			prefix = "accounts"
 		case SubcomponentAssets:
-			if d := AssetsDomain(env); d != "" {
-				return d
-			}
+			prefix = "assets"
+		case SubcomponentDevhub:
+			prefix = "developer"
 		case SubcomponentPortal:
-			if d := PortalDomain(env); d != "" {
-				return d
-			}
+			// Portal cluster ingress (including observability endpoints such as /grafana/) is served on
+			// portal*.intrinsic.ai rather than the Flowstate UI domain returned by PortalDomain.
+			prefix = "portal"
 		}
+		if d := intrinsicAIDomain(prefix, projectLabels[LabelEnvironment]); d != "" {
+			return d
+		}
+	}
+	if d := ivmProjectDomain(projectID, projectLabels); d != "" {
+		return d
 	}
 	if projectID == "" {
 		return ""
