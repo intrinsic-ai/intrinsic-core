@@ -23,8 +23,8 @@
 #include <vector>
 
 #include "absl/algorithm/container.h"
-#include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
+#include "absl/container/linked_hash_map.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -258,7 +258,7 @@ absl::StatusOr<std::unique_ptr<MainLoop>> CreateIconMainLoopFromProto(
   // Try to attach to each hardware module.
   auto hardware_module_manager = std::make_unique<HardwareModuleManager>();
 
-  absl::flat_hash_map<std::string, intrinsic_proto::icon::HardwareConfig>
+  absl::linked_hash_map<std::string, intrinsic_proto::icon::HardwareConfig>
       hardware_module_name_to_config;
   for (const auto& hw_module_name : config.hardware_module_names()) {
     // Set default HardwareConfig.
@@ -286,14 +286,16 @@ absl::StatusOr<std::unique_ptr<MainLoop>> CreateIconMainLoopFromProto(
 
   // TODO(b/310639164): Reduce timeout back to 30 once we've made sim
   // startup faster and more reliable.
-  INTR_RETURN_IF_ERROR(ConnectToHardwareModules(
-      hardware_module_name_to_config, hardware_module_manager,
-      shared_memory_namespace, config.hardware_module_that_drives_clock(),
-      /*module_wait_timeout=*/absl::Seconds(120),
-      /*expected_control_period=*/intrinsic::fromHz(control_frequency_hz)));
-
+  INTR_ASSIGN_OR_RETURN(
+      std::string hardware_module_that_drives_clock,
+      ConnectToHardwareModules(
+          hardware_module_name_to_config, hardware_module_manager,
+          shared_memory_namespace, config.hardware_module_that_drives_clock(),
+          /*module_wait_timeout=*/absl::Seconds(120),
+          /*expected_control_period=*/fromHz(control_frequency_hz),
+          options.auto_adopt_clock_driver));
   MainLoop::ClockMode clock_mode = MainLoop::ClockMode::kInternalClock;
-  if (!config.hardware_module_that_drives_clock().empty()) {
+  if (!hardware_module_that_drives_clock.empty()) {
     clock_mode = MainLoop::ClockMode::kHardwareModuleDrivenClock;
   }
   auto service_collection_ptr = std::make_unique<ServiceCollection>(
@@ -308,19 +310,19 @@ absl::StatusOr<std::unique_ptr<MainLoop>> CreateIconMainLoopFromProto(
       config.control_frequency_hz(), hard_deadline, read_write_timeout, context,
       config.realtime_control_config(), std::move(service_collection_ptr),
       std::move(hardware_module_manager), default_logging_mode, clock_mode,
-      shared_memory_namespace, config.hardware_module_that_drives_clock(),
+      shared_memory_namespace, hardware_module_that_drives_clock,
       std::move(thread_options), !config.disable_malloc_guard());
 }
 
-absl::Status ConnectToHardwareModules(
-    const absl::flat_hash_map<std::string,
-                              intrinsic_proto::icon::HardwareConfig>&
+absl::StatusOr<std::string> ConnectToHardwareModules(
+    const absl::linked_hash_map<std::string,
+                                intrinsic_proto::icon::HardwareConfig>&
         hardware_module_name_to_config,
     std::unique_ptr<HardwareModuleManager>& hardware_module_manager,
     std::string_view shared_memory_namespace,
     std::string_view hardware_module_that_drives_clock,
-    absl::Duration module_wait_timeout,
-    intrinsic::Duration expected_control_period) {
+    absl::Duration module_wait_timeout, Duration expected_control_period,
+    bool auto_adopt_clock_driver) {
   if (!hardware_module_that_drives_clock.empty() &&
       !hardware_module_name_to_config.contains(
           hardware_module_that_drives_clock)) {
@@ -329,6 +331,8 @@ absl::Status ConnectToHardwareModules(
                      " was set to drive the clock but was not found in the set "
                      "of hardware modules."));
   }
+  std::string effective_clock_driver(hardware_module_that_drives_clock);
+  std::string clock_providing_hwm;
   for (const auto& [hw_module_name, hardware_config] :
        hardware_module_name_to_config) {
     INTR_ASSIGN_OR_RETURN(
@@ -353,8 +357,26 @@ absl::Status ConnectToHardwareModules(
                 kRealtimeClockUpdateInterfaceName)
             .status();
 
-    if (hw_module_name == hardware_module_that_drives_clock &&
-        !get_clock_status.ok()) {
+    if (get_clock_status.ok()) {
+      if (!clock_providing_hwm.empty()) {
+        return absl::InvalidArgumentError(absl::StrCat(
+            "Multiple hardware modules provide a clock interface ('",
+            clock_providing_hwm, "' and '", hw_module_name,
+            "'). Check your configuration to make sure only one hardware "
+            "module drives the clock."));
+      }
+      clock_providing_hwm = hw_module_name;
+    }
+
+    bool is_clock_driver = hw_module_name == hardware_module_that_drives_clock;
+    if (hardware_module_that_drives_clock.empty() && auto_adopt_clock_driver &&
+        get_clock_status.ok()) {
+      effective_clock_driver = hw_module_name;
+      is_clock_driver = true;
+      LOG(INFO) << "Auto-adopting clock driver hardware module '"
+                << hw_module_name << "'.";
+    }
+    if (is_clock_driver && !get_clock_status.ok()) {
       return absl::InvalidArgumentError(absl::StrCat(
           "Hardware module '", hw_module_name,
           "' is configured as clock driver, but does not provide "
@@ -362,8 +384,7 @@ absl::Status ConnectToHardwareModules(
           "the realtime control service and hardware module config agree on "
           "which hardware module drives the clock"));
     }
-    if (hw_module_name != hardware_module_that_drives_clock &&
-        get_clock_status.ok()) {
+    if (!is_clock_driver && get_clock_status.ok()) {
       return absl::InvalidArgumentError(absl::StrCat(
           "Hardware module '", hw_module_name,
           "' is *not* configured as clock driver, but provides a clock "
@@ -372,10 +393,18 @@ absl::Status ConnectToHardwareModules(
           "hardware module drives the clock"));
     }
     INTR_RETURN_IF_ERROR(hardware_module_manager->Add(
-        std::move(hw_module),
-        hw_module_name == hardware_module_that_drives_clock, hardware_config));
+        std::move(hw_module), is_clock_driver, hardware_config));
   }
-  return absl::OkStatus();
+  if (!effective_clock_driver.empty()) {
+    if (effective_clock_driver == hardware_module_that_drives_clock) {
+      LOG(INFO) << "Using configured clock driver hardware module '"
+                << effective_clock_driver << "'.";
+    }
+  } else {
+    LOG(INFO) << "No clock driver hardware module configured; using ICON "
+                 "internal clock.";
+  }
+  return effective_clock_driver;
 }
 
 absl::StatusOr<ServiceCollection> CreateServiceCollectionFromProto(

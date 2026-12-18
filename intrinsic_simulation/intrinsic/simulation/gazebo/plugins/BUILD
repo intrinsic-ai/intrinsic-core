@@ -204,6 +204,7 @@ cc_library(
         "//intrinsic_simulation/intrinsic/simulation/gazebo/components:ppr_component",
         "//intrinsic_simulation/intrinsic/simulation/gazebo/components:service_state_component",
         "//intrinsic_simulation/intrinsic/simulation/gazebo/components:service_state_component_register",
+        "@abseil-cpp//absl/algorithm:container",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/base:nullability",
         "@abseil-cpp//absl/container:flat_hash_map",

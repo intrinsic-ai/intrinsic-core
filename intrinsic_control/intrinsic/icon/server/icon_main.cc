@@ -209,6 +209,7 @@ absl::StatusOr<MainLoopConfiguration> ConfigurationFromResourceContext() {
     case intrinsic_proto::config::RuntimeContext::PHYSICS_SIM: {
       configuration.server_runtime_options.mode =
           intrinsic::icon::ServerRuntimeMode::kNonRealtime;
+      configuration.server_runtime_options.auto_adopt_clock_driver = true;
       break;
     }
     case intrinsic_proto::config::RuntimeContext::UNSPECIFIED:

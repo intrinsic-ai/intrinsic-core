@@ -19,7 +19,7 @@
 #include <string>
 #include <string_view>
 
-#include "absl/container/flat_hash_map.h"
+#include "absl/container/linked_hash_map.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
@@ -53,20 +53,39 @@ absl::StatusOr<ServiceCollection> CreateServiceCollectionFromProto(
     const intrinsic_proto::assets::v1::ResolvedDependency& intrinsic_runtime,
     bool use_runtime_asset_fallback = false);
 
-// This attempts to connect the real-time control layer with each hardware
-// module, making multiple attempts in case of a
-// failed connection until 'module_wait_timeout' is reached.
-// `hardware_module_name_to_config` is a map of hardware module names to their
-// configuration.
-absl::Status ConnectToHardwareModules(
-    const absl::flat_hash_map<std::string,
-                              intrinsic_proto::icon::HardwareConfig>&
+// Connects the real-time control layer with each hardware module in
+// `hardware_module_name_to_config` (in insertion order), making multiple
+// attempts in case of a failed connection until `module_wait_timeout` is
+// reached.
+//
+// Returns the effective clock-driving hardware module name (or an empty string
+// if ICON should run in `ClockMode::kInternalClock`):
+// - If `hardware_module_that_drives_clock` is non-empty (regardless of
+//   `auto_adopt_clock_driver`), verifies that it exists in
+//   `hardware_module_name_to_config` and is the only hardware module
+//   providing a `RealtimeClockUpdate` hardware interface, then returns its
+//   name.
+// - If `hardware_module_that_drives_clock` is empty and
+//   `auto_adopt_clock_driver` is true:
+//   - If there is exactly one hardware module that provides a
+//     `RealtimeClockUpdate` hardware interface, returns its name.
+//   - If there are zero such hardware modules, returns an empty string so ICON
+//     uses its internal clock (`ClockMode::kInternalClock`).
+//   - If there is more than one such hardware module, returns an error.
+// - If `hardware_module_that_drives_clock` is empty and
+//   `auto_adopt_clock_driver` is false, returns an empty string unless any
+//   hardware module provides a `RealtimeClockUpdate` interface (in which case
+//   an error is returned).
+absl::StatusOr<std::string> ConnectToHardwareModules(
+    const absl::linked_hash_map<std::string,
+                                intrinsic_proto::icon::HardwareConfig>&
         hardware_module_name_to_config,
     std::unique_ptr<HardwareModuleManager>& hardware_module_manager,
     std::string_view shared_memory_namespace,
     std::string_view hardware_module_that_drives_clock,
     absl::Duration module_wait_timeout,
-    intrinsic::Duration expected_control_period = intrinsic::ZeroDuration());
+    Duration expected_control_period = ZeroDuration(),
+    bool auto_adopt_clock_driver = false);
 
 absl::StatusOr<intrinsic_proto::icon::IconMainConfig>
 ApplyDeactivatedHardwareConfiguration(

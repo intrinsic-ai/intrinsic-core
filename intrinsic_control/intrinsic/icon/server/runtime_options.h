@@ -46,6 +46,10 @@ struct ServerRuntimeOptions {
   std::string plugin_dir;
   // Directory where runtime settings (i.e. speed override) are saved/loaded.
   std::string runtime_settings_dir = "/tmp/intrinsic_icon";
+  // If true, and if no clock-driving hardware module is configured, ICON adopts
+  // a connected hardware module that provides a RealtimeClock interface and
+  // runs in ClockMode::kHardwareModuleDrivenClock.
+  bool auto_adopt_clock_driver = false;
 };
 
 }  // namespace icon

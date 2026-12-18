@@ -27,6 +27,7 @@
 #include <variant>
 #include <vector>
 
+#include "absl/algorithm/container.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/container/flat_hash_set.h"
 #include "absl/flags/flag.h"
@@ -131,6 +132,88 @@ LookupHwmToIconMapping(const AssetInstancesClient& client) {
     }
   }
   return out;
+}
+
+// Returns true if `hwm_shm_name` is the first non-deactivated HWM in its
+// connecting ICON service's `hardware_module_names` list and that ICON service
+// has no configured or enabled active clock driver.
+//
+// Assumptions / preconditions:
+// - Each ICON service can have zero or one clock-driving HWM.
+// - Each HWM can be the clock driver for at most one ICON service.
+// - Only one ICON service may connect to each HWM.
+bool IsFirstActiveHwmAndNoActiveClockDriverExists(
+    const AssetInstancesClient& client, const absl::string_view hwm_shm_name) {
+  INTR_ASSIGN_OR_RETURN(
+      auto instances, client.ListHardwareDevicesAndServices(),
+      (_ << "Failed to list asset instances when checking clock driver "
+            "eligibility for '"
+         << hwm_shm_name << "'")
+          .LogWarning()
+          .With(intrinsic::Return(false)));
+
+  absl::flat_hash_set<std::string> hwms_that_drive_clock;
+  std::vector<intrinsic_proto::icon::IconMainConfig> icon_configs;
+  for (const auto& instance : instances) {
+    if (auto hwm_cfg = AssetInstancesClient::ExtractServiceConfig<
+            intrinsic_proto::icon::HardwareModuleConfig>(instance);
+        hwm_cfg.ok()) {
+      if (hwm_cfg->drives_realtime_clock()) {
+        const std::string& shm_name =
+            hwm_cfg->name().empty() ? instance.name() : hwm_cfg->name();
+        hwms_that_drive_clock.insert(shm_name);
+      }
+      continue;
+    }
+    if (auto icon_cfg = AssetInstancesClient::ExtractServiceConfig<
+            intrinsic_proto::icon::IconMainConfig>(instance);
+        icon_cfg.ok()) {
+      icon_configs.push_back(std::move(*icon_cfg));
+    }
+  }
+
+  for (const auto& icon_cfg : icon_configs) {
+    const auto& deactivated =
+        icon_cfg.deactivated_hardware_configuration().hardware_module_names();
+    auto is_deactivated = [&deactivated](absl::string_view name) {
+      return absl::c_contains(deactivated, name);
+    };
+
+    if (!absl::c_contains(icon_cfg.hardware_module_names(), hwm_shm_name) ||
+        is_deactivated(hwm_shm_name)) {
+      continue;
+    }
+
+    // If this ICON service already has a configured active clock driver, don't
+    // auto-select another one.
+    if (!icon_cfg.hardware_module_that_drives_clock().empty() &&
+        !is_deactivated(icon_cfg.hardware_module_that_drives_clock())) {
+      return false;
+    }
+
+    std::optional<absl::string_view> first_active_hwm;
+    for (const auto& name : icon_cfg.hardware_module_names()) {
+      if (is_deactivated(name)) {
+        // Skip deactivated HWMs.
+        continue;
+      }
+      if (hwms_that_drive_clock.contains(name)) {
+        // Here ICON has no active explicit clock driver, `hwm_shm_name` does
+        // not drive the clock, and another active HWM (`name`) already has
+        // `drives_realtime_clock` set. Do not auto-select a clock driver on
+        // `hwm_shm_name`: for this configuration to be valid, none of the
+        // remaining active HWMs may drive the clock and ICON must have
+        // `auto_adopt_clock_driver` enabled to adopt `name` (otherwise ICON
+        // rejects it during startup validation).
+        return false;
+      }
+      if (!first_active_hwm.has_value()) {
+        first_active_hwm = name;
+      }
+    }
+    return first_active_hwm == hwm_shm_name;
+  }
+  return false;
 }
 
 std::vector<gz::sim::Entity> FindEntitiesWithModelDataForWorldName(
@@ -441,7 +524,25 @@ SetupHardwareModule(
       icon::SharedMemoryManager::Create(shm_namespace, data.hwm_config.name()));
 
   // True for many HWMs, but not if a single server is connected to multiple
-  // HWMs (only one can drive the clock for each ICON server).
+  // HWMs (only one can drive the clock for each ICON server). Assumes:
+  // - Each ICON service can have zero or one clock-driving HWM.
+  // - Each HWM can be the clock driver for at most one ICON service.
+  // - Only one ICON service may connect to each HWM.
+  //
+  // If no active HWM is configured as clock driver for the ICON server that
+  // connects to this HWM, deterministically choose one in simulation so ICON
+  // inherits Gazebo's clock and runs lockstepped. `ConnectToHardwareModules` in
+  // intrinsic_control/intrinsic/icon/server/create_icon_main_loop.cc
+  // must deterministically choose the same HWM (the first active entry with a
+  // clock interface in `hardware_module_names` order when
+  // `auto_adopt_clock_driver` is enabled).
+  if (!data.hwm_config.drives_realtime_clock() &&
+      IsFirstActiveHwmAndNoActiveClockDriverExists(asset_instances_client,
+                                                   data.hwm_config.name())) {
+    LOG(INFO) << "[" << data.hwm_config.name()
+              << "] Auto-selecting as clock driver in simulation.";
+    data.hwm_config.set_drives_realtime_clock(true);
+  }
   if (data.hwm_config.drives_realtime_clock()) {
     INTR_ASSIGN_OR_RETURN(realtime_clock,
                           icon::RealtimeClock::Create(*shm_manager));
