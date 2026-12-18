@@ -76,7 +76,7 @@ google-cloud-firestore==2.27.0
 google-cloud-logging==3.15.0
 google-cloud-secret-manager==2.27.0
 google-cloud-storage==3.10.1
-google-genai==2.8.0
+google-genai==2.34.0
 googleapis-common-protos==1.73.1
 grafana-client==4.3.2
 grain==0.2.18
