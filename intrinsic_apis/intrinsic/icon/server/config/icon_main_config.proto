@@ -104,6 +104,9 @@ message IconMainConfig {
 
 
   // Enables tracing for this ICON instance. See go/intrinsic-icon-tracing
+  // TODO(b/598481006): Move the trace collector thread off the isolated
+  // realtime CPU core. When this field is set, each collector thread inherits
+  // the CPU affinity of its parent thread, even when tracing is paused.
   optional RealtimeTracingConfig realtime_tracing_config = 10;
 
   // Enables plugin loading for this ICON instance.
