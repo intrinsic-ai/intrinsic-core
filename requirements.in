@@ -103,7 +103,7 @@ lightning==2.4.0
 # Not a direct dependency, but dependency of several google packages.
 # Add for control over the dependency version to mitigate security issues.
 # Latest version compatible with google-cloud-aiplatform.
-litellm==1.85.7
+litellm==1.96.2
 locust==2.43.1
 lxml==5.4.0
 mcap==1.3.0
