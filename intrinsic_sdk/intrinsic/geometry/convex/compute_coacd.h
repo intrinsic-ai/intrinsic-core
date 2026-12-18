@@ -17,6 +17,7 @@
 
 #include <vector>
 
+#include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "intrinsic/geometry/api/geometry.h"
 
@@ -25,6 +26,11 @@ struct CoacdOptions {
   double threshold = 0.05;
   int max_convex_hull = -1;
 };
+
+// Returns InvalidArgument unless `options.threshold` is finite and in
+// [0.0, 1.0] and `options.max_convex_hull` is at least 1 or -1 (unlimited).
+// `ComputeCoacd` applies the same check.
+absl::Status ValidateCoacdOptions(const CoacdOptions& options);
 
 // Computes an approximate convex decomposition of the input geometry using the
 // CoACD algorithm.

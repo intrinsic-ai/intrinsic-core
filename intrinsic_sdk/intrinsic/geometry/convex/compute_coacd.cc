@@ -14,6 +14,7 @@
 
 #include "intrinsic/geometry/convex/compute_coacd.h"
 
+#include <cmath>
 #include <memory>
 #include <utility>
 #include <vector>
@@ -156,8 +157,11 @@ class ComputeCoacdFunctor {
   CoacdOptions options_;
 };
 
+}  // namespace
+
 absl::Status ValidateCoacdOptions(const CoacdOptions& options) {
-  if (options.threshold < 0.0 || options.threshold > 1.0) {
+  if (!std::isfinite(options.threshold) || options.threshold < 0.0 ||
+      options.threshold > 1.0) {
     return absl::InvalidArgumentError(absl::StrFormat(
         "threshold must be between 0.0 and 1.0 but %f was provided.",
         options.threshold));
@@ -170,8 +174,6 @@ absl::Status ValidateCoacdOptions(const CoacdOptions& options) {
   }
   return absl::OkStatus();
 }
-
-}  // namespace
 
 absl::StatusOr<std::vector<Geometry>> ComputeCoacd(
     const Geometry& geo, const CoacdOptions& options) {
