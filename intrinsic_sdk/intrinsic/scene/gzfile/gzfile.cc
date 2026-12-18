@@ -698,4 +698,15 @@ absl::Status GZFile::Flush() {
 
 void GZFile::ClearUpdates() { zip_unchange_all(archive_); }
 
+void GZFile::Discard() {
+  if (archive_ != nullptr) {
+    // Frees the archive and its source without writing anything.
+    zip_discard(archive_);
+  } else if (zip_source_ != nullptr) {
+    zip_source_free(zip_source_);
+  }
+  archive_ = nullptr;
+  zip_source_ = nullptr;
+}
+
 }  // namespace intrinsic

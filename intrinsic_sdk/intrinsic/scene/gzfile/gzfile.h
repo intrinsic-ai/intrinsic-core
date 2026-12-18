@@ -97,6 +97,11 @@ class GZFile {
   // Clears updates that have not been flushed yet.
   void ClearUpdates();
 
+  // Closes the file without writing updates that have not been flushed yet, so
+  // the file on disk is left as of the last Flush() (or not created, for a new
+  // file). The GZFile must not be used afterwards, except to destroy it.
+  void Discard();
+
  private:
   explicit GZFile(absl::string_view archive_path)
       : archive_path_(archive_path) {}
