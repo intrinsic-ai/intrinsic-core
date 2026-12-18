@@ -39,8 +39,10 @@ message SetPayloadParams {
         }
       }];
 
-  // Name of the ICON arm part to set the payload for. If not provided, the
-  // single arm part in the ICON instance is used.
+  // Optional robot arm part to set the payload for. If not provided, the single
+  // arm part in the ICON instance will be used. Must be specified if the ICON
+  // instance has multiple arm parts. When set, `get_footprint` and `preview`
+  // look up the arm part in the world instead of connecting to ICON.
   optional intrinsic_proto.world.ObjectReference arm_part = 3 [
     (intrinsic_proto.assets.field_metadata) = { is_icon2_position_part: true },
     (intrinsic_proto.icon.v1.field_metadata) = { resolved_at_runtime: "robot" }
