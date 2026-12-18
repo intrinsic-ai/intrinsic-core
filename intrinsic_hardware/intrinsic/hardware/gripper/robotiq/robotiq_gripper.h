@@ -202,14 +202,18 @@ class RobotiqGripper : public PinchGripperInterface {
 
   // Metadata of the most recent user command whose Modbus write succeeded.
   struct WrittenCommand {
+    uint64_t seq = 0;
     int64_t command_id = 0;
     uint8_t position = 0;
   };
 
-  // Sends a command to the gripper and updates the internal states.
-  absl::Status CommandAndUpdate(
-      const intrinsic_proto::gripper::PinchGripperCommand& command)
-      ABSL_LOCKS_EXCLUDED(channel_mutex_, config_mutex_, state_mutex_);
+  // State of the single in-flight blocking ExecuteCommand() call.
+  struct PendingBlockingCommand {
+    uint64_t seq = 0;
+    intrinsic_proto::gripper::PinchGripperCommand command;
+    std::optional<intrinsic_proto::gripper::PinchGripperStatus>
+        completed_status;
+  };
 
   // Converts the fields present in `command` to Robotiq hardware register
   // values without mutating any command state.
@@ -217,14 +221,15 @@ class RobotiqGripper : public PinchGripperInterface {
       const intrinsic_proto::gripper::PinchGripperCommand& command)
       ABSL_LOCKS_EXCLUDED(config_mutex_);
 
-  // Stages and writes a user command to the gripper, updating `command_` and
-  // `written_command_` only after the write succeeds. Returns
-  // `FailedPreconditionError` without writing if `Action::Active` is not set.
-  // Retries up to `kMaxNumRegisterReadWriteRetrials` times to handle
-  // occasional failures.
+  // Stages and writes a user command with sequence number `command_seq` to the
+  // gripper, updating `command_` and `written_command_` only after the write
+  // succeeds. Returns `FailedPreconditionError` without writing or advancing
+  // `latest_staged_command_seq_` if `Action::Active` is not set, and skips
+  // writing if a newer command sequence has already been staged. Retries up to
+  // `kMaxNumRegisterReadWriteRetrials` times to handle occasional failures.
   absl::Status SendCommand(
       const intrinsic_proto::gripper::PinchGripperCommand& command,
-      const HardwareCommandValues& hw_values)
+      const HardwareCommandValues& hw_values, uint64_t command_seq)
       ABSL_LOCKS_EXCLUDED(channel_mutex_);
 
   // Updates `command_.action` by setting `set_bits` and clearing `clear_bits`,
@@ -236,7 +241,7 @@ class RobotiqGripper : public PinchGripperInterface {
       ABSL_LOCKS_EXCLUDED(channel_mutex_);
 
   // Re-sends the most recently written user command as a keep-alive without
-  // re-enabling motion after Disable().
+  // advancing the command sequence or re-enabling motion after Disable().
   absl::Status ResendLastCommand() ABSL_LOCKS_EXCLUDED(channel_mutex_);
 
   // Locking invariant: `channel_mutex_`, `config_mutex_`, and `state_mutex_`
@@ -252,6 +257,7 @@ class RobotiqGripper : public PinchGripperInterface {
   std::unique_ptr<hardware::ModbusTcp> comm_interface_
       ABSL_GUARDED_BY(channel_mutex_);
   CommandRegisters command_ ABSL_GUARDED_BY(channel_mutex_) = {{0, 0, 0}};
+  uint64_t latest_staged_command_seq_ ABSL_GUARDED_BY(channel_mutex_) = 0;
   std::optional<WrittenCommand> written_command_
       ABSL_GUARDED_BY(channel_mutex_);
 
@@ -276,17 +282,22 @@ class RobotiqGripper : public PinchGripperInterface {
   // behaves like an impulse function at the Reset() event.
   bool has_been_reset_ ABSL_GUARDED_BY(state_mutex_) = false;
   bool reset_signal_sent_ ABSL_GUARDED_BY(state_mutex_) = false;
-  bool user_command_executed_ ABSL_GUARDED_BY(state_mutex_) = false;
-  // If true, then a caller has triggered ExecuteCommand with
-  // waiting_motion_stopped == true. This will block non-blocking calls to
-  // ExecuteCommand.
-  bool blocking_command_executing_ ABSL_GUARDED_BY(state_mutex_) = false;
+  // Next monotonic sequence number assigned to an accepted ExecuteCommand()
+  // call (starts at 1 so it exceeds the initial `latest_staged_command_seq_` of
+  // 0). Used to (1) verify in GetStatus() that a Modbus read started after the
+  // active blocking command's write succeeded, without relying on
+  // caller-supplied `command_id` uniqueness or non-zero values, and (2) skip
+  // stale in-flight writes in SendCommand().
+  uint64_t next_command_seq_ ABSL_GUARDED_BY(state_mutex_) = 1;
+  // Present if and only if a caller has an in-flight ExecuteCommand() with
+  // `waiting_motion_stopped == true`. While set, concurrent calls to
+  // ExecuteCommand() (blocking or non-blocking) are rejected. Only the owning
+  // ExecuteCommand() call populates and resets this optional (on every exit
+  // path); GetStatus() only fills `completed_status`.
+  std::optional<PendingBlockingCommand> pending_blocking_command_
+      ABSL_GUARDED_BY(state_mutex_);
   intrinsic_proto::gripper::PinchGripperPhysicalConfig config_
       ABSL_GUARDED_BY(config_mutex_);
-  intrinsic_proto::gripper::PinchGripperCommand last_gripper_command_
-      ABSL_GUARDED_BY(state_mutex_);
-  intrinsic_proto::gripper::PinchGripperStatus last_gripper_status_
-      ABSL_GUARDED_BY(state_mutex_);
   intrinsic::PubSub pubsub_;
   intrinsic::Publisher pub_;
   // If the configuration, provides a command topic, this field will be set with

@@ -54,15 +54,6 @@ using ::intrinsic::hardware::ModbusTcp;
 using ::intrinsic_proto::gripper::GenericPinchGripperCommunicationConfig;
 using ::intrinsic_proto::gripper::PinchGripperStatus;
 
-intrinsic_proto::gripper::PinchGripperCommand DefaultPinchGripperCommand() {
-  intrinsic_proto::gripper::PinchGripperCommand command;
-  command.set_command_id(absl::ToUnixSeconds(absl::Now()));
-  command.set_position_percentage(0.0);
-  command.set_velocity_percentage(0.0);
-  command.set_effort_percentage(0.0);
-  return command;
-}
-
 constexpr absl::Duration kHardwareSmallSleepDuration = absl::Milliseconds(200);
 
 struct WriteAttemptResult {
@@ -122,7 +113,6 @@ RobotiqGripper::RobotiqGripper(
       cyclic_routine_frequency_hz_(
           additional_config.cyclic_routine_frequency_hz()),
       status_topic_(additional_config.status_topic()),
-      last_gripper_command_(DefaultPinchGripperCommand()),
       pub_(pubsub_.CreatePublisher(status_topic_, TopicConfig()).value()) {
   if (additional_config.has_command_topic()) {
     // Set up pubsub listener for commands.
@@ -221,12 +211,26 @@ absl::Status RobotiqGripper::Reset() {
 absl::StatusOr<PinchGripperStatus> RobotiqGripper::ExecuteCommand(
     const intrinsic_proto::gripper::PinchGripperCommand& command,
     absl::Time deadline, bool waiting_motion_stopped) {
+  {
+    absl::MutexLock lock(state_mutex_);
+    if (!has_been_reset_) {
+      return absl::InternalError(
+          "Gripper has not been reset. Reset the gripper before sending "
+          "commands.");
+    }
+  }
+
+  INTR_ASSIGN_OR_RETURN(const HardwareCommandValues hw_values,
+                        ConvertCommandToHardwareValues(command));
+
+  uint64_t command_seq = 0;
   bool cyclic_was_running = false;
   {
     absl::MutexLock lock(state_mutex_);
     if (!has_been_reset_) {
       return absl::InternalError(
-          "Gripper has not been reset! Cannot execute command.");
+          "Gripper has not been reset. Reset the gripper before sending "
+          "commands.");
     }
 
     // Regardless of whether we are blocking or not, check whether another
@@ -236,28 +240,35 @@ absl::StatusOr<PinchGripperStatus> RobotiqGripper::ExecuteCommand(
     // execute, but it seems like a general anti-pattern if we're issuing
     // multiple commands to a single gripper at once. This can easily be
     // changed if we want to implement waiting behavior.
-    if (blocking_command_executing_) {
+    if (pending_blocking_command_.has_value()) {
       return absl::ResourceExhaustedError(
           "A blocking command is currently running.");
     }
 
+    command_seq = next_command_seq_++;
     if (waiting_motion_stopped) {
-      // We are blocking. Mark the boolean so other calls know a blocking call
-      // is executing.
-      blocking_command_executing_ = true;
+      // Record the single in-flight blocking command so concurrent calls are
+      // rejected and GetStatus() can only complete it from a post-write read
+      // matching `command_seq`.
+      pending_blocking_command_ = PendingBlockingCommand{
+          .seq = command_seq,
+          .command = command,
+          .completed_status = std::nullopt,
+      };
     }
-    user_command_executed_ = false;
     cyclic_was_running = cyclic_keep_alive_routine_running_;
   }
 
   absl::Cleanup clear_blocking = [this, waiting_motion_stopped]() {
     if (waiting_motion_stopped) {
       absl::MutexLock lock(state_mutex_);
-      blocking_command_executing_ = false;
+      pending_blocking_command_.reset();
     }
   };
 
-  INTR_RETURN_IF_ERROR(CommandAndUpdate(command));
+  // Send the received gripper command.
+  LOG(INFO) << "Received gripper command:\n" << command;
+  INTR_RETURN_IF_ERROR(SendCommand(command, hw_values, command_seq));
 
   bool cyclic_running = false;
   std::optional<PinchGripperStatus> completed_status;
@@ -267,22 +278,25 @@ absl::StatusOr<PinchGripperStatus> RobotiqGripper::ExecuteCommand(
     absl::MutexLock lock(state_mutex_);
     cyclic_running = cyclic_was_running || cyclic_keep_alive_routine_running_;
     if (waiting_motion_stopped && cyclic_running) {
-      // Wait for the execution to terminate (i.e. user_command_executed_ flag
-      // being set in the GetStatus() function) or for a time-out.
+      // Wait for the execution to terminate (i.e. GetStatus() observing a
+      // post-write status matching `command_seq` and `position_echo`) or for a
+      // time-out.
       const absl::Time start = absl::Now();
-      const auto is_done = [this]() ABSL_EXCLUSIVE_LOCKS_REQUIRED(
-                               state_mutex_) {
-        return user_command_executed_ || !cyclic_keep_alive_routine_running_;
-      };
+      const auto is_done =
+          [this]() ABSL_EXCLUSIVE_LOCKS_REQUIRED(state_mutex_) {
+            return pending_blocking_command_->completed_status.has_value() ||
+                   !cyclic_keep_alive_routine_running_;
+          };
       const bool signaled =
           state_mutex_.AwaitWithDeadline(absl::Condition(&is_done), deadline);
       lock_duration = absl::Now() - start;
-      if (user_command_executed_) {
-        completed_status = last_gripper_status_;
+      if (pending_blocking_command_->completed_status.has_value()) {
+        completed_status =
+            std::move(pending_blocking_command_->completed_status);
       } else if (!signaled) {
         timed_out = true;
       }
-      blocking_command_executing_ = false;
+      pending_blocking_command_.reset();
       std::move(clear_blocking).Cancel();
     }
   }
@@ -291,7 +305,7 @@ absl::StatusOr<PinchGripperStatus> RobotiqGripper::ExecuteCommand(
     if (completed_status.has_value()) {
       LOG(INFO)
           << "Returning from RobotiqGripper::ExecuteCommand() on `command`:\n"
-          << command << "\n with `last_gripper_status_`:\n"
+          << command << "\n with `status`:\n"
           << *completed_status;
       return *completed_status;
     }
@@ -311,19 +325,6 @@ absl::StatusOr<PinchGripperStatus> RobotiqGripper::ExecuteCommand(
                "GetStatus() with return value:\n"
             << pinch_gripper_status;
   return pinch_gripper_status;
-}
-
-absl::Status RobotiqGripper::CommandAndUpdate(
-    const intrinsic_proto::gripper::PinchGripperCommand& command) {
-  // Send the received gripper command.
-  LOG(INFO) << "Received gripper command:\n" << command;
-  INTR_ASSIGN_OR_RETURN(const HardwareCommandValues hw_values,
-                        ConvertCommandToHardwareValues(command));
-  {
-    absl::MutexLock lock(state_mutex_);
-    last_gripper_command_ = command;
-  }
-  return SendCommand(command, hw_values);
 }
 
 absl::StatusOr<RobotiqGripper::HardwareCommandValues>
@@ -385,7 +386,7 @@ RobotiqGripper::ConvertCommandToHardwareValues(
 
 absl::Status RobotiqGripper::SendCommand(
     const intrinsic_proto::gripper::PinchGripperCommand& command,
-    const HardwareCommandValues& hw_values) {
+    const HardwareCommandValues& hw_values, const uint64_t command_seq) {
   VLOG(1) << "Sending gripper command:\n" << command;
   return WriteWithRetries([&]() -> WriteAttemptResult {
     absl::MutexLock lock(channel_mutex_);
@@ -398,6 +399,12 @@ absl::Status RobotiqGripper::SendCommand(
                   "Gripper is not enabled; cannot execute command."),
               .retryable = false};
     }
+    if (command_seq < latest_staged_command_seq_) {
+      // A newer command has already superseded this one (e.g. a concurrent
+      // non-blocking command arrived after this one was queued).
+      return {.status = absl::OkStatus(), .retryable = false};
+    }
+    latest_staged_command_seq_ = command_seq;
 
     CommandRegisters staged = command_;
     if (hw_values.position.has_value()) {
@@ -415,6 +422,7 @@ absl::Status RobotiqGripper::SendCommand(
     if (write_status.ok()) {
       command_ = staged;
       written_command_ = WrittenCommand{
+          .seq = command_seq,
           .command_id = command.command_id(),
           .position = staged.position,
       };
@@ -632,23 +640,24 @@ absl::StatusOr<PinchGripperStatus> RobotiqGripper::GetStatus() {
       reset_signal_sent_ = false;
     }
 
-    last_gripper_status_ = status;
-    if (!user_command_executed_ && read_raw_status.faults == 0 &&
-        gripper_enabled && activation_complete && !in_motion &&
-        (last_gripper_status_.command_id() ==
-         last_gripper_command_.command_id())) {
-      user_command_executed_ = true;
-      completed_command_for_log = last_gripper_command_;
+    if (pending_blocking_command_.has_value() &&
+        !pending_blocking_command_->completed_status.has_value() &&
+        position_echo_matches &&
+        written_command->seq == pending_blocking_command_->seq &&
+        read_raw_status.faults == 0 && gripper_enabled && activation_complete &&
+        !in_motion) {
+      pending_blocking_command_->completed_status = status;
+      completed_command_for_log = pending_blocking_command_->command;
     }
   }
 
   if (completed_command_for_log.has_value()) {
-    LOG(INFO)
-        << "RobotiqGripper::GetStatus(): user_command_executed_ is changing "
-           "value to true, with `last_gripper_command_`:\n"
-        << *completed_command_for_log << "\n `last_gripper_status_`:\n"
-        << status << "\n `status_string`:\n"
-        << status_string;
+    LOG(INFO) << "RobotiqGripper::GetStatus(): active command completed "
+                 "(seq="
+              << written_command->seq << "), with `command`:\n"
+              << *completed_command_for_log << "\n `status`:\n"
+              << status << "\n `status_string`:\n"
+              << status_string;
   }
 
   if (need_reset) {
