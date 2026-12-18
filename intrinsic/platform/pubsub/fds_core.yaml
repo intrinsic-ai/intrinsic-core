@@ -147,6 +147,7 @@ kind: ConfigMap
 metadata:
   name: zenoh-router-config{{ .Values.testonly_name_suffix }}
 data:
+  # LINT.IfChange(zenoh_router_config_core)
   {{ if not .Values.feature_options.disable_zenoh_storage }}
   zenoh-router-config.json: |
     {
@@ -333,6 +334,7 @@ data:
       }
     }
   {{ end }}
+  # LINT.ThenChange(//intrinsic_sdk/intrinsic/platform/pubsub/integration_tests/workcell_traffic/chart_values.py)
 ---
 apiVersion: v1
 kind: Service
