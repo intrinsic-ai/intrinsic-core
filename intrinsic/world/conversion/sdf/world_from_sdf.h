@@ -294,6 +294,11 @@ class WorldFromSdf {
   absl::Status BypassFixedInModelJoint(JointEntityId joint_id);
 };
 
+// Sets the alias of every non-empty, unaliased model collections entity with a
+// non-empty `local_name` so that models can be referenced by name in
+// ObjectWorld.
+absl::Status SetDefaultModelAliases(World* world);
+
 }  // namespace sdf
 }  // namespace intrinsic
 

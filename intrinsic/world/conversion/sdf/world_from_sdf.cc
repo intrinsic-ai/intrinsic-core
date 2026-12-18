@@ -25,6 +25,8 @@
 #include <vector>
 
 #include "absl/cleanup/cleanup.h"
+#include "absl/container/flat_hash_map.h"
+#include "absl/container/flat_hash_set.h"
 #include "absl/log/check.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
@@ -1399,6 +1401,82 @@ absl::StatusOr<ProjectorEntityId> WorldFromSdf::ParseProjector(
   projector_component->SetTexture(texture);
 
   return projector_id;
+}
+
+absl::Status SetDefaultModelAliases(World* world) {
+  INTR_RET_CHECK(world != nullptr);
+  absl::flat_hash_set<std::string> used_aliases;
+  for (const EntityId entity_id : world->GetEntityIds()) {
+    INTR_ASSIGN_OR_RETURN(const WorldEntity* entity,
+                          world->GetEntityById(entity_id));
+    if (!entity->GetAlias().empty()) {
+      used_aliases.insert(entity->GetAlias());
+    }
+  }
+
+  absl::flat_hash_map<std::string, int> name_counts;
+  std::vector<CollectionsEntityId> candidate_ids;
+  for (const CollectionsEntityId collections_id :
+       world->GetTypedEntityIds<CollectionsComponentType>()) {
+    INTR_ASSIGN_OR_RETURN(const WorldEntity* entity,
+                          world->GetEntityById(collections_id));
+    INTR_ASSIGN_OR_RETURN(const CollectionsComponent* collection,
+                          entity->GetComponent<CollectionsComponent>());
+    if (collection->GetAllCollectionMembers().empty() ||
+        entity->GetLocalName().empty()) {
+      continue;
+    }
+    ++name_counts[entity->GetLocalName()];
+    if (entity->GetAlias().empty()) {
+      candidate_ids.push_back(collections_id);
+    }
+  }
+
+  std::vector<std::pair<CollectionsEntityId, std::string>> planned_assignments;
+  planned_assignments.reserve(candidate_ids.size());
+  for (const CollectionsEntityId collections_id : candidate_ids) {
+    INTR_ASSIGN_OR_RETURN(const WorldEntity* entity,
+                          world->GetEntityById(collections_id));
+    const std::string local_name = entity->GetLocalName();
+    std::string alias;
+    if (auto it = name_counts.find(local_name);
+        it != name_counts.end() && it->second == 1) {
+      alias = local_name;
+    } else if (entity->GetLabels().size() == 1) {
+      alias = entity->GetLabels().begin()->value();
+    } else {
+      return absl::InvalidArgumentError(absl::Substitute(
+          "Cannot assign default alias for model '$0' (entity id $1): "
+          "duplicate local name and expected 1 label, got $2.",
+          local_name, collections_id.value(), entity->GetLabels().size()));
+    }
+    if (alias.empty()) {
+      return absl::InvalidArgumentError(absl::Substitute(
+          "Cannot assign empty default alias for model '$0' (entity id $1).",
+          local_name, collections_id.value()));
+    }
+    if (!used_aliases.insert(alias).second) {
+      return absl::InvalidArgumentError(absl::Substitute(
+          "Cannot assign default alias '$0' for model '$1' (entity id $2): "
+          "Alias already exists.",
+          alias, local_name, collections_id.value()));
+    }
+    planned_assignments.emplace_back(collections_id, std::move(alias));
+  }
+
+  std::vector<CollectionsEntityId> applied_ids;
+  applied_ids.reserve(planned_assignments.size());
+  for (const auto& [collections_id, alias] : planned_assignments) {
+    if (absl::Status status = world->SetAlias(collections_id, alias);
+        !status.ok()) {
+      for (const CollectionsEntityId applied_id : applied_ids) {
+        world->SetAlias(applied_id, "").IgnoreError();
+      }
+      return status;
+    }
+    applied_ids.push_back(collections_id);
+  }
+  return absl::OkStatus();
 }
 
 }  // namespace sdf
