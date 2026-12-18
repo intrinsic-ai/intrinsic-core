@@ -1,0 +1,80 @@
+// Copyright 2026 Intrinsic Innovation LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto3";
+
+package intrinsic_proto.force;
+
+import "intrinsic/icon/proto/v1/condition_types.proto";
+
+option go_package = "intrinsic/icon/control/primitives/force_control/proto/conditions_go_proto";
+
+// A condition to check before transitioning to the next state.
+//
+// These ConditionPrimitives represent ready-to-use ICON conditions.
+message ConditionPrimitive {
+  message InContact {}
+  message ForceReached {}
+  message Timeout {
+    double timeout_seconds = 1;
+  }
+  message LatchDetected {
+    // If the displacement of the TCP position is lower than
+    // `minimum_displacement_m` in the last second this condition is satisfied.
+    // The default value is 1 mm.
+    optional double minimum_displacement_m = 1;
+  }
+  message CartesianTargetReached {
+    enum Mode {
+      UNSET = 0;
+      // The robot tool reached the desired reference position.
+      POSITION = 1;
+      // The robot tool reached the desired reference orientation.
+      ORIENTATION = 2;
+      // The robot tool reached the desired reference position and orientation.
+      POSITION_AND_ORIENTATION = 3;
+    }
+    // The mode of the condition.
+    Mode mode = 1;
+    // The condition is satisfied if the position error is lower than
+    // `position_error_threshold_m`. The default value is 1 mm.
+    optional double position_error_threshold_m = 2;
+    // The condition is satisfied if the orientation error is lower than
+    // `orientation_error_threshold_rad`. The default value is 3 degrees.
+    optional double orientation_error_threshold_rad = 3;
+  }
+
+  oneof condition {
+    // Custom condition based on ICON state variables.
+    icon.v1.Condition icon_condition = 1;
+
+    // The robot is in contact with the environment. This is determined by
+    // checking the force at the tool frame. It does not ensure that the robot
+    // reached the contact force.
+    InContact in_contact = 2;
+
+    // The robot reached the desired force at the tool frame in all directions.
+    ForceReached force_reached = 3;
+
+    // The action timed out.
+    Timeout timeout = 4;
+
+    // The robot moved into a latch and does not move anymore.
+    LatchDetected latch_detected = 5;
+
+    // The robot reached the desired Cartesian target. This is only supported
+    // for the AlignRotationWithFrame primitive.
+    CartesianTargetReached cartesian_target_reached = 6;
+  }
+}

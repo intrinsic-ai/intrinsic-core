@@ -1,0 +1,43 @@
+// Copyright 2026 Intrinsic Innovation LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto3";
+
+package intrinsic_proto.manipulation.skills;
+
+option go_package = "intrinsic/manipulation/skills/force/force_skill_params_go_proto";
+
+// Common parameters shared across force control skills.
+message ForceSkillParams {
+  // If set to true, enables real-time instability detection during force
+  // control. If instability is detected, execution stops and transitions to an
+  // error state.
+  bool enable_instability_detection = 1;
+
+  reserved 2;
+  reserved "instability_detection_confidence_level";
+
+  // The required confidence value in [0, 1] to classify a motion as unstable.
+  // When instability detection is enabled, execution halts and transitions to
+  // an error state if the detector's confidence exceeds this threshold.
+  //
+  // This corresponds to the value of the `wrench_instability_index` signal
+  // (monitored in the oscilloscope) beyond which motion will be considered
+  // unstable.
+  //
+  // Lower values (e.g., 0.2) increase detection sensitivity, halting on weak
+  // indications of instability, while higher values (e.g., 0.8) require greater
+  // confidence before triggering. Default value is 0.7.
+  optional double instability_detection_confidence_threshold = 3;
+}

@@ -77,6 +77,27 @@ go_proto_library(
     protos = [":contact_stiffness_proto"],
 )
 
+proto_library(
+    name = "force_skill_params_proto",
+    srcs = ["force_skill_params.proto"],
+)
+
+cc_proto_library(
+    name = "force_skill_params_cc_proto",
+    deps = [":force_skill_params_proto"],
+)
+
+go_proto_library(
+    name = "force_skill_params_go_proto",
+    importpath = "intrinsic/manipulation/skills/force/force_skill_params_go_proto",
+    protos = [":force_skill_params_proto"],
+)
+
+py_proto_library(
+    name = "force_skill_params_py_pb2",
+    deps = [":force_skill_params_proto"],
+)
+
 cc_proto_library(
     name = "insert_with_pattern_search_cc_proto",
     deps = [":insert_with_pattern_search_proto"],

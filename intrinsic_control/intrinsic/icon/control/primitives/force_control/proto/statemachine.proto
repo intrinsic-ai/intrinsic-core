@@ -1,0 +1,142 @@
+// Copyright 2026 Intrinsic Innovation LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto3";
+
+package intrinsic_proto.force;
+
+import "intrinsic/icon/control/primitives/force_control/proto/conditions.proto";
+import "intrinsic/icon/control/primitives/force_control/proto/force_primitives.proto";
+
+option go_package = "intrinsic/icon/control/primitives/force_control/proto/statemachine_go_proto";
+
+// Defines a transition between two states.
+message Transition {
+  // An error during state machine execution.
+  message Error {
+    string error_message = 1;
+    // The error code of the error. Use values between 10100 and 10110.
+    //
+    // If set, the skill will return an extended status with the given error
+    // code.
+    optional int64 error_code = 2;
+  }
+
+  // The final state. Every state machine needs to transition to the final
+  // state.
+  message FinalState {}
+
+  // The  state to transition to.
+  oneof to_state_oneof {
+    // The name of the state to transition to.
+    string to_state = 1;
+
+    // The final state.
+    FinalState to_final_state = 2;
+
+    // End the execution with an error.
+    Error to_error = 4;
+  }
+
+  // The condition to check before transitioning to the next state.
+  force.ConditionPrimitive condition = 3;
+
+  // An optional user-specifiable identifier for the transition, used to
+  // attach external callbacks or listeners.
+  optional string name = 5;
+}
+
+// Defines a state in the state machine. A state has a force primitive and
+// a list of transitions to other states. The force primitive is executed until
+// one of its transition conditions is met. Every state is one ICON action.
+
+// Example of a state that is compliant in x direction and applies a
+// force in the z direction and transitions to the final state after 3 seconds:
+// ```textproto
+//   states: {
+//     name: "start"
+//     force_primitive: {
+//       apply_force: {
+//         # Minimize the force in X direction to align the gripper with the
+//         # grasped object. For a compliant grasp, this force needs to be
+//         # explicitly set.
+//         forces: {
+//           direction: {
+//             axis: X
+//           }
+//           force: 0
+//         }
+//         forces: {
+//           direction: {
+//             axis: Z
+//           }
+//           force: 3  # Apply a small force in Z direction.
+//         }
+//       }
+//     }
+//     transitions: {
+//       to_final_state: {}
+//       condition: {
+//         timeout: {
+//           timeout_seconds: 3
+//         }
+//       }
+//     }
+//   }
+// ```
+message State {
+  string name = 1;
+  force.AllForcePrimitives force_primitive = 2;
+  repeated Transition transitions = 3;
+}
+
+// Defines a state machine.
+// Example of a state machine consisting of a single state that retrieves a gear
+// inserted on a pin. It pulls the gripper in the negative z direction while
+// oscillating the gripper around the z-axis to ease the retrieval:
+// ```textproto
+//   states: {
+//     name: "start"
+//     force_primitive: {
+//       push: {
+//         motion_direction: {
+//           axis: MINUS_Z
+//         }
+//         push_force: 30
+//         rotational_oscillation: {
+//           frequency: 0.2
+//           amplitude: 0.15
+//         }
+//         controller_params: {
+//           rotational_stiffness: 0
+//           translational_stiffness: 10
+//         }
+//       }
+//     }
+//     transitions: {
+//       to_final_state: {}
+//       condition: {
+//         timeout: {
+//           timeout_seconds: 4
+//         }
+//       }
+//     }
+//   }
+// ```
+message StateMachine {
+  // The states of the state machine.
+  repeated State states = 1;
+  // The name of the first state to execute.
+  string start_state = 2;
+}

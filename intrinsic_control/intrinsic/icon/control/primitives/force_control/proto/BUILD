@@ -59,3 +59,38 @@ cc_proto_library(
     name = "force_primitives_cc_proto",
     deps = [":force_primitives_proto"],
 )
+
+proto_library(
+    name = "statemachine_proto",
+    srcs = ["statemachine.proto"],
+    deps = [
+        ":conditions_proto",
+        ":force_primitives_proto",
+    ],
+)
+
+py_proto_library(
+    name = "statemachine_py_pb2",
+    deps = [":statemachine_proto"],
+)
+
+cc_proto_library(
+    name = "statemachine_cc_proto",
+    deps = [":statemachine_proto"],
+)
+
+proto_library(
+    name = "conditions_proto",
+    srcs = ["conditions.proto"],
+    deps = ["@intrinsic_apis//intrinsic/icon/proto/v1:condition_types_proto"],
+)
+
+py_proto_library(
+    name = "conditions_py_pb2",
+    deps = [":conditions_proto"],
+)
+
+cc_proto_library(
+    name = "conditions_cc_proto",
+    deps = [":conditions_proto"],
+)

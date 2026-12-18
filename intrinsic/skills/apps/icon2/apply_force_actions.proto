@@ -1,0 +1,212 @@
+// Copyright 2026 Intrinsic Innovation LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto3";
+
+package intrinsic_proto.skills;
+
+import "intrinsic/assets/proto/field_metadata.proto";
+import "intrinsic/assets/proto/v1/resolved_dependency.proto";
+import "intrinsic/icon/control/primitives/force_control/proto/statemachine.proto";
+import "intrinsic/icon/proto/v1/field_metadata.proto";
+import "intrinsic/manipulation/skills/force/contact_stiffness.proto";
+import "intrinsic/manipulation/skills/force/force_skill_params.proto";
+import "intrinsic/world/proto/object_world_refs.proto";
+
+option go_package = "intrinsic/skills/apps/icon2/apply_force_actions_go_proto";
+
+// Parameters for the ApplyForceActions skill. The skill executes a
+// state machine of ICON actions which can be parameterized with force
+// primitives.
+message ApplyForceActionsParams {
+  // The robot ICON service to use.
+  intrinsic_proto.assets.v1.ResolvedDependency robot = 7
+      [(intrinsic_proto.assets.field_metadata).dependency = {
+        requires: "grpc://intrinsic_proto.icon.v1.IconApi",
+        skill_annotations: {
+          // Lets `GetFootprint` query the ICON config to resolve the arm's
+          // kinematic object if `arm_part` is not set. This is safe because
+          // `GetFootprint` only reads the ICON config and `Preview` is a no-op.
+          always_provide_connection_info: true
+          fallback_manifest_dependency_key: "robot"
+        }
+      }];
+
+  // Optional robot arm part to control. Only needed if the ICON instance has
+  // multiple arm parts.
+  optional intrinsic_proto.world.ObjectReference arm_part = 8 [
+    (intrinsic_proto.assets.field_metadata) = { is_icon2_position_part: true },
+    (intrinsic_proto.icon.v1.field_metadata) = { resolved_at_runtime: "robot" }
+  ];
+
+  // Optional name of the ICON force-torque sensor part to use. Only needed if
+  // the ICON instance has multiple force-torque sensor parts. If not provided,
+  // the single `HalForceTorqueSensorPart` in the ICON instance is used.
+  optional string force_torque_sensor_part = 9;
+
+  // The TCP of the robot tool.
+  world.TransformNodeReference tool = 1;
+
+  // All forces used in this skill are expressed in the task frame. The task
+  // frame has to be constant during the execution of the skill.
+  // Example of a task frame named "gear_left", part of the nest_board object:
+  // ```textproto
+  // tool: {
+  //   by_name: {
+  //     frame: {
+  //       object_name: "nest_board"
+  //       frame_name: "gear_left"
+  //     }
+  //   }
+  // }
+  // ```
+  world.TransformNodeReference task_frame = 5;
+
+  // The force control actions and transitions to execute. At the beginning of
+  // every state machine the force torque sensor is tared. Every state machine
+  // needs to transition to the final state.
+  // Example of a state machine to insert a gear onto a pin. The robot is
+  // initially above the pin, and has a slight offset in X. The skill move the
+  // robot down until it is in contact with the pin, then align the gear's hole
+  // with the pin, rotate the robot until it is aligned with the hole, and
+  // finally push the gear onto the pin.
+  // ```textproto
+  // actions: {
+  //   states: {
+  //     name: "move_down"
+  //     force_primitive: {
+  //       # push down until the gear is in contact with the pin
+  //       make_contact: {
+  //         motion_direction: {
+  //           axis: Z
+  //         }
+  //         max_contact_force: 5
+  //       }
+  //     }
+  //     transitions: {
+  //       to_state: "align_with_hole"
+  //       condition: {
+  //         in_contact: {}
+  //       }
+  //     }
+  //   }
+  //   states: {
+  //     # apply a force in X and Z direction to align the gear's hole with the
+  //     # pin.
+  //     name: "align_with_hole"
+  //     force_primitive: {
+  //       apply_force: {
+  //         forces: {
+  //           direction: {
+  //             axis: Z
+  //           }
+  //           force: 3
+  //         }
+  //         forces: {
+  //           direction: {
+  //             axis: X
+  //           }
+  //           force: 5
+  //         }
+  //       }
+  //     }
+  //     transitions: {
+  //       to_state: "rotate"
+  //       condition: {
+  //         force_reached: {}
+  //       }
+  //     }
+  //   }
+  //   states: {
+  //     # aligns the gear's hole with the pin. The robot is rotated around the
+  //     # task frame z axis until the gear's hole is aligned with the pin.
+  //     name: "rotate"
+  //     force_primitive: {
+  //       align_rotation_with_frame: {
+  //         reference_frame: {
+  //           task_frame: {}
+  //         }
+  //         force: {
+  //           direction: {
+  //             vector: {
+  //               x: 1
+  //               z: 2
+  //             }
+  //           }
+  //           force: 10
+  //         }
+  //         controller_params: {
+  //           rotational_stiffness_rx: 50
+  //           rotational_stiffness_ry: 50
+  //         }
+  //       }
+  //     }
+  //     transitions: {
+  //       to_state: "push"
+  //       condition: {
+  //         latch_detected: {
+  //           minimum_displacement_m: 0.002
+  //         }
+  //       }
+  //     }
+  //   }
+  //   states: {
+  //     # pushes the gears to insert the pin.
+  //     name: "push"
+  //     force_primitive: {
+  //       push: {
+  //         motion_direction: {
+  //           axis: Z
+  //         }
+  //         push_force: 20
+  //         # The rotational_oscillation is used for the gear insertion, to
+  //         # avoid that the teeth of the gears block one another.
+  //         rotational_oscillation: {
+  //           frequency: 0.5
+  //           amplitude: 0.15
+  //         }
+  //         controller_params: {
+  //           rotational_stiffness: 0
+  //           translational_stiffness: 0
+  //         }
+  //       }
+  //     }
+  //     transitions: {
+  //       to_final_state: {}
+  //       condition: {
+  //         timeout: {
+  //           timeout_seconds: 5
+  //         }
+  //       }
+  //     }
+  //   }
+  //   start_state: "move_down"
+  // }
+  // ```
+  force.StateMachine actions = 2;
+
+  // The stiffness of the environment. Constant for all force actions.
+  // Example of medium stiffness defined as a constant:
+  // ```textproto
+  // environment_stiffness: {
+  //   default_contact_stiffness: CONTACT_STIFFNESS_MEDIUM
+  // }
+  // ```
+  manipulation.skills.ContactStiffnessParams environment_stiffness = 4;
+
+  // General execution parameters shared across force control skills.
+  manipulation.skills.ForceSkillParams configuration = 6;
+
+  reserved 3;
+}

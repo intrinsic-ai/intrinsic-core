@@ -1,0 +1,137 @@
+# proto-file: intrinsic/skills/proto/skill_manifest.proto
+# proto-message: SkillManifest
+
+# Copyright 2026 Intrinsic Innovation LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+
+id {
+  package: "ai.intrinsic"
+  name: "apply_force_actions"
+}
+display_name: "Apply force actions"
+vendor {
+  display_name: "Intrinsic"
+}
+documentation {
+  description:
+    "Executes a sequence of force primitives in ICON. This allows the creation "
+    "of custom force control behaviours, for example specific insertion "
+    "routines.\n"
+    "The skill takes a list of actions which defines the behaviour of the skill. "
+    "The actions can be arranged in a state-machine by specifying transitions "
+    "between the actions. Transitions target another action or the final state "
+    "which stops the motion. Every action must have a unique name that has to "
+    "be defined and is used when defining the transitions.\n\n"
+    "Every action uses one force primitive. These primitives are small "
+    "reusable force control behaviours, for example `Apply force` or `Make "
+    "contact`. These primitives have only a small set of parameters to make "
+    "them easy to use, but complex routines can be created by connecting them."
+    "\n\n"
+    "The transition between two actions is triggered by a `Condition`. There "
+    "are some ready-to-use conditions available like `In contact`, `Force "
+    "reached`, `Timeout` and `Latch detected`."
+}
+extended_documentation: {
+  prerequisites:
+    "The robot tool must be in freespace at the beginning of the skill "
+    "execution, it should not be in contact with the environment."
+  usage_example:
+    "### Tilt insertion\n\n"
+    "Tilt insertion is a common and robust insertion routine. The robot "
+    "first approaches the target at a tilted angle, and then aligns the "
+    "workpiece with the insertion target. Here is an example with a gear and a "
+    "pin:\n\n"
+    "<div style={{textAlign: 'center'}}>\n"
+    "![](/img/guides/apply_force_actions/step_1.jpg)"
+    "![](/img/guides/apply_force_actions/step_2.jpg)\n\n"
+    "</div>\n"
+    "The gear is positioned slightly tilted above the pin using the `Move "
+    "robot` skill. Afterwards the `Apply force actions` skill is called with a "
+    "sequence of primitives: The first primitive is `Make contact` and it "
+    "moves the gear down until it is in contact with the pin. \n\n"
+    "<div style={{textAlign: 'center'}}>\n"
+    "![](/img/guides/apply_force_actions/step_3.jpg)"
+    "![](/img/guides/apply_force_actions/step_4.jpg)\n"
+    "</div>\n\n"
+    "Afterwards the `ApplyForce` primitive is used to properly align the gear "
+    "and the pin. This is done by applying a force downwards and to the right "
+    "until the desired force is reached. In the last step the `Align rotation "
+    "with frame` primitive is used to rotate the gear until it is aligned with "
+    "the pin. During the rotation a downwards force is applied to insert the "
+    "grear.\n\n"
+    "<div style={{textAlign: 'center'}}>\n"
+    "![](/img/guides/apply_force_actions/step_5.jpg)\n\n"
+    "</div>\n\n"
+    "The insertion ends when the robot does not move anymore which can be "
+    "detected by the `Latch detected` condition.\n\n"
+    "### Translational and rotational compliance\n\n"
+    "For compliance, it is critical to set a suitable "
+    "`virtual_translational_inertia` and `virtual_rotational_inertia` in the "
+    "force control settings. The values should be around 1.5 to 2.0 times the "
+    "real payload inertia. Take care that the rotational inerta has the unit "
+    "`kg*m^2` and the numerical value usually is in the order 0.01 - 1.0.\n"
+    "If the inertia is too high, the robot tool will always be very stiff and "
+    "not compliant. If the inertia is too low, the robot will move fast "
+    "but can become unstable and bounce in contact.\n\n"
+    "### Contact stability and motion velocity\n\n"
+    "To ensure a stable contact and a fast motion, the virtual inertia, the "
+    "environment stiffness, and the forces, all have to be in the correct "
+    "range. Here are some rules of thumb: \n\n"
+    "- Higher forces result in a faster but less stable motion. \n"
+    "- A lower environment stiffness value result in a faster but less stable "
+    "motion. \n"
+    "- A compliant environment (for example a rubber surface) allows faster "
+    "motions.\n"
+    "- Smaller virtual inertia results in a faster but less stable motion. \n\n"
+    "In most applications it makes sense to set the virtual inertia depending "
+    "on the payload. And the environment stiffness depending on the used tool "
+    "and products. Afterwards the force can be lowered if the motion is "
+    "unstable and bounces in contact. The virtual inertia usually has to be "
+    "higher than the real payload inertia."
+}
+options {
+  supports_cancellation: true
+  cancellation_ready_timeout {
+    seconds: 30
+  }
+  cc_config {
+    create_skill: "::intrinsic::skills::ApplyForceActions::CreateSkill"
+  }
+}
+parameter {
+  message_full_name: "intrinsic_proto.skills.ApplyForceActionsParams"
+  default_value: {
+    [type.googleapis.com/intrinsic_proto.skills.ApplyForceActionsParams] {
+      environment_stiffness {
+        default_contact_stiffness: CONTACT_STIFFNESS_MEDIUM
+      }
+    }
+  }
+}
+status_info: [
+  # Reserved for error codes which can be used in the state machine.
+  { code: 10100 title: "Custom force action failure" },
+  { code: 10101 title: "Custom force action failure" },
+  { code: 10102 title: "Custom force action failure" },
+  { code: 10103 title: "Custom force action failure" },
+  { code: 10104 title: "Custom force action failure" },
+  { code: 10105 title: "Custom force action failure" },
+  { code: 10106 title: "Custom force action failure" },
+  { code: 10107 title: "Custom force action failure" },
+  { code: 10108 title: "Custom force action failure" },
+  { code: 10109 title: "Custom force action failure" },
+  { code: 10110 title: "Custom force action failure" },
+  { code: 10200 title: "Instability detected" }
+]
