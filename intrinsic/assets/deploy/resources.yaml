@@ -48,7 +48,7 @@ spec:
     spec:
 {{ .spec | indent 6 }}
 {{ $name := .name }}
-{{ $instance_name := .name }}
+{{ $instance_name := .instance_name }}
 {{- range $index, $private_registry_key := .private_registry_keys }}
 ---
 apiVersion: v1
