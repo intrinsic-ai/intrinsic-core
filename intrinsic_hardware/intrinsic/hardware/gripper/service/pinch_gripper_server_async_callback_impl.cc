@@ -20,14 +20,6 @@
 #include <string>
 #include <utility>
 
-#include "intrinsic/assets/services/proto/v1/service_state.pb.h"
-#include "intrinsic/hardware/gripper/gripper.h"
-// `robotiq_gripper` is needed for registration with PinchGripperFactory.
-#include "intrinsic/hardware/gripper/robotiq/robotiq_gripper.h"  // IWYU pragma: keep
-#include "intrinsic/hardware/gripper/service/pinch_gripper_extended_status.h"
-#include "intrinsic/hardware/gripper/service/proto/generic_pinch_gripper_configs.pb.h"
-#include "intrinsic/hardware/gripper/service/proto/pinch_gripper_server.pb.h"
-// `wsg32_gripper` is needed for registration with PinchGripperFactory.
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -39,7 +31,13 @@
 #include "grpcpp/server_context.h"
 #include "grpcpp/support/server_callback.h"
 #include "grpcpp/support/status.h"
-#include "intrinsic/hardware/gripper/wsg32/wsg32_gripper.h"  // IWYU pragma: keep
+#include "intrinsic/assets/services/proto/v1/service_state.pb.h"
+#include "intrinsic/hardware/gripper/gripper.h"
+// `robotiq_gripper` is needed for registration with PinchGripperFactory.
+#include "intrinsic/hardware/gripper/robotiq/robotiq_gripper.h"  // IWYU pragma: keep
+#include "intrinsic/hardware/gripper/service/pinch_gripper_extended_status.h"
+#include "intrinsic/hardware/gripper/service/proto/generic_pinch_gripper_configs.pb.h"
+#include "intrinsic/hardware/gripper/service/proto/pinch_gripper_server.pb.h"
 #include "intrinsic/resources/health/operational_status.h"
 #include "intrinsic/util/proto_time.h"
 #include "intrinsic/util/status/status_macros.h"

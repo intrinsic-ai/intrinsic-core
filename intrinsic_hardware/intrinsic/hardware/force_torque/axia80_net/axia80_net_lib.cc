@@ -35,7 +35,6 @@
 #include "absl/time/time.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/hardware/force_torque/axia80_net/axia80_net.pb.h"
-#include "intrinsic/hardware/gripper/wsg32/async_buffer.h"
 #include "intrinsic/icon/hal/hardware_interface_registry.h"
 #include "intrinsic/icon/hal/hardware_interface_traits.h"
 #include "intrinsic/icon/hal/hardware_module_init_context.h"
@@ -45,6 +44,7 @@
 #include "intrinsic/icon/hal/interfaces/force_torque.fbs.h"
 #include "intrinsic/icon/hal/interfaces/force_torque_utils.h"
 #include "intrinsic/icon/hal/module_config.h"
+#include "intrinsic/icon/utils/async_buffer.h"
 #include "intrinsic/icon/utils/log.h"
 #include "intrinsic/icon/utils/malloc_guard.h"
 #include "intrinsic/icon/utils/realtime_guard.h"
@@ -97,7 +97,7 @@ struct Connection {
 
 int ThreadLoop(intrinsic::StopToken stop_token,
                const ::intrinsic_proto::icon::Axia80NetConfig config,
-               wsg32::AsyncBuffer<Response>* status_buffer) {
+               AsyncBuffer<Response>* status_buffer) {
   // Effectively, disables the malloc guard by using the None reaction.
   // Necessary, since network socket initialization and recv calls may allocate
   // memory.

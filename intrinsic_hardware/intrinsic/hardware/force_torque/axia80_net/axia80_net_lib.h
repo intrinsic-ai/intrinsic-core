@@ -21,11 +21,11 @@
 
 #include "absl/status/status.h"
 #include "intrinsic/hardware/force_torque/axia80_net/axia80_net.pb.h"
-#include "intrinsic/hardware/gripper/wsg32/async_buffer.h"
 #include "intrinsic/icon/hal/hardware_interface_handle.h"
 #include "intrinsic/icon/hal/hardware_module_init_context.h"
 #include "intrinsic/icon/hal/hardware_module_interface.h"
 #include "intrinsic/icon/hal/interfaces/force_torque.fbs.h"
+#include "intrinsic/icon/utils/async_buffer.h"
 #include "intrinsic/icon/utils/realtime_status.h"
 #include "intrinsic/icon/utils/sensor_utils.h"
 #include "intrinsic/util/thread/thread.h"
@@ -85,7 +85,7 @@ class Axia80NetHwm final : public intrinsic::icon::HardwareModuleInterface {
   // Thread management.
   ThreadOptions thread_options_;
   ::intrinsic::Thread thread_;
-  wsg32::AsyncBuffer<internal::Response> status_buffer_;
+  AsyncBuffer<internal::Response> status_buffer_;
 
   ::intrinsic::icon::TaringData taring_data_;
   bool enabled_ = false;
