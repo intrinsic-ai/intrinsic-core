@@ -637,6 +637,7 @@ certifi==2026.10.19 \
     --hash=sha256:035c1e85572b141bf1c3a3eff0e33a8eb74917522f2559075ff8d2fea780a1ae
     # via
     #   geventhttpclient
+    #   google-cloud-aiplatform
     #   httpcore
     #   httpx
     #   kubernetes
@@ -2014,9 +2015,9 @@ google-benchmark==1.9.5 \
     --hash=sha256:daf706babbb8a16e503712b22c8b48acab7ee22da6dde7914cd1153ecadd9d9b \
     --hash=sha256:f62465213f4ac9428a19b0233891b6dc599e505fd8713c4e9785a6519e298e2f
     # via -r requirements.in
-google-cloud-aiplatform[evaluation]==1.156.0 \
-    --hash=sha256:ae78ee795b571d3801ac472e155ba66e7de9e7243ffe3092382329f230df5533 \
-    --hash=sha256:b2f8c92d7e3fd50a1570e433d596fb863f8ced528ede657e85d46e25b8445a25
+google-cloud-aiplatform[evaluation]==2.7.0 \
+    --hash=sha256:156ede4a6c304119195dbdaedaba8c33872f6d80b6525482dccb95f76405bd31 \
+    --hash=sha256:af89c8b7ff8bfaa3361a4d88224a886e8d2a9f22853d4e3c5d047e46367b6008
     # via
     #   -r requirements.in
     #   google-adk

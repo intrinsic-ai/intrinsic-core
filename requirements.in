@@ -69,7 +69,7 @@ google-auth[requests]==2.56.0
 google-api-core[grpc]==2.30.2
 google-api-python-client==2.193.0
 google-benchmark==1.9.5
-google-cloud-aiplatform==1.156.0
+google-cloud-aiplatform==2.7.0
 google-cloud-compute==1.47.0
 google-cloud-core==2.5.0
 google-cloud-firestore==2.27.0
