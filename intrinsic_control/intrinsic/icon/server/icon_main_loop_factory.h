@@ -36,7 +36,6 @@
 #include "intrinsic/icon/server/icon_api_service.h"
 #include "intrinsic/icon/server/main_loop.h"
 #include "intrinsic/icon/server/runtime_options.h"
-#include "intrinsic/resources/proto/resource_registry.pb.h"
 #include "intrinsic/resources/proto/runtime_context.pb.h"
 #include "intrinsic/util/thread/thread.h"
 
@@ -47,7 +46,7 @@ struct MainLoopConfiguration {
   intrinsic::icon::ServerRuntimeOptions server_runtime_options;
   int32_t icon_server_port = 0;
   std::string shared_memory_namespace = "";
-  std::string resource_registry_address = "";
+  std::string asset_instances_address = "";
   bool use_runtime_asset_fallback = false;
 };
 

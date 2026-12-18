@@ -19,8 +19,8 @@
 
 #include "absl/container/flat_hash_map.h"
 #include "absl/status/statusor.h"
+#include "intrinsic/assets/proto/v1/asset_instances.grpc.pb.h"
 #include "intrinsic/icon/server/config/icon_main_config.pb.h"
-#include "intrinsic/resources/client/resource_registry_client.h"
 #include "intrinsic/world/objects/object_world_client.h"
 #include "intrinsic/world/proto/object_world_service.pb.h"
 
@@ -38,7 +38,8 @@ absl::StatusOr<intrinsic_proto::icon::IconMainConfig> AutoGenerateIconConfig(
         modules_and_interfaces,
     const absl::flat_hash_map<std::string, std::string>&
         module_name_to_resource_name,
-    const resources::ResourceRegistryClient& resource_registry_client,
+    intrinsic_proto::assets::v1::AssetInstancesReader::StubInterface&
+        asset_instances_stub,
     world::ObjectWorldClient& object_world_client);
 
 }  // namespace intrinsic::icon

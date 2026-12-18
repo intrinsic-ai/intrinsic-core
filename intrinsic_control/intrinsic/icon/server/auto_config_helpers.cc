@@ -27,8 +27,13 @@
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
 #include "absl/strings/strip.h"
+#include "absl/time/clock.h"
 #include "absl/time/time.h"
 #include "google/protobuf/any.pb.h"
+#include "grpcpp/client_context.h"
+#include "intrinsic/assets/proto/v1/asset_instances.grpc.pb.h"
+#include "intrinsic/assets/proto/v1/asset_instances.pb.h"
+#include "intrinsic/assets/proto/v1/instance_config.pb.h"
 #include "intrinsic/icon/control/parts/hal/adio_part/hal_adio_part.h"
 #include "intrinsic/icon/control/parts/hal/adio_part/hal_adio_part_config.pb.h"
 #include "intrinsic/icon/control/parts/hal/arm_part/hal_arm_part.h"
@@ -42,8 +47,7 @@
 #include "intrinsic/icon/server/config/icon_main_config.pb.h"
 #include "intrinsic/icon/server/config/realtime_control_config.pb.h"
 #include "intrinsic/icon/server/config/services_config.pb.h"
-#include "intrinsic/resources/client/resource_registry_client.h"
-#include "intrinsic/resources/proto/resource_registry.pb.h"
+#include "intrinsic/util/status/status_conversion_grpc.h"
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/world/objects/object_world_client.h"
 #include "intrinsic/world/objects/object_world_ids.h"
@@ -109,21 +113,44 @@ std::optional<std::string> FindHardwareModuleThatDrivesClock(
   return std::nullopt;
 }
 
-absl::StatusOr<double> FindControlFrequencyFromResourceRegistryOrWorld(
+const google::protobuf::Any* GetServiceConfig(
+    const intrinsic_proto::assets::v1::AssetInstance& instance) {
+  switch (instance.config().variant_case()) {
+    case intrinsic_proto::assets::v1::InstanceConfig::kService:
+      return &instance.config().service().service_config();
+    case intrinsic_proto::assets::v1::InstanceConfig::kHardwareDevice:
+      return &instance.config().hardware_device().service().service_config();
+    case intrinsic_proto::assets::v1::InstanceConfig::kSceneObject:
+    case intrinsic_proto::assets::v1::InstanceConfig::VARIANT_NOT_SET:
+      return nullptr;
+  }
+  return nullptr;
+}
+
+absl::StatusOr<double> FindControlFrequencyFromAssetInstancesOrWorld(
     absl::string_view robot_resource_name,
-    const resources::ResourceRegistryClient& resource_registry_client,
+    intrinsic_proto::assets::v1::AssetInstancesReader::StubInterface&
+        asset_instances_stub,
     world::ObjectWorldClient& object_world_client) {
-  // Try the config from the resource registry first. If present, this overrides
-  // any value in the World.
+  // Try the config from the asset instances service first. If present, this
+  // overrides any value in the World.
   //
   // TODO(b/389912730): Remove World handling code once the migration to control
   // frequency in config is complete
-  INTR_ASSIGN_OR_RETURN(
-      ::intrinsic_proto::resources::ResourceInstance resource,
-      resource_registry_client.GetResource(robot_resource_name));
+  grpc::ClientContext context;
+  context.set_deadline(absl::ToChronoTime(absl::Now() + absl::Seconds(10)));
+  intrinsic_proto::assets::v1::GetAssetInstanceRequest request;
+  request.set_name(robot_resource_name);
+  request.set_view(intrinsic_proto::assets::v1::AssetInstanceView::
+                       ASSET_INSTANCE_VIEW_DETAIL);
+  intrinsic_proto::assets::v1::AssetInstance instance;
+  INTR_RETURN_IF_ERROR(ToAbslStatus(
+      asset_instances_stub.GetAssetInstance(&context, request, &instance)));
 
+  const google::protobuf::Any* const service_config =
+      GetServiceConfig(instance);
   if (intrinsic_proto::icon::HardwareModuleConfig hwm_config;
-      resource.configuration().UnpackTo(&hwm_config)) {
+      service_config != nullptr && service_config->UnpackTo(&hwm_config)) {
     switch (hwm_config.control_rate_case()) {
       case intrinsic_proto::icon::HardwareModuleConfig::kControlFrequencyHz:
         return hwm_config.control_frequency_hz();
@@ -573,7 +600,8 @@ absl::StatusOr<intrinsic_proto::icon::IconMainConfig> AutoGenerateIconConfig(
         modules_and_interfaces,
     const absl::flat_hash_map<std::string, std::string>&
         module_name_to_resource_name,
-    const resources::ResourceRegistryClient& resource_registry_client,
+    intrinsic_proto::assets::v1::AssetInstancesReader::StubInterface&
+        asset_instances_stub,
     world::ObjectWorldClient& object_world_client) {
   if (modules_and_interfaces.empty()) {
     return absl::InvalidArgumentError("No hardware interfaces were provided.");
@@ -612,9 +640,9 @@ absl::StatusOr<intrinsic_proto::icon::IconMainConfig> AutoGenerateIconConfig(
     config.mutable_realtime_control_config()->mutable_parts_by_name()->insert(
         {"arm", maybe_arm_part.value().config});
     INTR_ASSIGN_OR_RETURN(double control_frequency,
-                          FindControlFrequencyFromResourceRegistryOrWorld(
+                          FindControlFrequencyFromAssetInstancesOrWorld(
                               maybe_arm_part.value().object_id,
-                              resource_registry_client, object_world_client));
+                              asset_instances_stub, object_world_client));
     robot_arm_name = maybe_arm_part.value().object_id;
     config.set_control_frequency_hz(control_frequency);
 

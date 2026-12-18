@@ -44,7 +44,6 @@
 #include "intrinsic/icon/utils/realtime_guard.h"
 #include "intrinsic/icon/utils/realtime_status.h"
 #include "intrinsic/icon/utils/shutdown_signals.h"
-#include "intrinsic/resources/proto/resource_registry.pb.h"
 #include "intrinsic/resources/proto/runtime_context.pb.h"
 #include "intrinsic/util/proto_time.h"
 #include "intrinsic/util/status/status_macros.h"
