@@ -154,12 +154,14 @@ class ControlLoopSynchronizer {
     return absl::Nanoseconds(clock_difference_per_cycle_.load());
   }
 
-  // The total accumulated time adjustment applied to the control loop timing.
+  // The total accumulated time adjustment applied to the control loop timing
+  // since the last (re)synchronization with the external cycle.
   absl::Duration CycleCorrection() const {
     return absl::Nanoseconds(cycle_correction_ns_.load());
   }
 
-  // The average of corrections over all cycles. Converges a lot faster than
+  // The average of corrections over all cycles since the last
+  // (re)synchronization. Converges a lot faster than
   // `ClockDifferencePerCycle()` in practice.
   absl::Duration CorrectionPerCycle() const {
     return absl::Nanoseconds(correction_per_cycle_ns_.load());
@@ -231,10 +233,13 @@ class ControlLoopSynchronizer {
     tick_fault_.CommitFreeBuffer();
   }
 
-  absl::Time ComputeCycleStart(size_t iteration) {
-    return absl::FromUnixNanos(initial_cycle_start_ns_.load()) +
-           cycle_duration_ * iteration +
-           absl::Nanoseconds(cycle_correction_ns_.load());
+  // Computes the start of cycle `iteration` from a snapshot of the shared
+  // synchronization state.
+  absl::Time ComputeCycleStart(int64_t initial_cycle_start_ns,
+                               int64_t cycle_correction_ns,
+                               int64_t iteration) const {
+    return absl::FromUnixNanos(initial_cycle_start_ns) +
+           cycle_duration_ * iteration + absl::Nanoseconds(cycle_correction_ns);
   }
 
   intrinsic::icon::BinaryFutex started_futex_;

@@ -177,11 +177,21 @@ ControlLoopSynchronizer::CommunicationThreadLoop(
     // Reset the value here since the clock loop watches for this variable to
     // become zero.
     initial_cycle_start_ns_ = 0;
-    // Every (re)sync starts a new phase model by syncing hard to the first
-    // packet, so the PLL's phase state is reset here as well. Its drift
-    // estimate is kept, so the first corrections after the resync already
-    // compensate the clock rate mismatch instead of re-learning it (which takes
-    // about 16 s and up to about 200 us of phase error with the default gain).
+    // Every (re)sync starts a new phase model: hard sync to the first packet
+    // and a reset of the PLL's phase state (see below). The correction
+    // accumulated by the previous session (~ clock rate mismatch x previous
+    // run time, e.g. -0.5 s after 1 h at +138 ppm) does not belong to the new
+    // model. Carrying it over turns into a phase step that the PLL and the
+    // clock ticking thread have to slew out (ICON ticks with deadlines in the
+    // past, or an ICON stall). Reset it after `initial_cycle_start_ns_` was
+    // cleared and before it is set again, so the clock ticking thread never
+    // combines the old start with the reset correction, nor the new start with
+    // the old correction (see `ClockTickingThreadLoop()`).
+    cycle_correction_ns_ = 0;
+    // The PLL's drift estimate is kept, so the first corrections after the
+    // resync already compensate the clock rate mismatch instead of re-learning
+    // it (which takes about 16 s and up to about 200 us of phase error with the
+    // default gain).
     phase_locked_loop.ResetPhase();
     std::optional<absl::Time> read_status_receive_time;
     // Wait to receive first package to avoid log spam after disconnect.
@@ -225,7 +235,9 @@ ControlLoopSynchronizer::CommunicationThreadLoop(
         initial_cycle_start_ns_ = absl::ToUnixNanos(now);
       }
 
-      const auto cycle_start = ComputeCycleStart(iteration);
+      const auto cycle_start =
+          ComputeCycleStart(initial_cycle_start_ns_.load(),
+                            cycle_correction_ns_.load(), iteration);
       const absl::Duration phase_shift = cycle_start - now;
 
       filtered_phase_diff = PhaseAlphaFilter(filtered_phase_diff, phase_shift);
@@ -307,18 +319,31 @@ intrinsic::icon::RealtimeStatus ControlLoopSynchronizer::ClockTickingThreadLoop(
     DurationMetrics cycle_jitter_metrics;
     // Save state so that we know when it gets altered by the com thread.
     const auto local_initial_cycle_start_ns = initial_cycle_start_ns_.load();
+    // The com thread may have reset the start time again after the wait loop
+    // above saw it set. Wait for the next start instead of ticking with a zero
+    // start time.
+    if (local_initial_cycle_start_ns == 0) {
+      continue;
+    }
     INTRINSIC_RT_LOG_BACKOFF(INFO, false) << "Starting clock RT loop";
 
     auto cycle_start = now_();
     while (!stop_token.stop_requested()) {
+      // Load the correction *before* checking for a reset: the communication
+      // thread clears `initial_cycle_start_ns_` before `cycle_correction_ns_`
+      // (both seq_cst). So if we already see the reset correction, the check
+      // below sees a changed start time (zero or already the next one), and we
+      // never tick with a mix of old start time and reset correction.
+      const int64_t cycle_correction_ns = cycle_correction_ns_.load();
       if (local_initial_cycle_start_ns != initial_cycle_start_ns_) {
         INTRINSIC_RT_LOG_BACKOFF(INFO, false)
             << "Detected reset of com loop. Resetting clock loop";
         break;
       }
-      const auto cycle_end =
-          ComputeCycleStart(iteration) +
-          desired_phase_shift_;  // Cycle end is same as start.
+      // Cycle end is same as start.
+      const auto cycle_end = ComputeCycleStart(local_initial_cycle_start_ns,
+                                               cycle_correction_ns, iteration) +
+                             desired_phase_shift_;
       if (auto tick_status = tick_clock_(cycle_end); !tick_status.ok()) {
         INTRINSIC_RT_LOG_THROTTLED(ERROR)
             << "Failed to tick clock: " << tick_status.ToString();
@@ -327,7 +352,9 @@ intrinsic::icon::RealtimeStatus ControlLoopSynchronizer::ClockTickingThreadLoop(
       }
 
       const auto sleep_duration = cycle_end - now_();
-      correction_per_cycle_ns_ = cycle_correction_ns_.load() / iteration;
+      // Use the snapshot taken above so that the metric is consistent with the
+      // tick that was just scheduled.
+      correction_per_cycle_ns_ = cycle_correction_ns / iteration;
 
       [&]() INTRINSIC_SUPPRESS_REALTIME_CHECK {
         if (sleep_duration > absl::ZeroDuration()) {

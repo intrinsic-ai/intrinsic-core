@@ -63,7 +63,7 @@ message FanucInspectionData {
     // ICON clock.
     google.protobuf.Duration clock_difference_per_cycle = 2;
     // The total accumulated clock compensation applied to keep ICON in
-    // sync with the robot.
+    // sync with the robot since the last (re)synchronization.
     google.protobuf.Duration total_clock_compensation = 3;
     // Jitter of the communication cycle with the Fanuc robot.
     JitterMetrics fanuc_cycle_jitter = 4;
