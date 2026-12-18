@@ -14,12 +14,15 @@
 
 #include "intrinsic/perception/skills/calibration/calibration_robot_motion_utils.h"
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include <string>
 #include <utility>
 
 #include "absl/algorithm/container.h"
+#include "absl/base/thread_annotations.h"
+#include "absl/functional/any_invocable.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -27,6 +30,7 @@
 #include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
+#include "absl/synchronization/mutex.h"
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
 #include "intrinsic/assets/dependencies/channel_factory.h"
@@ -49,6 +53,7 @@
 #include "intrinsic/motion_planning/service/motion_planner_service_asset_utils.h"
 #include "intrinsic/motion_planning/skills/motion_planning_util.h"
 #include "intrinsic/motion_planning/trajectory_execution_utils.h"
+#include "intrinsic/skills/cc/skill_canceller.h"
 #include "intrinsic/util/eigen.h"
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/world/objects/frame.h"
@@ -147,6 +152,66 @@ bool IsSkippablePlanningError(const absl::Status& status,
 struct PreparedMotion {
   intrinsic_proto::motion_planning::v1::RobotSpecification robot_specification;
   intrinsic_proto::motion_planning::v1::MotionSpecification motion_specs;
+};
+
+// Per-move SkillCanceller adapter that isolates `ExecuteJointTrajectory`'s
+// `StopWait()` call from the shared skill canceller. `SkillCancellationManager`
+// latches `stop_wait_` permanently on `StopWait()`, which would otherwise cause
+// subsequent moves' cancellation watcher threads to return immediately without
+// listening for cancellation.
+//
+// TODO: Fix reusable `Wait()`/`StopWait()` directly in
+// `SkillCancellationManager` (both C++ and Python, handling `StopWait()` racing
+// before `Wait()` starts) so multi-move callers can drop this local 10 ms
+// polling adapter (which also leaves `RegisterCallback` unimplemented).
+class PerMoveSkillCanceller final : public SkillCanceller {
+ public:
+  explicit PerMoveSkillCanceller(SkillCanceller& parent) : parent_(parent) {}
+
+  bool cancelled() const override { return parent_.cancelled(); }
+
+  void Ready() override { parent_.Ready(); }
+
+  absl::Status RegisterCallback(
+      absl::AnyInvocable<absl::Status() const> /*callback*/) override {
+    return absl::UnimplementedError(
+        "PerMoveSkillCanceller does not support RegisterCallback.");
+  }
+
+  bool Wait(absl::Duration timeout) override {
+    constexpr absl::Duration kPollInterval = absl::Milliseconds(10);
+    const absl::Time deadline = (timeout == absl::InfiniteDuration())
+                                    ? absl::InfiniteFuture()
+                                    : absl::Now() + timeout;
+    while (true) {
+      if (parent_.cancelled()) {
+        return true;
+      }
+      const absl::Duration remaining = deadline - absl::Now();
+      if (remaining <= absl::ZeroDuration()) {
+        return parent_.cancelled();
+      }
+      {
+        absl::MutexLock lock(mutex_);
+        if (stopped_ ||
+            mutex_.AwaitWithTimeout(absl::Condition(&stopped_),
+                                    std::min(remaining, kPollInterval))) {
+          break;
+        }
+      }
+    }
+    return parent_.cancelled();
+  }
+
+  void StopWait() override {
+    absl::MutexLock lock(mutex_);
+    stopped_ = true;
+  }
+
+ private:
+  SkillCanceller& parent_;
+  absl::Mutex mutex_;
+  bool stopped_ ABSL_GUARDED_BY(mutex_) = false;
 };
 
 absl::StatusOr<PreparedMotion> PrepareMotion(
@@ -280,14 +345,16 @@ PlanAndExecuteResult PlanAndExecuteMotion(
     return {.status = absl::OkStatus()};
   }
 
-  // 6. Execute the trajectory.
+  // 6. Execute the trajectory using a per-move canceller so `StopWait()` on
+  // move completion does not disable cancellation for subsequent moves.
   LOG(INFO) << "Starting execution on the robot.";
   constexpr double kDefaultSettlingTimeoutSeconds = 2.0;
+  PerMoveSkillCanceller move_canceller(context.canceller());
   absl::Status exec_status = motion_planning::ExecuteJointTrajectory(
       context.logging_context().data_logger_context, config.icon_channel,
       config.arm_part_info.name, trajectory_result->trajectory,
       kDefaultSettlingTimeoutSeconds,
-      /*use_is_settled_as_condition=*/true, context.canceller(),
+      /*use_is_settled_as_condition=*/true, move_canceller,
       /*move_until_signal_params=*/std::nullopt,
       /*stopped_on_signal=*/
       nullptr
@@ -435,8 +502,10 @@ ComputeReachableJointSolution(const Pose3d& base_t_flange,
                               motion_planning::MotionPlannerClient& planner,
                               const world::KinematicObject& robot,
                               bool ensure_same_branch_ik,
-                              absl::string_view planning_log_tag) {
+                              absl::string_view planning_log_tag,
+                              bool disable_collision_checking) {
   intrinsic_proto::world::CollisionSettings collision_settings;
+  collision_settings.set_disable_collision_checking(disable_collision_checking);
   intrinsic_proto::motion_planning::CartesianMotionTarget target;
   *target.mutable_frame() = robot.TransformNodeReference();
   INTR_ASSIGN_OR_RETURN(const world::Frame flange,
@@ -463,6 +532,8 @@ ComputeReachableJointSolution(const Pose3d& base_t_flange,
       robot, /*start_configuration=*/std::nullopt);
   intrinsic_proto::motion_planning::v1::MotionSpecification motion_spec;
   auto* seg = motion_spec.add_motion_segments();
+  seg->mutable_collision_settings()->set_disable_collision_checking(
+      disable_collision_checking);
   *seg->mutable_target()->mutable_joint_position() =
       icon::ToJointVecProto(ik_result->solutions[0]);
   const auto limits = icon::ToProto(CartesianLimits::Unlimited());
@@ -526,6 +597,7 @@ absl::StatusOr<MoveOutcome> TryMoveToWaypoint(
   if (result.skippable_planning_failure) {
     return MoveOutcome{
         .reached = false,
+        .skip_status_code = result.status.code(),
         .skip_reason = result.status.ToString(),
     };
   }

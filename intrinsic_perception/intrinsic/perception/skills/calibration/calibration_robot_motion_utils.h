@@ -87,7 +87,8 @@ struct CalibrationRobotSetup {
 struct MoveOutcome {
   bool reached = false;
   // Populated when `reached == false` with the pose-specific planning failure
-  // reason.
+  // status code and reason.
+  absl::StatusCode skip_status_code = absl::StatusCode::kOk;
   std::string skip_reason;
 };
 
@@ -116,8 +117,8 @@ absl::StatusOr<CalibrationRobotSetup> InitializeCalibrationRobot(
     ExecuteContext& context,
     const assets::dependencies::ChannelFactory& channel_factory);
 
-// Computes a collision-free IK joint solution for `base_t_flange` and verifies
-// that a trajectory can be planned to it.
+// Computes an IK joint solution for `base_t_flange` and verifies that a
+// trajectory can be planned to it, honoring `disable_collision_checking`.
 //
 // Returns `std::nullopt` for pose-specific unreachable, joint-limit, or
 // collision planning failures (excluding initial-state errors), and returns a
@@ -127,7 +128,8 @@ ComputeReachableJointSolution(
     const Pose3d& base_t_flange, motion_planning::MotionPlannerClient& planner,
     const world::KinematicObject& robot, bool ensure_same_branch_ik,
     absl::string_view planning_log_tag =
-        "skills.Calibration/ComputeReachableJointSolution");
+        "skills.Calibration/ComputeReachableJointSolution",
+    bool disable_collision_checking = false);
 
 absl::Status UpdateRobotJointPositions(
     const CalibrationRobotMotionConfig& config,
