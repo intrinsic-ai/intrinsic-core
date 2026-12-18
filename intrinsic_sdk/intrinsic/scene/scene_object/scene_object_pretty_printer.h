@@ -16,31 +16,14 @@
 #define INTRINSIC_SCENE_SCENE_OBJECT_SCENE_OBJECT_PRETTY_PRINTER_H_
 
 #include <string>
-#include <vector>
 
-#include "absl/status/statusor.h"
-#include "absl/strings/str_format.h"
-#include "intrinsic/math/pose3.h"
 #include "intrinsic/scene/proto/v1/scene_object.pb.h"
 
 namespace intrinsic {
 namespace scene_object {
 
-namespace details {
-
-struct SceneObjectTreeNode {
-  std::string name;
-  std::string type;
-  Pose3d parent_t_this;
-  std::vector<SceneObjectTreeNode> children;
-
-  friend absl::FormatConvertResult<absl::FormatConversionCharSet::kString>
-  AbslFormatConvert(const SceneObjectTreeNode& node,
-                    const absl::FormatConversionSpec& spec,
-                    absl::FormatSink* sink);
-};
-
-}  // namespace details
+std::string PrettyPrintSceneObject(
+    const intrinsic_proto::scene_object::v1::SceneObject& so);
 
 class SceneObjectPrettyPrinter {
  public:
@@ -48,25 +31,12 @@ class SceneObjectPrettyPrinter {
 
   template <typename Sink>
   friend void AbslStringify(Sink& sink, const SceneObjectPrettyPrinter& pp) {
-    absl::StatusOr<details::SceneObjectTreeNode> tree_node =
-        pp.GetRootEntityNode();
-    if (tree_node.ok()) {
-      absl::Format(&sink, "\n%s", *tree_node);
-    } else {
-      absl::Format(&sink, "Error printing scene object: %v\n",
-                   tree_node.status());
-    }
+    sink.Append(PrettyPrintSceneObject(pp.GetSceneObject()));
   }
 
   virtual const intrinsic_proto::scene_object::v1::SceneObject& GetSceneObject()
       const = 0;
-
- private:
-  absl::StatusOr<details::SceneObjectTreeNode> GetRootEntityNode() const;
 };
-
-std::string PrettyPrintSceneObject(
-    const intrinsic_proto::scene_object::v1::SceneObject& so);
 
 }  // namespace scene_object
 }  // namespace intrinsic
