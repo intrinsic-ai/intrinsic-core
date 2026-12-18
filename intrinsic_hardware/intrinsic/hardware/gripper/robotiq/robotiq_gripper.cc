@@ -22,6 +22,8 @@
 #include <utility>
 #include <vector>
 
+#include "absl/base/thread_annotations.h"
+#include "absl/cleanup/cleanup.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -120,10 +122,6 @@ RobotiqGripper::RobotiqGripper(
       cyclic_routine_frequency_hz_(
           additional_config.cyclic_routine_frequency_hz()),
       status_topic_(additional_config.status_topic()),
-      cyclic_keep_alive_routine_running_(false),
-      has_been_reset_(false),
-      reset_signal_sent_(false),
-      blocking_command_executing_(false),
       last_gripper_command_(DefaultPinchGripperCommand()),
       pub_(pubsub_.CreatePublisher(status_topic_, TopicConfig()).value()) {
   if (additional_config.has_command_topic()) {
@@ -214,6 +212,7 @@ absl::Status RobotiqGripper::Reset() {
   absl::SleepFor(absl::Seconds(1));
   INTR_RETURN_IF_ERROR(Enable());
   absl::SleepFor(absl::Seconds(1));
+  absl::MutexLock lock(state_mutex_);
   has_been_reset_ = true;
   reset_signal_sent_ = true;
   return absl::OkStatus();
@@ -222,14 +221,13 @@ absl::Status RobotiqGripper::Reset() {
 absl::StatusOr<PinchGripperStatus> RobotiqGripper::ExecuteCommand(
     const intrinsic_proto::gripper::PinchGripperCommand& command,
     absl::Time deadline, bool waiting_motion_stopped) {
-  if (!has_been_reset_) {
-    return absl::InternalError(
-        "Gripper has not been reset! Cannot execute command.");
-  }
-
+  bool cyclic_was_running = false;
   {
-    absl::MutexLock lock(command_mutex_);
-    user_command_executed_ = false;
+    absl::MutexLock lock(state_mutex_);
+    if (!has_been_reset_) {
+      return absl::InternalError(
+          "Gripper has not been reset! Cannot execute command.");
+    }
 
     // Regardless of whether we are blocking or not, check whether another
     // blocking call is running, and return an error if so.
@@ -248,43 +246,71 @@ absl::StatusOr<PinchGripperStatus> RobotiqGripper::ExecuteCommand(
       // is executing.
       blocking_command_executing_ = true;
     }
+    user_command_executed_ = false;
+    cyclic_was_running = cyclic_keep_alive_routine_running_;
   }
+
+  absl::Cleanup clear_blocking = [this, waiting_motion_stopped]() {
+    if (waiting_motion_stopped) {
+      absl::MutexLock lock(state_mutex_);
+      blocking_command_executing_ = false;
+    }
+  };
 
   INTR_RETURN_IF_ERROR(CommandAndUpdate(command));
 
-  if (waiting_motion_stopped && cyclic_keep_alive_routine_running_) {
-    // Wait for the execution to terminate (i.e. user_command_executed_ flag
-    // being set in the GetStatus() function) or for a time-out.
-    const absl::Time start = absl::Now();
-    if (command_mutex_.LockWhenWithDeadline(
-            absl::Condition(&user_command_executed_), deadline)) {
+  bool cyclic_running = false;
+  std::optional<PinchGripperStatus> completed_status;
+  absl::Duration lock_duration;
+  bool timed_out = false;
+  {
+    absl::MutexLock lock(state_mutex_);
+    cyclic_running = cyclic_was_running || cyclic_keep_alive_routine_running_;
+    if (waiting_motion_stopped && cyclic_running) {
+      // Wait for the execution to terminate (i.e. user_command_executed_ flag
+      // being set in the GetStatus() function) or for a time-out.
+      const absl::Time start = absl::Now();
+      const auto is_done = [this]() ABSL_EXCLUSIVE_LOCKS_REQUIRED(
+                               state_mutex_) {
+        return user_command_executed_ || !cyclic_keep_alive_routine_running_;
+      };
+      const bool signaled =
+          state_mutex_.AwaitWithDeadline(absl::Condition(&is_done), deadline);
+      lock_duration = absl::Now() - start;
+      if (user_command_executed_) {
+        completed_status = last_gripper_status_;
+      } else if (!signaled) {
+        timed_out = true;
+      }
       blocking_command_executing_ = false;
-      command_mutex_.unlock();
-      absl::ReaderMutexLock lock(status_mutex_);
+      std::move(clear_blocking).Cancel();
+    }
+  }
+
+  if (waiting_motion_stopped && cyclic_running) {
+    if (completed_status.has_value()) {
       LOG(INFO)
           << "Returning from RobotiqGripper::ExecuteCommand() on `command`:\n"
           << command << "\n with `last_gripper_status_`:\n"
-          << last_gripper_status_;
-      return last_gripper_status_;
-    } else {
-      blocking_command_executing_ = false;
-      command_mutex_.unlock();
-      const absl::Duration lock_duration = absl::Now() - start;
+          << *completed_status;
+      return *completed_status;
+    }
+    if (timed_out) {
       return absl::DeadlineExceededError(absl::Substitute(
           "Failed to execute gripper command within deadline. Tried for $0 ms.",
           absl::ToDoubleMilliseconds(lock_duration)));
     }
-  } else {
-    LOG(INFO) << "waiting_motion_stopped = " << waiting_motion_stopped;
-    LOG(INFO) << "cyclic_keep_alive_routine_running_ = "
-              << cyclic_keep_alive_routine_running_;
-    INTR_ASSIGN_OR_RETURN(PinchGripperStatus pinch_gripper_status, GetStatus());
-    LOG(INFO)
-        << "Returning from RobotiqGripper::ExecuteCommand() after calling "
-           "GetStatus() with return value:\n"
-        << pinch_gripper_status;
-    return pinch_gripper_status;
+    return absl::UnavailableError(
+        "Gripper cyclic keep-alive routine stopped while executing command.");
   }
+
+  LOG(INFO) << "waiting_motion_stopped = " << waiting_motion_stopped;
+  LOG(INFO) << "cyclic_keep_alive_routine_running_ = " << cyclic_running;
+  INTR_ASSIGN_OR_RETURN(PinchGripperStatus pinch_gripper_status, GetStatus());
+  LOG(INFO) << "Returning from RobotiqGripper::ExecuteCommand() after calling "
+               "GetStatus() with return value:\n"
+            << pinch_gripper_status;
+  return pinch_gripper_status;
 }
 
 absl::Status RobotiqGripper::CommandAndUpdate(
@@ -294,7 +320,7 @@ absl::Status RobotiqGripper::CommandAndUpdate(
   INTR_ASSIGN_OR_RETURN(const HardwareCommandValues hw_values,
                         ConvertCommandToHardwareValues(command));
   {
-    absl::MutexLock lock(command_mutex_);
+    absl::MutexLock lock(state_mutex_);
     last_gripper_command_ = command;
   }
   return SendCommand(command, hw_values);
@@ -445,7 +471,15 @@ absl::Status RobotiqGripper::RunCyclicKeepAliveRoutine() {
   LOG(INFO) << "Starting the CyclicRunner for periodically sending a command "
                "to the gripper at cyclic_routine_frequency_hz="
             << cyclic_routine_frequency_hz_ << " Hz.";
-  cyclic_keep_alive_routine_running_ = true;
+  {
+    absl::MutexLock lock(state_mutex_);
+    cyclic_keep_alive_routine_running_ = true;
+  }
+  absl::Cleanup clear_running = [this]() {
+    absl::MutexLock lock(state_mutex_);
+    cyclic_keep_alive_routine_running_ = false;
+  };
+
   if (auto status = cyclic_publisher_.Start(
           [this, &receive_status, &gripper_status, &last_gripper_status]() {
             // Get gripper status message.
@@ -485,7 +519,6 @@ absl::Status RobotiqGripper::RunCyclicKeepAliveRoutine() {
           },
           absl::Milliseconds(1000.0 / cyclic_routine_frequency_hz_));
       !status.ok()) {
-    cyclic_keep_alive_routine_running_ = false;
     LOG(ERROR) << "cyclic_publisher.Start() returns with error: "
                << status.message();
   }
@@ -565,23 +598,9 @@ absl::StatusOr<PinchGripperStatus> RobotiqGripper::GetStatus() {
   }
 
   if (read_raw_status.faults != 0) {
-    has_been_reset_ = false;
     LOG_EVERY_N_SEC(ERROR, 1)
         << absl::StrCat("Gripper is faulted, reason : 0x",
                         absl::Hex(read_raw_status.faults, absl::kZeroPad2));
-    if ((read_raw_status.faults == 0x05 || read_raw_status.faults == 0x50) &&
-        !reset_signal_sent_) {
-      // 0x05: gripper fault requiring reset.
-      // 0x50: controller fault requiring reset.
-      LOG(ERROR) << "Gripper is faulted and requires a reset";
-      INTR_RETURN_IF_ERROR(Reset());
-    }
-  } else {
-    if (gripper_enabled) {
-      // Gripper is activated and initialized.
-      has_been_reset_ = true;
-      reset_signal_sent_ = false;
-    }
   }
 
   const std::string status_string = absl::StrCat(
@@ -593,21 +612,54 @@ absl::StatusOr<PinchGripperStatus> RobotiqGripper::GetStatus() {
       ", enabled: ", status.gripper_enabled());
   VLOG(1) << "RobotiqGripper::GetStatus(): " << status_string;
 
-  absl::MutexLock status_lock(status_mutex_);
-  last_gripper_status_ = status;
-  absl::MutexLock command_lock(command_mutex_);
-  if (!user_command_executed_ && read_raw_status.faults == 0 &&
-      gripper_enabled && activation_complete && !in_motion &&
-      (last_gripper_status_.command_id() ==
-       last_gripper_command_.command_id())) {
+  bool need_reset = false;
+  std::optional<intrinsic_proto::gripper::PinchGripperCommand>
+      completed_command_for_log;
+  {
+    absl::MutexLock lock(state_mutex_);
+    if (read_raw_status.faults != 0) {
+      has_been_reset_ = false;
+      if ((read_raw_status.faults == 0x05 || read_raw_status.faults == 0x50) &&
+          !reset_signal_sent_) {
+        // 0x05: gripper fault requiring reset.
+        // 0x50: controller fault requiring reset.
+        need_reset = true;
+        reset_signal_sent_ = true;
+      }
+    } else if (gripper_enabled) {
+      // Gripper is activated and initialized.
+      has_been_reset_ = true;
+      reset_signal_sent_ = false;
+    }
+
+    last_gripper_status_ = status;
+    if (!user_command_executed_ && read_raw_status.faults == 0 &&
+        gripper_enabled && activation_complete && !in_motion &&
+        (last_gripper_status_.command_id() ==
+         last_gripper_command_.command_id())) {
+      user_command_executed_ = true;
+      completed_command_for_log = last_gripper_command_;
+    }
+  }
+
+  if (completed_command_for_log.has_value()) {
     LOG(INFO)
         << "RobotiqGripper::GetStatus(): user_command_executed_ is changing "
            "value to true, with `last_gripper_command_`:\n"
-        << last_gripper_command_ << "\n `last_gripper_status_`:\n"
-        << last_gripper_status_ << "\n `status_string`:\n"
+        << *completed_command_for_log << "\n `last_gripper_status_`:\n"
+        << status << "\n `status_string`:\n"
         << status_string;
-    user_command_executed_ = true;
   }
+
+  if (need_reset) {
+    LOG(ERROR) << "Gripper is faulted and requires a reset";
+    if (const absl::Status reset_status = Reset(); !reset_status.ok()) {
+      absl::MutexLock lock(state_mutex_);
+      reset_signal_sent_ = false;
+      return reset_status;
+    }
+  }
+
   return status;
 }
 

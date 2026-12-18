@@ -131,7 +131,8 @@ class RobotiqGripper : public PinchGripperInterface {
   // This function eventually writes the command to the register of the gripper
   // hardware, and therefore we allow retries as many as
   // `kMaxNumRegisterReadWriteRetrials` to handle occasional failures.
-  absl::Status Reset() ABSL_LOCKS_EXCLUDED(channel_mutex_) override;
+  absl::Status Reset()
+      ABSL_LOCKS_EXCLUDED(channel_mutex_, state_mutex_) override;
 
   // Execute a user command on the gripper.
   // If waiting_motion_stopped is set to true, then the function only returns
@@ -140,8 +141,7 @@ class RobotiqGripper : public PinchGripperInterface {
   absl::StatusOr<intrinsic_proto::gripper::PinchGripperStatus> ExecuteCommand(
       const intrinsic_proto::gripper::PinchGripperCommand& command,
       absl::Time deadline, bool waiting_motion_stopped)
-      ABSL_LOCKS_EXCLUDED(channel_mutex_, config_mutex_, command_mutex_,
-                          status_mutex_) override;
+      ABSL_LOCKS_EXCLUDED(channel_mutex_, config_mutex_, state_mutex_) override;
 
   // Retrieves the status of the gripper. Underneath this function,
   // it reads the status from the register of the gripper hardware.
@@ -149,16 +149,13 @@ class RobotiqGripper : public PinchGripperInterface {
   // reasons, we allow retries as many as `kMaxNumRegisterReadWriteRetrials`.
   // TODO(b/181350040) status does not report correct position value
   absl::StatusOr<intrinsic_proto::gripper::PinchGripperStatus> GetStatus()
-      ABSL_LOCKS_EXCLUDED(channel_mutex_) ABSL_LOCKS_EXCLUDED(config_mutex_)
-          ABSL_LOCKS_EXCLUDED(status_mutex_)
-              ABSL_LOCKS_EXCLUDED(command_mutex_) override;
+      ABSL_LOCKS_EXCLUDED(channel_mutex_, config_mutex_, state_mutex_) override;
 
   // Runs a cyclic routine periodically for the purpose of keeping the
   // connection alive with the gripper. Also will publish the gripper status via
   // DDS when a new status occurs.
   absl::Status RunCyclicKeepAliveRoutine()
-      ABSL_LOCKS_EXCLUDED(channel_mutex_, config_mutex_, command_mutex_,
-                          status_mutex_) override;
+      ABSL_LOCKS_EXCLUDED(channel_mutex_, config_mutex_, state_mutex_) override;
 
   // Requests a running RunCyclicKeepAliveRoutine() to exit after the current
   // cycle (or immediately if waiting between cycles). Thread-safe.
@@ -212,7 +209,7 @@ class RobotiqGripper : public PinchGripperInterface {
   // Sends a command to the gripper and updates the internal states.
   absl::Status CommandAndUpdate(
       const intrinsic_proto::gripper::PinchGripperCommand& command)
-      ABSL_LOCKS_EXCLUDED(channel_mutex_, config_mutex_, command_mutex_);
+      ABSL_LOCKS_EXCLUDED(channel_mutex_, config_mutex_, state_mutex_);
 
   // Converts the fields present in `command` to Robotiq hardware register
   // values without mutating any command state.
@@ -242,21 +239,27 @@ class RobotiqGripper : public PinchGripperInterface {
   // re-enabling motion after Disable().
   absl::Status ResendLastCommand() ABSL_LOCKS_EXCLUDED(channel_mutex_);
 
+  // Locking invariant: `channel_mutex_`, `config_mutex_`, and `state_mutex_`
+  // are strictly disjoint; never hold more than one at a time. `config_mutex_`
+  // and `state_mutex_` are leaf locks and must never be held across Modbus I/O
+  // or sleeps.
   absl::Mutex channel_mutex_;
   absl::Mutex config_mutex_;  // to guard against concurrent access to
                               // Configure(), GetStatus(), and
                               // ConvertCommandToHardwareValues()
-  absl::Mutex command_mutex_;
-  absl::Mutex status_mutex_;
+  absl::Mutex state_mutex_;
+
   std::unique_ptr<hardware::ModbusTcp> comm_interface_
       ABSL_GUARDED_BY(channel_mutex_);
   CommandRegisters command_ ABSL_GUARDED_BY(channel_mutex_) = {{0, 0, 0}};
   std::optional<WrittenCommand> written_command_
       ABSL_GUARDED_BY(channel_mutex_);
+
   const double cyclic_routine_frequency_hz_;
   const std::string status_topic_;
   intrinsic::CyclicRunner cyclic_publisher_;
-  bool cyclic_keep_alive_routine_running_;
+
+  bool cyclic_keep_alive_routine_running_ ABSL_GUARDED_BY(state_mutex_) = false;
   // Although has_been_reset_ and reset_signal_sent_ below sound similar, they
   // are behaviorally different:
   // >> has_been_reset_ flag is set to false in the constructor, set to true
@@ -271,19 +274,19 @@ class RobotiqGripper : public PinchGripperInterface {
   // So to summarize, the difference is that the has_been_reset_ flag behaves
   // like a step function at the Reset() event, while the reset_signal_sent_
   // behaves like an impulse function at the Reset() event.
-  bool has_been_reset_;
-  bool reset_signal_sent_;
-  bool user_command_executed_ ABSL_GUARDED_BY(command_mutex_) = false;
+  bool has_been_reset_ ABSL_GUARDED_BY(state_mutex_) = false;
+  bool reset_signal_sent_ ABSL_GUARDED_BY(state_mutex_) = false;
+  bool user_command_executed_ ABSL_GUARDED_BY(state_mutex_) = false;
   // If true, then a caller has triggered ExecuteCommand with
   // waiting_motion_stopped == true. This will block non-blocking calls to
   // ExecuteCommand.
-  bool blocking_command_executing_ ABSL_GUARDED_BY(command_mutex_);
+  bool blocking_command_executing_ ABSL_GUARDED_BY(state_mutex_) = false;
   intrinsic_proto::gripper::PinchGripperPhysicalConfig config_
       ABSL_GUARDED_BY(config_mutex_);
   intrinsic_proto::gripper::PinchGripperCommand last_gripper_command_
-      ABSL_GUARDED_BY(command_mutex_);
+      ABSL_GUARDED_BY(state_mutex_);
   intrinsic_proto::gripper::PinchGripperStatus last_gripper_status_
-      ABSL_GUARDED_BY(status_mutex_);
+      ABSL_GUARDED_BY(state_mutex_);
   intrinsic::PubSub pubsub_;
   intrinsic::Publisher pub_;
   // If the configuration, provides a command topic, this field will be set with
