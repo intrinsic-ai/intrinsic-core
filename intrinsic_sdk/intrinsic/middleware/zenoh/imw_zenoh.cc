@@ -16,16 +16,22 @@
 
 #include <pthread.h>
 #include <stdio.h>
+#include <sys/resource.h>
+#include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <time.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <atomic>
 #include <bit>
+#include <cerrno>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -384,6 +390,67 @@ std::string GetZenohLastError() {
   z_view_string_t last_error;
   zc_get_last_error(&last_error);
   return ToStdString(z_loan(last_error));
+}
+
+std::string FormatShmFailureDiagnostics(size_t active_providers,
+                                        size_t active_pool_bytes) {
+  std::string diag;
+  absl::StrAppendFormat(
+      &diag, "active_providers=%zu active_pool_bytes=%zu B euid=%u egid=%u",
+      active_providers, active_pool_bytes, static_cast<unsigned int>(geteuid()),
+      static_cast<unsigned int>(getegid()));
+
+  auto format_rlimit = [](rlim_t value) {
+    return value == RLIM_INFINITY
+               ? std::string("unlimited")
+               : absl::StrCat(static_cast<uint64_t>(value), " B");
+  };
+  struct rlimit memlock_limit{};
+  if (getrlimit(RLIMIT_MEMLOCK, &memlock_limit) == 0) {
+    absl::StrAppendFormat(&diag, " rlimit_memlock=(soft=%s, hard=%s)",
+                          format_rlimit(memlock_limit.rlim_cur),
+                          format_rlimit(memlock_limit.rlim_max));
+  } else {
+    const int err = errno;
+    absl::StrAppendFormat(&diag, " rlimit_memlock=error(%s)",
+                          std::system_category().message(err));
+  }
+
+  // Matches zenoh-shm's shm_dir() lookup (zenoh_shm_path.patch), though
+  // zenoh-shm latches ZENOH_SHM_PATH once per process via OnceLock.
+  const char* env_shm_path = std::getenv("ZENOH_SHM_PATH");
+  const char* shm_dir = (env_shm_path != nullptr && env_shm_path[0] != '\0')
+                            ? env_shm_path
+                            : "/dev/shm";
+  struct stat st{};
+  if (stat(shm_dir, &st) != 0) {
+    const int err = errno;
+    absl::StrAppendFormat(&diag, " env_shm_dir=%s(stat_error=%s)", shm_dir,
+                          std::system_category().message(err));
+    return diag;
+  }
+
+  absl::StrAppendFormat(&diag, " env_shm_dir=%s(mode=%04o owner=%u:%u", shm_dir,
+                        static_cast<unsigned int>(st.st_mode & 07777),
+                        static_cast<unsigned int>(st.st_uid),
+                        static_cast<unsigned int>(st.st_gid));
+  if (!S_ISDIR(st.st_mode)) {
+    absl::StrAppend(&diag, " not_a_directory");
+  }
+  struct statvfs vfs{};
+  if (statvfs(shm_dir, &vfs) == 0) {
+    const uint64_t unit_bytes = vfs.f_frsize != 0 ? vfs.f_frsize : vfs.f_bsize;
+    const uint64_t total_bytes =
+        static_cast<uint64_t>(vfs.f_blocks) * unit_bytes;
+    const uint64_t avail_bytes =
+        static_cast<uint64_t>(vfs.f_bavail) * unit_bytes;
+    absl::StrAppend(&diag, " avail=", avail_bytes, " B/", total_bytes, " B)");
+  } else {
+    const int err = errno;
+    absl::StrAppendFormat(&diag, " statvfs_error=%s)",
+                          std::system_category().message(err));
+  }
+  return diag;
 }
 
 absl::StatusOr<AlignedShmProviderLayout> ValidateAndAlignShmProviderOptions(
@@ -882,7 +949,7 @@ absl::StatusOr<IMWZenoh::ShmProviderId> IMWZenoh::create_shm_provider(
     return validated.status();
   }
 
-  absl::MutexLock create_lock(&shm_provider_create_mutex_);
+  absl::ReleasableMutexLock create_lock(&shm_provider_create_mutex_);
   {
     absl::MutexLock lock(&shm_provider_mutex_);
     if (absl::Status status = ValidateShmCreateLocked(); !status.ok()) {
@@ -913,10 +980,22 @@ absl::StatusOr<IMWZenoh::ShmProviderId> IMWZenoh::create_shm_provider(
   if (result != Z_OK || !z_internal_check(shm_provider->provider)) {
     const std::string zenoh_error = (result != Z_OK) ? GetZenohLastError() : "";
     shm_provider.reset();
+    size_t active_providers = 0;
+    size_t active_pool_bytes = 0;
+    {
+      absl::MutexLock lock(&shm_provider_mutex_);
+      active_providers = shm_providers_.size();
+      for (const auto& [id, active_entry] : shm_providers_) {
+        active_pool_bytes += active_entry->pool_size_bytes;
+      }
+    }
+    create_lock.Release();
     return absl::InternalError(absl::StrCat(
         "Failed to create Zenoh POSIX SHM provider of ",
-        validated->pool_size_bytes, " bytes (z_result=",
-        static_cast<int>(result), ", zenoh_error=\"", zenoh_error, "\")"));
+        validated->pool_size_bytes, " bytes (alignment=",
+        validated->alignment_bytes, ", z_result=", static_cast<int>(result),
+        ", zenoh_error=\"", zenoh_error, "\", ",
+        FormatShmFailureDiagnostics(active_providers, active_pool_bytes), ")"));
   }
   shm_provider->pool_size_bytes = validated->pool_size_bytes;
   shm_provider->alignment_bytes = validated->alignment_bytes;
