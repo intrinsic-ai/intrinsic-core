@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "intrinsic/geometry/api/remesh_mesh_memoize.h"
+#include "intrinsic/geometry/remesh/remesh_mesh_memoize.h"
 
 #include <memory>
 #include <utility>
@@ -23,8 +23,8 @@
 #include "absl/strings/str_format.h"
 #include "intrinsic/geometry/api/exact_geometry.h"
 #include "intrinsic/geometry/api/geometry.h"
-#include "intrinsic/geometry/api/remesh_mesh.h"
 #include "intrinsic/geometry/mesh/mesh.h"
+#include "intrinsic/geometry/remesh/remesh_mesh.h"
 #include "intrinsic/util/demangle.h"
 #include "intrinsic/util/object_store/memoize.h"
 #include "intrinsic/util/object_store/object_ref.h"

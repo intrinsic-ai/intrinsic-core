@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include "intrinsic/geometry/api/remesh_mesh.h"
+#include "intrinsic/geometry/remesh/remesh_mesh.h"
 
 #include <cstddef>
 #include <cstdint>

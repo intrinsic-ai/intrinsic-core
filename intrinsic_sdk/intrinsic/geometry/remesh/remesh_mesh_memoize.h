@@ -12,12 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef INTRINSIC_GEOMETRY_API_REMESH_MESH_MEMOIZE_H_
-#define INTRINSIC_GEOMETRY_API_REMESH_MESH_MEMOIZE_H_
+#ifndef INTRINSIC_GEOMETRY_REMESH_REMESH_MESH_MEMOIZE_H_
+#define INTRINSIC_GEOMETRY_REMESH_REMESH_MESH_MEMOIZE_H_
 
 #include "absl/status/statusor.h"
 #include "intrinsic/geometry/api/geometry.h"
-#include "intrinsic/geometry/api/remesh_mesh.h"
+#include "intrinsic/geometry/remesh/remesh_mesh.h"
 
 namespace intrinsic::geo {
 
@@ -34,4 +34,4 @@ absl::StatusOr<Geometry> RemeshMeshMemoize(
 
 }  // namespace intrinsic::geo
 
-#endif  // INTRINSIC_GEOMETRY_API_REMESH_MESH_MEMOIZE_H_
+#endif  // INTRINSIC_GEOMETRY_REMESH_REMESH_MESH_MEMOIZE_H_

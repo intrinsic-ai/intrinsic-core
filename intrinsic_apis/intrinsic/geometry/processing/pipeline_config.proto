@@ -121,12 +121,11 @@ message CoacdProcessorConfig {
 
 // Configuration data for the VoxelRemeshingGeometryProcessor
 message VoxelRemeshingProcessorConfig {
-  // Dimension of the internal voxel grid used by meshoptimizer's voxel remesher
-  // (`meshopt_remesh`). The largest axis of the input mesh's bounding box spans
+  // Dimension of the internal voxel grid used by meshoptimizer's voxel
+  // remesher. The largest axis of the input mesh's bounding box spans
   // `resolution - 2` voxels (one empty padding voxel on each side). Must be in
-  // [4, 256], meshoptimizer's supported range (see `kMinVoxelRemeshResolution`
-  // / `kMaxVoxelRemeshResolution` in intrinsic/geometry/api/remesh_mesh.h);
-  // other values, including unset (0), are rejected. Higher values preserve
-  // finer detail at the cost of more output triangles, memory, and runtime.
+  // [4, 256], meshoptimizer's supported range; other values, including unset
+  // (0), are rejected. Higher values preserve finer detail at the cost of more
+  // output triangles, memory, and runtime.
   int32 resolution = 1;
 }

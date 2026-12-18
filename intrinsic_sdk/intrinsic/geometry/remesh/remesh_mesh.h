@@ -12,8 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#ifndef INTRINSIC_GEOMETRY_API_REMESH_MESH_H_
-#define INTRINSIC_GEOMETRY_API_REMESH_MESH_H_
+#ifndef INTRINSIC_GEOMETRY_REMESH_REMESH_MESH_H_
+#define INTRINSIC_GEOMETRY_REMESH_REMESH_MESH_H_
 
 #include <cstddef>
 
@@ -81,4 +81,4 @@ absl::StatusOr<RemeshMeshResult> RemeshMesh(
 
 }  // namespace intrinsic::geo
 
-#endif  // INTRINSIC_GEOMETRY_API_REMESH_MESH_H_
+#endif  // INTRINSIC_GEOMETRY_REMESH_REMESH_MESH_H_
