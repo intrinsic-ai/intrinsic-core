@@ -180,7 +180,7 @@ class RobotiqGripper : public PinchGripperInterface {
     };
   } command_ = {{0, 0, 0}};
 
-  union ABSL_ATTRIBUTE_PACKED {
+  union ABSL_ATTRIBUTE_PACKED StatusRegisters {
     uint16_t raw[kStatusDataLength];
     uint8_t bytes[kStatusDataLength * 2];
     struct {
@@ -192,7 +192,7 @@ class RobotiqGripper : public PinchGripperInterface {
       uint8_t current;        // [third byte: high]
       uint8_t position;       // [third byte: low]
     };
-  } status_ = {{0, 0, 0}};
+  };
 
   struct {
     int64_t id;

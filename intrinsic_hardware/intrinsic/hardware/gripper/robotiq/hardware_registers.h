@@ -23,6 +23,23 @@ namespace intrinsic::gripper::robotiq {
 // value of the Status hardware register.
 bool ObjectDetected(uint8_t status);
 
+// Returns true if the gripper has an active go-to-position request (gGTO == 1)
+// and its fingers are currently moving toward the requested position
+// (gOBJ == 0x00).
+bool InMotion(uint8_t status);
+
+// Returns true if the gripper has an active go-to-position request (gGTO == 1)
+// and its fingers have reached the requested position without detecting an
+// object (gOBJ == 0x03).
+bool PositionReached(uint8_t status);
+
+// Returns true if gripper activation is complete (gSTA == 0x03).
+bool IsActivationComplete(uint8_t status);
+
+// Returns true if the gripper is activated and has an active go-to-position
+// request (gACT == 1 and gGTO == 1).
+bool IsGripperEnabled(uint8_t status);
+
 }  // namespace intrinsic::gripper::robotiq
 
 #endif  // INTRINSIC_HARDWARE_GRIPPER_ROBOTIQ_HARDWARE_REGISTERS_H_

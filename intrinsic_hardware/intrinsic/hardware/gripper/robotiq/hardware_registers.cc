@@ -118,4 +118,30 @@ bool ObjectDetected(const uint8_t status) {
   }
 }
 
+bool InMotion(const uint8_t status) {
+  // Object detection status (gOBJ) is valid only when gGTO == 1.
+  if (ActionStatusIsStopped(status)) {
+    return false;
+  }
+  return ObjectDetectionStatusValue(status) == 0x00;
+}
+
+bool PositionReached(const uint8_t status) {
+  // Object detection status (gOBJ) is valid only when gGTO == 1.
+  if (ActionStatusIsStopped(status)) {
+    return false;
+  }
+  return ObjectDetectionStatusValue(status) == 0x03;
+}
+
+bool IsActivationComplete(const uint8_t status) {
+  return LowestTwoBits((status & kGripperStatusMask) >>
+                       kGripperStatusBitShift) == 0x03;
+}
+
+bool IsGripperEnabled(const uint8_t status) {
+  constexpr uint8_t kEnabledMask = kActivationStatusMask | kActionStatusMask;
+  return (status & kEnabledMask) == kEnabledMask;
+}
+
 }  // namespace intrinsic::gripper::robotiq

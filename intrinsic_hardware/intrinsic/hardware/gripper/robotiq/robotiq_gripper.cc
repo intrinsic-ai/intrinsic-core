@@ -417,35 +417,43 @@ absl::StatusOr<PinchGripperStatus> RobotiqGripper::GetStatus() {
     }
   }
 
+  StatusRegisters read_raw_status = {{0, 0, 0}};
   for (size_t i = 0; i < kStatusDataLength; i++) {
-    status_.raw[i] = data[i];
+    read_raw_status.raw[i] = data[i];
   }
 
   {
     absl::MutexLock lock(config_mutex_);
-    status.set_position(PositionFromHardwareValue(config_, status_.position));
+    status.set_position(
+        PositionFromHardwareValue(config_, read_raw_status.position));
     status.set_position_requested(
-        PositionFromHardwareValue(config_, status_.position_echo));
+        PositionFromHardwareValue(config_, read_raw_status.position_echo));
   }
 
-  // TODO(williambaker): status.set_faults(status_.faults);
-  // TODO(williambaker): status.set_effort(status_.current);
-  bool in_motion = (status_.status & 0xc0) == 0x00;
+  // TODO(williambaker): status.set_faults(read_raw_status.faults);
+  // TODO(williambaker): status.set_effort(read_raw_status.current);
+  const bool in_motion = robotiq::InMotion(read_raw_status.status);
+  const bool position_reached =
+      robotiq::PositionReached(read_raw_status.status);
+  const bool activation_complete =
+      robotiq::IsActivationComplete(read_raw_status.status);
+  const bool gripper_enabled =
+      robotiq::IsGripperEnabled(read_raw_status.status);
+  const bool object_detected = robotiq::ObjectDetected(read_raw_status.status);
   status.set_in_motion(in_motion);
-  status.set_position_reached((status_.status & 0xc0) == 0xc0);
-  status.set_gripper_enabled((status_.status & 0x09) == 0x09);
-  status.set_object_detected(
-      intrinsic::gripper::robotiq::ObjectDetected(status_.status));
-  if (last_command_.position == status_.position_echo) {
+  status.set_position_reached(position_reached);
+  status.set_gripper_enabled(gripper_enabled);
+  status.set_object_detected(object_detected);
+  if (last_command_.position == read_raw_status.position_echo) {
     status.set_command_id(last_command_.id);
   }
 
-  if (status_.faults) {
+  if (read_raw_status.faults != 0) {
     has_been_reset_ = false;
     LOG_EVERY_N_SEC(ERROR, 1)
         << absl::StrCat("Gripper is faulted, reason : 0x",
-                        absl::Hex(status_.faults, absl::kZeroPad2));
-    if ((status_.faults == 0x05 || status_.faults == 0x50) &&
+                        absl::Hex(read_raw_status.faults, absl::kZeroPad2));
+    if ((read_raw_status.faults == 0x05 || read_raw_status.faults == 0x50) &&
         !reset_signal_sent_) {
       // 0x05: gripper fault requiring reset.
       // 0x50: controller fault requiring reset.
@@ -453,26 +461,27 @@ absl::StatusOr<PinchGripperStatus> RobotiqGripper::GetStatus() {
       INTR_RETURN_IF_ERROR(Reset());
     }
   } else {
-    if ((status_.status & 0x09) == 0x09) {
+    if (gripper_enabled) {
       // Gripper is activated and initialized.
       has_been_reset_ = true;
       reset_signal_sent_ = false;
     }
   }
 
-  std::string status_string =
-      absl::StrCat("status: 0x", absl::Hex(status_.status, absl::kZeroPad2),
-                   ", actual position: ", status.position(),
-                   ", requested position: ", status.position_requested(),
-                   ", reached: ", status.position_reached(),
-                   ", in_motion: ", status.in_motion(),
-                   ", enabled: ", status.gripper_enabled());
+  const std::string status_string = absl::StrCat(
+      "status: 0x", absl::Hex(read_raw_status.status, absl::kZeroPad2),
+      ", actual position: ", status.position(),
+      ", requested position: ", status.position_requested(),
+      ", reached: ", status.position_reached(),
+      ", in_motion: ", status.in_motion(),
+      ", enabled: ", status.gripper_enabled());
   VLOG(1) << "RobotiqGripper::GetStatus(): " << status_string;
 
   absl::MutexLock status_lock(status_mutex_);
   last_gripper_status_ = status;
   absl::MutexLock command_lock(command_mutex_);
-  if (!user_command_executed_ && !in_motion &&
+  if (!user_command_executed_ && read_raw_status.faults == 0 &&
+      gripper_enabled && activation_complete && !in_motion &&
       (last_gripper_status_.command_id() ==
        last_gripper_command_.command_id())) {
     LOG(INFO)
