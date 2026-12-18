@@ -21,9 +21,6 @@ load("//intrinsic_sdk/intrinsic/skills/build_defs:skill.bzl", "cc_skill", "py_sk
 load("//intrinsic_sdk/bazel:go_macros.bzl", "go_proto_library")
 
 # ----------------------------------------------------------------------------
-# Skill definition for 'plan_grasp'.
-
-# ----------------------------------------------------------------------------
 # Skill definition for 'control_pinch_gripper'.
 
 proto_library(
@@ -41,7 +38,7 @@ proto_library(
 go_proto_library(
     name = "control_pinch_gripper_go_proto",
     importpath = "intrinsic/manipulation/skills/control_pinch_gripper_go_proto",
-    protos = [":control_pinch_gripper_proto"],
+    proto = ":control_pinch_gripper_proto",
     visibility = ["//visibility:public"],
     deps = [
         "@intrinsic_apis//intrinsic/assets/proto:field_metadata_go_proto",
@@ -108,10 +105,7 @@ py_skill(
 )
 
 # ----------------------------------------------------------------------------
-# Skill definition for 'update_relative_transform'.
-
-# ----------------------------------------------------------------------------
-# Skill definition for 'get_nodes'.
+# Skill definition for 'enable_gripper'.
 
 cc_library(
     name = "gripper_skill_errors",
@@ -197,6 +191,3 @@ cc_skill(
         ":enable_gripper_cc_proto",
     ],
 )
-
-# ----------------------------------------------------------------------------
-# Golden parity tests of the 'plan_grasp' skill.

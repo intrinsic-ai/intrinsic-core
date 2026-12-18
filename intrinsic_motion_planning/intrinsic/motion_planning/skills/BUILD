@@ -81,7 +81,6 @@ proto_library(
     visibility = [
         ":__pkg__",
         "//intrinsic:public_asset_users",
-        "//intrinsic/manipulation/skills:__pkg__",
         "//intrinsic/skills/apps:__pkg__",
         "//intrinsic/skills/apps/icon2:__pkg__",
     ],
@@ -108,7 +107,6 @@ cc_proto_library(
     name = "move_robot_cc_proto",
     visibility = [
         ":__pkg__",
-        "//intrinsic/manipulation/skills:__pkg__",
         "//intrinsic/skills/apps:__pkg__",
         "//intrinsic/skills/apps/icon2:__pkg__",
         "//intrinsic_perception/intrinsic/perception/skills/calibration:__pkg__",
