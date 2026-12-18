@@ -200,12 +200,20 @@ message ForcePrimitive {
   reserved 3;
 }
 
+// The force primitives using the TrajectoryAdmittance action.
+message ForceTrajectoryPrimitive {
+  oneof primitive {
+    Push push = 1;
+  }
+}
+
 // All force primitives.
 message AllForcePrimitives {
   oneof primitive {
     MakeContact make_contact = 1;
     ApplyForce apply_force = 2;
     AlignRotationWithFrame align_rotation_with_frame = 3;
+    Push push = 4;
     Hold hold = 5;
   }
 }

@@ -23,6 +23,7 @@
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/icon/actions/force_primitive.pb.h"
 #include "intrinsic/icon/actions/force_primitive_info.h"
+#include "intrinsic/icon/actions/force_trajectory_primitive_info.h"
 #include "intrinsic/icon/control/primitives/force_control/proto/force_primitives.pb.h"
 #include "intrinsic/icon/equipment/force_control_settings.pb.h"
 #include "intrinsic/manipulation/skills/force/contact_stiffness.pb.h"
@@ -128,6 +129,9 @@ absl::StatusOr<double> GetEnvironmentStiffness(
 
 absl::StatusOr<std::string> GetActionTypeName(
     const intrinsic_proto::force::AllForcePrimitives& primitive) {
+  if (primitive.has_push()) {
+    return ForceTrajectoryPrimitiveInfo::kActionTypeName;
+  }
   if (primitive.has_apply_force() ||
       primitive.has_align_rotation_with_frame() ||
       primitive.has_make_contact() || primitive.has_hold()) {
@@ -158,6 +162,10 @@ absl::Status SetForcePrimitive(
     case intrinsic_proto::force::AllForcePrimitives::kHold:
       *action_params.mutable_force_primitive()->mutable_hold() =
           primitive.hold();
+      break;
+    case intrinsic_proto::force::AllForcePrimitives::kPush:
+      *action_params.mutable_force_trajectory_primitive()->mutable_push() =
+          primitive.push();
       break;
     default:
       return absl::InvalidArgumentError(absl::StrCat(

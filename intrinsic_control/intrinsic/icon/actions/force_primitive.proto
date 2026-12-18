@@ -56,6 +56,9 @@ message ForcePrimitiveFixedParams {
   oneof primitive {
     // Used for building CartesianAdmittance actions.
     intrinsic_proto.force.ForcePrimitive force_primitive = 1;
+    // Used for building TrajectoryAdmittance actions.
+    intrinsic_proto.force.ForceTrajectoryPrimitive force_trajectory_primitive =
+        5;
   }
 
   // Parametrization of the controller, defined in the force/torque sensor part

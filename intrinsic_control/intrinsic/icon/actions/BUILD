@@ -285,6 +285,16 @@ cc_library(
 )
 
 cc_library(
+    name = "trajectory_impedance_info",
+    hdrs = ["trajectory_impedance_info.h"],
+    deps = [
+        ":cartesian_admittance_action_cc_proto",
+        ":compliance_info",
+        ":trajectory_admittance_action_cc_proto",
+    ],
+)
+
+cc_library(
     name = "cartesian_impedance_info",
     hdrs = ["cartesian_impedance_info.h"],
     deps = [
@@ -872,6 +882,15 @@ cc_library(
 cc_library(
     name = "compliance_info",
     hdrs = ["compliance_info.h"],
+)
+
+cc_library(
+    name = "force_trajectory_primitive_info",
+    hdrs = ["force_trajectory_primitive_info.h"],
+    deps = [
+        ":cartesian_admittance_action_cc_proto",
+        ":force_primitive_cc_proto",
+    ],
 )
 
 py_library(

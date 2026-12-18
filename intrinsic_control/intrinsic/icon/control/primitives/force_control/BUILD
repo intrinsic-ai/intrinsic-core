@@ -12,7 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:cc_macros.bzl", "cc_library")
+load("//bazel:cc_macros.bzl", "cc_library", "cc_test")
 
 package(
     default_visibility = [
@@ -58,6 +58,91 @@ cc_library(
     ],
 )
 
+cc_test(
+    name = "action_builder_test",
+    srcs = ["action_builder_test.cc"],
+    visibility = ["//intrinsic_control:__pkg__"],
+    deps = [
+        ":action_builder",
+        "//intrinsic/manipulation/skills/force:contact_stiffness_cc_proto",
+        "//intrinsic_control/intrinsic/icon/actions:cartesian_admittance_info",
+        "//intrinsic_control/intrinsic/icon/actions:cartesian_impedance_cc_proto",
+        "//intrinsic_control/intrinsic/icon/actions:cartesian_impedance_reference_generators_cc_proto",
+        "//intrinsic_control/intrinsic/icon/actions:force_primitive_cc_proto",
+        "//intrinsic_control/intrinsic/icon/actions:force_primitive_info",
+        "//intrinsic_control/intrinsic/icon/control/primitives/force_control/proto:controller_params_cc_proto",
+        "//intrinsic_control/intrinsic/icon/control/primitives/force_control/proto:force_primitives_cc_proto",
+        "//intrinsic_control/intrinsic/icon/proto:cart_space_conversion",
+        "//intrinsic_control/intrinsic/icon/proto:eigen_conversion",
+        "//intrinsic_sdk/intrinsic/eigenmath",
+        "//intrinsic_sdk/intrinsic/eigenmath:matchers",
+        "//intrinsic_sdk/intrinsic/math:pose3",
+        "//intrinsic_sdk/intrinsic/math:proto_conversion",
+        "//intrinsic_sdk/intrinsic/util/proto:parse_text_proto",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:status_matchers",
+        "@com_github_inazarenko_protobuf_matchers//protobuf-matchers",
+        "@com_google_cel_cpp//internal:testing_no_main",
+        "@com_google_googletest//:gtest_main",
+        "@intrinsic_apis//intrinsic/icon/equipment:force_control_settings_cc_proto",
+        "@intrinsic_apis//intrinsic/icon/proto:cart_space_cc_proto",
+        "@intrinsic_apis//intrinsic/kinematics/types:joint_limits_cc_proto",
+    ],
+)
+
+cc_library(
+    name = "trajectory_action_builder",
+    srcs = ["trajectory_action_builder.cc"],
+    hdrs = ["trajectory_action_builder.h"],
+    deps = [
+        ":force_primitive_utils",
+        "//intrinsic_control/intrinsic/icon/actions:cartesian_admittance_action_cc_proto",
+        "//intrinsic_control/intrinsic/icon/actions:cartesian_impedance_cc_proto",
+        "//intrinsic_control/intrinsic/icon/actions:force_trajectory_primitive_info",
+        "//intrinsic_control/intrinsic/icon/actions:impedance_trajectory_generators_cc_proto",
+        "//intrinsic_control/intrinsic/icon/actions:trajectory_admittance_info",
+        "//intrinsic_control/intrinsic/icon/control/primitives/force_control/proto:force_primitives_cc_proto",
+        "//intrinsic_control/intrinsic/icon/proto:cart_space_conversion",
+        "//intrinsic_sdk/intrinsic/eigenmath",
+        "//intrinsic_sdk/intrinsic/math:pose3",
+        "//intrinsic_sdk/intrinsic/math:proto_conversion",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@intrinsic_apis//intrinsic/icon/equipment:force_control_settings_cc_proto",
+        "@intrinsic_apis//intrinsic/icon/proto:cart_space_cc_proto",
+        "@intrinsic_apis//intrinsic/kinematics/types:joint_limits_cc_proto",
+    ],
+)
+
+cc_test(
+    name = "trajectory_action_builder_test",
+    srcs = ["trajectory_action_builder_test.cc"],
+    visibility = ["//intrinsic_control:__pkg__"],
+    deps = [
+        ":trajectory_action_builder",
+        "//intrinsic_control/intrinsic/icon/actions:cartesian_impedance_cc_proto",
+        "//intrinsic_control/intrinsic/icon/actions:force_primitive_cc_proto",
+        "//intrinsic_control/intrinsic/icon/actions:force_trajectory_primitive_info",
+        "//intrinsic_control/intrinsic/icon/actions:impedance_trajectory_generators_cc_proto",
+        "//intrinsic_control/intrinsic/icon/actions:trajectory_admittance_info",
+        "//intrinsic_control/intrinsic/icon/control/primitives/force_control/proto:force_primitives_cc_proto",
+        "//intrinsic_control/intrinsic/icon/proto:cart_space_conversion",
+        "//intrinsic_sdk/intrinsic/eigenmath:matchers",
+        "//intrinsic_sdk/intrinsic/math:pose3",
+        "//intrinsic_sdk/intrinsic/math:proto_conversion",
+        "//intrinsic_sdk/intrinsic/util/proto:parse_text_proto",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:status_matchers",
+        "@com_github_inazarenko_protobuf_matchers//protobuf-matchers",
+        "@com_google_cel_cpp//internal:testing_no_main",
+        "@com_google_googletest//:gtest_main",
+        "@intrinsic_apis//intrinsic/icon/equipment:force_control_settings_cc_proto",
+        "@intrinsic_apis//intrinsic/icon/proto:cart_space_cc_proto",
+        "@intrinsic_apis//intrinsic/kinematics/types:joint_limits_cc_proto",
+    ],
+)
+
 cc_library(
     name = "force_primitive_utils",
     srcs = ["force_primitive_utils.cc"],
@@ -66,6 +151,7 @@ cc_library(
         "//intrinsic/manipulation/skills/force:contact_stiffness_cc_proto",
         "//intrinsic_control/intrinsic/icon/actions:force_primitive_cc_proto",
         "//intrinsic_control/intrinsic/icon/actions:force_primitive_info",
+        "//intrinsic_control/intrinsic/icon/actions:force_trajectory_primitive_info",
         "//intrinsic_control/intrinsic/icon/control/primitives/force_control/proto:force_primitives_cc_proto",
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/math:almost_equals",
@@ -75,5 +161,27 @@ cc_library(
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
         "@intrinsic_apis//intrinsic/icon/equipment:force_control_settings_cc_proto",
-    ] + [],
+    ],
+)
+
+cc_test(
+    name = "force_primitive_utils_test",
+    srcs = ["force_primitive_utils_test.cc"],
+    visibility = ["//intrinsic_control:__pkg__"],
+    deps = [
+        ":force_primitive_utils",
+        "//intrinsic/manipulation/skills/force:contact_stiffness_cc_proto",
+        "//intrinsic_control/intrinsic/icon/actions:force_primitive_cc_proto",
+        "//intrinsic_control/intrinsic/icon/actions:force_primitive_info",
+        "//intrinsic_control/intrinsic/icon/actions:force_trajectory_primitive_info",
+        "//intrinsic_control/intrinsic/icon/control/primitives/force_control/proto:force_primitives_cc_proto",
+        "//intrinsic_sdk/intrinsic/eigenmath",
+        "//intrinsic_sdk/intrinsic/util/proto:parse_text_proto",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:status_matchers",
+        "@com_github_inazarenko_protobuf_matchers//protobuf-matchers",
+        "@com_google_cel_cpp//internal:testing_no_main",
+        "@com_google_googletest//:gtest_main",
+        "@intrinsic_apis//intrinsic/icon/equipment:force_control_settings_cc_proto",
+    ],
 )
