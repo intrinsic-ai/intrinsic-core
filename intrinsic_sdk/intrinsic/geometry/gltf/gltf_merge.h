@@ -15,51 +15,23 @@
 #ifndef INTRINSIC_GEOMETRY_GLTF_GLTF_MERGE_H_
 #define INTRINSIC_GEOMETRY_GLTF_GLTF_MERGE_H_
 
-#include <string>
-#include <vector>
-
+#include "absl/status/status.h"
 #include "tiny_gltf.h"
 
 namespace intrinsic::geo {
 
-// Holds the starting index offsets in `main_model` where resources from a
-// `sub_model` were appended by `MergeGltfResources`.
-struct MergeGltfResourcesResult {
-  int mesh_offset = 0;
-};
-
-// Appends the buffers, bufferViews, accessors, samplers, images, textures,
-// materials, and meshes from `sub_model` into `main_model`, remapping all
-// internal index references.
-MergeGltfResourcesResult MergeGltfResources(const tinygltf::Model& sub_model,
-                                            tinygltf::Model& main_model);
-
-// Options for creating a geometry node and attaching a `sub_model`'s mesh and
-// node hierarchy under `main_model.nodes[parent_node_idx]`.
-struct AttachOptions {
-  std::string node_name;
-  std::vector<double> translation;
-  std::vector<double> rotation;
-  std::vector<double> scale;
-  int parent_node_idx = 0;
-  int mesh_offset = 0;
-};
-
-// Creates a new node in `main_model` configured by `options`, attaches the
-// mesh and node hierarchy of `sub_model` (whose meshes start at
-// `options.mesh_offset` in `main_model.meshes`) to that node, and adds it as a
-// child of `main_model.nodes[options.parent_node_idx]`:
-// 1. Single mesh with no extra node hierarchy/transform: assigns the mesh
-//    directly to the new node without creating extra child nodes.
-// 2. Non-trivial node hierarchy (`!sub_model.nodes.empty()`): copies
-//    `sub_model.nodes` into `main_model.nodes` with remapped mesh and child
-//    indices, and parents `sub_model`'s root nodes under the new node.
-// 3. Multiple meshes with no nodes (`sub_model.nodes.empty()`): creates a
-//    `<node_name>_part_<m>` child node under the new node for each mesh (since
-//    a glTF node can reference only one mesh).
-void AttachSubModelToModel(tinygltf::Model& main_model,
-                           const tinygltf::Model& sub_model,
-                           AttachOptions options);
+// Merges `sub_model` into `main_model` and attaches its scene hierarchy
+// under `main_model.nodes[target_node_idx]`.
+//
+// When `sub_model` is a single trivial mesh and
+// `main_model.nodes[target_node_idx]` has no mesh, assigns the mesh
+// directly to that node.
+//
+// Returns `InvalidArgumentError` on aliasing (`&sub_model == &main_model`) or
+// out-of-range `target_node_idx` without mutating `main_model`.
+absl::Status MergeGltfModel(tinygltf::Model& main_model,
+                            const tinygltf::Model& sub_model,
+                            int target_node_idx);
 
 }  // namespace intrinsic::geo
 

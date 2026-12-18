@@ -47,6 +47,7 @@ cc_library(
     srcs = ["gltf_merge.cc"],
     hdrs = ["gltf_merge.h"],
     deps = [
+        "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/strings",
         "@tinygltf",
     ],

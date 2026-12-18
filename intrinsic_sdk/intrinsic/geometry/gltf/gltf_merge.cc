@@ -15,9 +15,11 @@
 #include "intrinsic/geometry/gltf/gltf_merge.h"
 
 #include <cstddef>
+#include <string>
 #include <utility>
 #include <vector>
 
+#include "absl/status/status.h"
 #include "absl/strings/str_cat.h"
 #include "tiny_gltf.h"
 
@@ -73,7 +75,7 @@ bool IsSingleTrivialMeshNode(const tinygltf::Model& sub_model) {
 }
 
 void AttachSubModelNodeHierarchy(const tinygltf::Model& sub_model,
-                                 int mesh_offset, tinygltf::Node& geom_node,
+                                 int mesh_offset, int target_node_idx,
                                  tinygltf::Model& main_model) {
   const int node_base = main_model.nodes.size();
   for (auto sub_node : sub_model.nodes) {
@@ -98,27 +100,26 @@ void AttachSubModelNodeHierarchy(const tinygltf::Model& sub_model,
     }
   }
   for (const int root_idx : sub_roots) {
-    geom_node.children.push_back(node_base + root_idx);
+    main_model.nodes[target_node_idx].children.push_back(node_base + root_idx);
   }
 }
 
 void AttachMultiMeshPartNodes(size_t num_meshes, int mesh_offset,
-                              tinygltf::Node& geom_node,
+                              int target_node_idx,
                               tinygltf::Model& main_model) {
+  const std::string base_name = main_model.nodes[target_node_idx].name;
   for (size_t m = 0; m < num_meshes; ++m) {
     tinygltf::Node part_node;
-    part_node.name = absl::StrCat(geom_node.name, "_part_", m);
+    part_node.name = absl::StrCat(base_name, "_part_", m);
     part_node.mesh = mesh_offset + m;
     const int part_idx = main_model.nodes.size();
     main_model.nodes.push_back(std::move(part_node));
-    geom_node.children.push_back(part_idx);
+    main_model.nodes[target_node_idx].children.push_back(part_idx);
   }
 }
 
-}  // namespace
-
-MergeGltfResourcesResult MergeGltfResources(const tinygltf::Model& sub_model,
-                                            tinygltf::Model& main_model) {
+int AppendSubModelResources(const tinygltf::Model& sub_model,
+                            tinygltf::Model& main_model) {
   const int buffer_offset = main_model.buffers.size();
   const int buffer_view_offset = main_model.bufferViews.size();
   const int accessor_offset = main_model.accessors.size();
@@ -170,34 +171,43 @@ MergeGltfResourcesResult MergeGltfResources(const tinygltf::Model& sub_model,
   MergeMaterials(sub_model, texture_offset, main_model);
   MergeMeshes(sub_model, accessor_offset, material_offset, main_model);
 
-  return MergeGltfResourcesResult{.mesh_offset = mesh_offset};
+  return mesh_offset;
 }
 
-void AttachSubModelToModel(tinygltf::Model& main_model,
-                           const tinygltf::Model& sub_model,
-                           AttachOptions options) {
-  tinygltf::Node geom_node;
-  geom_node.name = std::move(options.node_name);
-  geom_node.translation = std::move(options.translation);
-  geom_node.rotation = std::move(options.rotation);
-  geom_node.scale = std::move(options.scale);
+}  // namespace
 
-  if ((sub_model.meshes.size() == 1 && sub_model.nodes.empty()) ||
-      IsSingleTrivialMeshNode(sub_model)) {
-    const int mesh_index_in_sub =
-        sub_model.nodes.empty() ? 0 : sub_model.nodes[0].mesh;
-    geom_node.mesh = options.mesh_offset + mesh_index_in_sub;
-  } else if (!sub_model.nodes.empty()) {
-    AttachSubModelNodeHierarchy(sub_model, options.mesh_offset, geom_node,
-                                main_model);
-  } else {
-    AttachMultiMeshPartNodes(sub_model.meshes.size(), options.mesh_offset,
-                             geom_node, main_model);
+absl::Status MergeGltfModel(tinygltf::Model& main_model,
+                            const tinygltf::Model& sub_model,
+                            int target_node_idx) {
+  if (&main_model == &sub_model) {
+    return absl::InvalidArgumentError(
+        "sub_model must not alias main_model in MergeGltfModel.");
+  }
+  if (target_node_idx < 0 ||
+      static_cast<size_t>(target_node_idx) >= main_model.nodes.size()) {
+    return absl::InvalidArgumentError(
+        absl::StrCat("target_node_idx ", target_node_idx,
+                     " out of range for size ", main_model.nodes.size(), "."));
+  }
+  if (sub_model.nodes.empty() && sub_model.meshes.empty()) {
+    return absl::OkStatus();
   }
 
-  const int geom_idx = main_model.nodes.size();
-  main_model.nodes.push_back(std::move(geom_node));
-  main_model.nodes[options.parent_node_idx].children.push_back(geom_idx);
+  const int mesh_offset = AppendSubModelResources(sub_model, main_model);
+  if (main_model.nodes[target_node_idx].mesh < 0 &&
+      ((sub_model.meshes.size() == 1 && sub_model.nodes.empty()) ||
+       IsSingleTrivialMeshNode(sub_model))) {
+    const int mesh_index_in_sub =
+        sub_model.nodes.empty() ? 0 : sub_model.nodes[0].mesh;
+    main_model.nodes[target_node_idx].mesh = mesh_offset + mesh_index_in_sub;
+  } else if (!sub_model.nodes.empty()) {
+    AttachSubModelNodeHierarchy(sub_model, mesh_offset, target_node_idx,
+                                main_model);
+  } else {
+    AttachMultiMeshPartNodes(sub_model.meshes.size(), mesh_offset,
+                             target_node_idx, main_model);
+  }
+  return absl::OkStatus();
 }
 
 }  // namespace intrinsic::geo

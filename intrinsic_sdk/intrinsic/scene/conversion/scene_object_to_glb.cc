@@ -59,13 +59,10 @@ using ::intrinsic::Pose3d;
 using ::intrinsic::eigenmath::Quaterniond;
 using ::intrinsic::eigenmath::Vector3d;
 using ::intrinsic::geo::AddGltfExtensionUsed;
-using ::intrinsic::geo::AttachOptions;
-using ::intrinsic::geo::AttachSubModelToModel;
 using ::intrinsic::geo::GetOrGenerateRenderable;
 using ::intrinsic::geo::GetPoseAndScale;
 using ::intrinsic::geo::kKhrMaterialsTransmission;
-using ::intrinsic::geo::MergeGltfResources;
-using ::intrinsic::geo::MergeGltfResourcesResult;
+using ::intrinsic::geo::MergeGltfModel;
 using ::intrinsic::geo::ParseGlb;
 using ::intrinsic::geo::Renderable;
 using ::intrinsic::geo::SerializeGltfToGlb;
@@ -154,6 +151,25 @@ absl::StatusOr<tinygltf::Model> ParseGlbWithMaterialOverrides(
   return model;
 }
 
+// Builds a glTF geometry node named `<parent_name>/<geom_name>` with any local
+// `ref_t_shape` transform from `transformed_geo`.
+absl::StatusOr<tinygltf::Node> BuildGeometryNode(
+    absl::string_view parent_name, absl::string_view geom_name,
+    const TransformedGeometry& transformed_geo) {
+  tinygltf::Node geom_node;
+  geom_node.name = absl::StrCat(parent_name, "/", geom_name);
+  if (transformed_geo.has_ref_t_shape()) {
+    INTR_ASSIGN_OR_RETURN((const auto [pose, scale]),
+                          GetPoseAndScale(transformed_geo.ref_t_shape()));
+    geom_node.translation = ToGltfVector(pose.translation());
+    geom_node.rotation = ToGltfQuaternion(pose.quaternion());
+    if (!scale.isApprox(Vector3d::Ones())) {
+      geom_node.scale = ToGltfVector(scale);
+    }
+  }
+  return geom_node;
+}
+
 // Generates a glTF sub-model for `transformed_geo`, merges its resources into
 // `main_model`, and attaches a child node for `geom_name` under
 // `parent_entity_node_idx` with any local `ref_t_shape` transform.
@@ -184,29 +200,20 @@ absl::Status AttachGeometryNode(absl::string_view geom_name,
       ParseGlbWithMaterialOverrides(unpacked_glb,
                                     geometry.material_properties()),
       _ << "Failed to load renderable for geometry: " << geom_name);
-  const MergeGltfResourcesResult merge_result =
-      MergeGltfResources(sub_model, main_model);
+  INTR_ASSIGN_OR_RETURN(
+      tinygltf::Node geom_node,
+      BuildGeometryNode(main_model.nodes[parent_entity_node_idx].name,
+                        geom_name, transformed_geo));
+
+  const int geom_idx = static_cast<int>(main_model.nodes.size());
+  main_model.nodes.push_back(std::move(geom_node));
+  main_model.nodes[parent_entity_node_idx].children.push_back(geom_idx);
+
+  INTR_RETURN_IF_ERROR(MergeGltfModel(main_model, sub_model, geom_idx))
+      << "Failed to merge renderable for geometry: " << geom_name;
   if (geometry.material_properties().has_value()) {
     AddGltfExtensionUsed(main_model, kKhrMaterialsTransmission);
   }
-
-  AttachOptions attach_options{
-      .node_name = absl::StrCat(main_model.nodes[parent_entity_node_idx].name,
-                                "/", geom_name),
-      .parent_node_idx = parent_entity_node_idx,
-      .mesh_offset = merge_result.mesh_offset,
-  };
-  if (transformed_geo.has_ref_t_shape()) {
-    INTR_ASSIGN_OR_RETURN((const auto [pose, scale]),
-                          GetPoseAndScale(transformed_geo.ref_t_shape()));
-    attach_options.translation = ToGltfVector(pose.translation());
-    attach_options.rotation = ToGltfQuaternion(pose.quaternion());
-    if (!scale.isApprox(Vector3d::Ones())) {
-      attach_options.scale = ToGltfVector(scale);
-    }
-  }
-
-  AttachSubModelToModel(main_model, sub_model, std::move(attach_options));
   return absl::OkStatus();
 }
 
