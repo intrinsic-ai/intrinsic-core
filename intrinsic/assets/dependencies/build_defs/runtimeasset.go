@@ -81,15 +81,25 @@ func fallbackVersion() (string, error) {
 
 var providedServices = []string{
 	"google.longrunning.Operations",
+	"intrinsic_proto.assets.v1.AssetConfigurationService",
 	"intrinsic_proto.assets.v1.AssetInstances",
 	"intrinsic_proto.assets.v1.AssetInstancesReader",
 	"intrinsic_proto.assets.v1.InstalledAssets",
 	"intrinsic_proto.assets.v1.InstalledAssetsReader",
 	"intrinsic_proto.data.v1.DataAssets",
 	"intrinsic_proto.data_logger.DataLogger",
+	"intrinsic_proto.executive.CodeExecutionInfoService",
+	"intrinsic_proto.executive.ExecutiveBlackboard",
+	"intrinsic_proto.executive.ExecutiveService",
+	"intrinsic_proto.executive.ProtoBuilder",
 	"intrinsic_proto.geometry.GeometryService",
 	"intrinsic_proto.kvstore.KVStore",
+	"intrinsic_proto.proto_registry.ProtoRegistry",
+	"intrinsic_proto.resources.ResourceRegistry",
 	"intrinsic_proto.scene_object.v1.SceneObjectImport",
+	"intrinsic_proto.simulation.v1.SimulationService",
+	"intrinsic_proto.skills.SkillRegistry",
+	"intrinsic_proto.solution.v1.SolutionService",
 	"intrinsic_proto.world.ObjectWorldService",
 }
 
