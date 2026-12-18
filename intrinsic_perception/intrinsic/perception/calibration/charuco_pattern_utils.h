@@ -19,6 +19,8 @@
 #include <vector>
 
 #include "absl/status/statusor.h"
+#include "intrinsic/eigenmath/types.h"
+#include "intrinsic/math/pose3.h"
 #include "intrinsic/perception/core/camera_params.h"
 #include "intrinsic/perception/core/image.h"
 #include "intrinsic/perception/core/image_traits.h"
@@ -44,6 +46,22 @@ struct CharucoDetection {
 // proto::CharucoPattern.
 absl::StatusOr<cv::Ptr<cv::aruco::CharucoBoard>> CreateCharucoBoard(
     const intrinsic_proto::perception::v1::CharucoPattern& charuco_pattern);
+
+// Transform from the Intrinsic ChArUco scene-object frame (origin at printed
+// face center, +Z out of board) to the OpenCV ChArUco pattern frame (origin at
+// outer square corner, +Z into board).
+[[nodiscard]] Pose3d CharucoObjectTPattern(
+    const intrinsic_proto::perception::v1::CharucoPattern& pattern);
+
+// Returns the internal chessboard corners of `pattern` in the OpenCV ChArUco
+// pattern frame, or `InvalidArgumentError` if `pattern` is invalid.
+absl::StatusOr<std::vector<eigenmath::Vector3d>> GetCharucoBoardCorners(
+    const intrinsic_proto::perception::v1::CharucoPattern& pattern);
+
+// Returns the geometric center of `pattern` in the OpenCV ChArUco pattern
+// frame (in meters, Z = 0).
+[[nodiscard]] eigenmath::Vector3d GetCharucoBoardCenter(
+    const intrinsic_proto::perception::v1::CharucoPattern& pattern);
 
 // Detects a ChArUco marker in an image.
 absl::StatusOr<CharucoDetection> FindCharucoMarker(

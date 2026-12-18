@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <numbers>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -27,6 +28,8 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_format.h"
+#include "intrinsic/eigenmath/types.h"
+#include "intrinsic/math/pose3.h"
 #include "intrinsic/perception/core/camera_params.h"
 #include "intrinsic/perception/core/conversion.h"
 #include "intrinsic/perception/core/distortion_params.h"
@@ -124,6 +127,39 @@ absl::StatusOr<cv::Ptr<cv::aruco::CharucoBoard>> CreateCharucoBoard(
         dictionary);
   }));
   return board;
+}
+
+Pose3d CharucoObjectTPattern(
+    const intrinsic_proto::perception::v1::CharucoPattern& pattern) {
+  const double width =
+      static_cast<double>(pattern.squares_x()) * pattern.square_length();
+  const double height =
+      static_cast<double>(pattern.squares_y()) * pattern.square_length();
+  const eigenmath::Matrix3d rot =
+      eigenmath::AngleAxisd(std::numbers::pi, eigenmath::Vector3d::UnitX())
+          .toRotationMatrix();
+  return Pose3d(rot, eigenmath::Vector3d(-width / 2.0, height / 2.0, 0.0));
+}
+
+absl::StatusOr<std::vector<eigenmath::Vector3d>> GetCharucoBoardCorners(
+    const intrinsic_proto::perception::v1::CharucoPattern& pattern) {
+  INTR_ASSIGN_OR_RETURN(cv::Ptr<cv::aruco::CharucoBoard> board,
+                        CreateCharucoBoard(pattern));
+  const std::vector<cv::Point3f>& cv_corners = board->getChessboardCorners();
+  std::vector<eigenmath::Vector3d> corners;
+  corners.reserve(cv_corners.size());
+  for (const auto& c : cv_corners) {
+    corners.emplace_back(c.x, c.y, c.z);
+  }
+  return corners;
+}
+
+eigenmath::Vector3d GetCharucoBoardCenter(
+    const intrinsic_proto::perception::v1::CharucoPattern& pattern) {
+  return eigenmath::Vector3d(
+      0.5 * static_cast<double>(pattern.squares_x()) * pattern.square_length(),
+      0.5 * static_cast<double>(pattern.squares_y()) * pattern.square_length(),
+      0.0);
 }
 
 absl::StatusOr<CharucoDetection> FindCharucoMarker(

@@ -50,6 +50,21 @@ struct OpenCvTraits {
       CV_MAKETYPE(OpenCvDataType::depth, ImageTrait::kNumChannels);
 };
 
+template <typename CvPoint3Type, typename Container3d>
+std::vector<CvPoint3Type> ToCvPoints3(const Container3d& pts) {
+  using Point = typename std::remove_const<
+      typename std::remove_reference<decltype(*std::begin(pts))>::type>::type;
+  static_assert(Point::RowsAtCompileTime == 3,
+                "The input container must contain 3D points.");
+
+  std::vector<CvPoint3Type> cv_pts;
+  cv_pts.reserve(pts.size());
+  for (const auto& pt : pts) {
+    cv_pts.emplace_back(pt.x(), pt.y(), pt.z());
+  }
+  return cv_pts;
+}
+
 }  // namespace details
 
 // Creates a mutable cv::Mat view of an image.
@@ -267,20 +282,16 @@ std::vector<cv::Point2f> ToCvPoints2f(const Container2d& pts) {
   return cv_pts;
 }
 
-// Converts the input array of 3d points to a vector of OpenCv 3d points.
+// Converts the input array of 3d points to a vector of OpenCV 3d float points.
 template <typename Container3d>
 std::vector<cv::Point3f> ToCvPoints3f(const Container3d& pts) {
-  using Point = typename std::remove_const<
-      typename std::remove_reference<decltype(*std::begin(pts))>::type>::type;
-  static_assert(Point::RowsAtCompileTime == 3,
-                "The input container must contain 3D points.");
+  return details::ToCvPoints3<cv::Point3f>(pts);
+}
 
-  std::vector<cv::Point3f> cv_pts;
-  cv_pts.reserve(pts.size());
-  for (const auto& pt : pts) {
-    cv_pts.emplace_back(pt.x(), pt.y(), pt.z());
-  }
-  return cv_pts;
+// Converts the input array of 3d points to a vector of OpenCV 3d double points.
+template <typename Container3d>
+std::vector<cv::Point3d> ToCvPoints3d(const Container3d& pts) {
+  return details::ToCvPoints3<cv::Point3d>(pts);
 }
 
 // Converts our internal intrinsic parameters to a cv::Mat.
@@ -301,6 +312,17 @@ DistortionParams FromCvDistortionParams(const cv::Mat& mat);
 // Converts a rotation and translation cv::Mat to our internal pose format.
 absl::StatusOr<Pose3d> FromCVPose(const cv::Mat& rotation,
                                   const cv::Mat& translation);
+
+// OpenCV Rodrigues rotation vector (rvec) and translation vector (tvec), each
+// stored as a 3x1 CV_64F cv::Mat.
+struct CvRvecTvec {
+  cv::Mat rvec;
+  cv::Mat tvec;
+};
+
+// Converts a Pose3d to OpenCV Rodrigues rotation vector (rvec) and translation
+// vector (tvec), each as a 3x1 CV_64F cv::Mat.
+[[nodiscard]] CvRvecTvec PoseToCvRvecTvec(const Pose3d& pose);
 
 // Surrounds the given function with a try-catch block that converts all
 // exceptions to absl::Status.

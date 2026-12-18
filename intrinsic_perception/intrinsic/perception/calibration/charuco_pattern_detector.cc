@@ -33,8 +33,6 @@
 #include "intrinsic/perception/proto/v1/pattern_detection_result.pb.h"
 #include "intrinsic/perception/proto_conversion/vector.h"
 #include "intrinsic/util/status/status_macros.h"
-#include "opencv2/core/cvstd_wrapper.hpp"
-#include "opencv2/objdetect/aruco_board.hpp"
 
 namespace intrinsic::perception {
 
@@ -50,13 +48,13 @@ CharucoPatternDetector::Create(
       pattern_detector_config.charuco_pattern_detection_config()
           .charuco_pattern();
 
-  INTR_ASSIGN_OR_RETURN(cv::Ptr<cv::aruco::CharucoBoard> charucoboard,
-                        CreateCharucoBoard(detector->charuco_pattern_));
-  detector->chessboard_corners_.reserve(
-      charucoboard->getChessboardCorners().size());
-  for (const auto& corner : charucoboard->getChessboardCorners()) {
-    detector->chessboard_corners_.emplace_back(
-        Vector3f(corner.x, corner.y, corner.z));
+  INTR_ASSIGN_OR_RETURN(const auto corners,
+                        GetCharucoBoardCorners(detector->charuco_pattern_));
+  detector->chessboard_corners_.reserve(corners.size());
+  for (const auto& corner : corners) {
+    detector->chessboard_corners_.emplace_back(static_cast<float>(corner.x()),
+                                               static_cast<float>(corner.y()),
+                                               static_cast<float>(corner.z()));
   }
   return detector;
 }

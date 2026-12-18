@@ -15,6 +15,7 @@
 #ifndef INTRINSIC_PERCEPTION_CALIBRATION_POSE_SAMPLING_H_
 #define INTRINSIC_PERCEPTION_CALIBRATION_POSE_SAMPLING_H_
 
+#include <optional>
 #include <vector>
 
 #include "absl/random/random.h"
@@ -36,6 +37,29 @@ struct SampleRandomPoseParams {
   double rotation_randomization_angle_radians = 0;
   double rotation_randomization_roll_angle_radians = 0;
 };
+
+// Computes a look-at rotation matrix whose Z axis aligns with `target -
+// position` (or `start_rotation.col(2)` when `target` and `position` coincide),
+// with X/Y aligned to `start_rotation`. If `z_sign` is specified, multiplies
+// the look-at Z direction by +1 (>= 0) or -1 (< 0); otherwise preserves the
+// sign of `(target - position).dot(start_rotation.col(2))`.
+[[nodiscard]] eigenmath::Matrix3d ComputeLookAtRotation(
+    const eigenmath::Vector3d& position, const eigenmath::Vector3d& target,
+    const eigenmath::Matrix3d& start_rotation,
+    std::optional<double> z_sign = std::nullopt);
+
+// Computes the pose of an attached frame given a pivot position in base,
+// look-at target in base, nominal orientation, intrinsic XYZ tilt/roll
+// perturbations in radians (`tilt_x_rad`, `tilt_y_rad`, `roll_rad`), optional
+// fixed look-at Z sign, and optional `pivot_in_attached` offset (e.g., board
+// center in the OpenCV pattern frame).
+[[nodiscard]] Pose3d ComputeLookAtPoseWithEulerPerturbation(
+    const eigenmath::Vector3d& pivot_position_in_base,
+    const eigenmath::Vector3d& look_at_target_in_base,
+    const eigenmath::Matrix3d& start_rotation, double tilt_x_rad,
+    double tilt_y_rad, double roll_rad,
+    std::optional<double> z_sign = std::nullopt,
+    const eigenmath::Vector3d& pivot_in_attached = eigenmath::Vector3d::Zero());
 
 // Samples random poses for the flange, returns ie. base_t_flange_sampled.
 // Parameters:
@@ -66,32 +90,6 @@ Pose3d SampleRandomPose(const Pose3d& base_t_flange,
   const Pose3d base_t_attached_object_offset =
       Pose3d(offset) * base_t_attached_object;
 
-  // Determine initial new rotation for the attached object.
-  // Point the attached object's (either camera or calibration object) z
-  // direction to the center of the stationary object, so that the camera faces
-  // the calibration object.
-  eigenmath::Matrix3d base_t_attached_object_rotation;
-  base_t_attached_object_rotation.col(2) =
-      (base_t_stationary_object.translation() -
-       base_t_attached_object_offset.translation())
-          .normalized();
-  // By convention the z-axis points in viewing direction or represents 'up' in
-  // case of a marker. However, some objects face into z-negative direction
-  // which is handled here by flipping z in that case.
-  if (base_t_attached_object_rotation.col(2).dot(
-          base_t_attached_object_offset.rotationMatrix().col(2)) < 0.0f) {
-    base_t_attached_object_rotation.col(2) *= -1;
-  }
-  base_t_attached_object_rotation.col(0) =
-      base_t_attached_object_offset.rotationMatrix()
-          .col(1)
-          .cross(base_t_attached_object_rotation.col(2))
-          .normalized();
-  base_t_attached_object_rotation.col(1) =
-      base_t_attached_object_rotation.col(2)
-          .cross(base_t_attached_object_rotation.col(0))
-          .normalized();
-
   // Apply random tilting around the two axes orthogonal to the viewing
   // direction, and a random rotation around the viewing axis.
   const double rotation_randomization =
@@ -106,20 +104,12 @@ Pose3d SampleRandomPose(const Pose3d& base_t_flange,
   const double tilt_angle_z =
       absl::Uniform(bitgen, -rotation_z_max_rad, rotation_z_max_rad);
 
-  // Multipliciation from the right, since the angle tilts are supposed to act
-  // along the axes of the attached object frame.
-  // We first apply the sampling rotation around Z axis, then Y and X.
-  base_t_attached_object_rotation =
-      base_t_attached_object_rotation *
-      Eigen::AngleAxisd(tilt_angle_x, Eigen::Vector3d(1, 0, 0)) *
-      Eigen::AngleAxisd(tilt_angle_y, Eigen::Vector3d(0, 1, 0)) *
-      Eigen::AngleAxisd(tilt_angle_z, Eigen::Vector3d(0, 0, 1));
-
-  // Combine sampled translation and rotation into a single transformation for
-  // the attached object.
   const Pose3d base_t_attached_object_sampled =
-      Pose3d(base_t_attached_object_rotation,
-             base_t_attached_object_offset.translation());
+      ComputeLookAtPoseWithEulerPerturbation(
+          base_t_attached_object_offset.translation(),
+          base_t_stationary_object.translation(),
+          base_t_attached_object_offset.rotationMatrix(), tilt_angle_x,
+          tilt_angle_y, tilt_angle_z);
 
   // Return the transformation w.r.t. the flange reference frame.
   return base_t_attached_object_sampled * flange_t_attached_object.inverse();

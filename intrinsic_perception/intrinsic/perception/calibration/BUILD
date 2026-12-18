@@ -39,8 +39,6 @@ cc_library(
         "@intrinsic_apis//intrinsic/perception/proto/v1:charuco_pattern_cc_proto",
         "@intrinsic_apis//intrinsic/perception/proto/v1:pattern_detection_config_cc_proto",
         "@intrinsic_apis//intrinsic/perception/proto/v1:pattern_detection_result_cc_proto",
-        "@opencv//:core",
-        "@opencv//:objdetect",
     ],
 )
 
@@ -69,6 +67,8 @@ cc_library(
         "//intrinsic_perception/intrinsic/perception/core:intrinsic_params",
         "//intrinsic_perception/intrinsic/perception/core:mesh",
         "//intrinsic_perception/intrinsic/perception/core:opencv_wrapper",
+        "//intrinsic_sdk/intrinsic/eigenmath",
+        "//intrinsic_sdk/intrinsic/math:pose3",
         "//intrinsic_sdk/intrinsic/util/status:ret_check",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/container:flat_hash_map",

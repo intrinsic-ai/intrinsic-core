@@ -474,21 +474,7 @@ absl::StatusOr<ReprojectionErrorResult> ComputeReprojectionErrorForDetection(
   }
   ReprojectionErrorResult result;
 
-  cv::Mat rvec(3, 1, CV_64F);
-  cv::Mat tvec(3, 1, CV_64F);
-  Eigen::AngleAxisd angle_axis(camera_t_board.quaternion());
-  Eigen::Vector3d rvec_eigen;
-  if (angle_axis.angle() > 1e-12) {
-    rvec_eigen = angle_axis.angle() * angle_axis.axis();
-  } else {
-    rvec_eigen = Eigen::Vector3d::Zero();
-  }
-  rvec.at<double>(0) = rvec_eigen[0];
-  rvec.at<double>(1) = rvec_eigen[1];
-  rvec.at<double>(2) = rvec_eigen[2];
-  tvec.at<double>(0) = camera_t_board.translation()[0];
-  tvec.at<double>(1) = camera_t_board.translation()[1];
-  tvec.at<double>(2) = camera_t_board.translation()[2];
+  const auto [rvec, tvec] = PoseToCvRvecTvec(camera_t_board);
 
   std::vector<cv::Point3f> object_points;
   object_points.reserve(detection.marker_points_size());

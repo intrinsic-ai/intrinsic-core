@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <exception>
+#include <utility>
 
 #include "absl/functional/function_ref.h"
 #include "absl/log/check.h"
@@ -313,6 +314,21 @@ absl::StatusOr<Pose3d> FromCVPose(const cv::Mat& rotation,
                                     translation.at<double>(1),
                                     translation.at<double>(2));
   return Pose3d(rotation_matrix, translation_vector);
+}
+
+CvRvecTvec PoseToCvRvecTvec(const Pose3d& pose) {
+  cv::Mat rvec(3, 1, CV_64F);
+  cv::Mat tvec(3, 1, CV_64F);
+  const AngleAxisd angle_axis(pose.quaternion());
+  Vector3d rvec_eigen = Vector3d::Zero();
+  if (angle_axis.angle() > 1e-12) {
+    rvec_eigen = angle_axis.angle() * angle_axis.axis();
+  }
+  for (int i = 0; i < 3; ++i) {
+    rvec.at<double>(i) = rvec_eigen[i];
+    tvec.at<double>(i) = pose.translation()[i];
+  }
+  return {.rvec = std::move(rvec), .tvec = std::move(tvec)};
 }
 
 absl::Status TryCatchCvFunction(absl::FunctionRef<void()> f,
