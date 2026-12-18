@@ -14,6 +14,9 @@
 
 #include "intrinsic/perception/calibration/services/v1/calibration_service_impl.h"
 
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -60,6 +63,7 @@
 #include "intrinsic/perception/calibration/intrinsic_calibration.h"
 #include "intrinsic/perception/calibration/intrinsic_calibration_utils.h"
 #include "intrinsic/perception/calibration/metrics.h"
+#include "intrinsic/perception/calibration/next_best_pose_sampling.h"
 #include "intrinsic/perception/calibration/pattern_detector.h"
 #include "intrinsic/perception/calibration/stereo_calibration.h"
 #include "intrinsic/perception/cameras/camera.h"
@@ -67,9 +71,11 @@
 #include "intrinsic/perception/cameras/capture_result_helper.h"
 #include "intrinsic/perception/core/camera_params.h"
 #include "intrinsic/perception/core/config_name_utils.h"
+#include "intrinsic/perception/core/distortion_params.h"
 #include "intrinsic/perception/core/drawing.h"
 #include "intrinsic/perception/core/eigen_types.h"
 #include "intrinsic/perception/core/image_traits.h"
+#include "intrinsic/perception/core/intrinsic_params.h"
 #include "intrinsic/perception/core/opencv_wrapper.h"
 #include "intrinsic/perception/core/operators.h"
 #include "intrinsic/perception/core/post_processing.h"
@@ -115,6 +121,8 @@ constexpr absl::string_view kDefaultInitialWorldId = "init_world";
 constexpr absl::string_view kCalibrationKVStoragePrefix =
     "calibration/sessions/";
 constexpr int kMaxCalibrationDataPoints = 100;
+constexpr int kMaxNextBestPoseCandidates = 100;
+constexpr size_t kInterimCalibrationThrottleThreshold = 6;
 constexpr double kCoverageMapScaleFactor = 0.05;
 constexpr int kMinNumberPatternImagePoints = 10;
 constexpr double kHorizontalPixelWiseDifferenceFactorForRedundantDetections =
@@ -412,6 +420,244 @@ intrinsic_proto::data_logger::Context ImageLogContext(
   (*context.mutable_labels())["camera"] = camera_name;
   return context;
 }
+
+bool HasNonEmptyPatternDetection(
+    absl::Span<const intrinsic_proto::perception::v1::PatternDetection>
+        pattern_detections) {
+  return absl::c_any_of(
+      pattern_detections,
+      [](const intrinsic_proto::perception::v1::PatternDetection& det) {
+        return !det.image_points().empty();
+      });
+}
+
+bool AreReasonableNextBestPoseCameraParams(const CameraParams& cam_params,
+                                           const Dimensions& dims) {
+  if (dims.cols <= 0 || dims.rows <= 0 || cam_params.Dimensions() != dims) {
+    return false;
+  }
+  const auto& intr = cam_params.intrinsic_params;
+  const double fx = intr.focal_length_x();
+  const double fy = intr.focal_length_y();
+  const double cx = intr.principal_point_x();
+  const double cy = intr.principal_point_y();
+  if (!std::isfinite(fx) || !std::isfinite(fy) || !std::isfinite(cx) ||
+      !std::isfinite(cy)) {
+    return false;
+  }
+  if (cam_params.distortion_params.has_value()) {
+    const DistortionParams& dist = *cam_params.distortion_params;
+    const double coeffs[] = {dist.k1, dist.k2, dist.p1, dist.p2, dist.k3,
+                             dist.k4, dist.k5, dist.k6, dist.s1, dist.s2,
+                             dist.s3, dist.s4, dist.tx, dist.ty};
+    if (!absl::c_all_of(coeffs, [](double c) { return std::isfinite(c); })) {
+      return false;
+    }
+  }
+  const double min_dim = static_cast<double>(std::min(dims.cols, dims.rows));
+  const double max_dim = static_cast<double>(std::max(dims.cols, dims.rows));
+  return fx >= 0.1 * min_dim && fx <= 20.0 * max_dim && fy >= 0.1 * min_dim &&
+         fy <= 20.0 * max_dim && cx >= 0.0 &&
+         cx <= static_cast<double>(dims.cols) && cy >= 0.0 &&
+         cy <= static_cast<double>(dims.rows);
+}
+
+std::optional<CameraParams> NormalizeInitialCameraParams(
+    const intrinsic_proto::perception::v1::CameraParams& proto_params,
+    const Dimensions& dimensions) {
+  if (!proto_params.has_intrinsic_params() || dimensions.cols <= 0 ||
+      dimensions.rows <= 0) {
+    return std::nullopt;
+  }
+  const auto& intr_proto = proto_params.intrinsic_params();
+  if (!std::isfinite(intr_proto.focal_length_x()) ||
+      !std::isfinite(intr_proto.focal_length_y()) ||
+      intr_proto.focal_length_x() <= 0.0 ||
+      intr_proto.focal_length_y() <= 0.0) {
+    return std::nullopt;
+  }
+  CameraParams params = FromProto(proto_params);
+  if (params.Dimensions().cols <= 0 || params.Dimensions().rows <= 0) {
+    params.intrinsic_params =
+        ReplaceDimensions(params.intrinsic_params, dimensions);
+  } else if (params.Dimensions() != dimensions) {
+    params = Resize(params, dimensions);
+  }
+  if (!AreReasonableNextBestPoseCameraParams(params, dimensions)) {
+    return std::nullopt;
+  }
+  return params;
+}
+
+std::vector<NextBestPoseCommittedView> BuildNextBestPoseCommittedViews(
+    absl::Span<const intrinsic_proto::perception::v1::PatternDetection>
+        detections,
+    const CameraParams& camera_params) {
+  std::vector<NextBestPoseCommittedView> views;
+  views.reserve(detections.size());
+  for (const auto& det : detections) {
+    auto cam_t_board = ComputePoseFromPatternDetection(det, camera_params);
+    if (!cam_t_board.ok()) {
+      continue;
+    }
+    std::vector<eigenmath::Vector3d> obj_pts;
+    obj_pts.reserve(det.marker_points_size());
+    for (const auto& pt : det.marker_points()) {
+      obj_pts.emplace_back(pt.x(), pt.y(), pt.z());
+    }
+    views.push_back(NextBestPoseCommittedView{
+        .camera_t_board = *cam_t_board,
+        .object_points = std::move(obj_pts),
+    });
+  }
+  return views;
+}
+
+struct ParsedSuggestNextBestPosesRequest {
+  intrinsic_proto::perception::v1::CameraSetup camera_setup =
+      intrinsic_proto::perception::v1::CAMERA_SETUP_UNSPECIFIED;
+  Pose3d base_t_flange_start;
+  NextBestPoseSamplerOptions options;
+  bool exploratory = false;
+  std::vector<Pose3d> exclude_poses;
+};
+
+absl::StatusOr<ParsedSuggestNextBestPosesRequest>
+ParseSuggestNextBestPosesRequest(
+    const intrinsic_proto::perception::v1::SuggestNextBestPosesRequest&
+        request) {
+  if (request.calibration_types().empty()) {
+    return absl::InvalidArgumentError(
+        "calibration_types must contain at least one CalibrationType.");
+  }
+  for (int type : request.calibration_types()) {
+    if (type != intrinsic_proto::perception::v1::SuggestNextBestPosesRequest::
+                    CALIBRATION_TYPE_INTRINSIC) {
+      return absl::InvalidArgumentError(
+          "calibration_types currently only supports "
+          "CALIBRATION_TYPE_INTRINSIC.");
+    }
+  }
+  if (request.camera_setup() !=
+          intrinsic_proto::perception::v1::CAMERA_SETUP_MOVING &&
+      request.camera_setup() !=
+          intrinsic_proto::perception::v1::CAMERA_SETUP_STATIONARY) {
+    return absl::InvalidArgumentError(
+        "camera_setup must be MOVING or STATIONARY.");
+  }
+  if (!request.has_box_sampling_bounds()) {
+    return absl::InvalidArgumentError(
+        "sampling_bounds (box_sampling_bounds) must be set.");
+  }
+  const auto& bounds = request.box_sampling_bounds();
+  if (!bounds.has_base_t_flange_start()) {
+    return absl::InvalidArgumentError("base_t_flange_start must be set.");
+  }
+  ParsedSuggestNextBestPosesRequest parsed;
+  parsed.camera_setup = request.camera_setup();
+  INTR_ASSIGN_OR_RETURN(parsed.base_t_flange_start,
+                        FromProto(bounds.base_t_flange_start()));
+
+  if (bounds.has_sample_box_halfsize()) {
+    const auto& box = bounds.sample_box_halfsize();
+    if (!std::isfinite(box.x()) || !std::isfinite(box.y()) ||
+        !std::isfinite(box.z()) || box.x() <= 0.0 || box.y() <= 0.0 ||
+        box.z() <= 0.0) {
+      return absl::InvalidArgumentError(
+          "sample_box_halfsize must have positive finite components.");
+    }
+    parsed.options.cuboid_halfsize_m =
+        eigenmath::Vector3d(box.x(), box.y(), box.z());
+  }
+  if (bounds.has_max_tilt_degrees()) {
+    const double tilt = bounds.max_tilt_degrees();
+    if (!std::isfinite(tilt) || tilt < 0.0 || tilt >= 90.0) {
+      return absl::InvalidArgumentError("max_tilt_degrees must be in [0, 90).");
+    }
+    parsed.options.max_tilt_deg = tilt;
+  }
+  if (bounds.has_max_roll_degrees()) {
+    const double roll = bounds.max_roll_degrees();
+    if (!std::isfinite(roll) || roll < 0.0 || roll > 180.0) {
+      return absl::InvalidArgumentError(
+          "max_roll_degrees must be in [0, 180].");
+    }
+    parsed.options.max_roll_deg = roll;
+  }
+  if (request.has_max_candidate_count()) {
+    const int32_t count = request.max_candidate_count();
+    if (count <= 0 || count > kMaxNextBestPoseCandidates) {
+      return absl::InvalidArgumentError(
+          absl::StrFormat("max_candidate_count must be in [1, %d].",
+                          kMaxNextBestPoseCandidates));
+    }
+    parsed.options.max_candidates = count;
+  }
+  switch (request.sampling_strategy()) {
+    case intrinsic_proto::perception::v1::SuggestNextBestPosesRequest::
+        SAMPLING_STRATEGY_UNSPECIFIED:
+      parsed.exploratory = false;
+      break;
+    case intrinsic_proto::perception::v1::SuggestNextBestPosesRequest::
+        SAMPLING_STRATEGY_EXPLORATORY:
+      parsed.exploratory = true;
+      break;
+    default:
+      return absl::InvalidArgumentError("Unsupported sampling_strategy.");
+  }
+
+  parsed.exclude_poses.reserve(request.exclude_poses_size());
+  for (const auto& pose_proto : request.exclude_poses()) {
+    INTR_ASSIGN_OR_RETURN(const Pose3d exclude_pose, FromProto(pose_proto));
+    parsed.exclude_poses.push_back(exclude_pose);
+  }
+  return parsed;
+}
+
+absl::StatusOr<NextBestPoseSceneGeometry> ResolveNextBestPoseSceneGeometry(
+    intrinsic_proto::perception::v1::CameraSetup camera_setup,
+    const Pose3d& base_t_flange_start,
+    const intrinsic_proto::resources::ResourceHandle& camera_resource_handle,
+    const Pose3d& camera_t_sensor,
+    const intrinsic_proto::perception::v1::CharucoPattern& charuco_pattern,
+    const world::KinematicObject& robot_object,
+    const world::Frame& robot_flange,
+    const world::WorldObject& calibration_object,
+    world::ObjectWorldClient& object_world_client) {
+  INTR_ASSIGN_OR_RETURN(const world::WorldObject camera,
+                        object_world_client.GetObject(camera_resource_handle));
+  const Pose3d object_t_pattern = CharucoObjectTPattern(charuco_pattern);
+
+  Pose3d base_t_stationary;
+  Pose3d flange_t_attached;
+  if (camera_setup == intrinsic_proto::perception::v1::CAMERA_SETUP_MOVING) {
+    INTR_ASSIGN_OR_RETURN(
+        const Pose3d base_t_board_obj,
+        object_world_client.GetTransform(robot_object, calibration_object));
+    INTR_ASSIGN_OR_RETURN(
+        const Pose3d flange_t_camera,
+        object_world_client.GetTransform(robot_flange, camera));
+    base_t_stationary = base_t_board_obj * object_t_pattern;
+    flange_t_attached = flange_t_camera * camera_t_sensor;
+  } else {
+    INTR_ASSIGN_OR_RETURN(
+        const Pose3d base_t_camera,
+        object_world_client.GetTransform(robot_object, camera));
+    INTR_ASSIGN_OR_RETURN(
+        const Pose3d flange_t_board_obj,
+        object_world_client.GetTransform(robot_flange, calibration_object));
+    base_t_stationary = base_t_camera * camera_t_sensor;
+    flange_t_attached = flange_t_board_obj * object_t_pattern;
+  }
+
+  return NextBestPoseSceneGeometry{
+      .camera_setup = camera_setup,
+      .base_t_stationary = base_t_stationary,
+      .base_t_attached_start = base_t_flange_start * flange_t_attached,
+      .flange_t_attached = flange_t_attached,
+      .board_center = GetCharucoBoardCenter(charuco_pattern),
+  };
+}
 }  // namespace
 
 CalibrationServiceImpl::CalibrationServiceImpl(
@@ -424,8 +670,10 @@ CalibrationServiceImpl::CalibrationServiceImpl(
         asset_deployment_service_stub,
     std::shared_ptr<intrinsic_proto::world::ObjectWorldService::StubInterface>
         object_world_service_stub,
-    absl_nonnull KeyValueStoreFactory kvstore_factory)
+    absl_nonnull KeyValueStoreFactory kvstore_factory,
+    NextBestPoseSeedProvider next_best_pose_seed_provider)
     : kvstore_factory_(ABSL_DIE_IF_NULL(std::move(kvstore_factory))),
+      next_best_pose_seed_provider_(std::move(next_best_pose_seed_provider)),
       operations_stub_(std::move(operations_stub)),
       asset_instances_stub_(std::move(asset_instances_stub)),
       asset_deployment_service_stub_(std::move(asset_deployment_service_stub)),
@@ -463,7 +711,10 @@ grpc::Status CalibrationServiceImpl::Initialize(
       absl::FormatTime("%Y%m%d_%H%M%S", absl::Now(), absl::UTCTimeZone());
   calibration_data_.clear();
   cached_intrinsic_calibration_results_.clear();
+  cached_intrinsics_capture_version_.reset();
+  cached_interim_intrinsic_calibration_.reset();
   next_capture_id_ = 0;
+  ++capture_version_;
   camera_info_.clear();
   camera_info_.reserve(request->camera_resource_handles_size());
 
@@ -509,6 +760,35 @@ grpc::Status CalibrationServiceImpl::Initialize(
                        camera_resource_handle.name()));
     }
     const Dimensions dimensions = FromProto(it->dimensions());
+    std::optional<CameraParams> initial_camera_params;
+    if (const auto sensor_config_it = absl::c_find_if(
+            camera_config.sensor_configs(),
+            [sensor_id = it->id()](const auto& sc) {
+              return sc.id() == sensor_id && sc.has_camera_params() &&
+                     sc.camera_params().has_intrinsic_params();
+            });
+        sensor_config_it != camera_config.sensor_configs().end()) {
+      initial_camera_params = NormalizeInitialCameraParams(
+          sensor_config_it->camera_params(), dimensions);
+    }
+    if (!initial_camera_params.has_value() && it->has_factory_camera_params()) {
+      initial_camera_params =
+          NormalizeInitialCameraParams(it->factory_camera_params(), dimensions);
+    }
+    Pose3d camera_t_sensor;
+    if (const auto sensor_config_it = absl::c_find_if(
+            camera_config.sensor_configs(),
+            [sensor_id = it->id()](const auto& sc) {
+              return sc.id() == sensor_id && sc.has_camera_t_sensor();
+            });
+        sensor_config_it != camera_config.sensor_configs().end()) {
+      INTR_ASSIGN_OR_RETURN_GRPC(
+          camera_t_sensor,
+          FromProtoNormalized(sensor_config_it->camera_t_sensor()));
+    } else if (it->has_camera_t_sensor()) {
+      INTR_ASSIGN_OR_RETURN_GRPC(camera_t_sensor,
+                                 FromProto(it->camera_t_sensor()));
+    }
     for (const intrinsic_proto::perception::v1::SensorInformation& sensor_info :
          describe_response.sensors()) {
       post_processing_by_sensor_id.emplace(
@@ -522,6 +802,8 @@ grpc::Status CalibrationServiceImpl::Initialize(
         .is_multi_sensor = describe_response.sensors().size() > 1,
         .connection_params = std::move(connection_params),
         .image_dimensions = dimensions,
+        .initial_camera_params = std::move(initial_camera_params),
+        .camera_t_sensor = camera_t_sensor,
         .post_processing_by_sensor_id = std::move(post_processing_by_sensor_id),
         .default_sensor_id = it->id(),
     });
@@ -868,8 +1150,13 @@ grpc::Status CalibrationServiceImpl::CaptureData(
     }
   }
 
+  const bool has_detections =
+      HasNonEmptyPatternDetection(calibration_data_point.pattern_detections);
   response->set_capture_id(calibration_data_point.capture_id);
   calibration_data_.push_back(std::move(calibration_data_point));
+  if (has_detections) {
+    ++capture_version_;
+  }
   LOG(INFO) << "Added calibration data point.";
   return grpc::Status::OK;
 }
@@ -893,8 +1180,244 @@ grpc::Status CalibrationServiceImpl::DeleteCapture(
       ScheduleCoverageMapsUpdate(ImagePointsPerCamera(it->pattern_detections),
                                  RemovePolygonFromCoverageMap));
 
+  const bool had_detections =
+      HasNonEmptyPatternDetection(it->pattern_detections);
   calibration_data_.erase(it);
+  if (had_detections) {
+    ++capture_version_;
+    cached_interim_intrinsic_calibration_.reset();
+  }
   LOG(INFO) << "Removed capture " << request->capture_id();
+  return grpc::Status::OK;
+}
+
+CameraParams CalibrationServiceImpl::ResolveCameraParamsForNextBestPose(
+    absl::Span<const intrinsic_proto::perception::v1::PatternDetection>
+        valid_detections,
+    int num_bootstrap_poses, bool exploratory) {
+  const Dimensions& dims = camera_info_[0].image_dimensions;
+  const double fallback_focal_length =
+      static_cast<double>(std::max(dims.cols, dims.rows));
+  CameraParams active_camera_params(
+      IntrinsicParams(dims, fallback_focal_length, fallback_focal_length,
+                      dims.cols / 2.0, dims.rows / 2.0),
+      DistortionParams());
+
+  const size_t num_detections = valid_detections.size();
+  const bool has_enough_detections =
+      static_cast<int>(num_detections) >= num_bootstrap_poses;
+  const bool cached_intrinsics_valid =
+      !cached_intrinsic_calibration_results_.empty() &&
+      AreReasonableNextBestPoseCameraParams(
+          cached_intrinsic_calibration_results_[0], dims);
+  const bool cached_interim_valid =
+      has_enough_detections &&
+      cached_interim_intrinsic_calibration_.has_value() &&
+      cached_interim_intrinsic_calibration_->camera_params.has_value() &&
+      AreReasonableNextBestPoseCameraParams(
+          *cached_interim_intrinsic_calibration_->camera_params, dims);
+
+  if (cached_interim_valid) {
+    active_camera_params =
+        *cached_interim_intrinsic_calibration_->camera_params;
+  } else if (cached_intrinsics_valid) {
+    active_camera_params = cached_intrinsic_calibration_results_[0];
+  } else if (camera_info_[0].initial_camera_params.has_value() &&
+             AreReasonableNextBestPoseCameraParams(
+                 *camera_info_[0].initial_camera_params, dims)) {
+    active_camera_params = *camera_info_[0].initial_camera_params;
+  }
+
+  if (!has_enough_detections || exploratory) {
+    return active_camera_params;
+  }
+  if (cached_intrinsics_valid &&
+      cached_intrinsics_capture_version_ == capture_version_) {
+    return active_camera_params;
+  }
+  if (cached_interim_intrinsic_calibration_.has_value()) {
+    const auto& cached = *cached_interim_intrinsic_calibration_;
+    if (cached.attempted_capture_version == capture_version_) {
+      return active_camera_params;
+    }
+    // Re-solve on every new capture up to
+    // `kInterimCalibrationThrottleThreshold` while intrinsics are still
+    // converging quickly; beyond that, throttle to every ~1.5x growth in view
+    // count to bound per-suggestion latency on larger sessions.
+    const size_t next_recalibration_count =
+        cached.valid_detection_count +
+        std::max<size_t>(1, cached.valid_detection_count / 2);
+    if (cached_interim_valid &&
+        num_detections >= cached.valid_detection_count &&
+        num_detections > kInterimCalibrationThrottleThreshold &&
+        num_detections < next_recalibration_count) {
+      return active_camera_params;
+    }
+  }
+
+  auto interim_calib =
+      ::intrinsic::perception::CalibrateIntrinsics(dims, valid_detections);
+  if (interim_calib.ok() && AreReasonableNextBestPoseCameraParams(
+                                interim_calib->camera_params, dims)) {
+    active_camera_params = interim_calib->camera_params;
+    cached_interim_intrinsic_calibration_ = InterimIntrinsicCalibrationCache{
+        .attempted_capture_version = capture_version_,
+        .valid_detection_count = num_detections,
+        .camera_params = active_camera_params,
+    };
+  } else {
+    if (interim_calib.ok()) {
+      LOG(WARNING) << "Interim intrinsic calibration produced unreasonable "
+                      "parameters; keeping previous estimate.";
+    } else {
+      LOG(WARNING) << "Interim intrinsic calibration skipped: "
+                   << interim_calib.status();
+    }
+    // Record the failed attempt at `capture_version_` without clobbering any
+    // earlier valid interim estimate so retries keep using it.
+    if (cached_interim_intrinsic_calibration_.has_value()) {
+      cached_interim_intrinsic_calibration_->attempted_capture_version =
+          capture_version_;
+    } else {
+      cached_interim_intrinsic_calibration_ = InterimIntrinsicCalibrationCache{
+          .attempted_capture_version = capture_version_,
+      };
+    }
+  }
+  return active_camera_params;
+}
+
+grpc::Status CalibrationServiceImpl::SuggestNextBestPoses(
+    grpc::ServerContext* context,
+    const intrinsic_proto::perception::v1::SuggestNextBestPosesRequest* request,
+    intrinsic_proto::perception::v1::SuggestNextBestPosesResponse* response) {
+  response->Clear();
+
+  INTR_ASSIGN_OR_RETURN_GRPC(ParsedSuggestNextBestPosesRequest parsed,
+                             ParseSuggestNextBestPosesRequest(*request));
+  absl::MutexLock lock(mutex_);
+  if (camera_info_.empty() || !pattern_detector_.has_value()) {
+    return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION,
+                        "CalibrationService has not been initialized.");
+  }
+  if (camera_info_.size() != 1) {
+    return grpc::Status(
+        grpc::StatusCode::FAILED_PRECONDITION,
+        absl::StrFormat(
+            "SuggestNextBestPoses only supports single-camera calibration "
+            "sessions, but CalibrationService was initialized with %d cameras.",
+            camera_info_.size()));
+  }
+  if (camera_info_[0].is_multi_sensor) {
+    return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION,
+                        "Intrinsic next-best-pose suggestion for multi-sensor "
+                        "cameras is not supported.");
+  }
+  if (!pattern_detection_config_.has_charuco_pattern_detection_config()) {
+    return grpc::Status(
+        grpc::StatusCode::FAILED_PRECONDITION,
+        "SuggestNextBestPoses requires a charuco_pattern_detection_config.");
+  }
+  if (!robot_object_.has_value() || !robot_flange_.has_value()) {
+    return grpc::Status(
+        grpc::StatusCode::FAILED_PRECONDITION,
+        "CalibrationService was initialized without arm_part. Provide "
+        "arm_part to Initialize before calling SuggestNextBestPoses.");
+  }
+  if (!calibration_object_.has_value()) {
+    return grpc::Status(
+        grpc::StatusCode::FAILED_PRECONDITION,
+        "CalibrationService was initialized without calibration_object. "
+        "Provide calibration_object to Initialize before calling "
+        "SuggestNextBestPoses.");
+  }
+  if (camera_info_[0].image_dimensions.cols <= 0 ||
+      camera_info_[0].image_dimensions.rows <= 0) {
+    return grpc::Status(grpc::StatusCode::FAILED_PRECONDITION,
+                        "Camera has invalid image dimensions.");
+  }
+
+  const intrinsic_proto::perception::v1::CharucoPattern& charuco_pattern =
+      pattern_detection_config_.charuco_pattern_detection_config()
+          .charuco_pattern();
+  INTR_ASSIGN_OR_RETURN_GRPC(auto board_corners,
+                             GetCharucoBoardCorners(charuco_pattern));
+
+  auto object_world_service_stub = GetObjectWorldServiceStub();
+  world::ObjectWorldClient object_world_client(execute_world_id_,
+                                               object_world_service_stub);
+  INTR_ASSIGN_OR_RETURN_GRPC(
+      NextBestPoseSceneGeometry scene,
+      ResolveNextBestPoseSceneGeometry(
+          parsed.camera_setup, parsed.base_t_flange_start,
+          camera_info_[0].camera_resource_handle,
+          camera_info_[0].camera_t_sensor, charuco_pattern, *robot_object_,
+          *robot_flange_, *calibration_object_, object_world_client));
+
+  std::vector<intrinsic_proto::perception::v1::PatternDetection>
+      valid_detections;
+  std::vector<Pose3d> captured_flange_poses;
+  valid_detections.reserve(calibration_data_.size());
+  captured_flange_poses.reserve(calibration_data_.size());
+  for (const auto& data : calibration_data_) {
+    if (data.pattern_detections.empty() ||
+        data.pattern_detections[0].image_points().empty()) {
+      continue;
+    }
+    valid_detections.push_back(data.pattern_detections[0]);
+    if (data.base_t_flange.has_value()) {
+      auto flange_pose = FromProto(*data.base_t_flange);
+      if (flange_pose.ok()) {
+        captured_flange_poses.push_back(*flange_pose);
+      }
+    }
+  }
+
+  const CameraParams active_camera_params = ResolveCameraParamsForNextBestPose(
+      valid_detections, parsed.options.num_bootstrap_poses, parsed.exploratory);
+
+  NextBestPoseSamplerConfig cfg;
+  cfg.scene = std::move(scene);
+  cfg.options = parsed.options;
+  cfg.board_corners = std::move(board_corners);
+  if (next_best_pose_seed_provider_) {
+    cfg.seed = next_best_pose_seed_provider_();
+  }
+
+  const std::vector<NextBestPoseCommittedView> committed_views =
+      BuildNextBestPoseCommittedViews(valid_detections, active_camera_params);
+  const NextBestPoseSamplingMode mode =
+      parsed.exploratory ? NextBestPoseSamplingMode::kForceRandom
+                         : NextBestPoseSamplingMode::kAuto;
+  std::vector<Pose3d> excluded_poses = std::move(parsed.exclude_poses);
+  const bool excluded_captured_poses =
+      mode == NextBestPoseSamplingMode::kForceRandom ||
+      static_cast<int>(committed_views.size()) <
+          cfg.options.num_bootstrap_poses;
+  if (excluded_captured_poses) {
+    excluded_poses.insert(excluded_poses.end(), captured_flange_poses.begin(),
+                          captured_flange_poses.end());
+  }
+
+  INTR_ASSIGN_OR_RETURN_GRPC(
+      std::vector<NextBestPoseCandidate> candidates,
+      SuggestNextBestPosesForIntrinsicCalibration(
+          cfg, active_camera_params, committed_views, excluded_poses, mode));
+  if (!excluded_captured_poses && !captured_flange_poses.empty() &&
+      !candidates.empty() && candidates.front().is_bootstrap) {
+    excluded_poses.insert(excluded_poses.end(), captured_flange_poses.begin(),
+                          captured_flange_poses.end());
+    INTR_ASSIGN_OR_RETURN_GRPC(
+        candidates,
+        SuggestNextBestPosesForIntrinsicCalibration(
+            cfg, active_camera_params, committed_views, excluded_poses,
+            NextBestPoseSamplingMode::kForceRandom));
+  }
+
+  for (const auto& cand : candidates) {
+    auto* out = response->add_candidates();
+    *out->mutable_base_t_flange() = ToProto(cand.base_t_flange);
+  }
   return grpc::Status::OK;
 }
 
@@ -997,6 +1520,12 @@ absl::Status CalibrationServiceImpl::CalibrateIntrinsics(
   }
   cached_intrinsic_calibration_results_.clear();
   cached_intrinsic_calibration_results_ = std::move(calibration_results);
+  cached_interim_intrinsic_calibration_.reset();
+  if (request->exclude_capture_ids().empty()) {
+    cached_intrinsics_capture_version_ = capture_version_;
+  } else {
+    cached_intrinsics_capture_version_.reset();
+  }
   return absl::OkStatus();
 }
 
@@ -1098,18 +1627,11 @@ CalibrationServiceImpl::CreateCameraToRobotCalibrationRequests(
         INTR_ASSIGN_OR_RETURN(
             const auto pose, ComputePoseFromPatternDetection(
                                  data.pattern_detections[i], camera_params[i]));
-        INTR_ASSIGN_OR_RETURN(
-            const auto charuco_board,
-            CreateCharucoBoard(
+        const Pose3d corner_t_center =
+            CharucoObjectTPattern(
                 pattern_detection_config_.charuco_pattern_detection_config()
-                    .charuco_pattern()));
-        const auto size = charuco_board->getChessboardSize();
-        const eigenmath::Vector3d move =
-            eigenmath::Vector3d(size.width, size.height, 0) / 2.0 *
-            charuco_board->getSquareLength();
-        const eigenmath::AngleAxisd rotate_x(M_PI,
-                                             eigenmath::Vector3d(1, 0, 0));
-        const Pose3d corner_t_center(eigenmath::Quaterniond(rotate_x), move);
+                    .charuco_pattern())
+                .inverse();
         const Pose3d sensor_t_object = pose * corner_t_center;
         const Pose3d camera_t_object = camera_ts_sensor[i] * sensor_t_object;
         auto* pose_pair = requests[i].add_input_pose_pairs();

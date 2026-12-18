@@ -15,6 +15,7 @@
 #ifndef INTRINSIC_PERCEPTION_CALIBRATION_SERVICES_V1_CALIBRATION_SERVICE_IMPL_H_
 #define INTRINSIC_PERCEPTION_CALIBRATION_SERVICES_V1_CALIBRATION_SERVICE_IMPL_H_
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -68,6 +69,8 @@ namespace intrinsic::perception {
 class CalibrationServiceImpl final
     : public intrinsic_proto::perception::v1::CalibrationService::Service {
  public:
+  using NextBestPoseSeedProvider = std::function<std::optional<int32_t>()>;
+
   // `operations_stub`, `asset_instances_stub`, and `object_world_service_stub`
   // must be non-null for RPC paths that use them.
   // `asset_deployment_service_stub` may be null, in which case it is created
@@ -84,7 +87,8 @@ class CalibrationServiceImpl final
       std::shared_ptr<intrinsic_proto::world::ObjectWorldService::StubInterface>
           object_world_service_stub = nullptr,
       absl_nonnull KeyValueStoreFactory kvstore_factory =
-          OpenDefaultKeyValueStore);
+          OpenDefaultKeyValueStore,
+      NextBestPoseSeedProvider next_best_pose_seed_provider = nullptr);
 
   grpc::Status Initialize(
       grpc::ServerContext* context,
@@ -120,13 +124,22 @@ class CalibrationServiceImpl final
       const intrinsic_proto::perception::v1::DeleteCaptureRequest* request,
       google::protobuf::Empty* response) override ABSL_LOCKS_EXCLUDED(mutex_);
 
+  grpc::Status SuggestNextBestPoses(
+      grpc::ServerContext* context,
+      const intrinsic_proto::perception::v1::SuggestNextBestPosesRequest*
+          request,
+      intrinsic_proto::perception::v1::SuggestNextBestPosesResponse* response)
+      override ABSL_LOCKS_EXCLUDED(mutex_);
+
  private:
   perception::GrpcCamera grpc_camera_;
   PubSub pubsub_;
   const absl_nonnull KeyValueStoreFactory kvstore_factory_;
+  const NextBestPoseSeedProvider next_best_pose_seed_provider_;
 
   absl::Mutex mutex_;
   int64_t next_capture_id_ ABSL_GUARDED_BY(mutex_) = 0;
+  uint64_t capture_version_ ABSL_GUARDED_BY(mutex_) = 0;
   std::string session_id_ ABSL_GUARDED_BY(mutex_);
 
   // Data point for calibration.
@@ -151,12 +164,23 @@ class CalibrationServiceImpl final
   std::vector<Publisher> sharpness_publishers_ ABSL_GUARDED_BY(mutex_);
   std::vector<CameraParams> cached_intrinsic_calibration_results_
       ABSL_GUARDED_BY(mutex_);
+  std::optional<uint64_t> cached_intrinsics_capture_version_
+      ABSL_GUARDED_BY(mutex_);
+  struct InterimIntrinsicCalibrationCache {
+    uint64_t attempted_capture_version = 0;
+    size_t valid_detection_count = 0;
+    std::optional<CameraParams> camera_params;
+  };
+  std::optional<InterimIntrinsicCalibrationCache>
+      cached_interim_intrinsic_calibration_ ABSL_GUARDED_BY(mutex_);
 
   struct CameraInfo {
     intrinsic_proto::resources::ResourceHandle camera_resource_handle;
     bool is_multi_sensor;
     ConnectionParams connection_params;
     Dimensions image_dimensions;
+    std::optional<CameraParams> initial_camera_params;
+    Pose3d camera_t_sensor;
     absl::flat_hash_map<int64_t, PostProcessing> post_processing_by_sensor_id;
     int64_t default_sensor_id;
   };
@@ -270,6 +294,12 @@ class CalibrationServiceImpl final
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
   grpc::Status SaveIntrinsicCalibrationResults(
       const intrinsic_proto::perception::v1::CalibrationResult* request)
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
+
+  CameraParams ResolveCameraParamsForNextBestPose(
+      absl::Span<const intrinsic_proto::perception::v1::PatternDetection>
+          valid_detections,
+      int num_bootstrap_poses, bool exploratory)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(mutex_);
 
   absl::Status ScheduleCoverageMapsUpdate(

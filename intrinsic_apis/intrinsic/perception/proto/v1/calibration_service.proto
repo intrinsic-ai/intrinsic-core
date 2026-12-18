@@ -20,12 +20,13 @@ import "google/protobuf/empty.proto";
 import "intrinsic/assets/proto/field_metadata.proto";
 import "intrinsic/assets/proto/v1/resolved_dependency.proto";
 import "intrinsic/math/proto/pose.proto";
-import "intrinsic/perception/proto/v1/pattern_detection_config.proto";
+import "intrinsic/math/proto/vector3.proto";
 import "intrinsic/perception/proto/v1/camera_setup.proto";
 import "intrinsic/perception/proto/v1/camera_to_robot_calibration.proto";
 import "intrinsic/perception/proto/v1/capture_data.proto";
 import "intrinsic/perception/proto/v1/distortion_params.proto";
 import "intrinsic/perception/proto/v1/intrinsic_params.proto";
+import "intrinsic/perception/proto/v1/pattern_detection_config.proto";
 import "intrinsic/platform/pubsub/storage_location.proto";
 import "intrinsic/resources/proto/resource_handle.proto";
 import "intrinsic/world/proto/object_world_refs.proto";
@@ -71,6 +72,16 @@ service CalibrationService {
   // calibration and by updating the camera poses in the Initial world  in case
   // new camera poses were computed by `Calibrate`.
   rpc Save(CalibrationResult) returns (google.protobuf.Empty);
+
+  // Suggests a ranked batch of diverse next-best robot flange poses for camera
+  // calibration based on the captures currently stored in the calibration
+  // session. Fails with FAILED_PRECONDITION if `Initialize` has not been
+  // called, if the session does not meet the prerequisites for the requested
+  // `calibration_types` (e.g., a single single-sensor ChArUco camera for
+  // intrinsic calibration), or if `arm_part` / `calibration_object` were not
+  // provided to `Initialize`.
+  rpc SuggestNextBestPoses(SuggestNextBestPosesRequest)
+      returns (SuggestNextBestPosesResponse);
 }
 
 message InitializeRequest {
@@ -361,4 +372,92 @@ message CalibrationResult {
   // Contains the capture-to-capture calibration result.
   optional CaptureToCaptureCalibrationResult
       capture_to_capture_calibration_result = 4;
+}
+
+// Request parameters for `CalibrationService.SuggestNextBestPoses`.
+message SuggestNextBestPosesRequest {
+  // Calibration objective(s) that the proposed poses should inform.
+  enum CalibrationType {
+    CALIBRATION_TYPE_UNSPECIFIED = 0;
+    // Intrinsic camera parameters (focal length, principal point, distortion).
+    CALIBRATION_TYPE_INTRINSIC = 1;
+  }
+
+  // Axis-aligned box and look-at angular bounds centered on a reference flange
+  // pose.
+  message BoxSamplingBounds {
+    // Reference robot flange pose in the robot base frame (`base_t_flange`)
+    // defining the starting attached-frame pivot pose (the mounted camera
+    // sensor for `CAMERA_SETUP_MOVING` or the ChArUco board center for
+    // `CAMERA_SETUP_STATIONARY`) around which the sampling cuboid and look-at
+    // orientation are centered.
+    intrinsic_proto.Pose base_t_flange_start = 1;
+
+    // Half size [x, y, z] in meters of the base-frame axis-aligned box centered
+    // on the starting attached-frame pivot (mounted camera sensor for MOVING,
+    // ChArUco board center for STATIONARY; default: [0.15, 0.15, 0.10]). When
+    // the pivot has a non-zero offset from the flange, tilting or rolling
+    // around the pivot may place the returned `base_t_flange` outside
+    // `base_t_flange_start +/- sample_box_halfsize`. Must have positive finite
+    // components if set.
+    optional intrinsic_proto.Vector3 sample_box_halfsize = 2;
+
+    // Maximum tilt angle in degrees around axes orthogonal to the look-at
+    // direction (default: 25). Must be in [0, 90) if set.
+    optional double max_tilt_degrees = 3;
+
+    // Maximum roll angle in degrees around the viewing axis (default: 35). Must
+    // be in [0, 180] if set.
+    optional double max_roll_degrees = 4;
+  }
+
+  // Candidate-generation strategy.
+  enum SamplingStrategy {
+    // Server default: accuracy-driven optimization with automatic exploratory
+    // fallback (e.g., when too few captures have been collected yet).
+    SAMPLING_STRATEGY_UNSPECIFIED = 0;
+    // Diverse geometrically feasible poses without accuracy optimization (e.g.,
+    // fallback after repeated reachability or capture failures).
+    SAMPLING_STRATEGY_EXPLORATORY = 1;
+  }
+
+  // Target calibration type(s). Must be non-empty and must not contain
+  // `CALIBRATION_TYPE_UNSPECIFIED`. Currently only `CALIBRATION_TYPE_INTRINSIC`
+  // is supported.
+  repeated CalibrationType calibration_types = 1;
+
+  // Whether the camera is mounted on the robot flange (MOVING) or fixed in the
+  // workcell while the robot moves the calibration board (STATIONARY).
+  CameraSetup camera_setup = 2;
+
+  // Search region for candidate poses. Must be set.
+  oneof sampling_bounds {
+    BoxSamplingBounds box_sampling_bounds = 3;
+  }
+
+  // Maximum number of ranked candidate poses to return (default: 40). Must be
+  // in [1, 100] if set.
+  optional int32 max_candidate_count = 4;
+
+  // Candidate-generation strategy (default: `SAMPLING_STRATEGY_UNSPECIFIED`).
+  SamplingStrategy sampling_strategy = 5;
+
+  // Robot flange poses (`base_t_flange`) whose neighborhoods should be excluded
+  // from proposals (e.g., previously unreachable, colliding, or unusable
+  // poses).
+  repeated intrinsic_proto.Pose exclude_poses = 6;
+}
+
+// A single ranked candidate robot flange pose proposed for camera calibration.
+message NextBestPoseCandidate {
+  // Proposed robot flange pose in the robot base frame (`base_t_flange`).
+  intrinsic_proto.Pose base_t_flange = 1;
+}
+
+// Response containing ranked next-best candidate poses for camera calibration.
+message SuggestNextBestPosesResponse {
+  // Ranked, diverse candidate poses in best-first order. Strictly bounded by
+  // `SuggestNextBestPosesRequest.max_candidate_count` (default: 40, maximum:
+  // 100).
+  repeated NextBestPoseCandidate candidates = 1;
 }

@@ -265,6 +265,63 @@ cc_library(
 )
 
 cc_library(
+    name = "next_best_pose_sampling_types",
+    srcs = ["next_best_pose_sampling_types.cc"],
+    hdrs = ["next_best_pose_sampling_types.h"],
+    visibility = [":__pkg__"],
+    deps = [
+        "//intrinsic_sdk/intrinsic/eigenmath",
+        "//intrinsic_sdk/intrinsic/math:pose3",
+        "@intrinsic_apis//intrinsic/perception/proto/v1:camera_setup_cc_proto",
+    ],
+)
+
+cc_library(
+    name = "next_best_pose_sampling_internal",
+    srcs = ["next_best_pose_sampling_internal.cc"],
+    hdrs = ["next_best_pose_sampling_internal.h"],
+    visibility = [":__pkg__"],
+    deps = [
+        ":next_best_pose_sampling_types",
+        ":pose_sampling",
+        "//intrinsic_perception/intrinsic/perception/core:camera_params",
+        "//intrinsic_perception/intrinsic/perception/core:dimensions",
+        "//intrinsic_perception/intrinsic/perception/core:distortion_params",
+        "//intrinsic_perception/intrinsic/perception/core:opencv_wrapper",
+        "//intrinsic_perception/intrinsic/perception/core:pose_utils",
+        "//intrinsic_sdk/intrinsic/eigenmath",
+        "//intrinsic_sdk/intrinsic/math:pose3",
+        "//intrinsic_sdk/intrinsic/math:units",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "@abseil-cpp//absl/log",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings:str_format",
+        "@abseil-cpp//absl/types:span",
+        "@com_gitlab_libeigen_eigen//:eigen",
+        "@intrinsic_apis//intrinsic/perception/proto/v1:camera_setup_cc_proto",
+        "@nlopt",
+        "@opencv//:calib",
+        "@opencv//:core",
+    ],
+)
+
+cc_library(
+    name = "next_best_pose_sampling",
+    srcs = ["next_best_pose_sampling.cc"],
+    hdrs = ["next_best_pose_sampling.h"],
+    deps = [
+        ":next_best_pose_sampling_internal",
+        ":next_best_pose_sampling_types",
+        "//intrinsic_perception/intrinsic/perception/core:camera_params",
+        "//intrinsic_sdk/intrinsic/math:pose3",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/types:span",
+    ],
+)
+
+cc_library(
     name = "stereo_calibration_cc",
     srcs = ["stereo_calibration.cc"],
     hdrs = ["stereo_calibration.h"],
