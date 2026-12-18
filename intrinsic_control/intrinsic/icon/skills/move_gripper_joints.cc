@@ -17,9 +17,12 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "Eigen/Core"
+#include "absl/base/nullability.h"
+#include "absl/log/check.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -27,6 +30,8 @@
 #include "absl/strings/string_view.h"
 #include "absl/time/time.h"
 #include "absl/types/span.h"
+#include "intrinsic/assets/dependencies/cached_channel_factory.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/icon/equipment/resolved_dependency_utils.h"
 #include "intrinsic/icon/proto/joint_space.pb.h"
@@ -218,6 +223,18 @@ std::unique_ptr<SkillInterface> MoveGripperJoints::CreateSkill() {
   return std::make_unique<MoveGripperJoints>();
 }
 
+MoveGripperJoints::MoveGripperJoints()
+    : MoveGripperJoints(
+          assets::dependencies::
+              SharedCachedChannelFactoryWithUnlimitedMessageSize()) {}
+
+MoveGripperJoints::MoveGripperJoints(
+    absl_nonnull std::shared_ptr<assets::dependencies::ChannelFactory>
+        channel_factory)
+    : channel_factory_(std::move(channel_factory)) {
+  CHECK_NE(channel_factory_, nullptr);
+}
+
 absl::StatusOr<intrinsic_proto::skills::Footprint>
 MoveGripperJoints::GetFootprint(const GetFootprintRequest& request,
                                 GetFootprintContext& context) const {
@@ -253,10 +270,10 @@ MoveGripperJoints::PreviewInternal(const PreviewRequest& request,
 
   INTR_RETURN_IF_ERROR(ValidateParams(params, gripper_object));
   auto& world = context.object_world();
-  INTR_ASSIGN_OR_RETURN(
-      motion_planning::MotionPlannerClient planner,
-      GetMotionPlannerServiceAssetClient(world.GetWorldID(),
-                                         params.motion_planner_service()));
+  INTR_ASSIGN_OR_RETURN(motion_planning::MotionPlannerClient planner,
+                        GetMotionPlannerServiceAssetClient(
+                            world.GetWorldID(), params.motion_planner_service(),
+                            *channel_factory_));
 
   INTR_ASSIGN_OR_RETURN(
       const eigenmath::VectorXd initial_position,
@@ -289,10 +306,10 @@ MoveGripperJoints::ExecuteInternal(const ExecuteRequest& request,
 
   INTR_RETURN_IF_ERROR(ValidateParams(params, gripper_object));
   auto& world = context.object_world();
-  INTR_ASSIGN_OR_RETURN(
-      motion_planning::MotionPlannerClient planner,
-      GetMotionPlannerServiceAssetClient(world.GetWorldID(),
-                                         params.motion_planner_service()));
+  INTR_ASSIGN_OR_RETURN(motion_planning::MotionPlannerClient planner,
+                        GetMotionPlannerServiceAssetClient(
+                            world.GetWorldID(), params.motion_planner_service(),
+                            *channel_factory_));
 
   INTR_ASSIGN_OR_RETURN(
       const eigenmath::VectorXd initial_position,
@@ -310,7 +327,8 @@ MoveGripperJoints::ExecuteInternal(const ExecuteRequest& request,
   // Connect to the ICON instance controlling the gripper.
   INTR_ASSIGN_OR_RETURN(
       const icon::IconResolvedDependency icon_resolved_dependency,
-      icon::ConnectToIconResolvedDependency(params.robot_controller()));
+      icon::ConnectToIconResolvedDependency(params.robot_controller(),
+                                            *channel_factory_));
 
   std::string gripper_part(kDefaultGripperPartName);
   if (!params.gripper_part().empty()) {
