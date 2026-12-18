@@ -20,8 +20,6 @@ helper functions to avoid depending directly on the underlying proto messages.
 
 from typing import Optional
 
-from absl import logging
-
 from intrinsic.icon.equipment import icon_equipment_pb2
 from intrinsic.icon.python import icon_api
 from intrinsic.resources.proto import resource_handle_pb2
@@ -114,8 +112,6 @@ def init_icon_client(
 
   if not connection_params:
     raise KeyError("No ICON connection config was provided.")
-
-  logging.info("ICON connection_params: %s", connection_params)
   return icon_api.Client.connect_with_params(connection_params, insecure=True)
 
 
@@ -141,7 +137,6 @@ def get_position_part_name(
         % (pos_key, resource_handle.resource_data.keys())
     )
   resource_handle.resource_data[pos_key].contents.Unpack(icon_position_part)
-  logging.info("ICON position_part: %s", icon_position_part)
   return icon_position_part.part_name
 
 
@@ -167,7 +162,6 @@ def get_gripper_part_name(
         % (gripper_key, resource_handle.resource_data.keys())
     )
   resource_handle.resource_data[gripper_key].contents.Unpack(icon_gripper_part)
-  logging.info("ICON gripper_part: %s", icon_gripper_part)
   return icon_gripper_part.part_name
 
 
@@ -197,9 +191,6 @@ def get_force_torque_sensor_part_name(
     )
   resource_handle.resource_data[ft_key].contents.Unpack(
       icon_force_torque_sensor_part
-  )
-  logging.info(
-      "ICON force_torque_sensor_part: %s", icon_force_torque_sensor_part
   )
   return icon_force_torque_sensor_part.part_name
 
@@ -263,6 +254,4 @@ def get_rangefinder_part_name(
         "Failed to unpack %s as 'Icon2RangefinderPart'. Actual type is '%r'"
         % (part_key, icon_rangefinder_part.DESCRIPTOR)
     )
-
-  logging.info("ICON %s: %s", ICON2_RANGEFINDER_PART_KEY, icon_rangefinder_part)
   return icon_rangefinder_part.part_name
