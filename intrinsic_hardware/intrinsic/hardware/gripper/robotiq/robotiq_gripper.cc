@@ -61,9 +61,41 @@ intrinsic_proto::gripper::PinchGripperCommand DefaultPinchGripperCommand() {
   return command;
 }
 
-}  // namespace
-
 constexpr absl::Duration kHardwareSmallSleepDuration = absl::Milliseconds(200);
+
+struct WriteAttemptResult {
+  absl::Status status;
+  bool retryable = true;
+};
+
+// Runs `attempt` up to `kMaxNumRegisterReadWriteRetrials` times, sleeping
+// briefly between retryable failures. `attempt` is responsible for locking
+// `channel_mutex_` only around the individual Modbus operation.
+template <typename AttemptFn>
+absl::Status WriteWithRetries(AttemptFn&& attempt) {
+  absl::Status last_status;
+  for (int i = 0; i < kMaxNumRegisterReadWriteRetrials; ++i) {
+    const WriteAttemptResult result = attempt();
+    if (result.status.ok() || !result.retryable) {
+      return result.status;
+    }
+    last_status = result.status;
+    LOG(INFO) << "Write(): register-writing retry #" << i + 1 << "/"
+              << kMaxNumRegisterReadWriteRetrials
+              << " fails with error message: " << last_status.message();
+    if (i < kMaxNumRegisterReadWriteRetrials - 1) {
+      // sleep for a small time to give the hardware sometime to finish prior
+      // operations, before retrying...
+      absl::SleepFor(kHardwareSmallSleepDuration);
+    } else {
+      LOG(ERROR) << "Write() failed all " << kMaxNumRegisterReadWriteRetrials
+                 << " retries.";
+    }
+  }
+  return last_status;
+}
+
+}  // namespace
 
 absl::StatusOr<std::unique_ptr<PinchGripperInterface>> RobotiqGripper::Create(
     const std::optional<google::protobuf::Any>& any_config) {
@@ -91,7 +123,6 @@ RobotiqGripper::RobotiqGripper(
       cyclic_keep_alive_routine_running_(false),
       has_been_reset_(false),
       reset_signal_sent_(false),
-      received_first_user_command_(false),
       blocking_command_executing_(false),
       last_gripper_command_(DefaultPinchGripperCommand()),
       pub_(pubsub_.CreatePublisher(status_topic_, TopicConfig()).value()) {
@@ -168,14 +199,13 @@ absl::Status RobotiqGripper::Configure(
 
 absl::Status RobotiqGripper::Enable() {
   LOG(INFO) << "Enable gripper.";
-  command_.action |= Action::Active;
-  return Write();
+  return WriteAction(/*set_bits=*/Action::Active, /*clear_bits=*/0);
 }
 
 absl::Status RobotiqGripper::Disable() {
   LOG(INFO) << "Disable gripper.";
-  command_.action &= ~(Action::Active | Action::GoTo);
-  return Write();
+  return WriteAction(/*set_bits=*/0,
+                     /*clear_bits=*/Action::Active | Action::GoTo);
 }
 
 absl::Status RobotiqGripper::Reset() {
@@ -261,64 +291,148 @@ absl::Status RobotiqGripper::CommandAndUpdate(
     const intrinsic_proto::gripper::PinchGripperCommand& command) {
   // Send the received gripper command.
   LOG(INFO) << "Received gripper command:\n" << command;
+  INTR_ASSIGN_OR_RETURN(const HardwareCommandValues hw_values,
+                        ConvertCommandToHardwareValues(command));
   {
     absl::MutexLock lock(command_mutex_);
     last_gripper_command_ = command;
   }
-  received_first_user_command_ = true;
-  return SendCommand(command);
+  return SendCommand(command, hw_values);
+}
+
+absl::StatusOr<RobotiqGripper::HardwareCommandValues>
+RobotiqGripper::ConvertCommandToHardwareValues(
+    const intrinsic_proto::gripper::PinchGripperCommand& command) {
+  HardwareCommandValues values;
+  if (!(command.has_position() || command.has_position_percentage() ||
+        command.has_velocity() || command.has_velocity_percentage() ||
+        command.has_effort() || command.has_effort_percentage())) {
+    return values;
+  }
+
+  absl::MutexLock lock(config_mutex_);
+  // Converting position command either from SI units or percentage
+  // to hardware values:
+  if (command.has_position()) {
+    INTR_ASSIGN_OR_RETURN(
+        const int64_t hw_position,
+        ConvertSiToHardwareValue(command.position(), config_.position()));
+    values.position = static_cast<uint8_t>(hw_position);
+  } else if (command.has_position_percentage()) {
+    INTR_ASSIGN_OR_RETURN(
+        const int64_t hw_position,
+        ConvertPercentageToHardwareValue(command.position_percentage(),
+                                         config_.position()));
+    values.position = static_cast<uint8_t>(hw_position);
+  }
+
+  // Converting velocity command either from SI units or percentage
+  // to hardware values:
+  if (command.has_velocity()) {
+    INTR_ASSIGN_OR_RETURN(
+        const int64_t hw_speed,
+        ConvertSiToHardwareValue(command.velocity(), config_.velocity()));
+    values.speed = static_cast<uint8_t>(hw_speed);
+  } else if (command.has_velocity_percentage()) {
+    INTR_ASSIGN_OR_RETURN(
+        const int64_t hw_speed,
+        ConvertPercentageToHardwareValue(command.velocity_percentage(),
+                                         config_.velocity()));
+    values.speed = static_cast<uint8_t>(hw_speed);
+  }
+
+  // Converting effort command either from SI units or percentage
+  // to hardware values:
+  if (command.has_effort()) {
+    INTR_ASSIGN_OR_RETURN(
+        const int64_t hw_force,
+        ConvertSiToHardwareValue(command.effort(), config_.effort()));
+    values.force = static_cast<uint8_t>(hw_force);
+  } else if (command.has_effort_percentage()) {
+    INTR_ASSIGN_OR_RETURN(const int64_t hw_force,
+                          ConvertPercentageToHardwareValue(
+                              command.effort_percentage(), config_.effort()));
+    values.force = static_cast<uint8_t>(hw_force);
+  }
+  return values;
 }
 
 absl::Status RobotiqGripper::SendCommand(
-    const intrinsic_proto::gripper::PinchGripperCommand& command) {
+    const intrinsic_proto::gripper::PinchGripperCommand& command,
+    const HardwareCommandValues& hw_values) {
   VLOG(1) << "Sending gripper command:\n" << command;
-  if (command.has_position() || command.has_position_percentage() ||
-      command.has_velocity() || command.has_velocity_percentage() ||
-      command.has_effort() || command.has_effort_percentage()) {
-    absl::MutexLock lock(config_mutex_);
-    // Converting position command either from SI units or percentage
-    // to hardware values:
-    if (command.has_position()) {
-      INTR_ASSIGN_OR_RETURN(
-          command_.position,
-          ConvertSiToHardwareValue(command.position(), config_.position()));
-    } else if (command.has_position_percentage()) {
-      INTR_ASSIGN_OR_RETURN(
-          command_.position,
-          ConvertPercentageToHardwareValue(command.position_percentage(),
-                                           config_.position()));
+  return WriteWithRetries([&]() -> WriteAttemptResult {
+    absl::MutexLock lock(channel_mutex_);
+    if (comm_interface_ == nullptr) {
+      return {.status = absl::UnavailableError("Invalid interface."),
+              .retryable = false};
+    }
+    if ((command_.action & Action::Active) == 0) {
+      return {.status = absl::FailedPreconditionError(
+                  "Gripper is not enabled; cannot execute command."),
+              .retryable = false};
     }
 
-    // Converting velocity command either from SI units or percentage
-    // to hardware values:
-    if (command.has_velocity()) {
-      INTR_ASSIGN_OR_RETURN(
-          command_.speed,
-          ConvertSiToHardwareValue(command.velocity(), config_.velocity()));
-    } else if (command.has_velocity_percentage()) {
-      INTR_ASSIGN_OR_RETURN(command_.speed, ConvertPercentageToHardwareValue(
-                                                command.velocity_percentage(),
-                                                config_.velocity()));
+    CommandRegisters staged = command_;
+    if (hw_values.position.has_value()) {
+      staged.position = *hw_values.position;
     }
-
-    // Converting effort command either from SI units or percentage
-    // to hardware values:
-    if (command.has_effort()) {
-      INTR_ASSIGN_OR_RETURN(
-          command_.force,
-          ConvertSiToHardwareValue(command.effort(), config_.effort()));
-    } else if (command.has_effort_percentage()) {
-      INTR_ASSIGN_OR_RETURN(command_.force,
-                            ConvertPercentageToHardwareValue(
-                                command.effort_percentage(), config_.effort()));
+    if (hw_values.speed.has_value()) {
+      staged.speed = *hw_values.speed;
     }
-  }
+    if (hw_values.force.has_value()) {
+      staged.force = *hw_values.force;
+    }
+    staged.action |= Action::GoTo;
 
-  last_command_.id = command.command_id();
-  last_command_.position = command_.position;
+    const absl::Status write_status = comm_interface_->write(staged.raw);
+    if (write_status.ok()) {
+      command_ = staged;
+      written_command_ = WrittenCommand{
+          .command_id = command.command_id(),
+          .position = staged.position,
+      };
+    }
+    return {.status = write_status, .retryable = true};
+  });
+}
 
-  command_.action |= Action::GoTo;
-  return Write();
+absl::Status RobotiqGripper::WriteAction(const uint8_t set_bits,
+                                         const uint8_t clear_bits) {
+  return WriteWithRetries([&]() -> WriteAttemptResult {
+    absl::MutexLock lock(channel_mutex_);
+    if (comm_interface_ == nullptr) {
+      return {.status = absl::UnavailableError("Invalid interface."),
+              .retryable = false};
+    }
+    CommandRegisters staged = command_;
+    staged.action = static_cast<uint8_t>((staged.action | set_bits) &
+                                         static_cast<uint8_t>(~clear_bits));
+    const absl::Status write_status = comm_interface_->write(staged.raw);
+    if (write_status.ok()) {
+      command_ = staged;
+      if ((staged.action & Action::GoTo) == 0) {
+        written_command_.reset();
+      }
+    }
+    return {.status = write_status, .retryable = true};
+  });
+}
+
+absl::Status RobotiqGripper::ResendLastCommand() {
+  return WriteWithRetries([&]() -> WriteAttemptResult {
+    absl::MutexLock lock(channel_mutex_);
+    if (comm_interface_ == nullptr) {
+      return {.status = absl::UnavailableError("Invalid interface."),
+              .retryable = false};
+    }
+    constexpr uint8_t kActiveGoTo = Action::Active | Action::GoTo;
+    if (!written_command_.has_value() ||
+        (command_.action & kActiveGoTo) != kActiveGoTo) {
+      return {.status = absl::OkStatus(), .retryable = false};
+    }
+    return {.status = comm_interface_->write(command_.raw), .retryable = true};
+  });
 }
 
 absl::Status RobotiqGripper::RunCyclicKeepAliveRoutine() {
@@ -360,12 +474,11 @@ absl::Status RobotiqGripper::RunCyclicKeepAliveRoutine() {
               }
 
               // Re-sending the last command to keep the connection alive.
-              if (received_first_user_command_ &&
-                  gripper_status.gripper_enabled()) {
-                absl::MutexLock lock(command_mutex_);
-                if (!SendCommand(last_gripper_command_).ok()) {
-                  LOG(ERROR) << "Error sending the last gripper command:\n"
-                             << last_gripper_command_;
+              if (gripper_status.gripper_enabled()) {
+                if (const absl::Status resend_status = ResendLastCommand();
+                    !resend_status.ok()) {
+                  LOG(ERROR) << "Error sending the last gripper command: "
+                             << resend_status.message();
                 }
               }
             }
@@ -383,22 +496,22 @@ void RobotiqGripper::StopCyclicKeepAliveRoutine() { cyclic_publisher_.Quit(); }
 
 absl::StatusOr<PinchGripperStatus> RobotiqGripper::GetStatus() {
   PinchGripperStatus status;
-  {
-    absl::MutexLock lock(channel_mutex_);
-    if (comm_interface_ == nullptr) {
-      return absl::UnavailableError("Invalid interface.");
-    }
-  }
-
   std::vector<uint16_t> data;
+  std::optional<WrittenCommand> written_command;
   for (int i = 0; i < kMaxNumRegisterReadWriteRetrials; i++) {
     absl::StatusOr<std::vector<uint16_t>> read_status_or;
     {
       absl::MutexLock lock(channel_mutex_);
+      if (comm_interface_ == nullptr) {
+        return absl::UnavailableError("Invalid interface.");
+      }
+      // Snapshot `written_command_` under the same lock as `read()` so we know
+      // this read started strictly after that command's Modbus write succeeded.
+      written_command = written_command_;
       read_status_or = comm_interface_->read(kStatusDataLength);
     }
     if (read_status_or.ok()) {
-      data = read_status_or.value();
+      data = *std::move(read_status_or);
       break;
     } else {
       LOG(INFO) << "GetStatus(): register-reading retry #" << i + 1 << "/"
@@ -444,8 +557,11 @@ absl::StatusOr<PinchGripperStatus> RobotiqGripper::GetStatus() {
   status.set_position_reached(position_reached);
   status.set_gripper_enabled(gripper_enabled);
   status.set_object_detected(object_detected);
-  if (last_command_.position == read_raw_status.position_echo) {
-    status.set_command_id(last_command_.id);
+  const bool position_echo_matches =
+      written_command.has_value() &&
+      written_command->position == read_raw_status.position_echo;
+  if (position_echo_matches) {
+    status.set_command_id(written_command->command_id);
   }
 
   if (read_raw_status.faults != 0) {
@@ -493,41 +609,6 @@ absl::StatusOr<PinchGripperStatus> RobotiqGripper::GetStatus() {
     user_command_executed_ = true;
   }
   return status;
-}
-
-absl::Status RobotiqGripper::Write() {
-  {
-    absl::MutexLock lock(channel_mutex_);
-    if (comm_interface_ == nullptr) {
-      return absl::UnavailableError("Invalid interface.");
-    }
-  }
-
-  for (int i = 0; i < kMaxNumRegisterReadWriteRetrials; i++) {
-    absl::Status write_status;
-    {
-      absl::MutexLock lock(channel_mutex_);
-      write_status = comm_interface_->write(command_.raw);
-    }
-    if (write_status.ok()) {
-      break;
-    } else {
-      LOG(INFO) << "Write(): register-writing retry #" << i + 1 << "/"
-                << kMaxNumRegisterReadWriteRetrials
-                << " fails with error message: " << write_status.message();
-      if (i < kMaxNumRegisterReadWriteRetrials - 1) {
-        // sleep for a small time to give the hardware sometime to finish prior
-        // operations, before retrying...
-        absl::SleepFor(kHardwareSmallSleepDuration);
-      } else {
-        LOG(ERROR) << "Write() failed all " << kMaxNumRegisterReadWriteRetrials
-                   << " retries.";
-        return write_status;
-      }
-    }
-  }
-
-  return absl::OkStatus();
 }
 
 }  // namespace intrinsic::gripper
