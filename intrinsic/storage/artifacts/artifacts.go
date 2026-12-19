@@ -33,8 +33,6 @@ import (
 
 	"github.com/containerd/containerd"
 	log "github.com/golang/glog"
-	"go.opencensus.io/plugin/ocgrpc"
-	"go.opencensus.io/plugin/ochttp"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/reflection"
 
@@ -79,7 +77,8 @@ func startServer(ctx context.Context, addr string, port int, opts *artifacts.Ser
 		return fmt.Errorf("cannot create service: %w", err)
 	}
 
-	grpcServer := grpc.NewServer(grpc.StatsHandler(&ocgrpc.ServerHandler{}), grpc.MaxRecvMsgSize(opts.MaxBlobSize*2))
+	serverOpts := append(telemetry.NewOtelGRPCServerOptions(), grpc.MaxRecvMsgSize(opts.MaxBlobSize*2))
+	grpcServer := grpc.NewServer(serverOpts...)
 	artifactgrpcpb.RegisterArtifactServiceApiServer(grpcServer, svc)
 	reflection.Register(grpcServer)
 	log.InfoContextf(ctx, "Starting artifact service at %q", lis.Addr())
@@ -113,7 +112,7 @@ func startRegistryServer(ctx context.Context, addr string, port int, containerdA
 		return
 	}
 	handler := internal.NewOCIRegistryHandler(client, namespace)
-	server := &http.Server{Handler: handler}
+	server := &http.Server{Handler: telemetry.NewOtelHTTPHandler(handler)}
 	go func() {
 		<-ctx.Done()
 		server.Shutdown(context.Background())
@@ -132,21 +131,11 @@ func main() {
 	writeToRemoteRegistry := *registryAddress != ""
 	// Set up and serve telemetry.
 	go func() {
-		views := append(ocgrpc.DefaultClientViews, ocgrpc.DefaultServerViews...)
-		if writeToRemoteRegistry {
-			// we are going to make http calls to remote repository as its client
-			views = append(views, ochttp.ClientCompletedCount,
-				ochttp.ClientSentBytesDistribution,
-				ochttp.ClientReceivedBytesDistribution,
-				ochttp.ClientRoundtripLatencyDistribution,
-			)
-		}
 		// The returned object could be used to implement a graceful shutdown.
 		telemetry.Initialize(
 			telemetry.WithTracing(*opencensusTracing), // on-prem!
 			telemetry.WithProbability(*traceProbability),
 			telemetry.EnableMetrics(*prometheusPort),
-			telemetry.WithViews(views),
 		)
 	}()
 

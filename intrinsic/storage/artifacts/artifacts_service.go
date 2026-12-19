@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"intrinsic/stats/go/telemetry"
 	"intrinsic/storage/artifacts/internal/internal"
 	"intrinsic/storage/artifacts/internal/utils"
 
@@ -31,7 +32,6 @@ import (
 	log "github.com/golang/glog"
 	"github.com/opencontainers/go-digest"
 	"github.com/pkg/errors"
-	"go.opencensus.io/plugin/ochttp"
 	"go.opencensus.io/trace"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -80,7 +80,7 @@ func createService(ctx context.Context, opt *ServiceOptions) (*serverImpl, error
 		useClusterIdentity := !opt.AnonymousAccess && opt.Username == ""
 		options = []internal.BackendOption{
 			internal.WithBackendRegistry(opt.Address, useClusterIdentity),
-			internal.WithTransport(&ochttp.Transport{}),
+			internal.WithTransport(telemetry.NewOtelHTTPTransport(nil)),
 		}
 		if opt.Username != "" {
 			options = append(options, internal.WithBasicAuth(opt.Username, opt.Password))
