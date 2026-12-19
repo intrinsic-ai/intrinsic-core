@@ -15,7 +15,12 @@
 #ifndef INTRINSIC_GEOMETRY_SHAPES_CYLINDER_H_
 #define INTRINSIC_GEOMETRY_SHAPES_CYLINDER_H_
 
+#include <cmath>
+#include <memory>
+
 #include "absl/log/check.h"
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "intrinsic/geometry/shapes/shape_base.h"
 
 namespace intrinsic::geo {
@@ -25,6 +30,30 @@ namespace intrinsic::geo {
 class Cylinder : public ShapeBase {
  public:
   static constexpr const ShapeType type = ShapeType::CYLINDER;
+
+  /**
+   * Creates a cylinder shape
+   * A cylinder is represented by its length and radius
+   * @param length the length of the cylinder
+   * @param radius the radius of the cylinder
+   * @return the cylinder shape, or InvalidArgumentError if length or radius is
+   *     not finite and positive
+   */
+  static absl::StatusOr<Cylinder> Create(double length, double radius) {
+    if (!std::isfinite(length)) {
+      return absl::InvalidArgumentError("Cylinder length must be finite");
+    }
+    if (!std::isfinite(radius)) {
+      return absl::InvalidArgumentError("Cylinder radius must be finite");
+    }
+    if (length <= 0) {
+      return absl::InvalidArgumentError("Cylinder length must be positive");
+    }
+    if (radius <= 0) {
+      return absl::InvalidArgumentError("Cylinder radius must be positive");
+    }
+    return Cylinder(length, radius);
+  }
 
   /**
    * Constructs a cylinder shape

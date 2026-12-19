@@ -15,7 +15,12 @@
 #ifndef INTRINSIC_GEOMETRY_SHAPES_SPHERE_H_
 #define INTRINSIC_GEOMETRY_SHAPES_SPHERE_H_
 
+#include <cmath>
+#include <memory>
+
 #include "absl/log/check.h"
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "intrinsic/geometry/shapes/shape_base.h"
 
 namespace intrinsic::geo {
@@ -24,6 +29,23 @@ namespace intrinsic::geo {
 class Sphere : public ShapeBase {
  public:
   static constexpr const ShapeType type = ShapeType::SPHERE;
+
+  /**
+   * Creates a sphere shape
+   * A sphere is represented by its radius
+   * @param radius the radius of the sphere
+   * @return the sphere shape, or InvalidArgumentError if radius is not finite
+   *     and positive
+   */
+  static absl::StatusOr<Sphere> Create(double radius) {
+    if (!std::isfinite(radius)) {
+      return absl::InvalidArgumentError("Sphere radius must be finite");
+    }
+    if (radius <= 0) {
+      return absl::InvalidArgumentError("Sphere radius must be positive");
+    }
+    return Sphere(radius);
+  }
 
   /**
    * Constructs a sphere shape

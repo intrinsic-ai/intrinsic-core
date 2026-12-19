@@ -15,7 +15,12 @@
 #ifndef INTRINSIC_GEOMETRY_SHAPES_CAPSULE_H_
 #define INTRINSIC_GEOMETRY_SHAPES_CAPSULE_H_
 
+#include <cmath>
+#include <memory>
+
 #include "absl/log/check.h"
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "intrinsic/geometry/shapes/shape_base.h"
 
 namespace intrinsic::geo {
@@ -25,6 +30,30 @@ namespace intrinsic::geo {
 class Capsule : public ShapeBase {
  public:
   static constexpr const ShapeType type = ShapeType::CAPSULE;
+
+  /**
+   * Creates a capsule shape
+   * A capsule is represented by its length and radius
+   * @param length the length of the capsule
+   * @param radius the radius of the capsule
+   * @return the capsule shape, or InvalidArgumentError if length or radius is
+   *     not finite and positive
+   */
+  static absl::StatusOr<Capsule> Create(double length, double radius) {
+    if (!std::isfinite(length)) {
+      return absl::InvalidArgumentError("Capsule length must be finite");
+    }
+    if (!std::isfinite(radius)) {
+      return absl::InvalidArgumentError("Capsule radius must be finite");
+    }
+    if (length <= 0) {
+      return absl::InvalidArgumentError("Capsule length must be positive");
+    }
+    if (radius <= 0) {
+      return absl::InvalidArgumentError("Capsule radius must be positive");
+    }
+    return Capsule(length, radius);
+  }
 
   /**
    * Constructs a capsule shape

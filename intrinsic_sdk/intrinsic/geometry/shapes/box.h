@@ -15,7 +15,11 @@
 #ifndef INTRINSIC_GEOMETRY_SHAPES_BOX_H_
 #define INTRINSIC_GEOMETRY_SHAPES_BOX_H_
 
+#include <memory>
+
 #include "absl/log/check.h"
+#include "absl/status/status.h"
+#include "absl/status/statusor.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/geometry/shapes/shape_base.h"
 
@@ -25,6 +29,22 @@ namespace intrinsic::geo {
 class Box : public ShapeBase {
  public:
   static constexpr const ShapeType type = ShapeType::BOX;
+
+  /**
+   * Creates a box shape
+   * @param size the full size of the box (lengths on x, y, z axis)
+   * @return the box shape, or InvalidArgumentError if dimensions are not finite
+   *     and positive
+   */
+  static absl::StatusOr<Box> Create(const eigenmath::Vector3d& size) {
+    if (!size.allFinite()) {
+      return absl::InvalidArgumentError("Box dimensions must be finite");
+    }
+    if (size.minCoeff() <= 0) {
+      return absl::InvalidArgumentError("Box dimensions must be positive");
+    }
+    return Box(size);
+  }
 
   /**
    * Constructs a box shape
