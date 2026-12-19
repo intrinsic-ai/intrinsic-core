@@ -17,6 +17,7 @@ package configmapwatcher
 
 import (
 	"fmt"
+	"log/slog"
 
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/labels"
@@ -144,7 +145,19 @@ func StartConfigMapWatcher(factory informers.SharedInformerFactory, opts ...Opti
 	}
 	if options.deleterFn != nil {
 		handlers.DeleteFunc = func(obj any) {
-			cm := obj.(*corev1.ConfigMap)
+			tombstone, isTombstone := obj.(cache.DeletedFinalStateUnknown)
+			if isTombstone {
+				obj = tombstone.Obj
+			}
+			cm, ok := obj.(*corev1.ConfigMap)
+			if !ok {
+				if isTombstone {
+					slog.Warn("Unexpected object type in ConfigMap DeleteFunc tombstone", slog.String("key", tombstone.Key), slog.String("type", fmt.Sprintf("%T", obj)))
+				} else {
+					slog.Warn("Unexpected object type in ConfigMap DeleteFunc", slog.String("type", fmt.Sprintf("%T", obj)))
+				}
+				return
+			}
 			if !filter.Match(cm) {
 				return
 			}
