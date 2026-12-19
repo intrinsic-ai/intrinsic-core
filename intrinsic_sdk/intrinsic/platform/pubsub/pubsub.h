@@ -91,11 +91,16 @@
 //
 namespace intrinsic {
 
+namespace kvstore::v1::internal {
+struct V0StoreAccess;
+}  // namespace kvstore::v1::internal
+
 class PubSubData;
 
 // This class is thread-safe.
 class PubSub {
  public:
+  friend struct kvstore::v1::internal::V0StoreAccess;
   PubSub();
   explicit PubSub(absl::string_view participant_name);
   explicit PubSub(absl::string_view participant_name, absl::string_view config);

@@ -94,9 +94,14 @@ concept NonAnyProtoMessage =
     !std::is_same_v<google::protobuf::Any, std::remove_cvref_t<T>>;
 }  // namespace kvstore_internal
 
+namespace kvstore::v1::internal {
+struct V0StoreAccess;
+}  // namespace kvstore::v1::internal
+
 class KeyValueStore {
  public:
   friend class PubSub;
+  friend struct kvstore::v1::internal::V0StoreAccess;
 
   struct SetWithVerificationOptions {
     // Both verification modes avoid protobuf deserialization overhead by
@@ -582,6 +587,10 @@ class KeyValueStore {
       std::optional<absl::Duration> timeout);
 
  private:
+  struct BypassReplicationFlag {};
+
+  KeyValueStore(BypassReplicationFlag, std::string prefix);
+
   struct EncodedValue {
     imw_encoding_t encoding = IMW_ENCODING_VARINT_PREFIXED_BYTES;
     std::string bytes;

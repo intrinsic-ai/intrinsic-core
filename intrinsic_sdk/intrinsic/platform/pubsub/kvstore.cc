@@ -643,6 +643,9 @@ KeyValueStore::KeyValueStore(std::optional<std::string> prefix_override)
   }
 }
 
+KeyValueStore::KeyValueStore(BypassReplicationFlag, std::string prefix)
+    : key_prefix_(std::move(prefix)) {}
+
 /* static */
 std::string KeyValueStore::MakeKeyFromVector(
     const std::vector<std::string>& parts) {
