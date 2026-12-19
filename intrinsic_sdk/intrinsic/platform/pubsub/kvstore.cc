@@ -84,6 +84,18 @@ constexpr size_t kPayloadByteSizeWarningThreshold = 25 * 1024 * 1024;  // 25 MiB
 // budgets.
 constexpr int64_t kMinZenohQueryTimeoutMs = 250;
 
+// Pads a synchronous client timeout before passing it to Zenoh so the
+// client-side notification wait decides `DeadlineExceededError` rather than
+// Zenoh terminating early with a truncated `OK` reply.
+uint64_t PaddedZenohQueryTimeoutMs(absl::Duration timeout) {
+  const int64_t base_ms =
+      std::max<int64_t>(0, absl::ToInt64Milliseconds(timeout));
+  if (base_ms > std::numeric_limits<int64_t>::max() - kMinZenohQueryTimeoutMs) {
+    return static_cast<uint64_t>(std::numeric_limits<int64_t>::max());
+  }
+  return static_cast<uint64_t>(base_ms + kMinZenohQueryTimeoutMs);
+}
+
 using VerificationMode =
     KeyValueStore::SetWithVerificationOptions::VerificationMode;
 
@@ -1105,14 +1117,7 @@ absl::StatusOr<KVQuery> KeyValueStore::StartMessageQuery(
       .user_context_deleter = &DeleteOwnedQueryContext,
   };
   if (timeout.has_value()) {
-    const int64_t base_ms =
-        std::max<int64_t>(0, absl::ToInt64Milliseconds(*timeout));
-    const uint64_t padded_ms =
-        (base_ms >
-         std::numeric_limits<int64_t>::max() - kMinZenohQueryTimeoutMs)
-            ? static_cast<uint64_t>(std::numeric_limits<int64_t>::max())
-            : static_cast<uint64_t>(base_ms + kMinZenohQueryTimeoutMs);
-    query_options.timeout_ms = padded_ms;
+    query_options.timeout_ms = PaddedZenohQueryTimeoutMs(*timeout);
   }
   imw_ret_t ret = Zenoh().imw_query_messages(
       prefixed_name.c_str(), zenoh_query_message_static_callback,
@@ -1286,8 +1291,7 @@ absl::StatusOr<std::vector<std::string>> KeyValueStore::ExecuteList(
       imw_on_done_functor_t(
           [state](const char* unused_keyexpr) { state->notif.Notify(); }));
   imw_query_options_t query_options{
-      .timeout_ms = static_cast<uint64_t>(std::max<int64_t>(
-          kMinZenohQueryTimeoutMs, absl::ToInt64Milliseconds(timeout))),
+      .timeout_ms = PaddedZenohQueryTimeoutMs(timeout),
       .user_context_deleter = &DeleteOwnedQueryContext,
       .skip_payload = true,
   };
@@ -1301,8 +1305,7 @@ absl::StatusOr<std::vector<std::string>> KeyValueStore::ExecuteList(
     return absl::InternalError(
         absl::StrFormat("Error getting a key, return code: %d", ret));
   }
-  const bool notified =
-      state->notif.WaitForNotificationWithTimeout(timeout + absl::Seconds(1));
+  const bool notified = state->notif.WaitForNotificationWithTimeout(timeout);
   absl::MutexLock lock(&state->mutex);
   state->finished = true;
   if (!notified) {
