@@ -399,6 +399,16 @@ void ActuatedGripperPlugin::MaybeUpdateAutoComputedPIDGains(
   }
 }
 
+bool ActuatedGripperPlugin::IsOpening(double requested_position) const {
+  const bool is_explicit_release =
+      explicit_gpio_command_ == GripperCommand::RELEASE;
+  const bool is_explicit_grasp =
+      explicit_gpio_command_ == GripperCommand::GRASP;
+  return is_explicit_release ||
+         (!is_explicit_grasp && requested_position > kDefaultJointEpsilon &&
+          requested_position > *command_start_position_ + kDefaultJointEpsilon);
+}
+
 void ActuatedGripperPlugin::PreUpdate(const UpdateInfo& info,
                                       EntityComponentManager& ecm) {
   {
@@ -415,6 +425,21 @@ void ActuatedGripperPlugin::PreUpdate(const UpdateInfo& info,
     // Capture before physics moves the jaws toward the new target.
     if (command_.has_value() && !command_start_position_.has_value()) {
       command_start_position_ = GetCurrentPosition(ecm);
+    }
+    if (command_.has_value() && IsOpening(GetPositionFromCommand(*command_))) {
+      GripperCommand release;
+      release.set_command(GripperCommand::RELEASE);
+      fixed_joint_gripper_->OnCommand(release);
+
+      // Gazebo detaches the joint after the physics step. Also wait if
+      // debounce left a pending grasp active.
+      if (fixed_joint_gripper_->IsGrasping() ||
+          fixed_joint_gripper_->GetCommand().command() ==
+              GripperCommand::GRASP) {
+        // Don't count the intentional hold as a stall.
+        last_command_position_.reset();
+        return CommandToPluginPosition(*command_start_position_);
+      }
     }
     return desired_position_;
   }();
@@ -502,10 +527,7 @@ void ActuatedGripperPlugin::PostUpdate(const UpdateInfo& info,
       explicit_gpio_command_ == GripperCommand::RELEASE;
   const bool is_explicit_grasp =
       explicit_gpio_command_ == GripperCommand::GRASP;
-  const bool is_opening =
-      is_explicit_release ||
-      (!is_explicit_grasp && requested_position > kDefaultJointEpsilon &&
-       requested_position > *command_start_position_ + kDefaultJointEpsilon);
+  const bool is_opening = IsOpening(requested_position);
   const bool is_closing =
       is_explicit_grasp ||
       (!is_explicit_release &&
@@ -605,9 +627,9 @@ void ActuatedGripperPlugin::PostUpdate(const UpdateInfo& info,
     }
   }
 
-  if (is_opening ||
-      (!fixed_joint_gripper_->IsGrasping() && !is_explicit_grasp &&
-       !is_closing && requested_position > effective_sticky_threshold)) {
+  if (!is_opening && !fixed_joint_gripper_->IsGrasping() &&
+      !is_explicit_grasp && !is_closing &&
+      requested_position > effective_sticky_threshold) {
     sticky_command.set_command(GripperCommand::RELEASE);
     fixed_joint_gripper_->OnCommand(sticky_command);
   }
