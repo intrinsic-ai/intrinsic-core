@@ -431,8 +431,9 @@ void ActuatedGripperPlugin::PreUpdate(const UpdateInfo& info,
       release.set_command(GripperCommand::RELEASE);
       fixed_joint_gripper_->OnCommand(release);
 
-      // Gazebo detaches the joint after the physics step. Also wait if
-      // debounce left a pending grasp active.
+      // Gazebo detaches the joint after the physics step. If the debounce
+      // rejects RELEASE, the previous GRASP can still attach an object
+      // when ProcessCommand() runs later in this step.
       if (fixed_joint_gripper_->IsGrasping() ||
           fixed_joint_gripper_->GetCommand().command() ==
               GripperCommand::GRASP) {

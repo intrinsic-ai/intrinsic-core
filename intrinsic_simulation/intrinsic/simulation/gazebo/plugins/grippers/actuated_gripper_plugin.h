@@ -224,7 +224,8 @@ class ActuatedGripperPlugin final : public ::gz::sim::System,
       explicit_gpio_command_ ABSL_GUARDED_BY(command_mutex_);
   double desired_position_ ABSL_GUARDED_BY(command_mutex_) = 0.0;
 
-  // Cleared on a new command and while waiting for release.
+  // Set during PostUpdate() and cleared when a new command is received
+  // or while waiting for release.
   std::optional<double> last_command_position_;
   // Captured in PreUpdate() (before physics moves the jaws) or PostUpdate()
   // and cleared when a new command is received or completes.
