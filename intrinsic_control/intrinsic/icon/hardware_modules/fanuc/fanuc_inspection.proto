@@ -23,7 +23,7 @@ import "intrinsic/world/proto/robot_payload.proto";
 option go_package = "intrinsic/icon/hardware_modules/fanuc/fanuc_inspection_go_proto";
 
 // Fanuc specific inspection data.
-// NEXT ID: 9
+// NEXT ID: 11
 message FanucInspectionData {
   // Whether the communication to the stream motion interface is currently
   // active.
@@ -72,4 +72,12 @@ message FanucInspectionData {
   }
   // Metrics related to the cycle timing of the robot.
   CycleMetrics cycle_metrics = 8;
+  // Whether Stream Motion packet 204 reports the embedded 6-DoF force/torque
+  // sensor (kEmbedded, configured via packet 205) as active and publishing
+  // valid wrenches to ICON.
+  bool embedded_force_torque_active = 9;
+  // Raw force_sensor_type reported by Stream Motion packet 204
+  // (0 = unselected, 1 = embedded 6-DoF force/torque sensor, 2 = external,
+  // 0xFFFFFFFF = unavailable).
+  uint32 force_sensor_type = 10;
 }

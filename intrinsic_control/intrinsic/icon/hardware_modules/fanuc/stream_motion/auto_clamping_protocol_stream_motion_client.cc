@@ -102,6 +102,18 @@ absl::Status AutoClampingProtocolStreamMotionClient::InitializeIos() {
 }
 
 intrinsic::icon::RealtimeStatus
+AutoClampingProtocolStreamMotionClient::ConfigureForceSensor(
+    ForceSensorType sensor_type, ForceSensorReset reset) {
+  INTRINSIC_RT_RETURN_IF_ERROR(IsConnected());
+  ForceSensorConfigurationSetPacket request;
+  // Do not overwrite with `version_`: R-50iA expects ProtocolVersion::kVersion3
+  // for packet 205 even when the session runs on kVersion4 (packets 200/204).
+  request.reset = reset;
+  request.force_sensor_type = sensor_type;
+  return udp_client_.SendPacket(request);
+}
+
+intrinsic::icon::RealtimeStatus
 AutoClampingProtocolStreamMotionClient::StartCommunication() {
   INTRINSIC_RT_RETURN_IF_ERROR(IsConnected());
   AutoClampedStatusOutputStartPacket start_packet;
@@ -276,6 +288,7 @@ AutoClampingProtocolStreamMotionClient::ParseStatus(
         "Failed to copy end-effector torques.");
   }
   status.end_effector_torque = end_effector_torque;
+  status.force_sensor_type = status_packet.force_sensor_type.Load();
   return status;
 }
 

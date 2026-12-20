@@ -52,6 +52,9 @@
 #include "intrinsic/icon/hal/hardware_module_init_context.h"
 #include "intrinsic/icon/hal/hardware_module_registry.h"
 #include "intrinsic/icon/hal/hardware_module_util.h"
+#include "intrinsic/icon/hal/interfaces/force_sensor.fbs.h"
+#include "intrinsic/icon/hal/interfaces/force_torque.fbs.h"
+#include "intrinsic/icon/hal/interfaces/force_torque_utils.h"
 #include "intrinsic/icon/hal/interfaces/joint_command.fbs.h"
 #include "intrinsic/icon/hal/interfaces/joint_command_utils.h"
 #include "intrinsic/icon/hal/interfaces/joint_limits.fbs.h"
@@ -163,6 +166,10 @@ constexpr absl::Duration kDefaultOpcuaCommandDelay = absl::Milliseconds(40);
 constexpr std::uint32_t kDefaultStreamMotionRobotProgramId = 3;
 // Forward of the default payload index in opcua_client.h.
 constexpr FanucIndex kFanucDefaultPayloadIndex = kDefaultPayloadIndex;
+// Cutoff frequency of the low-pass filter on the embedded force/torque
+// estimate. 10 Hz attenuates arm vibration and the step-wise updates of the
+// estimate while keeping contact transients.
+constexpr double kDefaultEmbeddedForceTorqueLowpassCutoffHz = 10.0;
 // LINT.ThenChange(//intrinsic_control/intrinsic/icon/hardware_modules/fanuc/fanuc_config.proto:proto_defaults)
 namespace {
 
@@ -244,6 +251,34 @@ absl::Status FanucHardwareModule::Init(
         ") must not be larger than the cycle duration (", cycle_duration_,
         ")"));
   }
+  // Packet 205, which selects the embedded force sensor, only exists in the
+  // auto-clamping protocol.
+  embedded_force_torque_enabled_ = fanuc_config_.has_embedded_force_torque();
+  if (embedded_force_torque_enabled_ &&
+      fanuc_config_.stream_motion_protocol() !=
+          intrinsic_proto::icon::FanucConfig::
+              AUTO_CLAMPING_STREAM_MOTION_PROTOCOL) {
+    return absl::InvalidArgumentError(
+        "embedded_force_torque requires stream_motion_protocol "
+        "AUTO_CLAMPING_STREAM_MOTION_PROTOCOL.");
+  }
+  const double ft_sample_rate_hz =
+      1.0 / std::max(1e-6, absl::ToDoubleSeconds(cycle_duration_));
+  const double ft_lowpass_cutoff_hz =
+      fanuc_config_.embedded_force_torque().has_lowpass_cutoff_hz()
+          ? fanuc_config_.embedded_force_torque().lowpass_cutoff_hz()
+          : kDefaultEmbeddedForceTorqueLowpassCutoffHz;
+  if (fanuc_config_.embedded_force_torque().has_lowpass_cutoff_hz()) {
+    const double max_cutoff_hz =
+        ForceTorqueProcessor::kMaxLowpassCutoffRatio * ft_sample_rate_hz;
+    if (!std::isfinite(ft_lowpass_cutoff_hz) || ft_lowpass_cutoff_hz < 0.0 ||
+        ft_lowpass_cutoff_hz >= max_cutoff_hz) {
+      return absl::InvalidArgumentError(absl::StrCat(
+          "embedded_force_torque.lowpass_cutoff_hz (", ft_lowpass_cutoff_hz,
+          ") must be finite and in [0, ", max_cutoff_hz, ") Hz for a ",
+          ft_sample_rate_hz, " Hz control loop."));
+    }
+  }
 
   command_packet_ = std::make_unique<stream_motion::GeneralizedCommand>();
 
@@ -275,6 +310,29 @@ absl::Status FanucHardwareModule::Init(
       payload_state_,
       interface_registry.AdvertiseMutableInterface<intrinsic_fbs::PayloadState>(
           "payload_state"));
+  INTR_ASSIGN_OR_RETURN(
+      ft_command_,
+      interface_registry.AdvertiseInterface<intrinsic_fbs::ForceTorqueCommand>(
+          "force_torque_command"));
+  INTR_ASSIGN_OR_RETURN(
+      ft_status_,
+      interface_registry
+          .AdvertiseMutableInterface<intrinsic_fbs::ForceTorqueStatus>(
+              "force_torque_status"));
+  ft_processor_.ConfigureLowpass(ft_lowpass_cutoff_hz, ft_sample_rate_hz);
+  ResetForceTorqueState();
+  last_ft_command_updates_ = ft_command_.NumUpdates();
+  if (embedded_force_torque_enabled_) {
+    if (ft_processor_.lpf_enabled) {
+      LOG(INFO) << "FANUC embedded F/T enabled with 2nd-order Butterworth LPF: "
+                << "fc=" << ft_lowpass_cutoff_hz
+                << " Hz at fs=" << ft_sample_rate_hz << " Hz.";
+    } else {
+      LOG(INFO) << "FANUC embedded F/T enabled with low-pass filtering "
+                   "disabled (fs="
+                << ft_sample_rate_hz << " Hz).";
+    }
+  }
 
   realtime_clock_ = config.GetRealtimeClock();
   stream_motion_communication_thread_options_ = config.GetIconThreadOptions();
@@ -287,11 +345,14 @@ absl::Status FanucHardwareModule::Init(
   // Set timeout above max expected cycle jitter.
   const auto init_udp_timeout = cycle_duration_ * 1.5;
 
-  INTR_ASSIGN_OR_RETURN(
-      motion_client_,
-      stream_motion::StreamMotionClientFactory::Create(
-          fanuc_config_.controller_ip(), configuration_.stream_motion_port,
-          init_udp_timeout, fanuc_config_.stream_motion_protocol()));
+  // If not set externally, i.e. in tests, create motion client here.
+  if (!motion_client_) {
+    INTR_ASSIGN_OR_RETURN(
+        motion_client_,
+        stream_motion::StreamMotionClientFactory::Create(
+            fanuc_config_.controller_ip(), configuration_.stream_motion_port,
+            init_udp_timeout, fanuc_config_.stream_motion_protocol()));
+  }
   LOG(INFO) << "Successfully initialized FANUC Stream Motion client.";
   INTR_ASSIGN_OR_RETURN(
       adio_manager_,
@@ -515,7 +576,9 @@ absl::Status FanucHardwareModule::Prepare() {
 
   // Join threads and reset state.
   control_loop_synchronizer_->StopAndReset();
+  ResetForceTorqueState();
   INTR_RETURN_IF_ERROR(control_loop_synchronizer_->LaunchThreads());
+  bool received_initial_packet = false;
   {
     const auto deadline = Now() + kCommunicationStartTimeout;
     INTRINSIC_RT_RETURN_IF_ERROR(motion_client_->StartCommunication());
@@ -535,6 +598,7 @@ absl::Status FanucHardwareModule::Prepare() {
       const auto age =
           Now() - absl::FromUnixNanos(udp_packet_received_ns_.load());
       if (age < absl::Milliseconds(100)) {
+        received_initial_packet = true;
         break;
       }
       absl::SleepFor(absl::Milliseconds(100));
@@ -547,6 +611,22 @@ absl::Status FanucHardwareModule::Prepare() {
             << ". Is the Stream Motion interface running on the robot?";
         break;
       }
+    }
+  }
+
+  if (embedded_force_torque_enabled_) {
+    if (received_initial_packet) {
+      LOG(INFO) << "Sending FANUC ForceSensorConfigurationSet (packet 205, "
+                   "kEmbedded) while Stream Motion is active.";
+      if (const auto status = motion_client_->ConfigureForceSensor(
+              stream_motion::ForceSensorType::kEmbedded,
+              stream_motion::ForceSensorReset::kDoNothing);
+          !status.ok()) {
+        LOG(WARNING) << "Failed to configure FANUC embedded force sensor: "
+                     << status.message();
+      }
+    } else {
+      ft_reconfigure_requested_.store(true, std::memory_order_release);
     }
   }
 
@@ -947,6 +1027,12 @@ absl::Status FanucHardwareModule::ClearFaults() {
               << ". Restarting stream motion communication.";
     INTRINSIC_RT_RETURN_IF_ERROR(motion_client_->StartCommunication());
   }
+  if (embedded_force_torque_enabled_) {
+    // Trigger packet 205 on the first non-embedded packet 204 in ReadStatus()
+    // instead of sleeping blindly after StartCommunication(), and reset the
+    // idle retry budget after a prior fault.
+    ft_reconfigure_requested_.store(true, std::memory_order_release);
+  }
   auto program_to_select = fanuc_config_.has_stream_motion_program_index()
                                ? fanuc_config_.stream_motion_program_index()
                                : kDefaultStreamMotionRobotProgramId;
@@ -1016,7 +1102,190 @@ absl::Status FanucHardwareModule::Shutdown() {
     INTRINSIC_RT_RETURN_IF_ERROR(motion_client_->StopCommunication());
   }
   communication_active_ = false;
+  ResetForceTorqueState();
   return OkStatus();
+}
+
+void FanucHardwareModule::ResetForceTorqueState() {
+  ft_processor_.Reset();
+  ft_reconfigure_cooldown_cycles_ = 0;
+  ft_reconfigure_attempts_ = 0;
+  ft_reconfigure_requested_.store(false, std::memory_order_release);
+  embedded_force_torque_active_.store(false, std::memory_order_relaxed);
+  force_sensor_type_.store(0, std::memory_order_relaxed);
+  last_logged_force_sensor_type_.reset();
+  if (*ft_status_ != nullptr) {
+    ft_status_->mutable_wrench()->mutate_x(0.0);
+    ft_status_->mutable_wrench()->mutate_y(0.0);
+    ft_status_->mutable_wrench()->mutate_z(0.0);
+    ft_status_->mutable_wrench()->mutate_rx(0.0);
+    ft_status_->mutable_wrench()->mutate_ry(0.0);
+    ft_status_->mutable_wrench()->mutate_rz(0.0);
+    ft_status_->mutate_enabled(false);
+    ft_status_->mutate_retare_completed(true);
+    ft_status_->mutate_status_code(intrinsic_fbs::ForceSensorStatusCode::Ok);
+    ft_status_->mutate_raw_status_code(0);
+    ft_status_.UpdatedAt(intrinsic::Clock::now());
+  }
+}
+
+void FanucHardwareModule::ProcessForceTorqueCommand() {
+  const int64_t num_updates = ft_command_.NumUpdates();
+  if (num_updates == last_ft_command_updates_) {
+    return;
+  }
+  last_ft_command_updates_ = num_updates;
+  if (ft_command_->retare() && !ft_processor_.taring_in_progress) {
+    // Average in software instead of sending packet 205
+    // ForceSensorReset::kReset: ICON's ForceTorqueCommand specifies
+    // num_taring_cycles and waits on retare_completed, neither of which the
+    // controller's fire-and-forget reset provides.
+    const int32_t cycles =
+        std::max<int32_t>(1, ft_command_->num_taring_cycles());
+    ft_processor_.StartTare(cycles);
+    ft_status_->mutate_retare_completed(false);
+    ft_status_.UpdatedAt(intrinsic::Clock::now());
+    INTRINSIC_RT_LOG(INFO) << "FANUC embedded F/T software tare started ("
+                           << cycles << " cycles).";
+  }
+}
+
+void FanucHardwareModule::UpdateForceTorqueStatus(
+    const stream_motion::GeneralizedStatus& status_packet) {
+  if (!status_packet.end_effector_force.has_value() ||
+      !status_packet.end_effector_torque.has_value()) {
+    if (embedded_force_torque_enabled_) {
+      embedded_force_torque_active_.store(false, std::memory_order_relaxed);
+      ft_processor_.ResetFilter();
+      ft_status_->mutate_enabled(false);
+      ft_status_->mutate_retare_completed(!ft_processor_.taring_in_progress);
+      ft_status_->mutate_status_code(
+          intrinsic_fbs::ForceSensorStatusCode::GenericError);
+      ft_status_->mutate_raw_status_code(0);
+      ft_status_.UpdatedAt(intrinsic::Clock::now());
+      INTRINSIC_RT_LOG_THROTTLED(ERROR)
+          << "FANUC embedded F/T is enabled, but Stream Motion status packets "
+             "lack force/torque fields (requires protocol version 4 / packet "
+             "204).";
+    }
+    return;
+  }
+  const auto& force = *status_packet.end_effector_force;
+  const auto& torque = *status_packet.end_effector_torque;
+  const bool sensor_selected = status_packet.force_sensor_type.has_value() &&
+                               (*status_packet.force_sensor_type ==
+                                stream_motion::ForceSensorType::kEmbedded);
+  const uint32_t raw_sensor_type =
+      status_packet.force_sensor_type.has_value()
+          ? static_cast<uint32_t>(*status_packet.force_sensor_type)
+          : 0u;
+  force_sensor_type_.store(raw_sensor_type, std::memory_order_relaxed);
+
+  if (sensor_selected) {
+    if (ft_reconfigure_requested_.exchange(false, std::memory_order_acq_rel)) {
+      ft_processor_.CancelTare();
+    }
+    ft_reconfigure_cooldown_cycles_ = 0;
+    ft_reconfigure_attempts_ = 0;
+    const bool finite_reading =
+        std::isfinite(force[0]) && std::isfinite(force[1]) &&
+        std::isfinite(force[2]) && std::isfinite(torque[0]) &&
+        std::isfinite(torque[1]) && std::isfinite(torque[2]);
+    if (!finite_reading) {
+      embedded_force_torque_active_.store(false, std::memory_order_relaxed);
+      ft_processor_.ResetFilter();
+      ft_status_->mutate_enabled(false);
+      ft_status_->mutate_retare_completed(!ft_processor_.taring_in_progress);
+      ft_status_->mutate_status_code(
+          embedded_force_torque_enabled_
+              ? intrinsic_fbs::ForceSensorStatusCode::GenericError
+              : intrinsic_fbs::ForceSensorStatusCode::Ok);
+      ft_status_->mutate_raw_status_code(static_cast<int32_t>(raw_sensor_type));
+      ft_status_.UpdatedAt(intrinsic::Clock::now());
+      INTRINSIC_RT_LOG_THROTTLED(WARNING)
+          << "Ignoring non-finite FANUC force/torque reading in packet 204.";
+      return;
+    }
+    embedded_force_torque_active_.store(true, std::memory_order_relaxed);
+    const bool was_taring = ft_processor_.taring_in_progress;
+    const intrinsic::eigenmath::Vector6d wrench =
+        ft_processor_.ProcessReading(force, torque);
+    ft_status_->mutable_wrench()->mutate_x(wrench[0]);
+    ft_status_->mutable_wrench()->mutate_y(wrench[1]);
+    ft_status_->mutable_wrench()->mutate_z(wrench[2]);
+    ft_status_->mutable_wrench()->mutate_rx(wrench[3]);
+    ft_status_->mutable_wrench()->mutate_ry(wrench[4]);
+    ft_status_->mutable_wrench()->mutate_rz(wrench[5]);
+    ft_status_->mutate_enabled(true);
+    ft_status_->mutate_retare_completed(!ft_processor_.taring_in_progress);
+    ft_status_->mutate_status_code(intrinsic_fbs::ForceSensorStatusCode::Ok);
+    ft_status_->mutate_raw_status_code(static_cast<int32_t>(raw_sensor_type));
+    ft_status_.UpdatedAt(intrinsic::Clock::now());
+    if (was_taring && !ft_processor_.taring_in_progress) {
+      INTRINSIC_RT_LOG(INFO)
+          << "FANUC embedded F/T software tare completed: offset F=["
+          << ft_processor_.tare_offset[0] << ", "
+          << ft_processor_.tare_offset[1] << ", "
+          << ft_processor_.tare_offset[2] << "] T=["
+          << ft_processor_.tare_offset[3] << ", "
+          << ft_processor_.tare_offset[4] << ", "
+          << ft_processor_.tare_offset[5] << "]";
+    }
+  } else {
+    embedded_force_torque_active_.store(false, std::memory_order_relaxed);
+    bool idle_config_failed = false;
+    if (!motion_enabled_ && embedded_force_torque_enabled_) {
+      if (ft_reconfigure_requested_.exchange(false,
+                                             std::memory_order_acq_rel)) {
+        ft_reconfigure_cooldown_cycles_ = 0;
+        ft_reconfigure_attempts_ = 0;
+        ft_processor_.CancelTare();
+      }
+      if (ft_reconfigure_cooldown_cycles_ > 0) {
+        --ft_reconfigure_cooldown_cycles_;
+      } else if (ft_reconfigure_attempts_ < kMaxIdleFtReconfigureAttempts) {
+        if (const auto status = motion_client_->ConfigureForceSensor(
+                stream_motion::ForceSensorType::kEmbedded,
+                stream_motion::ForceSensorReset::kDoNothing);
+            !status.ok()) {
+          INTRINSIC_RT_LOG_THROTTLED(WARNING)
+              << "Failed to re-send packet 205 (kEmbedded): "
+              << status.message();
+        }
+        ++ft_reconfigure_attempts_;
+        ft_reconfigure_cooldown_cycles_ = kFtReconfigureCooldownCycles;
+      } else {
+        idle_config_failed = true;
+      }
+    }
+    if (idle_config_failed) {
+      INTRINSIC_RT_LOG_THROTTLED(ERROR)
+          << "FANUC embedded F/T did not activate after "
+          << kMaxIdleFtReconfigureAttempts
+          << " packet 205 attempts (packet 204 force_sensor_type="
+          << raw_sensor_type << ").";
+    }
+    ft_processor_.ResetFilter();
+    ft_status_->mutate_enabled(false);
+    ft_status_->mutate_retare_completed(!ft_processor_.taring_in_progress);
+    // Only report an error if the embedded sensor was requested.
+    ft_status_->mutate_status_code(
+        embedded_force_torque_enabled_ &&
+                (motion_enabled_ || idle_config_failed)
+            ? intrinsic_fbs::ForceSensorStatusCode::GenericError
+            : intrinsic_fbs::ForceSensorStatusCode::Ok);
+    ft_status_->mutate_raw_status_code(static_cast<int32_t>(raw_sensor_type));
+    ft_status_.UpdatedAt(intrinsic::Clock::now());
+  }
+
+  if (last_logged_force_sensor_type_ != raw_sensor_type) {
+    last_logged_force_sensor_type_ = raw_sensor_type;
+    INTRINSIC_RT_LOG(INFO) << "FANUC packet 204 F/T state: sensor_type="
+                           << raw_sensor_type << " enabled=" << sensor_selected
+                           << " F=[" << force[0] << ", " << force[1] << ", "
+                           << force[2] << "] T=[" << torque[0] << ", "
+                           << torque[1] << ", " << torque[2] << "]";
+  }
 }
 
 RealtimeStatus FanucHardwareModule::ApplyCommand() {
@@ -1024,6 +1293,8 @@ RealtimeStatus FanucHardwareModule::ApplyCommand() {
       absl::Now();  // Here we need the wall clock time.
   auto cleanup_in_error_case =
       absl::MakeCleanup([&] { motion_enabled_ = false; });
+
+  ProcessForceTorqueCommand();
 
   // Do not command a position if the command was not updated this cycle.
   INTRINSIC_RT_ASSIGN_OR_RETURN(const auto joint_position_command,
@@ -1167,6 +1438,7 @@ RealtimeStatus FanucHardwareModule::ReadStatus() {
 
   auto cleanup_in_error_case =
       absl::MakeCleanup([&] { motion_enabled_ = false; });
+  ProcessForceTorqueCommand();
   intrinsic::InvalidUntilSet<
       intrinsic::icon::FixedString<intrinsic_fbs::kMaxFaultReasonLength>>*
       alarm_ptr;
@@ -1184,7 +1456,27 @@ RealtimeStatus FanucHardwareModule::ReadStatus() {
   if (telemetry_data_queue_.reader()->Empty() ||
       Now() - absl::FromUnixNanos(udp_packet_received_ns_.load()) >
           cycle_duration_ * 25) {
+    // Stream Motion packets are missing (> 25 cycles): reset the F/T filter
+    // and mark F/T inactive regardless of motion state until packet 204
+    // streaming resumes.
+    ft_processor_.ResetFilter();
+    ft_status_->mutate_enabled(false);
+    embedded_force_torque_active_.store(false, std::memory_order_relaxed);
     if (!motion_enabled_) {
+      // If ClearFaults() or Prepare() requested a reconfigure while packets
+      // are paused, clear any prior GenericError and reset the retry budget
+      // now so ICON does not immediately re-fault before packets resume.
+      if (ft_reconfigure_requested_.exchange(false,
+                                             std::memory_order_acq_rel)) {
+        ft_reconfigure_cooldown_cycles_ = 0;
+        ft_reconfigure_attempts_ = 0;
+        ft_processor_.CancelTare();
+        ft_status_->mutate_retare_completed(true);
+        ft_status_->mutate_status_code(
+            intrinsic_fbs::ForceSensorStatusCode::Ok);
+        ft_status_->mutate_raw_status_code(0);
+        ft_status_.UpdatedAt(intrinsic::Clock::now());
+      }
       // We are using the active set point if stream motion information is not
       // available since we only get this via OPC-UA. And the error should be
       // minor (usually 1e-5 rad difference in bad cases).
@@ -1204,8 +1496,6 @@ RealtimeStatus FanucHardwareModule::ReadStatus() {
               i, (**active_joint_position_command)[i]);
         }
       }
-      // When motion is disabled, we can read the inputs from the buffer, which
-      // is filled periodically via OPC-UA.
       INTRINSIC_RT_RETURN_IF_ERROR(adio_manager_->ReadInputsFromOpcuaBuffer());
     } else if (!alarm.has_value()) {
       alarm =
@@ -1233,6 +1523,7 @@ RealtimeStatus FanucHardwareModule::ReadStatus() {
       joint_position_state_->mutable_position()->Mutate(
           i, status_packet->joint_angles.at(i));
     }
+    UpdateForceTorqueStatus(*status_packet);
     // IO updates via Stream Motion are only available if the robot is enabled,
     // since we need to request which IO block we want to read. The request is
     // only send when we are actively commanding the robot.
@@ -1313,6 +1604,10 @@ absl::Status FanucHardwareModule::ProvideInspectionData(
       fanuc_inspection.mutable_last_stream_motion_packet_received()));
   fanuc_inspection.set_robot_ready_to_receive_commands(
       robot_ready_to_receive_commands_);
+  fanuc_inspection.set_embedded_force_torque_active(
+      embedded_force_torque_active_.load(std::memory_order_relaxed));
+  fanuc_inspection.set_force_sensor_type(
+      force_sensor_type_.load(std::memory_order_relaxed));
 
   {
     absl::MutexLock lock(&inspection_data_mutex_);
@@ -1681,6 +1976,14 @@ INTRINSIC_ADD_HARDWARE_INTERFACE(::intrinsic_fbs::PayloadCommand,
 INTRINSIC_ADD_HARDWARE_INTERFACE(::intrinsic_fbs::PayloadState,
                                  intrinsic_fbs::BuildPayloadState,
                                  "intrinsic_fbs.PayloadState")
+
+INTRINSIC_ADD_HARDWARE_INTERFACE(intrinsic_fbs::ForceTorqueCommand,
+                                 intrinsic_fbs::CreateFbsForceTorqueCommand,
+                                 "intrinsic_fbs.ForceTorqueCommand")
+
+INTRINSIC_ADD_HARDWARE_INTERFACE(intrinsic_fbs::ForceTorqueStatus,
+                                 intrinsic_fbs::CreateFbsForceTorqueStatus,
+                                 "intrinsic_fbs.ForceTorqueStatus")
 
 }  // namespace hardware_interface_traits
 }  // namespace intrinsic::icon

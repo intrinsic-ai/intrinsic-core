@@ -16,11 +16,13 @@
 
 #include <gmock/gmock.h>
 
+#include <atomic>
 #include <memory>
 #include <optional>
 
 #include "absl/status/status_matchers.h"
 #include "absl/strings/string_view.h"
+#include "absl/time/clock.h"
 #include "absl/time/time.h"
 #include "gtest/gtest.h"
 #include "internal/testing.h"
@@ -111,6 +113,9 @@ TEST_F(FanucAutoClampingProtocolStreamMotionClientTest,
   EXPECT_CALL(*server_mock_, HandleAutoClampedStatusOutputStart)
       .WillOnce(::testing::Invoke([this]() -> absl::Status {
         AutoClampedStatusWithForcePacket status_packet;
+        status_packet.end_effector_force = {1.5f, -2.5f, 3.5f};
+        status_packet.end_effector_torque = {0.1f, -0.2f, 0.3f};
+        status_packet.force_sensor_type = ForceSensorType::kEmbedded;
         return server_mock_->server_.SendPacket(status_packet);
       }));
   INTRINSIC_RT_EXPECT_OK(client_->StartCommunication());
@@ -124,6 +129,37 @@ TEST_F(FanucAutoClampingProtocolStreamMotionClientTest,
   ASSERT_TRUE(status.safety_scale.has_value());
   ASSERT_TRUE(status.end_effector_force.has_value());
   ASSERT_TRUE(status.end_effector_torque.has_value());
+  ASSERT_TRUE(status.force_sensor_type.has_value());
+  EXPECT_EQ(*status.force_sensor_type, ForceSensorType::kEmbedded);
+  EXPECT_NEAR((*status.end_effector_force)[0], 1.5f, kSmallTolerance);
+  EXPECT_NEAR((*status.end_effector_force)[1], -2.5f, kSmallTolerance);
+  EXPECT_NEAR((*status.end_effector_force)[2], 3.5f, kSmallTolerance);
+  EXPECT_NEAR((*status.end_effector_torque)[0], 0.1f, kSmallTolerance);
+  EXPECT_NEAR((*status.end_effector_torque)[1], -0.2f, kSmallTolerance);
+  EXPECT_NEAR((*status.end_effector_torque)[2], 0.3f, kSmallTolerance);
+}
+
+TEST_F(FanucAutoClampingProtocolStreamMotionClientTest,
+       ConfigureForceSensorSendsEmbeddedSelection) {
+  std::atomic<bool> received = false;
+  EXPECT_CALL(*server_mock_, HandleForceSensorConfigurationSet)
+      .WillOnce(::testing::Invoke(
+          [&received](
+              const ForceSensorConfigurationSetPacket& packet) -> absl::Status {
+            EXPECT_EQ(packet.version.Load(), ProtocolVersion::kVersion3);
+            EXPECT_EQ(packet.force_sensor_type.Load(),
+                      ForceSensorType::kEmbedded);
+            EXPECT_EQ(packet.reset.Load(), ForceSensorReset::kDoNothing);
+            received.store(true);
+            return absl::OkStatus();
+          }));
+  INTRINSIC_RT_EXPECT_OK(client_->ConfigureForceSensor(
+      ForceSensorType::kEmbedded, ForceSensorReset::kDoNothing));
+  const absl::Time deadline = absl::Now() + absl::Seconds(1);
+  while (!received.load() && absl::Now() < deadline) {
+    absl::SleepFor(absl::Milliseconds(5));
+  }
+  EXPECT_TRUE(received.load());
 }
 
 TEST_F(FanucAutoClampingProtocolStreamMotionClientTest,
