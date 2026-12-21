@@ -33,7 +33,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/prometheus/otlptranslator"
-	"go.opencensus.io/plugin/ocgrpc"
 	"go.opencensus.io/stats/view"
 	"go.opencensus.io/trace"
 	"go.opentelemetry.io/contrib/detectors/gcp"
@@ -181,7 +180,6 @@ func (c *config) getMetricsConfig() *metricsConfig {
 		c.MetricsCfg = &metricsConfig{}
 		c.MetricsCfg.Enabled = false
 		c.MetricsCfg.MetricsPath = "/metrics"
-		c.MetricsCfg.Views = ocgrpc.DefaultServerViews
 	}
 	return c.MetricsCfg
 }
