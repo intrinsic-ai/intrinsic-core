@@ -68,7 +68,11 @@ func GetCommand() *cobra.Command {
 
 			registry := imageutils.GetRegistry(clientutils.ResolveCatalogProjectFromInctl(flags))
 			user, pwd := flags.GetFlagsRegistryAuthUserPassword()
-			transferer = imagetransfer.RemoteTransferer(registry, user, pwd)
+			transferer = imagetransfer.RemoteTransferer(
+				registry,
+				imagetransfer.WithBasicAuth(user, pwd),
+				imagetransfer.WithFallbackKeychainAuth(),
+			)
 
 			if !flags.GetFlagSkipDirectUpload() { 
 				transferer = directupload.NewTransferer(
