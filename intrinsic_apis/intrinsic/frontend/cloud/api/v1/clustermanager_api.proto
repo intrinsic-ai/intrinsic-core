@@ -828,6 +828,97 @@ message UpdateClusterDHCPLeasesRequest {
 
 message UpdateClusterDHCPLeasesResponse {}
 
+message GetClusterResourceUsageRequest {
+  // Unique name of the cluster within the project.
+  string cluster_name = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// Point-in-time, aggregated resource capacity and actual usage for a cluster.
+// Intentionally omits individual pod names, namespaces, and requests/limits.
+message ClusterResourceUsage {
+  // Workload layer used to group pod-level resource usage.
+  enum Category {
+    // Unspecified workload category.
+    CATEGORY_UNSPECIFIED = 0;
+    // Intrinsic runtime pods (e.g. intrinsic-base and app chart).
+    CATEGORY_RUNTIME = 1;
+    // Host OS and core cluster infrastructure pods (e.g. kube-system, ingress).
+    CATEGORY_OS = 2;
+    // Active solution workloads (resources, skills, and solution services).
+    CATEGORY_SOLUTION = 3;
+    // Active pods that do not belong to runtime, OS, or solution categories
+    // (e.g. auxiliary cluster services or pods in custom namespaces).
+    CATEGORY_OTHER = 4;
+  }
+
+  // CPU and memory quantities in canonical integer units.
+  message ComputeResources {
+    // CPU in millicores (1000 millicores = 1 CPU core).
+    int64 cpu_millicores = 1;
+    // Memory in bytes. For live pod usage, reports kubelet working set bytes
+    // (excluding reclaimable caches), falling back to total usage bytes.
+    int64 memory_bytes = 2;
+  }
+
+  // Live host-level CPU and memory usage (includes both pods and non-pod
+  // OS/systemd services).
+  message HostResources {
+    // CPU usage in millicores (1000 millicores = 1 CPU core).
+    int64 cpu_millicores = 1;
+    // Memory usage excluding reclaimable caches, in bytes (kubelet
+    // workingSetBytes, falling back to usageBytes if unavailable).
+    int64 memory_bytes_excluding_caches = 2;
+    // Total memory usage including caches, in bytes (kubelet usageBytes,
+    // falling back to workingSetBytes if unavailable).
+    int64 memory_bytes_including_caches = 3;
+  }
+
+  // Total resources provided by the cluster's nodes.
+  message Capacity {
+    // Total node CPU and memory capacity.
+    ComputeResources total = 1;
+    // Kubernetes-allocatable CPU and memory (after system/kube reservations).
+    ComputeResources allocatable = 2;
+    // Maximum number of active pods schedulable across all nodes.
+    int64 allocatable_pods = 3;
+  }
+
+  // Total actually used resources across the cluster.
+  message TotalUsage {
+    // Total active (non-terminated) pods across all categories.
+    int64 active_pods = 1;
+    // Live host-level CPU and memory usage (includes both pods and non-pod
+    // OS/systemd services). Unset if kubelet node metrics are unavailable.
+    HostResources host = 2;
+    // Sum of live CPU and memory usage across all active pods (matches the sum
+    // of `category_usages[].compute`). Unset if kubelet pod metrics are
+    // unavailable.
+    ComputeResources pods = 3;
+  }
+
+  // Actually used resources for a single workload category.
+  message CategoryUsage {
+    Category category = 1;
+    // Active (non-terminated) pods in this category.
+    int64 active_pods = 2;
+    // Sum of live CPU and memory usage across active pods in this category.
+    // Unset if kubelet pod metrics are unavailable.
+    ComputeResources compute = 3;
+  }
+
+  // UTC timestamp when the snapshot was collected.
+  google.protobuf.Timestamp measure_time = 1;
+  // Running platform (intrinsic-base) version reported by the cluster,
+  // if known.
+  string platform_version = 2;
+  // Total resources available on the cluster, summed across nodes.
+  Capacity capacity = 3;
+  // Total actually used resources.
+  TotalUsage used = 4;
+  // Actually used resources broken down by category.
+  repeated CategoryUsage category_usages = 5;
+}
+
 // ClustersService holds a set of methods to interact with clusters.
 service ClustersService {
   // Auth annotations for consumption by the following helm_chart:
@@ -1169,6 +1260,19 @@ service ClustersService {
       operation_id: "UpdateClusterDHCPLeases"
     };
     option (aclType) = "can_configure";
+  }
+
+  // Returns a point-in-time summary of cluster resource capacity and actual
+  // usage aggregated by workload category.
+  rpc GetClusterResourceUsage(GetClusterResourceUsageRequest)
+      returns (ClusterResourceUsage) {
+    option (google.api.http) = {
+      get: "/v1/project/*/org/*/clusters/{cluster_name}/resource_usage"
+    };
+    option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_operation) = {
+      operation_id: "GetClusterResourceUsage"
+    };
+    option (aclType) = "has_access";
   }
 
   // Exports the cluster's metadata, public key, and version state from the
