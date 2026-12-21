@@ -18,6 +18,7 @@ package intrinsic_proto.assets.v1;
 
 import "google/api/annotations.proto";
 import "google/longrunning/operations.proto";
+import "google/protobuf/field_mask.proto";
 import "intrinsic/assets/proto/v1/solution.proto";
 import "intrinsic/assets/proto/v1/solution_validation_policy.proto";
 import "intrinsic/kubernetes/generator/proto/auth_options.proto";
@@ -182,6 +183,25 @@ message UpdateSolutionDeploymentRequest {
   //
   // If unspecified, defaults to `SOLUTION_VALIDATION_POLICY_STRICT`.
   intrinsic_proto.assets.v1.SolutionValidationPolicy validation_policy = 5;
+
+  // The list of fields to update in `solution_deployment`.
+  //
+  // Supported paths:
+  //   - `display_name`
+  //   - `operation_mode`
+  //   - `solution_id`
+  //   - `*` (full replacement, preserving `name`)
+  //
+  // `name`, unknown paths, and nested paths are rejected with INVALID_ARGUMENT.
+  //
+  // When a masked field is unset in `solution_deployment`, the corresponding
+  // field is cleared.
+  //
+  // If `update_mask` is omitted (unset) or contains `*`, all updatable fields
+  // are replaced (preserving `name`). If `update_mask` is set with no paths,
+  // the call is a no-op when a deployment is running and fails with
+  // INVALID_ARGUMENT when no deployment is running.
+  google.protobuf.FieldMask update_mask = 6;
 }
 
 message CreateSolutionDeploymentFromVersionedSolutionMetadata {

@@ -97,6 +97,7 @@ import (
 
 	lropb "cloud.google.com/go/longrunning/autogen/longrunningpb"
 	"google.golang.org/protobuf/types/known/emptypb"
+	"google.golang.org/protobuf/types/known/fieldmaskpb"
 )
 
 const deploymentPrefix = "deployment-v1"
@@ -1106,6 +1107,127 @@ func (s *DeployService) scheduleDeleteSolutionDeployment(ctx context.Context) (*
 	return op, nil
 }
 
+type solutionUpdateMask struct {
+	replaceAll    bool
+	isEmpty       bool
+	solutionID    bool
+	operationMode bool
+	displayName   bool
+}
+
+func parseUpdateMask(fm *fieldmaskpb.FieldMask) (solutionUpdateMask, error) {
+	if fm == nil {
+		return solutionUpdateMask{replaceAll: true}, nil
+	}
+	paths := fm.GetPaths()
+	if len(paths) == 0 {
+		return solutionUpdateMask{isEmpty: true}, nil
+	}
+	var m solutionUpdateMask
+	for _, p := range paths {
+		switch p {
+		case "*":
+			m.replaceAll = true
+		case "solution_id":
+			m.solutionID = true
+		case "operation_mode":
+			m.operationMode = true
+		case "display_name":
+			m.displayName = true
+		default:
+			return solutionUpdateMask{}, fmt.Errorf("unsupported update mask path %q", p)
+		}
+	}
+	if m.replaceAll {
+		return solutionUpdateMask{replaceAll: true}, nil
+	}
+	return m, nil
+}
+
+func (s *DeployService) mergeSolutionDeploymentIntoApp(
+	ctx context.Context,
+	currApp *apb.Application,
+	appRunning bool,
+	solutionDeploymentID string,
+	reqSD *solutiondeploymentpb.SolutionDeployment,
+	mask solutionUpdateMask,
+) (*apb.Application, []*rtrpb.ResourceTypeRuntime, []*mspb.ModifiedSolution_SideloadedParameterizableBehaviorTree, error) {
+	if mask.replaceAll {
+		sd := &solutiondeploymentpb.SolutionDeployment{}
+		if reqSD != nil {
+			sd = proto.Clone(reqSD).(*solutiondeploymentpb.SolutionDeployment)
+		}
+		sd.Name = solutionDeploymentID
+		app, err := solutionconversion.AsApplication(sd)
+		if err != nil {
+			log.ErrorContextf(ctx, "failed to convert solution deployment to application: %v", err)
+			return nil, nil, nil, status.Errorf(codes.InvalidArgument, "failed to convert solution deployment to application: %v", err)
+		}
+		// UpdateSolutionDeploymentRequest cannot carry sideloaded assets or
+		// pBTs, so full replacement clears both (matching prior behavior).
+		return app, nil, nil, nil
+	}
+
+	var app *apb.Application
+	if appRunning && currApp != nil {
+		app = proto.Clone(currApp).(*apb.Application)
+	} else {
+		app = &apb.Application{}
+	}
+	if app.Metadata == nil {
+		app.Metadata = &commonpb.Metadata{}
+	}
+	app.Metadata.SolutionDeploymentId = solutionDeploymentID
+
+	if mask.solutionID {
+		app.Metadata.Name = reqSD.GetSolutionId()
+	}
+	if mask.displayName {
+		app.Metadata.DisplayName = reqSD.GetDisplayName()
+	}
+	if mask.operationMode {
+		app.OperationMode = reqSD.GetOperationMode()
+	}
+
+	var sideloaded []*rtrpb.ResourceTypeRuntime
+	var sideloadedPBTs []*mspb.ModifiedSolution_SideloadedParameterizableBehaviorTree
+	if appRunning {
+		rtrs, err := resourcetyperuntime.GetAll(ctx, s.resourceTypeRuntimeClient)
+		if err != nil {
+			log.ErrorContextf(ctx, "failed to get resource type runtimes: %v", err)
+			return nil, nil, nil, status.Errorf(codes.Internal, "failed to retrieve asset information: %v", err)
+		}
+		for _, rtr := range rtrs {
+			if rtr.GetInstallationOrigin() != instlopb.InstallationOrigin_INSTALLATION_ORIGIN_CATALOG {
+				sideloaded = append(sideloaded, rtr)
+			}
+		}
+
+		// Preserve sideloaded pBT skills because deployApplication clears and
+		// repopulates skillRuntimeClient from sideloadedPBTs.
+		idVersions, err := s.skillRuntimeClient.List(ctx)
+		if err != nil {
+			log.ErrorContextf(ctx, "failed to list skill runtimes: %v", err)
+			return nil, nil, nil, status.Errorf(codes.Internal, "failed to retrieve skill information: %v", err)
+		}
+		if len(idVersions) > 0 {
+			srs, err := s.skillRuntimeClient.BatchGet(ctx, idVersions)
+			if err != nil {
+				log.ErrorContextf(ctx, "failed to get skill runtimes: %v", err)
+				return nil, nil, nil, status.Errorf(codes.Internal, "failed to retrieve skill information: %v", err)
+			}
+			sideloadedPBTs = make([]*mspb.ModifiedSolution_SideloadedParameterizableBehaviorTree, 0, len(srs))
+			for _, sr := range srs {
+				sideloadedPBTs = append(sideloadedPBTs, &mspb.ModifiedSolution_SideloadedParameterizableBehaviorTree{
+					BehaviorTree: sr.GetRegistration().GetBehaviorTree(),
+				})
+			}
+		}
+	}
+
+	return app, sideloaded, sideloadedPBTs, nil
+}
+
 func (s *DeployService) UpdateSolutionDeployment(ctx context.Context, req *solutiondeploymentpb.UpdateSolutionDeploymentRequest) (*lropb.Operation, error) {
 	ctx, span := trace.StartSpan(ctx, "DeployService.UpdateSolutionDeployment")
 	defer span.End()
@@ -1121,6 +1243,11 @@ func (s *DeployService) UpdateSolutionDeployment(ctx context.Context, req *solut
 		return nil, err
 	}
 
+	mask, err := parseUpdateMask(req.GetUpdateMask())
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "%v", err)
+	}
+
 	op := operations.New(&lropb.Operation{
 		Name: path.Join(deploymentPrefix, "update", newOperationName()),
 	})
@@ -1129,6 +1256,7 @@ func (s *DeployService) UpdateSolutionDeployment(ctx context.Context, req *solut
 	}
 
 	if err := s.runner.Schedule(ctx, op, func(ctx context.Context) (proto.Message, error) {
+		var currApp *apb.Application
 		var solutionDeploymentID string
 		var appDeploymentID string
 		var appRunning bool
@@ -1138,7 +1266,7 @@ func (s *DeployService) UpdateSolutionDeployment(ctx context.Context, req *solut
 		// concurrency of HSS to avoid simultaneous calls mutating state in
 		// different ways.  This check runs within the scheduled operation to
 		// avoid operating on stale information.
-		if currApp, err := s.applicationClient.GetCurrentApplication(ctx, &aspb.GetCurrentApplicationRequest{}); status.Code(err) == codes.NotFound {
+		if resp, err := s.applicationClient.GetCurrentApplication(ctx, &aspb.GetCurrentApplicationRequest{}); status.Code(err) == codes.NotFound {
 			if !req.GetAllowMissing() {
 				return nil, status.Error(codes.NotFound, "no solution deployment is running and allow_missing was not specified")
 			}
@@ -1146,7 +1274,8 @@ func (s *DeployService) UpdateSolutionDeployment(ctx context.Context, req *solut
 			return nil, status.Errorf(codes.Internal, "failed to get current application: %v", err)
 		} else {
 			appRunning = true
-			solutionDeploymentID = currApp.GetApplication().GetMetadata().GetSolutionDeploymentId()
+			currApp = resp.GetApplication()
+			solutionDeploymentID = currApp.GetMetadata().GetSolutionDeploymentId()
 			if st := s.deploymentState.Load(); st != nil && !st.isIdle {
 				appDeploymentID = st.appDeploymentID
 			}
@@ -1157,18 +1286,33 @@ func (s *DeployService) UpdateSolutionDeployment(ctx context.Context, req *solut
 			}
 			return nil, status.Errorf(codes.FailedPrecondition, "solution deployment name %q does not match current solution deployment %q", reqName, solutionDeploymentID)
 		}
+		if mask.isEmpty {
+			if !appRunning {
+				return nil, status.Error(codes.InvalidArgument, "update_mask is empty and no solution deployment is running")
+			}
+			rtrs, err := resourcetyperuntime.GetAll(ctx, s.resourceTypeRuntimeClient)
+			if err != nil {
+				log.ErrorContextf(ctx, "failed to get resource type runtimes: %v", err)
+				return nil, status.Errorf(codes.Internal, "failed to retrieve asset information: %v", err)
+			}
+			rts := make(map[string]*rtrpb.ResourceTypeRuntime, len(rtrs))
+			for _, rtr := range rtrs {
+				rts[idutils.IDVersionFromProtoUnchecked(rtr.GetMetadata().GetIdVersion())] = rtr
+			}
+			sd, err := solutionconversion.AsSolutionDeployment(currApp, rts)
+			if err != nil {
+				log.ErrorContextf(ctx, "solutionconversion.AsSolutionDeployment failed: %v", err)
+				return nil, status.Errorf(codes.Internal, "failed to convert to solution: %v", err)
+			}
+			return asView(sd, req.GetView()), nil
+		}
 		if solutionDeploymentID == "" {
 			solutionDeploymentID = newSolutionDeploymentID()
 		}
-		if req.SolutionDeployment == nil {
-			req.SolutionDeployment = &solutiondeploymentpb.SolutionDeployment{}
-		}
-		req.SolutionDeployment.Name = solutionDeploymentID
 
-		app, err := solutionconversion.AsApplication(req.GetSolutionDeployment())
+		app, sideloaded, sideloadedPBTs, err := s.mergeSolutionDeploymentIntoApp(ctx, currApp, appRunning, solutionDeploymentID, req.GetSolutionDeployment(), mask)
 		if err != nil {
-			log.ErrorContextf(ctx, "failed to convert solution deployment to application: %v", err)
-			return nil, status.Errorf(codes.InvalidArgument, "failed to convert solution deployment to application: %v", err)
+			return nil, err
 		}
 
 		if email, err := userEmailFromContext(ctx); err != nil {
@@ -1192,7 +1336,7 @@ func (s *DeployService) UpdateSolutionDeployment(ctx context.Context, req *solut
 			}
 			return nil
 		}
-		solutionDeployment, err := s.deployApplication(ctx, app, nil, nil, deployOpts{
+		solutionDeployment, err := s.deployApplication(ctx, app, sideloaded, sideloadedPBTs, deployOpts{
 			validate:        validateDependencies,
 			appDeploymentID: appDeploymentID,
 		})
