@@ -19,7 +19,7 @@ load("@com_google_protobuf//bazel:py_proto_library.bzl", "py_proto_library")
 load("//bazel:protos.bzl", "proto_library")
 load("//intrinsic_sdk/bazel:go_macros.bzl", "go_proto_library")
 
-package(default_visibility = ["//intrinsic:public_api_users"])
+package(default_visibility = ["//intrinsic_runtime/intrinsic/executive:__subpackages__"])
 
 # code_execution_service
 proto_library(
@@ -76,9 +76,6 @@ go_proto_library(
 proto_library(
     name = "executive_debug_service_proto",
     srcs = ["executive_debug_service.proto"],
-    visibility = [
-        "//intrinsic_runtime/intrinsic/executive:__subpackages__",
-    ],
     deps = [
         "@opentelemetry_proto//:trace_proto",
     ],
