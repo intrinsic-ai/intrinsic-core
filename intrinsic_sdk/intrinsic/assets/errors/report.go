@@ -17,11 +17,16 @@
 package report
 
 import (
+	"errors"
 	"fmt"
 
 	"intrinsic/util/status/extstatus"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/anypb"
+
+	spb "google.golang.org/genproto/googleapis/rpc/status"
 
 	espb "intrinsic/util/status/extended_status_go_proto"
 )
@@ -71,6 +76,19 @@ func AllWarnings(error) Severity { return Warning }
 type ExtendedStatusConverter interface {
 	// ToExtendedStatus converts the error to a customized ExtendedStatus representation.
 	ToExtendedStatus() *extstatus.ExtendedStatus
+}
+
+// StatusConverter is implemented by error types that can define their own gRPC status
+// representation.
+//
+// When a Report is converted to a gRPC status (via ToStatus), any error implementing this
+// interface, is converted using its custom implementation instead of the default conversion.
+type StatusConverter interface {
+	// ToStatus converts the error to a gRPC status. [Report.ToStatus] uses its code and details;
+	// the message is not used, so put anything clients need into a detail. Returning nil or an OK
+	// status selects the default conversion, because an OK status would turn the combined status
+	// into a success.
+	ToStatus() *status.Status
 }
 
 // Report records the errors of a validation by [Severity], according to its [SeverityRule].
@@ -257,4 +275,78 @@ func extendedStatus(errs []error, opts []ReportExtendedStatusOption) *extstatus.
 		esOpts = append(esOpts, extstatus.WithGrpcCode(*o.grpcCode))
 	}
 	return extstatus.New(o.component, uint32(o.code), esOpts...)
+}
+
+// StatusOption is a functional option to configure the gRPC status generation for Report.
+type StatusOption func(*reportStatusOpts)
+
+type reportStatusOpts struct {
+	message string
+}
+
+// WithStatusMessage sets the status message. Defaults to "<n> error(s) found".
+func WithStatusMessage(msg string) StatusOption {
+	return func(o *reportStatusOpts) { o.message = msg }
+}
+
+// ToStatus converts the recorded errors in the report to a combined gRPC status that carries the
+// details of each error's status.
+//
+// If [Report.Errors] is non-empty, only those errors are included and warnings are omitted.
+// Otherwise, [Report.Warnings] are included. It returns nil if both are empty.
+//
+// For each error, it determines its status representation by checking:
+//   - If the error implements [StatusConverter], it delegates conversion to the custom implementation.
+//   - Otherwise (including when the converter returns nil or an OK status), it falls back to an
+//     Unknown status with no details; the error's message is omitted, so implement
+//     [StatusConverter] to include a specific code or details.
+//
+// The returned status has the code of the included statuses if they all share one, and Unknown
+// otherwise. Its details are the details of the included statuses, in order. Like
+// [Report.ToExtendedStatus], it presents warnings when there are no errors, so check
+// [Report.Errors] before returning the status as an RPC error.
+func (r *Report) ToStatus(opts ...StatusOption) *status.Status {
+	if r == nil {
+		return nil
+	}
+	if len(r.errors) > 0 {
+		return combinedStatus(r.errors, opts)
+	}
+	return combinedStatus(r.warnings, opts)
+}
+
+// combinedStatus converts errs to one gRPC status that carries the details of each error's status.
+// It returns nil if errs is empty.
+func combinedStatus(errs []error, opts []StatusOption) *status.Status {
+	if len(errs) == 0 {
+		return nil
+	}
+	o := reportStatusOpts{message: fmt.Sprintf("%d error(s) found", len(errs))}
+	for _, opt := range opts {
+		opt(&o)
+	}
+	var details []*anypb.Any
+	var code codes.Code
+	for i, err := range errs {
+		var st *status.Status
+		var c StatusConverter
+		if errors.As(err, &c) {
+			st = c.ToStatus()
+		}
+		// Default to Unknown with no details so plain errors and nil/OK converter results are
+		// neither reported as client errors nor turned into OK.
+		if st == nil || st.Code() == codes.OK {
+			st = status.New(codes.Unknown, "")
+		}
+		// Keep the shared code when every included error agrees; otherwise fall back to Unknown
+		// because one status cannot carry distinct codes.
+		switch {
+		case i == 0:
+			code = st.Code()
+		case st.Code() != code:
+			code = codes.Unknown
+		}
+		details = append(details, st.Proto().GetDetails()...)
+	}
+	return status.FromProto(&spb.Status{Code: int32(code), Message: o.message, Details: details})
 }
