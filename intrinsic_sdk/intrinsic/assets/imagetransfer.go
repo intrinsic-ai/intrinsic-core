@@ -67,6 +67,16 @@ func WithBasicAuth(user, pwd string) Option {
 	}
 }
 
+// WithAuth authenticates every registry request with auth. Unlike WithBasicAuth it never stores
+// credentials in the returned image, so short-lived tokens are not kept with the image
+// reference. A nil auth counts as no authentication option.
+func WithAuth(auth authn.Authenticator) Option {
+	return func(r *remoteImage) {
+		r.auth = auth
+		r.imageUser, r.imagePwd = "", ""
+	}
+}
+
 // WithFallbackKeychainAuth uses the Google keychain when no other authentication option is set.
 // The keychain serves GCR and Artifact Registry hosts only; other hosts get anonymous requests.
 func WithFallbackKeychainAuth() Option {
