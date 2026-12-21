@@ -24,6 +24,8 @@ import (
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/types/known/anypb"
 
 	spb "google.golang.org/genproto/googleapis/rpc/status"
@@ -302,7 +304,21 @@ func WithStatusMessage(msg string) StatusOption {
 //     [StatusConverter] to include a specific code or details.
 //
 // The returned status has the code of the included statuses if they all share one, and Unknown
-// otherwise. Its details are the details of the included statuses, in order. Like
+// otherwise. Its details are the details of the included statuses, with details of the same type
+// merged into the first one with [proto.Merge], because AIP-193 allows each type at most once per
+// status. For example, two errors whose statuses carry
+//
+//	BadRequest{field_violations: [{field: "a"}]}, ErrorInfo{reason: "R1", metadata: {k1: "v1"}}
+//	BadRequest{field_violations: [{field: "b"}]}, ErrorInfo{reason: "R2", metadata: {k2: "v2"}}
+//
+// produce a status that carries
+//
+//	BadRequest{field_violations: [{field: "a"}, {field: "b"}]}
+//	ErrorInfo{reason: "R2", metadata: {k1: "v1", k2: "v2"}}
+//
+// Lists are concatenated, map entries are combined with later values winning for the same key,
+// and singular fields that are set, such as reason, take the later value. Detail types that are
+// not linked into the binary cannot be merged and are kept as they are. Like
 // [Report.ToExtendedStatus], it presents warnings when there are no errors, so check
 // [Report.Errors] before returning the status as an RPC error.
 func (r *Report) ToStatus(opts ...StatusOption) *status.Status {
@@ -348,5 +364,52 @@ func combinedStatus(errs []error, opts []StatusOption) *status.Status {
 		}
 		details = append(details, st.Proto().GetDetails()...)
 	}
-	return status.FromProto(&spb.Status{Code: int32(code), Message: o.message, Details: details})
+	return status.FromProto(&spb.Status{Code: int32(code), Message: o.message, Details: mergeDetails(details)})
+}
+
+// mergeDetails merges details of the same message type into the first detail of that type, keeping
+// the order in which types first appear, because AIP-193 allows each detail type at most once per
+// status. Details whose type is not linked into the binary cannot be merged and are kept as they
+// are.
+func mergeDetails(details []*anypb.Any) []*anypb.Any {
+	merged := make([]*anypb.Any, 0, len(details))
+	firsts := make(map[protoreflect.FullName]proto.Message)
+	index := make(map[protoreflect.FullName]int)
+	repack := make(map[protoreflect.FullName]bool)
+	for _, d := range details {
+		m, err := d.UnmarshalNew()
+		if err != nil {
+			merged = append(merged, d)
+			continue
+		}
+		name := d.MessageName()
+		if first, ok := firsts[name]; ok {
+			mergeDetail(first, m)
+			repack[name] = true
+			continue
+		}
+		firsts[name] = m
+		index[name] = len(merged)
+		merged = append(merged, d)
+	}
+	for name := range repack {
+		if a, err := anypb.New(firsts[name]); err == nil {
+			merged[index[name]] = a
+		}
+	}
+	return merged
+}
+
+// mergeDetail merges src into dst. Populated singular message fields in src replace dst's fields
+// wholesale instead of merging subfields recursively, so e.g. a later RetryDelay or Timestamp does
+// not retain stale subfields from an earlier error. All other fields follow [proto.Merge].
+func mergeDetail(dst, src proto.Message) {
+	dstMsg := dst.ProtoReflect()
+	src.ProtoReflect().Range(func(fd protoreflect.FieldDescriptor, _ protoreflect.Value) bool {
+		if !fd.IsList() && !fd.IsMap() && fd.Message() != nil {
+			dstMsg.Clear(fd)
+		}
+		return true
+	})
+	proto.Merge(dst, src)
 }
