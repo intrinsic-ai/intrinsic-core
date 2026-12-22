@@ -49,10 +49,6 @@ message RuntimeContext {
   // simulator and will report an error.
   string simulation_server_address = 3;
 
-  // The address of the ProductService to connect to to access product data in
-  // the deployed solution.
-  string product_service_address = 10;
-
   // This resource instance's name.
   string name = 5;
 
@@ -68,6 +64,6 @@ message RuntimeContext {
   // message, if a Service inspection config is defined.
   optional string service_inspection_topic = 11;
 
-  reserved 4;
-  reserved "instance";
+  reserved 4, 10;
+  reserved "instance", "product_service_address";
 }
