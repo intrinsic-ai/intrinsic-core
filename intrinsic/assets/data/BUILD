@@ -22,6 +22,7 @@ go_library(
     deps = [
         "//intrinsic/assets:pageutils",
         "//intrinsic/resources/service:resourcetyperuntime",
+        "//intrinsic/storage/content_addressable_storage/pkg/clienthelpers",
         "//intrinsic_sdk/intrinsic/assets:idutils",
         "//intrinsic_sdk/intrinsic/assets:referenceddata",
         "//intrinsic_sdk/intrinsic/assets/data:utils",
@@ -30,6 +31,7 @@ go_library(
         "@intrinsic_apis//intrinsic/assets/data/proto/v1:referenced_data_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto:id_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto:metadata_go_proto",
+        "@intrinsic_apis//intrinsic/storage/content_addressable_storage/proto:cas_service_go_proto",
         "@org_golang_google_grpc//codes:go_default_library",
         "@org_golang_google_grpc//status:go_default_library",
         "@org_golang_google_protobuf//reflect/protoreflect:go_default_library",

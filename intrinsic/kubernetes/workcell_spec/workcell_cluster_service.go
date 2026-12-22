@@ -524,6 +524,7 @@ func main() {
 	log.InfoContextf(ctx, "Starting DataAssets service at %d", *transferServicePort)
 	dataAssets := dataassetsservice.New(dataassetsservice.Options{
 		RTRClient: resourceTypeRuntimeClient,
+		CASClient: casClient,
 	})
 
 	log.InfoContextf(ctx, "Starting SystemServiceState service at %d", *transferServicePort)

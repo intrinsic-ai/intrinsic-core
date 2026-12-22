@@ -18,6 +18,7 @@ package dataassetsservice
 import (
 	"context"
 	"fmt"
+	"io"
 	"slices"
 	"strings"
 
@@ -26,6 +27,7 @@ import (
 	"intrinsic/assets/pageutils"
 	"intrinsic/assets/referenceddata"
 	"intrinsic/resources/service/resourcetyperuntime"
+	"intrinsic/storage/content_addressable_storage/pkg/clienthelpers"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -37,22 +39,39 @@ import (
 	rdpb "intrinsic/assets/data/proto/v1/referenced_data_go_proto"
 	idpb "intrinsic/assets/proto/id_go_proto"
 	mpb "intrinsic/assets/proto/metadata_go_proto"
+	casgrpcpb "intrinsic/storage/content_addressable_storage/proto/cas_service_go_proto"
+	caspb "intrinsic/storage/content_addressable_storage/proto/cas_service_go_proto"
 )
+
+// maxBufferSize caps the bytes streamed per response, regardless of the requested buffer_size.
+// Responses are therefore limited by the smaller of this value and the gRPC message size limit in
+// effect for the connection.
+//
+// The cap bounds how much memory this server allocates for each response buffer, so that a client
+// cannot make it allocate an arbitrarily large buffer by requesting a large buffer_size.
+// The value chosen here was mostly arbitrary, keeping in mind to have it above the 4 MiB that gRPC
+// clients accept per message by default.
+//
+// It is a variable so that it can be lowered for testing purposes.
+var maxBufferSize = 10 * 1024 * 1024
 
 // Options configures a [DataAssetsService].
 type Options struct {
 	RTRClient resourcetyperuntime.Client
+	CASClient casgrpcpb.ContentAddressableStorageServiceClient
 }
 
 // dataAssetsService implements the DataAssets service.
 type dataAssetsService struct {
 	rtrClient resourcetyperuntime.Client
+	casClient casgrpcpb.ContentAddressableStorageServiceClient
 }
 
 // New constructs a [DataAssetsService].
 func New(opts Options) dasgrpcpb.DataAssetsServer {
 	return &dataAssetsService{
 		rtrClient: opts.RTRClient,
+		casClient: opts.CASClient,
 	}
 }
 
@@ -181,6 +200,7 @@ func (s *dataAssetsService) StreamReferencedData(req *daspb.StreamReferencedData
 	if bufferSize <= 0 {
 		return status.Errorf(codes.InvalidArgument, "buffer size must be positive")
 	}
+	bufferSize = min(bufferSize, maxBufferSize)
 
 	// Find the specified ReferencedData.
 	var ref *rdpb.ReferencedData
@@ -215,7 +235,7 @@ func (s *dataAssetsService) StreamReferencedData(req *daspb.StreamReferencedData
 	case referenceddata.FileReferenceType:
 		return status.Errorf(codes.InvalidArgument, "file references are not supported")
 	case referenceddata.CASReferenceType:
-		return status.Errorf(codes.Unimplemented, "CAS references are not supported")
+		return s.streamCAS(stream, refExt.Reference(), bufferSize)
 	case referenceddata.InlinedReferenceType:
 		offset := 0
 		totalSize := len(refExt.Inlined())
@@ -233,6 +253,44 @@ func (s *dataAssetsService) StreamReferencedData(req *daspb.StreamReferencedData
 	default:
 		return status.Errorf(codes.InvalidArgument, "unknown data type: %T", ref.GetData())
 	}
+}
+
+// streamCAS streams the CAS object with the specified ID in chunks of at most bufferSize bytes.
+func (s *dataAssetsService) streamCAS(stream dasgrpcpb.DataAssets_StreamReferencedDataServer, objectID string, bufferSize int) error {
+	if s.casClient == nil {
+		return status.Errorf(codes.Unimplemented, "CAS references are not supported")
+	}
+
+	ctx := stream.Context()
+	statResp, err := s.casClient.Stat(ctx, &caspb.StatRequest{ObjectId: objectID})
+	if err != nil {
+		return err
+	}
+	r, err := clienthelpers.GetResumableReader(ctx, objectID, clienthelpers.WithCASClient(s.casClient))
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+
+	totalSize := statResp.GetSize()
+	for offset := int64(0); offset < totalSize; {
+		chunk := make([]byte, min(int64(bufferSize), totalSize-offset))
+		if _, err := io.ReadFull(r, chunk); err != nil {
+			if _, ok := status.FromError(err); ok {
+				return err
+			}
+			return status.Errorf(codes.Internal, "reading CAS object %q at offset %d: %v", objectID, offset, err)
+		}
+		if err := stream.Send(&daspb.StreamReferencedDataResponse{
+			Chunk:     chunk,
+			Offset:    offset,
+			TotalSize: totalSize,
+		}); err != nil {
+			return err
+		}
+		offset += int64(len(chunk))
+	}
+	return nil
 }
 
 // extractReferencedDataField extracts the ReferencedData value at the specified field path within
