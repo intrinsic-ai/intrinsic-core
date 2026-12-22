@@ -46,29 +46,22 @@
 #include "intrinsic/world/proto/physics_component.pb.h"
 #include "intrinsic/world/proto/sensor_component.pb.h"
 #include "intrinsic/world/proto/world_entity.pb.h"
-#include "intrinsic/world/world_entity_acl_spec.h"
 
 namespace intrinsic {
 
 class WorldEntity {
  public:
-  // Copy and move are disabled because we have Clone/Create.
-  WorldEntity(WorldEntity&& other) = default;
+  // Copy and move are disabled because callers use Clone() and Create().
+  WorldEntity(WorldEntity&& other) = delete;
   WorldEntity(const WorldEntity& other) = delete;
-  WorldEntity operator=(WorldEntity&& other) = delete;
-  WorldEntity operator=(const WorldEntity& other) = delete;
+  WorldEntity& operator=(WorldEntity&& other) = delete;
+  WorldEntity& operator=(const WorldEntity& other) = delete;
 
   // Returns a new WorldEntity instance with no components.
   static std::unique_ptr<WorldEntity> Create();
 
   // Make a copy of the entity and all of the components within.
   std::unique_ptr<WorldEntity> Clone() const;
-
-  // Makes a referenced version of the entity and all of the components within.
-  // The returned instance will have the restrictions specified by the given
-  // spec and maintain the reference
-  absl::StatusOr<std::unique_ptr<WorldEntity>> WrapEntity(
-      const WorldEntityACLSpec& spec) const;
 
   // Returns the local name associated with this entity. Can be used for
   // searching through parantage.
@@ -223,12 +216,11 @@ class WorldEntity {
   }
 
  private:
+  WorldEntity() = default;
+
   absl::Status UpdateFromProtoImpl(
       const intrinsic_proto::world::internal::WorldEntity& proto,
       const GeometryDeserializer* geolib);
-
-  // Returns ok when write access is enabled, permission error otherwise.
-  absl::Status ValidateWriteAccess() const;
 
   // EntityData contains the actual internal state of the WorldEntity instance.
   struct EntityData {
@@ -251,11 +243,7 @@ class WorldEntity {
     std::unique_ptr<SimulationComponent> simulation_component;
   };
 
-  explicit WorldEntity(std::shared_ptr<EntityData> data,
-                       const WorldEntityACLSpec& acls);
-
-  std::shared_ptr<EntityData> data_;
-  WorldEntityACLSpec acls_ = WorldEntityACLSpec::FullAccess();
+  EntityData data_;
 };
 
 namespace world_entity_details {
@@ -268,7 +256,7 @@ bool HasComponent(const WorldEntity& entity);
 #define INTRINSIC_SPECIALIZE_HAS_COMPONENT(Name, VarName)           \
   template <>                                                       \
   inline bool WorldEntity::HasComponent<Name>() const {             \
-    return data_->VarName != nullptr;                               \
+    return data_.VarName != nullptr;                                \
   }                                                                 \
                                                                     \
   namespace world_entity_details {                                  \
@@ -375,32 +363,31 @@ using TypedResult = typename TypedEntity<Types...>::Result;
   template <>                                                              \
   inline absl::StatusOr<ComponentName*>                                    \
   WorldEntity::GetComponent<ComponentName>() {                             \
-    if (data_->VarName == nullptr) {                                       \
+    if (data_.VarName == nullptr) {                                        \
       return intrinsic::NotFoundErrorBuilder()                             \
              << "Could not find the " << #ComponentName << " for entity '" \
-             << data_->local_name << "'";                                  \
+             << data_.local_name << "'";                                   \
     }                                                                      \
-    return data_->VarName.get();                                           \
+    return data_.VarName.get();                                            \
   }                                                                        \
                                                                            \
   template <>                                                              \
   inline absl::StatusOr<const ComponentName*>                              \
   WorldEntity::GetComponent<ComponentName>() const {                       \
-    if (data_->VarName == nullptr) {                                       \
+    if (data_.VarName == nullptr) {                                        \
       return intrinsic::NotFoundErrorBuilder()                             \
              << "Could not find the " << #ComponentName << " for entity '" \
-             << data_->local_name << "'";                                  \
+             << data_.local_name << "'";                                   \
     }                                                                      \
-    return data_->VarName.get();                                           \
+    return data_.VarName.get();                                            \
   }                                                                        \
                                                                            \
   template <>                                                              \
   inline absl::Status WorldEntity::CreateComponent<ComponentName>() {      \
-    INTR_RETURN_IF_ERROR(ValidateWriteAccess());                           \
-    if (data_->VarName != nullptr) {                                       \
+    if (data_.VarName != nullptr) {                                        \
       return absl::AlreadyExistsError(#ComponentName " already exists");   \
     }                                                                      \
-    data_->VarName = ComponentName::Create();                              \
+    data_.VarName = ComponentName::Create();                               \
     return absl::OkStatus();                                               \
   }                                                                        \
                                                                            \
@@ -413,23 +400,22 @@ using TypedResult = typename TypedEntity<Types...>::Result;
   template <>                                                              \
   inline absl::StatusOr<ComponentName*>                                    \
   WorldEntity::GetOrCreateComponent<ComponentName>() {                     \
-    if (data_->VarName == nullptr) {                                       \
+    if (data_.VarName == nullptr) {                                        \
       INTR_RETURN_IF_ERROR(CreateComponent<ComponentName>());              \
     }                                                                      \
-    return data_->VarName.get();                                           \
+    return data_.VarName.get();                                            \
   }                                                                        \
                                                                            \
   template <>                                                              \
   inline absl::Status WorldEntity::SetComponent<ComponentName>(            \
       std::unique_ptr<ComponentName> component) {                          \
-    data_->VarName = std::move(component);                                 \
+    data_.VarName = std::move(component);                                  \
     return absl::OkStatus();                                               \
   }                                                                        \
                                                                            \
   template <>                                                              \
   inline absl::Status WorldEntity::RemoveComponent<ComponentName>() {      \
-    INTR_RETURN_IF_ERROR(ValidateWriteAccess());                           \
-    data_->VarName.reset();                                                \
+    data_.VarName.reset();                                                 \
     return absl::OkStatus();                                               \
   }
 
@@ -459,10 +445,10 @@ INTRINSIC_SPECIALIZE_COMPONENT_ACCESS(SimulationComponent,
   inline absl::Status WorldEntity::CreateComponentFromProto<              \
       ComponentName, intrinsic_proto::world::ComponentName>(              \
       const intrinsic_proto::world::ComponentName& input_proto) {         \
-    if (data_->VarName != nullptr) {                                      \
+    if (data_.VarName != nullptr) {                                       \
       return absl::AlreadyExistsError(#ComponentName " already exists");  \
     }                                                                     \
-    INTR_ASSIGN_OR_RETURN(data_->VarName,                                 \
+    INTR_ASSIGN_OR_RETURN(data_.VarName,                                  \
                           ComponentName::FromProto(input_proto));         \
     return absl::OkStatus();                                              \
   }

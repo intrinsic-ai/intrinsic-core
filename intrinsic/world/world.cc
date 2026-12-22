@@ -746,7 +746,6 @@ absl::Status World::ToFile(GZFile* gzfile,
 absl::Status World::UpdateFromProtoImpl(
     const intrinsic_proto::world::internal::World& world_proto,
     const GeometryDeserializer* geolib) {
-  // TODO(stoyang): Ensure permission errors don't have an affect on entities.
   INTR_ASSIGN_OR_RETURN(auto inner_entities, inner_world_->GetAllEntities());
 
   // Parse all of the entities (converted and natural)
