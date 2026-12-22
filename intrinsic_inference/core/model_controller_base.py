@@ -173,6 +173,8 @@ class _ModelSlot:
   Attributes:
     desired: The installed model, or None if it was uninstalled.
     loaded: The model whose resources may exist in the backend and on disk.
+    lost: Whether the backend dropped `loaded`, e.g. because it restarted. Its
+      files are still on disk, so loading it again doesn't download them.
     failure: The latest failed operation, if any. `loaded` is unloaded before
       anything else while it is set. Kept until a load succeeds, or until the
       installed model changed and nothing is loaded anymore.
@@ -181,6 +183,7 @@ class _ModelSlot:
 
   desired: ml_model_pb2.MlModel | None = None
   loaded: ml_model_pb2.MlModel | None = None
+  lost: bool = False
   failure: _Failure | None = None
   task: _Task | None = None
 
@@ -195,6 +198,7 @@ class _ModelSlot:
     """Whether `loaded` is ready to serve, including while an update loads."""
     return (
         self.loaded is not None
+        and not self.lost
         and self.failure is None
         and self.desired is not None
         # E.g. a model that is reinstalled while it is being unloaded.
@@ -211,8 +215,8 @@ class _ModelSlot:
     if self.loaded is not None and (self.failure or self.desired is None):
       # Clean up after a failure, or remove an uninstalled model.
       return _Op.UNLOAD
-    if self.desired is not None and self.desired != self.loaded:
-      # Load a new model, or update a loaded one in place.
+    if self.desired is not None and (self.lost or self.desired != self.loaded):
+      # Load a new or lost model, or update a loaded one in place.
       return _Op.LOAD
     return None
 
@@ -256,6 +260,7 @@ class _ModelSlot:
   ) -> None:
     """Records the outcome of `op`."""
     self.task = None
+    self.lost = False
     if error is not None:
       if op == _Op.LOAD:
         # A failed load may leave resources behind, which are unloaded next.
@@ -314,16 +319,18 @@ class ModelControllerBase(abc.ABC):
 
   1. unload: if resources may exist and the last operation failed or the model
      was uninstalled.
-  2. load: if the installed model differs from the loaded one.
+  2. load: if the installed model differs from the loaded one, or if the
+     backend lost the loaded one, e.g. because it restarted.
 
   Failed operations are retried with exponential backoff. A failed load is
   cleaned up by an unload before it is retried, so a stale model never serves.
 
-  There are two core methods that have to be implemented by subclasses:
+  There are three core methods that have to be implemented by subclasses:
     - **_load_model_impl**: Loads a model into the inference backend, or updates
       it in place if it is loaded already.
     - **_unload_model_impl**: Unloads all versions of a model from the
       inference backend. Must succeed if the model isn't loaded.
+    - **_is_loaded_impl**: Returns whether the inference backend has a model.
 
   Attributes:
     models: A mapping of model names to their serving MlModel proto instances,
@@ -450,6 +457,41 @@ class ModelControllerBase(abc.ABC):
   def _unload_model_impl(self, model_proto: ml_model_pb2.MlModel) -> None:
     """Unloads a model from the inference backend. Must be overridden."""
 
+  def _find_lost_models(
+      self, serving: dict[str, ml_model_pb2.MlModel]
+  ) -> set[str]:
+    """Returns the names of the `serving` models that the backend doesn't have.
+
+    Called without holding a lock, since it does I/O.
+
+    Args:
+      serving: The models that are expected to be loaded, by name.
+    """
+    lost = set()
+    for name, model in serving.items():
+      try:
+        if not self._is_loaded_impl(model):
+          logging.warning("Backend lost model %s, loading it again", name)
+          lost.add(name)
+      except Exception as e:  # pylint: disable=broad-except
+        # Most likely the whole backend is unavailable, so don't wait for a
+        # timeout per model. All models are checked again next time.
+        logging.warning(
+            "Failed to check whether model %s is still loaded: %s", name, e
+        )
+        break
+    return lost
+
+  @abc.abstractmethod
+  def _is_loaded_impl(self, model_proto: ml_model_pb2.MlModel) -> bool:
+    """Returns whether the inference backend has a model. Must be overridden.
+
+    Must raise if this is unknown, e.g. because the backend is unavailable.
+
+    Args:
+      model_proto: The model to check.
+    """
+
   @telemetry_base.trace_span("ModelController.reconcile_models")
   def reconcile_models(self) -> None:
     """Starts the operations that converge the models to the installed ones.
@@ -466,9 +508,15 @@ class ModelControllerBase(abc.ABC):
           return
         # Snapshot the busy models before listing to prevent race conditions.
         was_busy = {n for n, s in self._slots.items() if s.busy}
+        serving = {
+            n: s.loaded
+            for n, s in self._slots.items()
+            if s.serving and not s.busy
+        }
       # The installed models, one version per model name.
       installed = self._model_assets_manager.list_model_assets()
       desired = self._latest_versions(installed)
+      lost = self._find_lost_models(serving)
       # A single timestamp, so that all slots are evaluated at the same time.
       now = time.monotonic()
       with self._lock:
@@ -478,6 +526,8 @@ class ModelControllerBase(abc.ABC):
         # Known models, which might still be loaded, and installed ones.
         for name in sorted(self._slots.keys() | desired.keys()):
           slot = self._slots.setdefault(name, _ModelSlot())
+          if name in lost:
+            slot.lost = True
           slot.set_desired(desired.get(name))
           if slot.empty:
             del self._slots[name]
