@@ -18,11 +18,15 @@
 #include <string>
 #include <utility>
 
+#include "absl/base/nullability.h"
 #include "absl/cleanup/cleanup.h"
+#include "absl/log/check.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/time/clock.h"
+#include "intrinsic/assets/dependencies/cached_channel_factory.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/icon/actions/homing_info.h"
 #include "intrinsic/icon/cc_client/client.h"
@@ -51,6 +55,17 @@ std::unique_ptr<SkillInterface> Homing::CreateSkill() {
   return std::make_unique<Homing>();
 }
 
+Homing::Homing()
+    : Homing(assets::dependencies::
+                 SharedCachedChannelFactoryWithUnlimitedMessageSize()) {}
+
+Homing::Homing(
+    absl_nonnull std::shared_ptr<assets::dependencies::ChannelFactory>
+        channel_factory)
+    : channel_factory_(std::move(channel_factory)) {
+  CHECK_NE(channel_factory_, nullptr);
+}
+
 absl::StatusOr<intrinsic_proto::skills::Footprint> Homing::GetFootprint(
     const GetFootprintRequest& request, GetFootprintContext& context) const {
   INTR_ASSIGN_OR_RETURN(
@@ -72,8 +87,9 @@ absl::StatusOr<intrinsic_proto::skills::Footprint> Homing::GetFootprint(
 
   // Without `icon_part`, use the single arm part of the ICON instance. In
   // `Execute`, it is checked that there is only one arm part in this case.
-  INTR_ASSIGN_OR_RETURN(icon::IconResolvedDependency icon_resolved_dependency,
-                        icon::ConnectToIconResolvedDependency(params.robot()));
+  INTR_ASSIGN_OR_RETURN(
+      icon::IconResolvedDependency icon_resolved_dependency,
+      icon::ConnectToIconResolvedDependency(params.robot(), *channel_factory_));
   INTR_ASSIGN_OR_RETURN(
       icon::PositionPartWithObject part_with_object,
       icon_resolved_dependency.GetPositionPartAndKinematicObject(world));
@@ -104,8 +120,9 @@ absl::StatusOr<std::unique_ptr<google::protobuf::Message>> Homing::Execute(
         "Parameter `timeout` must be less than the skill execution timeout of "
         "3 minutes.");
   }
-  INTR_ASSIGN_OR_RETURN(icon::IconResolvedDependency icon_resolved_dependency,
-                        icon::ConnectToIconResolvedDependency(params.robot()));
+  INTR_ASSIGN_OR_RETURN(
+      icon::IconResolvedDependency icon_resolved_dependency,
+      icon::ConnectToIconResolvedDependency(params.robot(), *channel_factory_));
   std::shared_ptr<ChannelInterface> icon_channel =
       icon_resolved_dependency.channel;
   icon::Client icon_client(icon_channel);

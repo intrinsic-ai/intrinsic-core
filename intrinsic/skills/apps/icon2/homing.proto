@@ -39,8 +39,10 @@ message HomingParams {
         }
       }];
 
-  // Name of the ICON arm part to home. Auto filled if the selected robot
-  // only has a single arm_part.
+  // Optional robot arm part to home. If not provided, the single arm part in
+  // the ICON instance will be used. Must be specified if the ICON instance has
+  // multiple arm parts. When set, `get_footprint` looks up the arm part in the
+  // world instead of connecting to ICON.
   optional intrinsic_proto.world.ObjectReference icon_part = 3 [
     (intrinsic_proto.assets.field_metadata) = { is_icon2_position_part: true },
     (intrinsic_proto.icon.v1.field_metadata) = { resolved_at_runtime: "robot" }

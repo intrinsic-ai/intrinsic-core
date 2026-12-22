@@ -17,8 +17,10 @@
 
 #include <memory>
 
+#include "absl/base/nullability.h"
 #include "absl/status/statusor.h"
 #include "google/protobuf/message.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/skills/cc/skill_interface.h"
 #include "intrinsic/skills/proto/skill_service.pb.h"
 
@@ -29,6 +31,13 @@ class Homing final : public SkillInterface {
  public:
   // Creates a Homing skill.
   static std::unique_ptr<SkillInterface> CreateSkill();
+
+  Homing();
+  // Constructs the skill with a custom `channel_factory`, e.g., to inject an
+  // `assets::dependencies::FakeChannelFactory` in tests.
+  explicit Homing(
+      absl_nonnull std::shared_ptr<assets::dependencies::ChannelFactory>
+          channel_factory);
 
   // Returns the skill's footprint.
   absl::StatusOr<intrinsic_proto::skills::Footprint> GetFootprint(
@@ -42,6 +51,13 @@ class Homing final : public SkillInterface {
   // Previews the skill.
   absl::StatusOr<std::unique_ptr<::google::protobuf::Message>> Preview(
       const PreviewRequest& request, PreviewContext& context) override;
+
+ private:
+  // Factory used to create gRPC channels for resolved dependencies (ICON).
+  // Shared across default-constructed skill instances (including those created
+  // via `CreateSkill()`).
+  absl_nonnull std::shared_ptr<assets::dependencies::ChannelFactory>
+      channel_factory_;
 };
 
 }  // namespace intrinsic::skills
