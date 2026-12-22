@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from collections.abc import Sequence
 from concurrent import futures
 import dataclasses
 import datetime
@@ -30,6 +31,7 @@ import grpc
 from intrinsic.assets import interface_utils
 from intrinsic.assets.dependencies import utils as asset_utils
 from intrinsic.assets.proto.v1 import resolved_dependency_pb2
+from intrinsic.logging.proto import context_pb2
 from intrinsic.perception.proto.v1 import camera_config_pb2
 from intrinsic.perception.proto.v1 import camera_identifier_pb2
 from intrinsic.perception.proto.v1 import camera_service_pb2
@@ -170,11 +172,13 @@ class CameraClient:
 
   def capture(
       self,
-      camera_config: Optional[camera_config_pb2.CameraConfig] = None,
-      timeout: Optional[datetime.timedelta] = None,
-      deadline: Optional[datetime.datetime] = None,
-      sensor_ids: Optional[list[int]] = None,
+      camera_config: camera_config_pb2.CameraConfig | None = None,
+      timeout: datetime.timedelta | None = None,
+      deadline: datetime.datetime | None = None,
+      sensor_ids: Sequence[int] | None = None,
       skip_undistortion: bool = False,
+      *,
+      data_logger_context: context_pb2.Context | None = None,
   ) -> capture_result_pb2.CaptureResult:
     """Captures image data from the requested sensors of the specified camera.
 
@@ -197,6 +201,12 @@ class CameraClient:
       sensor_ids: Optional. Request data only for the following sensor ids (i.e.
         transmit mask). Empty returns all sensor images.
       skip_undistortion: Whether to skip undistortion.
+      data_logger_context: Optional data logger context (for example,
+        `context.logging_context.data_logger_context` in a skill). Any non-None
+        value—including an empty `Context()`, which
+        `context.logging_context.data_logger_context` may hold when unset or in
+        tests—sets `CaptureRequest.context` and triggers server-side image
+        logging; only pass it when logging is enabled.
 
     Returns:
       A capture_result_pb2.CaptureResult with the requested sensor images.
@@ -219,9 +229,13 @@ class CameraClient:
     deadline = deadline or (
         datetime.datetime.now() + timeout if timeout is not None else None
     )
-    sensor_ids = sensor_ids or []
+    sensor_id_list = list(sensor_ids) if sensor_ids is not None else []
     response = self._capture(
-        camera_config, deadline, sensor_ids, skip_undistortion
+        camera_config,
+        deadline,
+        sensor_id_list,
+        skip_undistortion,
+        data_logger_context,
     )
     return response
 
@@ -229,9 +243,10 @@ class CameraClient:
   def _capture(
       self,
       camera_config: camera_config_pb2.CameraConfig,
-      deadline: Optional[datetime.datetime],
+      deadline: datetime.datetime | None,
       sensor_ids: list[int],
       skip_undistortion: bool,
+      data_logger_context: context_pb2.Context | None = None,
   ) -> capture_result_pb2.CaptureResult:
     """Captures image data from the requested sensors of the specified camera."""
     timeout = None
@@ -243,6 +258,8 @@ class CameraClient:
     if timeout is not None:
       request.timeout.FromTimedelta(timeout)
     request.sensor_ids[:] = sensor_ids
+    if data_logger_context is not None:
+      request.context.CopyFrom(data_logger_context)
     if skip_undistortion:
       sensor_ids_skip_undistortion = []
       if not sensor_ids:
@@ -265,7 +282,7 @@ class CameraClient:
   def start_capture_stream(
       self,
       camera_config: camera_config_pb2.CameraConfig,
-      sensor_ids: list[int] | None = None,
+      sensor_ids: Sequence[int] | None = None,
       timeout: datetime.timedelta = DEFAULT_CAPTURE_STREAM_HANDSHAKE_TIMEOUT,
   ) -> camera_service_pb2.CaptureStreamResponse:
     """Starts a streaming capture.
@@ -306,7 +323,7 @@ class CameraClient:
 
     request = camera_service_pb2.CaptureRequest(
         camera_config=camera_config,
-        sensor_ids=sensor_ids or [],
+        sensor_ids=list(sensor_ids) if sensor_ids is not None else [],
     )
 
     first_response: futures.Future[camera_service_pb2.CaptureStreamResponse] = (

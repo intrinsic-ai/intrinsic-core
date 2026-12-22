@@ -17,6 +17,8 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from collections.abc import Sequence
+import dataclasses
 import datetime
 from typing import Optional
 from typing import Union
@@ -29,6 +31,7 @@ import numpy as np
 from intrinsic.assets import interface_utils
 from intrinsic.assets.dependencies import utils as asset_utils
 from intrinsic.assets.proto.v1 import resolved_dependency_pb2
+from intrinsic.logging.proto import context_pb2
 from intrinsic.math.python import pose3
 from intrinsic.perception.client.v1.python.camera import _camera_utils
 from intrinsic.perception.client.v1.python.camera import camera_client
@@ -78,6 +81,83 @@ def _get_camera_config(
   )
 
 
+@dataclasses.dataclass(frozen=True)
+class Sensor:
+  """Pure, read-only view of a single sensor on a `Camera`, keyed by sensor ID.
+
+  Attributes:
+    id: Canonical sensor identifier.
+    factory_info: Factory sensor information from `DescribeCamera`, or None if
+      unavailable for this sensor.
+    config: Configured sensor overrides from `Camera.config`, or None if not
+      configured for this sensor.
+  """
+
+  id: int
+  factory_info: data_classes.SensorInformation | None = None
+  config: data_classes.SensorConfig | None = None
+
+  @property
+  def display_name(self) -> str | None:
+    """Human-readable display name from factory info, if available."""
+    return (
+        self.factory_info.display_name
+        if self.factory_info is not None
+        else None
+    )
+
+  @property
+  def dimensions(self) -> tuple[int, int] | None:
+    """Sensor intrinsic dimensions (width, height) from factory info."""
+    return (
+        self.factory_info.dimensions if self.factory_info is not None else None
+    )
+
+  @property
+  def camera_params(self) -> data_classes.CameraParams | None:
+    """Sensor camera params, falling back to factory settings if missing."""
+    if self.config is not None and self.config.camera_params is not None:
+      return self.config.camera_params
+    return (
+        self.factory_info.factory_camera_params
+        if self.factory_info is not None
+        else None
+    )
+
+  @property
+  def intrinsic_matrix(self) -> np.ndarray | None:
+    """Sensor intrinsic matrix, falling back to factory settings if missing."""
+    if self.config is not None and self.config.intrinsic_matrix is not None:
+      return self.config.intrinsic_matrix
+    return (
+        self.factory_info.factory_intrinsic_matrix
+        if self.factory_info is not None
+        else None
+    )
+
+  @property
+  def distortion_params(self) -> np.ndarray | None:
+    """Sensor distortion params, falling back to factory settings if missing."""
+    if self.config is not None and self.config.distortion_params is not None:
+      return self.config.distortion_params
+    return (
+        self.factory_info.factory_distortion_params
+        if self.factory_info is not None
+        else None
+    )
+
+  @property
+  def camera_t_sensor(self) -> pose3.Pose3 | None:
+    """Sensor pose relative to the camera, falling back to factory settings."""
+    if self.config is not None and self.config.camera_t_sensor is not None:
+      return self.config.camera_t_sensor
+    return (
+        self.factory_info.camera_t_sensor
+        if self.factory_info is not None
+        else None
+    )
+
+
 class Camera:
   """Convenience class for Camera use within skills.
 
@@ -108,15 +188,18 @@ class Camera:
     camera = cameras.Camera.create(context, 'camera_slot')
 
     # get the camera's intrinsic matrix (for a particular sensor) as a numpy
-    # array
-    intrinsic_matrix = camera.intrinsic_matrix('sensor_name')
+    # array (or use `camera.sensor_by_name('sensor_name')` to resolve by name)
+    sensor_id = camera.sensor_ids[0]
+    intrinsic_matrix = camera.sensors[sensor_id].intrinsic_matrix
 
     # capture from all of the camera's currently configured sensors
     capture_result = camera.capture()
-    for sensor_name, sensor_image in capture_result.sensor_images.items():
+    for sensor_id, sensor_image in capture_result.sensor_images_by_id.items():
       # access each sensor's image buffer using sensor_image.array, e.g.:
       array = sensor_image.array  # type: np.ndarray
-      logging.info("Sensor name: %s", sensor_name)
+      logging.info(
+          "Sensor %d (%s)", sensor_id, sensor_image.sensor_name
+      )
       pixel_type = None
       if array.dtype.metadata is not None:
         pixel_type = array.dtype.metadata.get(
@@ -135,10 +218,13 @@ class Camera:
   _resource_handle: Optional[resource_handle_pb2.ResourceHandle]
   _world_object: Optional[object_world_resources.WorldObject]
   _display_name: str
-  _sensor_id_to_name: Mapping[int, str]
-  _sensor_name_to_id: Mapping[str, int]
+  _factory_sensor_info_by_id: dict[int, data_classes.SensorInformation]
+  _sensor_name_by_id: dict[int, str]
+  _sensor_ids_by_name: dict[str, list[int]]
 
   config: data_classes.CameraConfig
+  # Deprecated: prefer `camera.sensors[sensor_id].factory_info` (or
+  # `camera.sensor_by_name(name).factory_info`).
   factory_sensor_info: Mapping[str, data_classes.SensorInformation]
 
   @classmethod
@@ -313,8 +399,9 @@ class Camera:
         if self._world_client is not None
         else None
     )
-    self._sensor_id_to_name = {}
-    self._sensor_name_to_id = {}
+    self._factory_sensor_info_by_id = {}
+    self._sensor_name_by_id = {}
+    self._sensor_ids_by_name = {}
 
     self.config = data_classes.CameraConfig(camera_config)
     self.factory_sensor_info = {}
@@ -323,21 +410,16 @@ class Camera:
     try:
       describe_camera_proto = self._client.describe_camera()
       sorted_sensors = sorted(describe_camera_proto.sensors, key=lambda s: s.id)
-      self.factory_sensor_info = {
-          sensor_info.display_name: data_classes.SensorInformation(sensor_info)
-          for sensor_info in sorted_sensors
+      self._factory_sensor_info_by_id = {
+          sensor_proto.id: data_classes.SensorInformation(sensor_proto)
+          for sensor_proto in sorted_sensors
       }
-
-      # map sensor_ids to human readable sensor names from camera description
-      # for capture result
-      self._sensor_id_to_name = {
-          sensor_info.sensor_id: sensor_name
-          for sensor_name, sensor_info in self.factory_sensor_info.items()
-      }
-      self._sensor_name_to_id = {
-          sensor_name: sensor_id
-          for sensor_id, sensor_name in self._sensor_id_to_name.items()
-      }
+      for info in self._factory_sensor_info_by_id.values():
+        self._sensor_name_by_id[info.sensor_id] = info.display_name
+        self._sensor_ids_by_name.setdefault(info.display_name, []).append(
+            info.sensor_id
+        )
+        self.factory_sensor_info[info.display_name] = info
     except grpc.RpcError as e:
       logging.warning("Could not load factory configuration: %s", e)
 
@@ -363,23 +445,91 @@ class Camera:
     return self._resource_handle
 
   @property
+  def sensors(self) -> Mapping[int, Sensor]:
+    """Mapping of canonical sensor IDs to Sensor views, sorted by ID.
+
+    Includes all sensors known from `DescribeCamera` and
+    `self.config.sensor_configs`, so configured sensors remain accessible by ID
+    even when `DescribeCamera` fails during initialization.
+    """
+
+    all_ids = sorted(
+        self._factory_sensor_info_by_id.keys()
+        | self.config.sensor_configs.keys()
+    )
+    return {
+        sensor_id: Sensor(
+            id=sensor_id,
+            factory_info=self._factory_sensor_info_by_id.get(sensor_id),
+            config=self.config.sensor_configs.get(sensor_id),
+        )
+        for sensor_id in all_ids
+    }
+
+  @property
   def sensor_names(self) -> list[str]:
     """List of sensor names."""
     return list(self.factory_sensor_info.keys())
 
   @property
   def sensor_ids(self) -> list[int]:
-    """List of sensor ids."""
-    return list(self.sensor_id_to_name.keys())
+    """List of canonical sensor IDs, sorted ascending.
+
+    Matches `self.sensors.keys()` and therefore includes sensors present only in
+    `self.config.sensor_configs` (for example, when `DescribeCamera` failed or
+    omitted a configured sensor). Configured-only IDs may be absent from
+    `sensor_id_to_name` and `factory_sensor_info`.
+    """
+    return list(self.sensors.keys())
 
   @property
   def sensor_id_to_name(self) -> Mapping[int, str]:
     """Mapping of sensor ids to sensor names."""
-    return self._sensor_id_to_name
+    return self._sensor_name_by_id
+
+  def _find_sensor_by_name(self, sensor_name: str) -> Sensor | None:
+    """Returns the unique Sensor matching `sensor_name`, or None if missing."""
+    matching_ids = self._sensor_ids_by_name.get(sensor_name, ())
+    if not matching_ids:
+      return None
+    if len(matching_ids) > 1:
+      raise ValueError(
+          f"Ambiguous sensor name {sensor_name!r}; matches sensor IDs"
+          f" {matching_ids}."
+      )
+    return self.sensors[matching_ids[0]]
+
+  def sensor_by_name(self, sensor_name: str) -> Sensor:
+    """Looks up a sensor by its factory display name.
+
+    Args:
+      sensor_name: The desired sensor's factory display name.
+
+    Returns:
+      The matching `Sensor` view.
+
+    Raises:
+      ValueError: If factory sensor info is unavailable, `sensor_name` is
+        unknown, or multiple sensors share `sensor_name`.
+    """
+    if not self._factory_sensor_info_by_id:
+      raise ValueError(
+          "No factory sensor info found, cannot find sensor id for"
+          f" {sensor_name!r}"
+      )
+    sensor = self._find_sensor_by_name(sensor_name)
+    if sensor is None:
+      raise ValueError(f"Invalid sensor name: {sensor_name!r}")
+    return sensor
 
   @property
   def sensor_dimensions(self) -> Mapping[str, tuple[int, int]]:
-    """Mapping of sensor name to the sensor's intrinsic dimensions (width, height)."""
+    """Mapping of sensor name to the sensor's intrinsic dimensions (width, height).
+
+    Deprecated:
+      Prefer `camera.sensors[sensor_id].dimensions` (or
+      `camera.sensor_by_name(name).dimensions`).
+    """
     return {
         sensor_name: sensor_info.dimensions
         for sensor_name, sensor_info in self.factory_sensor_info.items()
@@ -390,68 +540,89 @@ class Camera:
   ) -> Optional[data_classes.SensorInformation]:
     """Get factory sensor information by name.
 
+    Deprecated:
+      Prefer `camera.sensors[sensor_id].factory_info` (or
+      `camera.sensor_by_name(name).factory_info`).
+
     Args:
       sensor_name: The desired sensor name.
 
     Returns:
       The sensor's factory information or None if it could not be found.
+
+    Raises:
+      ValueError: Multiple sensors share `sensor_name`.
     """
-    return self.factory_sensor_info.get(sensor_name)
+    sensor = self._find_sensor_by_name(sensor_name)
+    return sensor.factory_info if sensor is not None else None
 
   def sensor_config(
       self, sensor_name: str
   ) -> Optional[data_classes.SensorConfig]:
     """Get sensor configuration by name.
 
+    Deprecated:
+      Prefer `camera.sensors[sensor_id].config` (or
+      `camera.sensor_by_name(name).config`).
+
     Args:
       sensor_name: The desired sensor name.
 
     Returns:
       The sensor's configuration or None if it could not be found.
+
+    Raises:
+      ValueError: Multiple sensors share `sensor_name`.
     """
-    sensor_id = self._sensor_name_to_id.get(sensor_name)
-    return (
-        self.config.sensor_configs.get(sensor_id)
-        if sensor_id is not None
-        else None
-    )
+    sensor = self._find_sensor_by_name(sensor_name)
+    return sensor.config if sensor is not None else None
 
   def camera_params(
       self, sensor_name: str
   ) -> Optional[data_classes.CameraParams]:
     """Get the camera params of a specific sensor, falling back to factory settings if missing.
 
+    Deprecated:
+      Prefer `camera.sensors[sensor_id].camera_params` (or
+      `camera.sensor_by_name(name).camera_params`).
+
     Args:
       sensor_name: The desired sensor name.
 
     Returns:
       The sensor's CameraParams or None if it could not be found.
-    """
-    config = self.sensor_config(sensor_name)
-    if config is not None and config.camera_params is not None:
-      return config.camera_params
 
-    info = self.sensor_info(sensor_name)
-    return info.factory_camera_params if info is not None else None
+    Raises:
+      ValueError: Multiple sensors share `sensor_name`.
+    """
+    sensor = self._find_sensor_by_name(sensor_name)
+    return sensor.camera_params if sensor is not None else None
 
   def intrinsic_matrix(self, sensor_name: str) -> Optional[np.ndarray]:
     """Get the intrinsic matrix of a specific sensor (for multi-sensor cameras), falling back to factory settings if the intrinsic params are missing from the sensor config.
+
+    Deprecated:
+      Prefer `camera.sensors[sensor_id].intrinsic_matrix` (or
+      `camera.sensor_by_name(name).intrinsic_matrix`).
 
     Args:
       sensor_name: The desired sensor name.
 
     Returns:
       The sensor's intrinsic matrix or None if it could not be found.
-    """
-    config = self.sensor_config(sensor_name)
-    if config is not None and config.intrinsic_matrix is not None:
-      return config.intrinsic_matrix
 
-    info = self.sensor_info(sensor_name)
-    return info.factory_intrinsic_matrix if info is not None else None
+    Raises:
+      ValueError: Multiple sensors share `sensor_name`.
+    """
+    sensor = self._find_sensor_by_name(sensor_name)
+    return sensor.intrinsic_matrix if sensor is not None else None
 
   def distortion_params(self, sensor_name: str) -> Optional[np.ndarray]:
     """Get the distortion params of a specific sensor (for multi-sensor cameras), falling back to factory settings if distortion params are missing from the sensor config.
+
+    Deprecated:
+      Prefer `camera.sensors[sensor_id].distortion_params` (or
+      `camera.sensor_by_name(name).distortion_params`).
 
     Args:
       sensor_name: The desired sensor name.
@@ -459,34 +630,84 @@ class Camera:
     Returns:
       The distortion params (k1, k2, p1, p2, [k3, [k4, k5, k6, [s1, s2, s3, s4,
         [tx, ty]]]]) or None if it couldn't be found.
-    """
-    config = self.sensor_config(sensor_name)
-    if config is not None and config.distortion_params is not None:
-      return config.distortion_params
 
-    info = self.sensor_info(sensor_name)
-    return info.factory_distortion_params if info is not None else None
+    Raises:
+      ValueError: Multiple sensors share `sensor_name`.
+    """
+    sensor = self._find_sensor_by_name(sensor_name)
+    return sensor.distortion_params if sensor is not None else None
 
   @property
   def world_object(self) -> Optional[object_world_resources.WorldObject]:
     """Camera world object."""
     return self._world_object
 
-  @property
-  def world_t_camera(self) -> pose3.Pose3:
-    """Camera world pose."""
+  def get_world_t_camera(self) -> pose3.Pose3 | None:
+    """Queries the camera's current pose in the world frame.
+
+    Issues an RPC to `ObjectWorldClient` when attached to a world.
+
+    Returns:
+      The `world_t_camera` pose, or None if no world client or world object is
+      associated with this camera.
+
+    Raises:
+      grpc.RpcError: A gRPC error occurred while querying the world.
+    """
     if self._world_client is None or self._world_object is None:
-      logging.warning(
-          "World client or world object is None, returning identity pose."
-      )
-      return pose3.Pose3()
+      return None
     return self._world_client.get_transform(
         node_a=self._world_client.root,
         node_b=self._world_object,
     )
 
+  def get_world_t_sensor(self, sensor_id: int) -> pose3.Pose3 | None:
+    """Queries a sensor's current pose in the world frame.
+
+    Issues an RPC to `ObjectWorldClient` when attached to a world and the sensor
+    has a known `camera_t_sensor` transform.
+
+    Args:
+      sensor_id: Canonical sensor identifier.
+
+    Returns:
+      The `world_t_sensor` pose, or None if `sensor_id` is unknown, has no
+      `camera_t_sensor`, or no world client or world object is associated with
+      this camera.
+
+    Raises:
+      grpc.RpcError: A gRPC error occurred while querying the world.
+    """
+    sensor = self.sensors.get(sensor_id)
+    if sensor is None or sensor.camera_t_sensor is None:
+      return None
+    world_t_camera = self.get_world_t_camera()
+    if world_t_camera is None:
+      return None
+    return world_t_camera.multiply(sensor.camera_t_sensor)
+
+  @property
+  def world_t_camera(self) -> pose3.Pose3:
+    """Camera world pose.
+
+    Deprecated:
+      Prefer `get_world_t_camera()`, which makes the world-service RPC explicit
+      and returns None instead of an identity pose when detached from a world.
+    """
+    pose = self.get_world_t_camera()
+    if pose is None:
+      logging.warning(
+          "World client or world object is None, returning identity pose."
+      )
+      return pose3.Pose3()
+    return pose
+
   def camera_t_sensor(self, sensor_name: str) -> Optional[pose3.Pose3]:
     """Get the sensor camera_t_sensor pose, falling back to factory settings if pose is missing from the sensor config.
+
+    Deprecated:
+      Prefer `camera.sensors[sensor_id].camera_t_sensor` (or
+      `camera.sensor_by_name(name).camera_t_sensor`).
 
     Args:
       sensor_name: The desired sensor's name.
@@ -494,16 +715,19 @@ class Camera:
     Returns:
       The pose3.Pose3 of the sensor relative to the pose of the camera itself or
         None if it couldn't be found.
-    """
-    config = self.sensor_config(sensor_name)
-    if config is not None and config.camera_t_sensor is not None:
-      return config.camera_t_sensor
 
-    info = self.sensor_info(sensor_name)
-    return info.camera_t_sensor if info is not None else None
+    Raises:
+      ValueError: Multiple sensors share `sensor_name`.
+    """
+    sensor = self._find_sensor_by_name(sensor_name)
+    return sensor.camera_t_sensor if sensor is not None else None
 
   def world_t_sensor(self, sensor_name: str) -> Optional[pose3.Pose3]:
     """Get the sensor world_t_sensor pose, falling back to factory settings for camera_t_sensor if pose is missing from the sensor config.
+
+    Deprecated:
+      Prefer `camera.get_world_t_sensor(sensor_id)` (or
+      `camera.get_world_t_camera()` composed with `sensor.camera_t_sensor`).
 
     Args:
       sensor_name: The desired sensor's name.
@@ -511,6 +735,9 @@ class Camera:
     Returns:
       The pose3.Pose3 of the sensor relative to the pose of the world or None if
         it couldn't be found.
+
+    Raises:
+      ValueError: Multiple sensors share `sensor_name`.
     """
     camera_t_sensor = self.camera_t_sensor(sensor_name)
     if camera_t_sensor is None:
@@ -574,11 +801,12 @@ class Camera:
 
   def _capture(
       self,
-      camera_config: Optional[data_classes.CameraConfig] = None,
-      timeout: Optional[datetime.timedelta] = None,
-      deadline: Optional[datetime.datetime] = None,
-      sensor_ids: Optional[list[int]] = None,
+      camera_config: data_classes.CameraConfig | None = None,
+      timeout: datetime.timedelta | None = None,
+      deadline: datetime.datetime | None = None,
+      sensor_ids: Sequence[int] | None = None,
       skip_undistortion: bool = False,
+      data_logger_context: context_pb2.Context | None = None,
   ) -> data_classes.CaptureResult:
     """Capture from the camera and return a CaptureResult."""
     deadline = deadline or (
@@ -593,9 +821,10 @@ class Camera:
         deadline=deadline,
         sensor_ids=sensor_ids,
         skip_undistortion=skip_undistortion,
+        data_logger_context=data_logger_context,
     )
     return data_classes.CaptureResult(
-        capture_result_proto, self._sensor_id_to_name, self.world_t_camera
+        capture_result_proto, self._sensor_name_by_id, self.world_t_camera
     )
 
   def _validate_camera_config(
@@ -614,29 +843,27 @@ class Camera:
 
   def _resolve_sensor_ids(
       self,
-      sensor_names: Optional[list[str]],
-  ) -> Optional[list[int]]:
-    """Resolves requested sensor names to sensor IDs using cached factory info."""
+      sensor_names: list[str] | None,
+      sensor_ids: Sequence[int] | None = None,
+  ) -> list[int] | None:
+    """Resolves requested sensor names or passes through explicit sensor IDs."""
+    if sensor_names is not None and sensor_ids is not None:
+      raise ValueError("Cannot specify both `sensor_names` and `sensor_ids`.")
+    if sensor_ids is not None:
+      return list(sensor_ids)
     if not sensor_names:
       return None
-    if not self.factory_sensor_info:
-      raise ValueError(
-          "No factory sensor info found, cannot find sensor ids for"
-          f" {sensor_names!r}"
-      )
-    sensor_ids: list[int] = []
-    for sensor_name in sensor_names:
-      if sensor_name not in self.factory_sensor_info:
-        raise ValueError(f"Invalid sensor name: {sensor_name!r}")
-      sensor_ids.append(self.factory_sensor_info[sensor_name].sensor_id)
-    return sensor_ids
+    return [self.sensor_by_name(name).id for name in sensor_names]
 
   def capture(
       self,
-      camera_config: Optional[data_classes.CameraConfig] = None,
-      sensor_names: Optional[list[str]] = None,
-      timeout: Optional[datetime.timedelta] = None,
+      camera_config: data_classes.CameraConfig | None = None,
+      sensor_names: list[str] | None = None,
+      timeout: datetime.timedelta | None = None,
       skip_undistortion: bool = False,
+      *,
+      sensor_ids: Sequence[int] | None = None,
+      data_logger_context: context_pb2.Context | None = None,
   ) -> data_classes.CaptureResult:
     """Capture from the camera and return a CaptureResult.
 
@@ -645,10 +872,11 @@ class Camera:
         config that was used to instantiate this class will be used. This can be
         the camera config which was retrieved from the skill context or the
         resource handle.
-      sensor_names: An optional list of sensor names that will be transmitted in
-        the response, if data was collected for them. This acts as a mask to
-        limit the number of transmitted `SensorImage`s. If it is None or empty,
-        all `SensorImage`s will be transferred.
+      sensor_names: Deprecated; prefer `sensor_ids`. An optional list of sensor
+        names that will be transmitted in the response, if data was collected
+        for them. This acts as a mask to limit the number of transmitted
+        `SensorImage`s. If it is None or empty, all `SensorImage`s will be
+        transferred. Mutually exclusive with `sensor_ids`.
       timeout: An optional timeout which is used for retrieving sensor images
         from the underlying driver implementation. If this timeout is
         implemented by the underlying camera driver, it will not spend more than
@@ -661,25 +889,42 @@ class Camera:
         timeout. The default timeout (if None) of 500 ms works well in common
         setups.
       skip_undistortion: Whether to skip undistortion.
+      sensor_ids: Optional sequence of canonical sensor IDs to transmit,
+        mutually exclusive with `sensor_names`. Passed directly to the camera
+        service without consulting `factory_sensor_info`. If None or empty, all
+        `SensorImage`s will be transferred. Returned images are always keyed by
+        canonical ID in `CaptureResult.sensor_images_by_id` (and fall back to
+        `str(sensor_id)` in `CaptureResult.sensor_images` if no display name is
+        cached). Duplicate display names collide (last-write-wins by sorted ID)
+        in `CaptureResult.sensor_images`, so callers with duplicate display
+        names should read `sensor_images_by_id`.
+      data_logger_context: Optional data logger context (for example,
+        `context.logging_context.data_logger_context` in a skill). Any non-None
+        value—including an empty `Context()`, which
+        `context.logging_context.data_logger_context` may hold when unset or in
+        tests—sets `CaptureRequest.context` and triggers server-side image
+        logging; only pass it when logging is enabled.
 
     Returns:
       A CaptureResult which contains the selected sensor images.
 
     Raises:
-      ValueError: The matching sensors could not be found or the capture result
-        could not be parsed.
+      ValueError: The matching sensors could not be found or were ambiguous,
+        both `sensor_names` and `sensor_ids` were provided, or the capture
+        result could not be parsed.
       ValueError: The identifier in camera_config does not match the identifier
         this camera was instantiated with.
       grpc.RpcError: A gRPC error occurred.
     """
     camera_config = self._validate_camera_config(camera_config)
+    resolved_sensor_ids = self._resolve_sensor_ids(sensor_names, sensor_ids)
     try:
-      sensor_ids = self._resolve_sensor_ids(sensor_names)
       return self._capture(
           camera_config=camera_config,
           timeout=timeout,
-          sensor_ids=sensor_ids,
+          sensor_ids=resolved_sensor_ids,
           skip_undistortion=skip_undistortion,
+          data_logger_context=data_logger_context,
       )
     except grpc.RpcError as e:
       logging.warning("Could not capture from camera.")
@@ -692,6 +937,8 @@ class Camera:
       timeout: datetime.timedelta = (
           camera_client.DEFAULT_CAPTURE_STREAM_HANDSHAKE_TIMEOUT
       ),
+      *,
+      sensor_ids: Sequence[int] | None = None,
   ) -> str:
     """Starts a streaming capture.
 
@@ -704,29 +951,35 @@ class Camera:
         config that was used to instantiate this class will be used. This can be
         the camera config which was retrieved from the skill context or the
         resource handle.
-      sensor_names: Optional. List of sensor names to include in the
-        CaptureStream() request. If None or empty, all sensors will be used.
+      sensor_names: Deprecated; prefer `sensor_ids`. Optional list of sensor
+        names to include in the CaptureStream() request. If None or empty, all
+        sensors will be used. Mutually exclusive with `sensor_ids`.
       timeout: Optional. Maximum duration to wait for the initial
         CaptureStream() response containing the topic name (does not limit the
         lifetime of the stream). Defaults to 5 seconds.
+      sensor_ids: Optional. Sequence of canonical sensor IDs to include in the
+        CaptureStream() request, mutually exclusive with `sensor_names`. Passed
+        directly to the camera service without consulting `factory_sensor_info`.
+        If None or empty, all sensors will be used.
 
     Returns:
       The pubsub topic name of the capture stream.
 
     Raises:
       ValueError: The identifier in camera_config does not match the identifier
-        this camera was instantiated with, a requested sensor name is invalid or
-        factory sensor info is unavailable, timeout is not positive, or the
-        stream terminates without returning a response.
+        this camera was instantiated with, a requested sensor name is invalid,
+        ambiguous, or factory sensor info is unavailable, both `sensor_names`
+        and `sensor_ids` were provided, timeout is not positive, or the stream
+        terminates without returning a response.
       RuntimeError: A capture stream is already active on this camera.
       TimeoutError: The initial stream response was not received within timeout.
       grpc.RpcError: A gRPC error occurred while starting the stream.
     """
     camera_config = self._validate_camera_config(camera_config)
-    sensor_ids = self._resolve_sensor_ids(sensor_names)
+    resolved_sensor_ids = self._resolve_sensor_ids(sensor_names, sensor_ids)
     return self._client.start_capture_stream(
         camera_config=camera_config.proto,
-        sensor_ids=sensor_ids,
+        sensor_ids=resolved_sensor_ids,
         timeout=timeout,
     ).topic_name
 

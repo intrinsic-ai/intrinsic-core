@@ -364,6 +364,7 @@ class CaptureResult:
   _proto: capture_result_pb2.CaptureResult
   _sensor_names: Optional[Mapping[int, str]]
   _sensor_images: dict[str, SensorImage]
+  _sensor_images_by_id: dict[int, SensorImage]
   _resolved_bytes_by_index: tuple[Optional[_kvstore_utils.ByteBuffer], ...]
 
   def __init__(
@@ -420,6 +421,7 @@ class CaptureResult:
     self._proto = capture_result
     self._sensor_names = sensor_names
     self._sensor_images = {}
+    self._sensor_images_by_id = {}
 
     # Insert items ordered by sensor_id, since dictionaries preserve insertion
     # order.
@@ -435,12 +437,14 @@ class CaptureResult:
           else str(sensor_id)
       )
       resolved_bytes = resolved_tuple[orig_idx] if resolved_tuple else None
-      self._sensor_images[sensor_name_or_id] = SensorImage(
+      wrapped = SensorImage(
           sensor_image,
           sensor_name_or_id,
           world_t_camera,
           resolved_bytes=resolved_bytes,
       )
+      self._sensor_images_by_id[sensor_id] = wrapped
+      self._sensor_images[sensor_name_or_id] = wrapped
     self._resolved_bytes_by_index = tuple(
         memoryview(raw_buffer)
         if isinstance(raw_buffer, (memoryview, mmap.mmap, pickle.PickleBuffer))
@@ -494,9 +498,24 @@ class CaptureResult:
     return list(self._sensor_images.keys())
 
   @property
+  def sensor_ids(self) -> list[int]:
+    """Returns the sensor IDs from the capture result, sorted ascending."""
+    return list(self._sensor_images_by_id.keys())
+
+  @property
   def sensor_images(self) -> Mapping[str, SensorImage]:
     """Returns the sensor images from the capture result."""
     return self._sensor_images
+
+  @property
+  def sensor_images_by_id(self) -> Mapping[int, SensorImage]:
+    """Returns the sensor images from the capture result keyed by sensor ID.
+
+    Unlike `sensor_images`, where duplicate display names collide
+    (last-write-wins by sorted ID), this mapping preserves all distinct sensor
+    IDs.
+    """
+    return self._sensor_images_by_id
 
   @property
   def sensor_image_buffers(self) -> Mapping[str, np.ndarray]:
