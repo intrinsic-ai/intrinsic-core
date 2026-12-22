@@ -1124,7 +1124,6 @@ func resourceInstanceChartValue(opts *resourceInstanceChartValueOpts) (map[strin
 		HttpPathPrefix:          httpPathPrefix,
 		Level:                   level,
 		SimulationServerAddress: "simulation-server.app-" + opts.AppName + ".svc.cluster.local",
-		ProductServiceAddress:   IngressAddress,
 		Name:                    opts.Instance.Name,
 		Config:                  config,
 		Files:                   files,

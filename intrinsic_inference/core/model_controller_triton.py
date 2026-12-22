@@ -33,6 +33,9 @@ from intrinsic_inference.core.v1 import ml_model_pb2
 _LOAD_TIMEOUT_SECONDS = 180.0
 _UNLOAD_TIMEOUT_SECONDS = 120.0
 _MODEL_READY_TIMEOUT_SECONDS = 60.0
+# Short, since the check blocks the reconciliation of all models. A timeout only
+# skips the check until the next reconciliation.
+_IS_LOADED_TIMEOUT_SECONDS = 1.0
 
 
 class ModelControllerTriton(model_controller_base.ModelControllerBase):
@@ -87,6 +90,14 @@ class ModelControllerTriton(model_controller_base.ModelControllerBase):
       if ready:
         raise
       logging.info("Model '%s' isn't loaded, nothing to unload", model_name)
+
+  def _is_loaded_impl(self, model_proto: ml_model_pb2.MlModel) -> bool:
+    """Returns whether Triton has a model, which it forgets when it restarts."""
+    # Unknown models are reported as not ready rather than as an error.
+    return self._triton_stub.ModelReady(
+        triton_pb2.ModelReadyRequest(name=model_proto.model_config.name),
+        timeout=_IS_LOADED_TIMEOUT_SECONDS,
+    ).ready
 
   def _write_triton_config(self, model_proto: ml_model_pb2.MlModel) -> None:
     """Writes the backend_config of a model as its Triton config.

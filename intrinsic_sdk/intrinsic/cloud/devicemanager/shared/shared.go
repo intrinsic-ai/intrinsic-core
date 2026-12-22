@@ -15,7 +15,10 @@
 // Package shared provides data types that client tooling uses as well for static typed api boundaries.
 package shared
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"errors"
+)
 
 // ConfigureData is the data type used during the configuration push by inctl.
 type ConfigureData struct {
@@ -123,6 +126,20 @@ func (i *Interface) IsIP() bool {
 
 func (i *Interface) IsIPRealtime() bool {
 	return i.EtherType == EtherTypeIPRealtime || (i.EtherType == EtherTypeIP && i.Realtime)
+}
+
+// Validate reports whether the interface configuration is valid.
+func (i *Interface) Validate() error {
+	if i == nil {
+		return errors.New("interface must not be nil")
+	}
+	if i.IsIP() && !i.DHCP4 && len(i.Addresses) == 0 {
+		return errors.New("IP interface requires DHCP4 or at least one static address")
+	}
+	if i.IsIPRealtime() && i.DHCP4 {
+		return errors.New("realtime interfaces must have a static IP")
+	}
+	return nil
 }
 
 // DNSRange encapsulates the configuration needed for hosting a DNS range.

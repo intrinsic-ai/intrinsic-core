@@ -32,6 +32,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/wrapperspb"
 
 	rtrpb "intrinsic/resources/proto/resource_type_runtime_go_proto"
 	rdbgrpcpb "intrinsic/resources/proto/runtime_db_go_proto"
@@ -77,6 +78,10 @@ type Client interface {
 	BatchPut(ctx context.Context, rts []*rtrpb.ResourceTypeRuntime) error
 	BatchGet(ctx context.Context, idVersions []string, opts ...BatchGetOption) ([]*rtrpb.ResourceTypeRuntime, error)
 	BatchDelete(ctx context.Context, idVersions []string) error
+	// Patch replaces the stored ResourceTypeRuntimes with exactly rts in one
+	// atomic call: every entry in rts is written and every other stored entry
+	// is removed.
+	Patch(ctx context.Context, rts []*rtrpb.ResourceTypeRuntime) error
 }
 
 // Cache contains functions to manage the in-memory cache of ResourceTypeRuntime protos.
@@ -164,12 +169,12 @@ func (s *runtimeDBBackedClient) Clear(ctx context.Context) error {
 	return nil
 }
 
-func (s *runtimeDBBackedClient) BatchPut(ctx context.Context, rts []*rtrpb.ResourceTypeRuntime) error {
+func marshalByIDVersion(rts []*rtrpb.ResourceTypeRuntime) (map[string][]byte, error) {
 	values := make(map[string][]byte, len(rts))
 	for _, rt := range rts {
 		idVersion, err := idutils.IDVersionFromProto(rt.GetMetadata().GetIdVersion())
 		if err != nil {
-			return statusutil.NewInternalError("could not convert ID version proto to ID version: %v", err)
+			return nil, statusutil.NewInternalError("could not convert ID version proto to ID version: %v", err)
 		}
 		// We make a copy to avoid mutating the input.
 		rt = proto.Clone(rt).(*rtrpb.ResourceTypeRuntime)
@@ -180,9 +185,17 @@ func (s *runtimeDBBackedClient) BatchPut(ctx context.Context, rts []*rtrpb.Resou
 		}
 		marshalled, err := proto.Marshal(rt)
 		if err != nil {
-			return statusutil.NewInternalError("could not marshal proto value for %q", idVersion)
+			return nil, statusutil.NewInternalError("could not marshal proto value for %q", idVersion)
 		}
 		values[idVersion] = marshalled
+	}
+	return values, nil
+}
+
+func (s *runtimeDBBackedClient) BatchPut(ctx context.Context, rts []*rtrpb.ResourceTypeRuntime) error {
+	values, err := marshalByIDVersion(rts)
+	if err != nil {
+		return err
 	}
 	if _, err := s.client.BatchPut(ctx, &rdbpb.BatchPutRequest{
 		Bucket: bucket,
@@ -233,6 +246,31 @@ func (s *runtimeDBBackedClient) BatchDelete(ctx context.Context, idVersions []st
 		return statusutil.Wrap(err, "could not delete resource runtime info")
 	}
 	return nil
+}
+
+func (s *runtimeDBBackedClient) patchMarshalled(ctx context.Context, marshalled map[string][]byte) error {
+	values := make(map[string]*wrapperspb.BytesValue, len(marshalled))
+	// Every value is sent in full. The RPC can also leave an entry unchanged
+	// when its BytesValue is unset, but Go encodes a nil map value as an empty
+	// message, so the server would overwrite that entry with empty bytes.
+	for idVersion, value := range marshalled {
+		values[idVersion] = wrapperspb.Bytes(value)
+	}
+	if _, err := s.client.Patch(ctx, &rdbpb.PatchRequest{
+		Bucket: bucket,
+		Values: values,
+	}); err != nil {
+		return statusutil.Wrap(err, "could not patch resource runtime info")
+	}
+	return nil
+}
+
+func (s *runtimeDBBackedClient) Patch(ctx context.Context, rts []*rtrpb.ResourceTypeRuntime) error {
+	marshalled, err := marshalByIDVersion(rts)
+	if err != nil {
+		return err
+	}
+	return s.patchMarshalled(ctx, marshalled)
 }
 
 type cachedRuntimeDBBackedClient struct {
@@ -379,6 +417,20 @@ func (s *cachedRuntimeDBBackedClient) BatchDelete(ctx context.Context, idVersion
 	}
 	s.mu.Unlock()
 	return nil
+}
+
+func (s *cachedRuntimeDBBackedClient) Patch(ctx context.Context, rts []*rtrpb.ResourceTypeRuntime) error {
+	marshalled, err := marshalByIDVersion(rts)
+	if err != nil {
+		return err
+	}
+	err = s.backing.patchMarshalled(ctx, marshalled)
+	// Invalidate the cache even on RPC failure because the server may have
+	// committed the patch before the response failed or timed out.
+	s.mu.Lock()
+	s.cache = make(map[string]*rtrpb.ResourceTypeRuntime)
+	s.mu.Unlock()
+	return err
 }
 
 // CreateClient creates a new runtime-db-backed client that can read/write

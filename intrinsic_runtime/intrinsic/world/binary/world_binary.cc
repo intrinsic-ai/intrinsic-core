@@ -36,6 +36,8 @@
 #include "grpcpp/server.h"
 #include "grpcpp/server_context.h"
 #include "grpcpp/support/time.h"
+#include "intrinsic/assets/instances/connect/channel_factory.h"
+#include "intrinsic/assets/proto/v1/asset_instances.grpc.pb.h"
 #include "intrinsic/conductor/conductor.h"
 #include "intrinsic/connect/cc/grpc/channel.h"
 #include "intrinsic/geometry/storage/cas_and_kvstore_storage.h"
@@ -43,12 +45,10 @@
 #include "intrinsic/geometry/storage/cas_storage.h"
 #include "intrinsic/geometry/storage/geo_cache.h"
 #include "intrinsic/geometry/storage/geometry_library.h"
-#include "intrinsic/icon/equipment/channel_factory.h"
 #include "intrinsic/icon/release/portable/init_intrinsic.h"
 #include "intrinsic/logging/data_logger_client.h"
 #include "intrinsic/platform/pubsub/kvstore.h"
 #include "intrinsic/platform/pubsub/pubsub.h"
-#include "intrinsic/resources/client/resource_registry_client.h"
 #include "intrinsic/stats/opencensus.h"
 #include "intrinsic/storage/content_addressable_storage/proto/cas_service.grpc.pb.h"
 #include "intrinsic/util/grpc/grpc.h"
@@ -67,8 +67,6 @@
 #pragma STDC FENV_ACCESS ON
 
 ABSL_FLAG(int32_t, port, 10000, "port to listen on for the world services");
-ABSL_FLAG(std::string, resource_registry_address, "",
-          "address for the resource registry service");
 ABSL_FLAG(std::string, cas_service_address, "",
           "Address of the content-addressable storage (CAS) service.");
 ABSL_FLAG(std::string, data_logger_grpc_service_address, "",
@@ -205,23 +203,27 @@ int main(int argc, char** argv) {
     }
   }
 
-  // Waits for the resource registry for as long as for other services instead
-  // of the default connection timeout (5s), so that the world binary does not
-  // crash (and restart with increasing backoff) if the resource registry is
+  // Waits for the asset instances service for as long as for other services
+  // instead of the default connection timeout (5s), so that the world binary
+  // does not crash (and restart with increasing backoff) if the service is
   // still starting, e.g., after a reboot.
-  ASSIGN_OR_DIE(auto resource_registry_client,
-                intrinsic::resources::CreateResourceRegistryClient(
-                    absl::GetFlag(FLAGS_resource_registry_address),
-                    /*timeout=*/absl::Seconds(60),
-                    /*connection_timeout=*/
-                    absl::GetFlag(FLAGS_grpc_client_connect_timeout)));
-  intrinsic::icon::DefaultChannelFactory icon_channel_factory;
+  ASSIGN_OR_DIE(
+      auto asset_instances_channel,
+      intrinsic::connect::CreateClientChannel(
+          absl::GetFlag(FLAGS_asset_instances_service),
+          absl::Now() + absl::GetFlag(FLAGS_grpc_client_connect_timeout)));
+  auto asset_instances_reader_stub =
+      intrinsic_proto::assets::v1::AssetInstancesReader::NewStub(
+          asset_instances_channel);
+  intrinsic::assets::instances::connect::DefaultChannelFactory
+      icon_channel_factory(
+          intrinsic::connect::UnlimitedMessageSizeGrpcChannelArgs());
 
   intrinsic::TfEchoGuard tf_echo_guard;
 
   intrinsic::WorldUpdater::Options options(
       std::string(kBeliefWorldId), std::string(kSimWorldId), *world_storage,
-      resource_registry_client.get(), &icon_channel_factory, &tf_echo_guard);
+      asset_instances_reader_stub.get(), &icon_channel_factory, &tf_echo_guard);
 
   ASSIGN_OR_DIE(std::unique_ptr<intrinsic::WorldUpdater> world_updater,
                 intrinsic::WorldUpdater::Create(std::move(options)));

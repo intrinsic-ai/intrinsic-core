@@ -479,6 +479,7 @@ proto_library(
         ":solution_validation_policy_proto",
         "@com_google_googleapis//google/api:annotations_proto",
         "@com_google_googleapis//google/longrunning:operations_proto",
+        "@com_google_protobuf//:field_mask_proto",
         "@intrinsic_apis//intrinsic/config/proto:operation_mode_proto",
         "@intrinsic_apis//intrinsic/kubernetes/generator/proto:auth_options_proto",
         "@intrinsic_apis//intrinsic/util/status:extended_status_proto",

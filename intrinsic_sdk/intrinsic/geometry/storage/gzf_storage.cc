@@ -20,7 +20,6 @@
 #include <string>
 #include <utility>
 
-#include "absl/log/check.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/numbers.h"
@@ -56,7 +55,10 @@ const uint32_t kGeometryVersionNumberV1 = 1;
 
 absl::StatusOr<ChunkKey> ObjectIdToKeyOld(absl::string_view object_id) {
   uint64_t chunk_key;
-  CHECK(absl::SimpleHexAtoi(object_id, &chunk_key));
+  if (!absl::SimpleHexAtoi(object_id, &chunk_key)) {
+    return absl::InvalidArgumentError(absl::StrCat(
+        "Invalid geometry ref '", object_id, "': expected a hex ID"));
+  }
   return absl::StrCat(chunk_key);
 }
 

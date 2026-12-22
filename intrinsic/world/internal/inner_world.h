@@ -28,9 +28,7 @@
 #include "intrinsic/world/entity.h"
 #include "intrinsic/world/entity_id.h"
 #include "intrinsic/world/hashing/hashing.h"
-#include "intrinsic/world/internal/world_acl.h"
 #include "intrinsic/world/proto/collision_checker_config.pb.h"
-#include "intrinsic/world/world_acl_spec.h"
 #include "tf2/include/tf2/buffer_core.h"
 
 namespace intrinsic {
@@ -102,15 +100,6 @@ class InnerWorld {
   // only during deserialization as it creates the entity externally.
   absl::Status AddEntity(EntityId entity_id,
                          std::unique_ptr<WorldEntity> entity);
-  // Attempts to lock a subset of the permissions available in this instance. If
-  // the given spec can be delegated the resulting WorldACL will lock the given
-  // spec for its lifetime. Once the returned object is deallocated, the
-  // permissions will be unlocked and a new delegation can happen through this
-  // instance.
-  absl::StatusOr<WorldACL> TryLock(const WorldACLSpec& narrow_spec);
-
-  // Returns the current set of ACLs observed by this inner_world.
-  WorldACLSpec GetACLSpec() const;
 
   // Returns the current default rule set used with this world.
   intrinsic_proto::RuleSet GetDefaultRuleSet() const;
@@ -156,10 +145,6 @@ class InnerWorld {
   // relative pose between them. The key is [a_id, b_id, a_t_b], while the value
   // is a set of margin/result pairs.
   mutable std::shared_ptr<CollisionCheckCache> cached_checks_;
-
-  // The specs associated with this inner world, it manages the delegation of
-  // acls for this world.
-  WorldACL spec_ = WorldACL(WorldACLSpec());
 
   // Storage for tf2 transform data
   ::tf2::BufferCore tf2_buffer_;

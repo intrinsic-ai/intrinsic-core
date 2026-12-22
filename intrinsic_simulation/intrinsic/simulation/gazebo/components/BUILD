@@ -20,6 +20,7 @@ cc_library(
     name = "common_component_registers",
     deps = [
         ":articulation_component_register",
+        ":detachable_joint_kinematic_components_register",
         ":interaction_component_register",
         ":joint_commanded_position_register",
         ":outfeed_component_register",
@@ -226,4 +227,20 @@ cc_library(
         "@gz-sim",
     ],
     alwayslink = 1,
+)
+
+cc_library(
+    name = "detachable_joint_kinematic_components",
+    hdrs = ["detachable_joint_kinematic_components.h"],
+    deps = ["@gz-sim"],
+)
+
+cc_library(
+    name = "detachable_joint_kinematic_components_register",
+    srcs = ["detachable_joint_kinematic_components_register.cc"],
+    deps = [
+        ":detachable_joint_kinematic_components",
+        "@gz-sim",
+    ],
+    alwayslink = True,
 )

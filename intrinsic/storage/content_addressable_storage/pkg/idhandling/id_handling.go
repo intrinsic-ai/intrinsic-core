@@ -20,10 +20,17 @@ import (
 	"errors"
 	"fmt"
 	"hash"
+	"maps"
+	"regexp"
+	"slices"
 	"strings"
 )
 
 const schema = "intcas://"
+
+// referencePattern is deliberately looser than ValidateDigest, so that malformed references are
+// still found and can be reported instead of being skipped.
+var referencePattern = regexp.MustCompile(regexp.QuoteMeta(schema) + `\w+`)
 
 // EmptyDigest is the SHA-512 hex digest of an empty byte slice.
 const EmptyDigest = "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36ce9ce47d0d13c5d85f2b0ff8318d2877eec2f63b931bd47417a81a538327af927da3e"
@@ -31,6 +38,16 @@ const EmptyDigest = "cf83e1357eefb8bdf1542850d66d8007d620e4050b5715dc83f4a921d36
 // NewHasher returns a new SHA-512 hasher for CAS objects.
 func NewHasher() hash.Hash {
 	return sha512.New()
+}
+
+// ReferencedObjectIDs returns the unique CAS object IDs (including the schema) that occur in [b],
+// such as references nested anywhere in a serialized proto, in sorted order.
+func ReferencedObjectIDs(b []byte) []string {
+	seen := make(map[string]struct{})
+	for _, m := range referencePattern.FindAll(b, -1) {
+		seen[string(m)] = struct{}{}
+	}
+	return slices.Sorted(maps.Keys(seen))
 }
 
 // StripSchema removes the schema from the given CAS object ID and validates that

@@ -33,12 +33,16 @@
 #include "intrinsic/util/time/deadline_timeout.h"
 
 namespace intrinsic::perception {
+namespace {
 
-absl::StatusOr<perception::CaptureResult> GetCaptureResult(
+struct CaptureResultProtoWithStore {
+  intrinsic_proto::perception::v1::CaptureResult proto;
+  std::shared_ptr<KeyValueStore> kvstore;
+};
+
+absl::StatusOr<CaptureResultProtoWithStore> GetCaptureResultProtoImpl(
     const intrinsic_proto::kvstore::StorageLocation& capture_result_location,
-    KeyValueStoreFactoryRef kvstore_factory, absl::Duration timeout,
-    const BufferAllocator& buffer_allocator) {
-  const absl::Time deadline = ToDeadline(timeout);
+    KeyValueStoreFactoryRef kvstore_factory, absl::Time deadline) {
   INTR_ASSIGN_OR_RETURN(
       std::shared_ptr<KeyValueStore> kvstore,
       ResolveKeyValueStore(capture_result_location.store(), kvstore_factory));
@@ -51,19 +55,44 @@ absl::StatusOr<perception::CaptureResult> GetCaptureResult(
             return kvstore->Get<intrinsic_proto::perception::v1::CaptureResult>(
                 capture_result_location.key(), remaining_timeout);
           }));
+  return CaptureResultProtoWithStore{.proto = std::move(capture_result_proto),
+                                     .kvstore = std::move(kvstore)};
+}
+
+}  // namespace
+
+absl::StatusOr<intrinsic_proto::perception::v1::CaptureResult>
+GetCaptureResultProto(
+    const intrinsic_proto::kvstore::StorageLocation& capture_result_location,
+    KeyValueStoreFactoryRef kvstore_factory, absl::Duration timeout) {
+  INTR_ASSIGN_OR_RETURN(
+      CaptureResultProtoWithStore fetched,
+      GetCaptureResultProtoImpl(capture_result_location, kvstore_factory,
+                                ToDeadline(timeout)));
+  return std::move(fetched.proto);
+}
+
+absl::StatusOr<perception::CaptureResult> GetCaptureResult(
+    const intrinsic_proto::kvstore::StorageLocation& capture_result_location,
+    KeyValueStoreFactoryRef kvstore_factory, absl::Duration timeout,
+    const BufferAllocator& buffer_allocator) {
+  const absl::Time deadline = ToDeadline(timeout);
+  INTR_ASSIGN_OR_RETURN(CaptureResultProtoWithStore fetched,
+                        GetCaptureResultProtoImpl(capture_result_location,
+                                                  kvstore_factory, deadline));
 
   auto single_store_factory = [&](absl::string_view store)
       -> absl::StatusOr<std::shared_ptr<KeyValueStore>> {
     if (store == capture_result_location.store()) {
-      return kvstore;
+      return fetched.kvstore;
     }
     return ResolveKeyValueStore(store, kvstore_factory);
   };
 
   return intrinsic_proto::perception::v1::FromProto(
-      std::move(capture_result_proto), {.kvstore_factory = single_store_factory,
-                                        .timeout = ToTimeout(deadline),
-                                        .buffer_allocator = &buffer_allocator});
+      std::move(fetched.proto), {.kvstore_factory = single_store_factory,
+                                 .timeout = ToTimeout(deadline),
+                                 .buffer_allocator = &buffer_allocator});
 }
 
 }  // namespace intrinsic::perception

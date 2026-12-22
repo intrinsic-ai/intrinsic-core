@@ -19,6 +19,7 @@ package imagetransfer
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"strings"
 
 	backoff "github.com/cenkalti/backoff/v4"
@@ -41,11 +42,50 @@ type Transferer interface {
 	Write(ctx context.Context, imageName string, tag string, img containerregistry.Image) (*ipb.Image, error)
 }
 
+// Option configures a Transferer returned by RemoteTransferer.
+type Option func(*remoteImage)
+
 type remoteImage struct {
-	registry string
-	authUser string
-	authPwd  string
-	Opts     []remote.Option
+	registry         string
+	auth             authn.Authenticator
+	imageUser        string // copied into returned images; only WithBasicAuth sets it
+	imagePwd         string
+	fallbackKeychain bool
+	transport        http.RoundTripper
+}
+
+// WithBasicAuth authenticates with a user name and password and also stores them in every
+// returned image, because deployments use them as the image pull secret. It does nothing if
+// user or pwd is empty, so callers can pass flag values through unchanged.
+func WithBasicAuth(user, pwd string) Option {
+	return func(r *remoteImage) {
+		if user == "" || pwd == "" {
+			return
+		}
+		r.auth = authn.FromConfig(authn.AuthConfig{Username: user, Password: pwd})
+		r.imageUser, r.imagePwd = user, pwd
+	}
+}
+
+// WithAuth authenticates every registry request with auth. Unlike WithBasicAuth it never stores
+// credentials in the returned image, so short-lived tokens are not kept with the image
+// reference. A nil auth counts as no authentication option.
+func WithAuth(auth authn.Authenticator) Option {
+	return func(r *remoteImage) {
+		r.auth = auth
+		r.imageUser, r.imagePwd = "", ""
+	}
+}
+
+// WithFallbackKeychainAuth uses the Google keychain when no other authentication option is set.
+// The keychain serves GCR and Artifact Registry hosts only; other hosts get anonymous requests.
+func WithFallbackKeychainAuth() Option {
+	return func(r *remoteImage) { r.fallbackKeychain = true }
+}
+
+// WithTransport sets the HTTP transport for registry requests. A nil transport keeps the default.
+func WithTransport(tr http.RoundTripper) Option {
+	return func(r *remoteImage) { r.transport = tr }
 }
 
 // Write pushes an image to a container registry.
@@ -56,7 +96,7 @@ func (r remoteImage) Write(ctx context.Context, imageName string, tag string, im
 		return nil, errors.Wrapf(err, "name.NewTag(%q)", dst)
 	}
 
-	opts := append(r.Opts, remote.WithContext(ctx))
+	opts := r.remoteOptions(ctx)
 	b := backoff.WithMaxRetries(backoff.NewExponentialBackOff(), remoteWriteTries)
 	if err := backoff.Retry(func() error {
 		err := remote.Write(ref, img, opts...)
@@ -85,27 +125,36 @@ func (r remoteImage) Write(ctx context.Context, imageName string, tag string, im
 		Registry:     r.registry,
 		Name:         imageName,
 		Tag:          "@" + digest.String(),
-		AuthUser:     r.authUser,
-		AuthPassword: r.authPwd,
+		AuthUser:     r.imageUser,
+		AuthPassword: r.imagePwd,
 	}, nil
 }
 
-// RemoteTransferer returns a new Transferer using the passed-in options.
-func RemoteTransferer(registry string, user string, pwd string, opts ...remote.Option) Transferer {
-	if user != "" && pwd != "" {
-		opts = append(opts, remote.WithAuth(authn.FromConfig(authn.AuthConfig{
-			Username: user,
-			Password: pwd,
-		})))
-	} else {
+// remoteOptions builds a new slice on every call so that concurrent writes through one
+// transferer never share a backing array.
+func (r remoteImage) remoteOptions(ctx context.Context) []remote.Option {
+	opts := []remote.Option{remote.WithContext(ctx)}
+	switch {
+	case r.auth != nil:
+		opts = append(opts, remote.WithAuth(r.auth))
+	case r.fallbackKeychain:
+		// remote.Write rejects an authenticator and a keychain together.
 		opts = append(opts, remote.WithAuthFromKeychain(google.Keychain))
 	}
-	return remoteImage{
-		registry: registry,
-		authUser: user,
-		authPwd:  pwd,
-		Opts:     opts,
+	if r.transport != nil {
+		opts = append(opts, remote.WithTransport(r.transport))
 	}
+	return opts
+}
+
+// RemoteTransferer returns a Transferer that pushes to registry. Without an authentication
+// option, requests are anonymous.
+func RemoteTransferer(registry string, opts ...Option) Transferer {
+	r := remoteImage{registry: registry}
+	for _, opt := range opts {
+		opt(&r)
+	}
+	return r
 }
 
 // NoOpTransferer does nothing and returns a success when called.

@@ -194,10 +194,20 @@ class InferenceRunner:
   def _poll_installed_models_loop(self, poll_interval: float = 5.0) -> None:
     """Background loop that periodically reconciles installed models with Triton.
 
+    Also registers the SHM regions again if Triton lost them in a restart. Until
+    then, requests fall back to sending their tensors inline.
+
     Args:
       poll_interval: The time in seconds to wait between reconciliation attempts.
     """
     while not self._stop_service.is_set():
+      try:
+        # Snapshot the pool, since a concurrent stop() may clear it.
+        shm_pool = self._shm_pool
+        if shm_pool is not None:
+          shm_pool.register_missing_regions()
+      except Exception as e:  # pylint: disable=broad-except
+        logging.warning("Failed to register missing SHM regions: %s", e)
       try:
         self._model_controller.reconcile_models()
       except Exception as e:  # pylint: disable=broad-except

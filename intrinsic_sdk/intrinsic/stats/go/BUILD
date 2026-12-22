@@ -28,7 +28,6 @@ go_library(
         "@com_github_prometheus_client_golang//prometheus",
         "@com_github_prometheus_client_golang//prometheus/promhttp",
         "@com_github_prometheus_otlptranslator//:otlptranslator",
-        "@io_opencensus_go//plugin/ocgrpc:go_default_library",
         "@io_opencensus_go//stats/view:go_default_library",
         "@io_opencensus_go//trace:go_default_library",
         "@io_opentelemetry_go_contrib_detectors_gcp//:gcp",

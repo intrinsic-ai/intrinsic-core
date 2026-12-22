@@ -17,11 +17,18 @@
 package report
 
 import (
+	"errors"
 	"fmt"
 
 	"intrinsic/util/status/extstatus"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/types/known/anypb"
+
+	spb "google.golang.org/genproto/googleapis/rpc/status"
 
 	espb "intrinsic/util/status/extended_status_go_proto"
 )
@@ -71,6 +78,19 @@ func AllWarnings(error) Severity { return Warning }
 type ExtendedStatusConverter interface {
 	// ToExtendedStatus converts the error to a customized ExtendedStatus representation.
 	ToExtendedStatus() *extstatus.ExtendedStatus
+}
+
+// StatusConverter is implemented by error types that can define their own gRPC status
+// representation.
+//
+// When a Report is converted to a gRPC status (via ToStatus), any error implementing this
+// interface, is converted using its custom implementation instead of the default conversion.
+type StatusConverter interface {
+	// ToStatus converts the error to a gRPC status. [Report.ToStatus] uses its code and details;
+	// the message is not used, so put anything clients need into a detail. Returning nil or an OK
+	// status selects the default conversion, because an OK status would turn the combined status
+	// into a success.
+	ToStatus() *status.Status
 }
 
 // Report records the errors of a validation by [Severity], according to its [SeverityRule].
@@ -257,4 +277,139 @@ func extendedStatus(errs []error, opts []ReportExtendedStatusOption) *extstatus.
 		esOpts = append(esOpts, extstatus.WithGrpcCode(*o.grpcCode))
 	}
 	return extstatus.New(o.component, uint32(o.code), esOpts...)
+}
+
+// StatusOption is a functional option to configure the gRPC status generation for Report.
+type StatusOption func(*reportStatusOpts)
+
+type reportStatusOpts struct {
+	message string
+}
+
+// WithStatusMessage sets the status message. Defaults to "<n> error(s) found".
+func WithStatusMessage(msg string) StatusOption {
+	return func(o *reportStatusOpts) { o.message = msg }
+}
+
+// ToStatus converts the recorded errors in the report to a combined gRPC status that carries the
+// details of each error's status.
+//
+// If [Report.Errors] is non-empty, only those errors are included and warnings are omitted.
+// Otherwise, [Report.Warnings] are included. It returns nil if both are empty.
+//
+// For each error, it determines its status representation by checking:
+//   - If the error implements [StatusConverter], it delegates conversion to the custom implementation.
+//   - Otherwise (including when the converter returns nil or an OK status), it falls back to an
+//     Unknown status with no details; the error's message is omitted, so implement
+//     [StatusConverter] to include a specific code or details.
+//
+// The returned status has the code of the included statuses if they all share one, and Unknown
+// otherwise. Its details are the details of the included statuses, with details of the same type
+// merged into the first one with [proto.Merge], because AIP-193 allows each type at most once per
+// status. For example, two errors whose statuses carry
+//
+//	BadRequest{field_violations: [{field: "a"}]}, ErrorInfo{reason: "R1", metadata: {k1: "v1"}}
+//	BadRequest{field_violations: [{field: "b"}]}, ErrorInfo{reason: "R2", metadata: {k2: "v2"}}
+//
+// produce a status that carries
+//
+//	BadRequest{field_violations: [{field: "a"}, {field: "b"}]}
+//	ErrorInfo{reason: "R2", metadata: {k1: "v1", k2: "v2"}}
+//
+// Lists are concatenated, map entries are combined with later values winning for the same key,
+// and singular fields that are set, such as reason, take the later value. Detail types that are
+// not linked into the binary cannot be merged and are kept as they are. Like
+// [Report.ToExtendedStatus], it presents warnings when there are no errors, so check
+// [Report.Errors] before returning the status as an RPC error.
+func (r *Report) ToStatus(opts ...StatusOption) *status.Status {
+	if r == nil {
+		return nil
+	}
+	if len(r.errors) > 0 {
+		return combinedStatus(r.errors, opts)
+	}
+	return combinedStatus(r.warnings, opts)
+}
+
+// combinedStatus converts errs to one gRPC status that carries the details of each error's status.
+// It returns nil if errs is empty.
+func combinedStatus(errs []error, opts []StatusOption) *status.Status {
+	if len(errs) == 0 {
+		return nil
+	}
+	o := reportStatusOpts{message: fmt.Sprintf("%d error(s) found", len(errs))}
+	for _, opt := range opts {
+		opt(&o)
+	}
+	var details []*anypb.Any
+	var code codes.Code
+	for i, err := range errs {
+		var st *status.Status
+		var c StatusConverter
+		if errors.As(err, &c) {
+			st = c.ToStatus()
+		}
+		// Default to Unknown with no details so plain errors and nil/OK converter results are
+		// neither reported as client errors nor turned into OK.
+		if st == nil || st.Code() == codes.OK {
+			st = status.New(codes.Unknown, "")
+		}
+		// Keep the shared code when every included error agrees; otherwise fall back to Unknown
+		// because one status cannot carry distinct codes.
+		switch {
+		case i == 0:
+			code = st.Code()
+		case st.Code() != code:
+			code = codes.Unknown
+		}
+		details = append(details, st.Proto().GetDetails()...)
+	}
+	return status.FromProto(&spb.Status{Code: int32(code), Message: o.message, Details: mergeDetails(details)})
+}
+
+// mergeDetails merges details of the same message type into the first detail of that type, keeping
+// the order in which types first appear, because AIP-193 allows each detail type at most once per
+// status. Details whose type is not linked into the binary cannot be merged and are kept as they
+// are.
+func mergeDetails(details []*anypb.Any) []*anypb.Any {
+	merged := make([]*anypb.Any, 0, len(details))
+	firsts := make(map[protoreflect.FullName]proto.Message)
+	index := make(map[protoreflect.FullName]int)
+	repack := make(map[protoreflect.FullName]bool)
+	for _, d := range details {
+		m, err := d.UnmarshalNew()
+		if err != nil {
+			merged = append(merged, d)
+			continue
+		}
+		name := d.MessageName()
+		if first, ok := firsts[name]; ok {
+			mergeDetail(first, m)
+			repack[name] = true
+			continue
+		}
+		firsts[name] = m
+		index[name] = len(merged)
+		merged = append(merged, d)
+	}
+	for name := range repack {
+		if a, err := anypb.New(firsts[name]); err == nil {
+			merged[index[name]] = a
+		}
+	}
+	return merged
+}
+
+// mergeDetail merges src into dst. Populated singular message fields in src replace dst's fields
+// wholesale instead of merging subfields recursively, so e.g. a later RetryDelay or Timestamp does
+// not retain stale subfields from an earlier error. All other fields follow [proto.Merge].
+func mergeDetail(dst, src proto.Message) {
+	dstMsg := dst.ProtoReflect()
+	src.ProtoReflect().Range(func(fd protoreflect.FieldDescriptor, _ protoreflect.Value) bool {
+		if !fd.IsList() && !fd.IsMap() && fd.Message() != nil {
+			dstMsg.Clear(fd)
+		}
+		return true
+	})
+	proto.Merge(dst, src)
 }

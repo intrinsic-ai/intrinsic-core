@@ -16,6 +16,8 @@
 package view
 
 import (
+	"bytes"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
@@ -28,6 +30,14 @@ import (
 	"intrinsic/tools/inctl/util/printer"
 	"intrinsic/util/proto/protoio"
 	"intrinsic/util/proto/registryutil"
+
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protodesc"
+	"google.golang.org/protobuf/reflect/protoreflect"
+	"google.golang.org/protobuf/reflect/protoregistry"
+	"google.golang.org/protobuf/runtime/protoiface"
+	"google.golang.org/protobuf/types/descriptorpb"
+	"google.golang.org/protobuf/types/dynamicpb"
 
 	acpb "intrinsic/assets/catalog/proto/v1/asset_catalog_go_proto"
 	assettagpb "intrinsic/assets/proto/asset_tag_go_proto"
@@ -71,10 +81,10 @@ type assetView struct {
 func resolverForAsset(asset *acpb.Asset) protoio.Resolver {
 	if fds := asset.GetMetadata().GetFileDescriptorSet(); len(fds.GetFile()) > 0 {
 		if r, err := registryutil.NewTypesFromFileDescriptorSet(fds); err == nil {
-			return r
+			return unresolvedAnyResolver{r}
 		}
 	}
-	return registryutil.EmptyResolver
+	return unresolvedAnyResolver{registryutil.EmptyResolver}
 }
 
 // Of wraps the given Asset proto message in a printer.View.
@@ -95,11 +105,88 @@ func (v *assetView) asset() *acpb.Asset {
 }
 
 // MarshalJSON delegates JSON marshalling to protojson using the asset's resolver.
+//
+// An Any whose type the resolver does not know is printed unexpanded, as its type URL and its
+// base64-encoded payload.
+//
+// NOTE: That is not compliant protojson output, since "@value" is not a field of the Any's actual
+// type. It is still better than failing to print the Asset or clearing the payload.
 func (v *assetView) MarshalJSON() ([]byte, error) {
 	if v.asset() == nil {
 		return []byte("null"), nil
 	}
 	return v.TypedMessage.MarshalJSON()
+}
+
+// unresolvedAnyResolver resolves the Any type URLs that the wrapped Resolver does not know as
+// unresolvedAnyType, so that protojson prints such an Any unexpanded instead of failing.
+type unresolvedAnyResolver struct {
+	protoio.Resolver
+}
+
+func (r unresolvedAnyResolver) FindMessageByURL(url string) (protoreflect.MessageType, error) {
+	mt, err := r.Resolver.FindMessageByURL(url)
+	if errors.Is(err, protoregistry.NotFound) {
+		return unresolvedAnyType, nil
+	}
+	return mt, err
+}
+
+// unresolvedAnyType is a message type that stands in for the unknown type of an Any payload.
+//
+// Unmarshaling into a message of this type does not parse the input. It stores the input verbatim
+// in the message's only field, unresolved_value, which protojson then prints base64-encoded under
+// the key "@value".
+var unresolvedAnyType = newUnresolvedAnyType()
+
+func newUnresolvedAnyType() protoreflect.MessageType {
+	fd, err := protodesc.NewFile(&descriptorpb.FileDescriptorProto{
+		Name:    proto.String("intrinsic/assets/inctl/catalog/view/unresolved_any.proto"),
+		Package: proto.String("intrinsic_proto.inctl"),
+		// proto2 gives the field explicit presence, so that an empty payload is printed too.
+		Syntax: proto.String("proto2"),
+		MessageType: []*descriptorpb.DescriptorProto{{
+			Name: proto.String("UnresolvedAny"),
+			Field: []*descriptorpb.FieldDescriptorProto{{
+				Name:     proto.String("unresolved_value"),
+				Number:   proto.Int32(1),
+				Label:    descriptorpb.FieldDescriptorProto_LABEL_OPTIONAL.Enum(),
+				Type:     descriptorpb.FieldDescriptorProto_TYPE_BYTES.Enum(),
+				JsonName: proto.String("@value"),
+			}},
+		}},
+	}, nil)
+	if err != nil {
+		panic(fmt.Sprintf("invalid UnresolvedAny descriptor: %v", err))
+	}
+	return unresolvedAnyMessageType{dynamicpb.NewMessageType(fd.Messages().Get(0))}
+}
+
+type unresolvedAnyMessageType struct {
+	protoreflect.MessageType
+}
+
+func (t unresolvedAnyMessageType) New() protoreflect.Message {
+	return unresolvedAnyMessage{t.MessageType.New()}
+}
+
+type unresolvedAnyMessage struct {
+	protoreflect.Message
+}
+
+func (m unresolvedAnyMessage) Interface() protoreflect.ProtoMessage { return m }
+
+func (m unresolvedAnyMessage) ProtoReflect() protoreflect.Message { return m }
+
+// ProtoMethods overrides unmarshaling to store the input instead of parsing it.
+func (m unresolvedAnyMessage) ProtoMethods() *protoiface.Methods {
+	return &protoiface.Methods{
+		Unmarshal: func(in protoiface.UnmarshalInput) (protoiface.UnmarshalOutput, error) {
+			field := in.Message.Descriptor().Fields().ByName("unresolved_value")
+			in.Message.Set(field, protoreflect.ValueOfBytes(bytes.Clone(in.Buf)))
+			return protoiface.UnmarshalOutput{}, nil
+		},
+	}
 }
 
 func idFromProto(id *idpb.Id) string {

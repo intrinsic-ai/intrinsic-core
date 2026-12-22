@@ -12,7 +12,6 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
-load("//bazel:cc_macros.bzl", "cc_library")
 load("//bazel:python.bzl", "py_library")
 
 package(default_visibility = ["//visibility:public"])
@@ -26,34 +25,5 @@ py_library(
         "@intrinsic_apis//intrinsic/resources/proto:resource_handle_py_pb2",
         "@intrinsic_apis//intrinsic/resources/proto:resource_registry_py_pb2",
         "@intrinsic_apis//intrinsic/resources/proto:resource_registry_py_pb2_grpc",
-    ],
-)
-
-cc_library(
-    name = "resource_registry_client_interface",
-    hdrs = ["resource_registry_client_interface.h"],
-    deps = [
-        "@abseil-cpp//absl/status:statusor",
-        "@abseil-cpp//absl/strings:string_view",
-        "@intrinsic_apis//intrinsic/resources/proto:resource_registry_cc_proto",
-    ],
-)
-
-cc_library(
-    name = "resource_registry_client_cc",
-    srcs = ["resource_registry_client.cc"],
-    hdrs = ["resource_registry_client.h"],
-    deps = [
-        ":resource_registry_client_interface",
-        "//intrinsic_sdk/intrinsic/connect/cc/grpc:channel",
-        "//intrinsic_sdk/intrinsic/util/grpc",
-        "//intrinsic_sdk/intrinsic/util/status:status_conversion_grpc",
-        "//intrinsic_sdk/intrinsic/util/status:status_macros",
-        "@abseil-cpp//absl/status:statusor",
-        "@abseil-cpp//absl/strings:string_view",
-        "@abseil-cpp//absl/time",
-        "@com_github_grpc_grpc//:grpc++",
-        "@intrinsic_apis//intrinsic/resources/proto:resource_registry_cc_grpc",
-        "@intrinsic_apis//intrinsic/resources/proto:resource_registry_cc_proto",
     ],
 )

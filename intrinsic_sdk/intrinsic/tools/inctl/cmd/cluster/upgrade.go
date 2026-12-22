@@ -130,16 +130,21 @@ func (c *client) status(ctx context.Context) (*clusterInfo, error) {
 			break
 		}
 	}
-	if cp == nil {
+	pendingReplacement := pendingReplacementFromProto(cluster.GetPendingReplacement())
+	if cp == nil && pendingReplacement == nil {
 		return nil, fmt.Errorf("control plane not found in cluster list: %q", c.cluster)
+	}
+	var currentOS string
+	if cp != nil {
+		currentOS = cp.GetOsVersion()
 	}
 	info := &clusterInfo{
 		rollback:           cluster.GetRollbackAvailable(),
 		mode:               decodeUpdateMode(cluster.GetUpdateMode()),
 		state:              decodeUpdateState(cluster.GetUpdateState()),
 		currentBase:        cluster.GetPlatformVersion(),
-		currentOS:          cp.GetOsVersion(),
-		pendingReplacement: pendingReplacementFromProto(cluster.GetPendingReplacement()),
+		currentOS:          currentOS,
+		pendingReplacement: pendingReplacement,
 	}
 	return info, nil
 }

@@ -20,6 +20,7 @@ from collections.abc import Sequence
 import dataclasses
 import itertools
 import queue
+import threading
 from typing import Any
 
 from absl import logging
@@ -32,6 +33,11 @@ import tritonclient.utils as triton_utils
 import tritonclient.utils.shared_memory as shm
 
 from intrinsic_inference.core import telemetry_base
+
+_REGISTER_TIMEOUT_SECONDS = 5.0
+# Short, since the check for missing regions blocks the polling loop. A timeout
+# only skips the check until the next tick.
+_STATUS_TIMEOUT_SECONDS = 1.0
 
 _SHM_PARAM_KEYS = (
     "shared_memory_region",
@@ -178,6 +184,10 @@ class RawGrpcSharedMemoryPool:
 
     self.available_regions: queue.Queue[SharedMemoryRegionData] = queue.Queue()
     self.all_regions: list[SharedMemoryRegionData] = []
+    self._closing = False
+    # Held during (un)registration RPCs after construction, so that a region
+    # can't be registered again after cleanup unregistered it.
+    self._registration_lock = threading.Lock()
 
     logging.info("Initializing raw gRPC pool with %d regions...", pool_size)
     try:
@@ -231,12 +241,44 @@ class RawGrpcSharedMemoryPool:
     """
     self.available_regions.put(region_data)
 
+  def register_missing_regions(self) -> None:
+    """Registers the regions that Triton doesn't know, e.g. after a restart.
+
+    The shared memory outlives Triton, so only the registration is repeated.
+
+    Raises:
+      grpc.RpcError: If Triton is unavailable or rejects a registration.
+    """
+    registered = self.stub.SystemSharedMemoryStatus(
+        service_pb2.SystemSharedMemoryStatusRequest(),
+        timeout=_STATUS_TIMEOUT_SECONDS,
+    ).regions
+    for region in self.all_regions:
+      for name, key in (
+          (region.in_name, f"/in_shm_{region.id}"),
+          (region.out_name, f"/out_shm_{region.id}"),
+      ):
+        if name in registered:
+          continue
+        with self._registration_lock:
+          if self._closing:
+            return
+          self.stub.SystemSharedMemoryRegister(
+              service_pb2.SystemSharedMemoryRegisterRequest(
+                  name=name, key=key, offset=0, byte_size=self.byte_size
+              ),
+              timeout=_REGISTER_TIMEOUT_SECONDS,
+          )
+        logging.info("Registered SHM region %s with Triton again.", name)
+
   def cleanup(self) -> None:
     """Unregisters all shared memory regions from Triton and frees OS resources."""
     logging.info("Cleaning up raw gRPC shared memory pool...")
-    for r in self.all_regions:
-      _unregister_shm_region(self.stub, r.in_name, r.in_handle)
-      _unregister_shm_region(self.stub, r.out_name, r.out_handle)
+    self._closing = True
+    with self._registration_lock:
+      for r in self.all_regions:
+        _unregister_shm_region(self.stub, r.in_name, r.in_handle)
+        _unregister_shm_region(self.stub, r.out_name, r.out_handle)
 
   def __enter__(self) -> RawGrpcSharedMemoryPool:
     return self

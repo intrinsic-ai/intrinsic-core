@@ -43,6 +43,15 @@ inline constexpr bool kIsVariantAlternative<T, std::variant<Ts...>> =
 
 }  // namespace internal
 
+// Lightweight per-sensor metadata associated with a `SensorImage` (the
+// non-image fields of a `v1::SensorImage` proto).
+struct SensorMetadata {
+  int64_t sensor_id = 0;
+  absl::Time acquisition_time;
+  std::optional<CameraParams> camera_params;
+  std::optional<Pose> camera_t_sensor;
+};
+
 // Data class associated with SensorImage protobuf.
 // Contains an image from a single sensor on a multiframe camera.
 class SensorImage {
@@ -91,6 +100,7 @@ class SensorImage {
     requires kSupportsTrait<Traits>
   SensorImage(const SensorImage&, const Image<Traits>&) = delete;
 
+  const SensorMetadata& metadata() const;
   int64_t sensor_id() const;
   const absl::Time& acquisition_time() const;
   const std::optional<Pose>& camera_t_sensor() const;
@@ -141,10 +151,7 @@ class SensorImage {
   Dimensions Dimensions() const;
 
  private:
-  int64_t sensor_id_;
-  absl::Time acquisition_time_;
-  std::optional<CameraParams> camera_params_;
-  std::optional<Pose> camera_t_sensor_;
+  SensorMetadata metadata_;
   ImageVariant image_;
 
   friend class SensorImageBuilder;
@@ -158,10 +165,10 @@ SensorImage::SensorImage(int64_t sensor_id, absl::Time acquisition_time,
                          std::optional<CameraParams> camera_params,
                          std::optional<Pose> camera_t_sensor,
                          Image<Traits>&& buffer)
-    : sensor_id_(sensor_id),
-      acquisition_time_(acquisition_time),
-      camera_params_(std::move(camera_params)),
-      camera_t_sensor_(std::move(camera_t_sensor)),
+    : metadata_{.sensor_id = sensor_id,
+                .acquisition_time = acquisition_time,
+                .camera_params = std::move(camera_params),
+                .camera_t_sensor = std::move(camera_t_sensor)},
       image_(std::move(buffer)) {}
 
 template <typename Traits>

@@ -13,7 +13,9 @@
 # limitations under the License.
 
 # Test data for skill implementations.
-load("//intrinsic_runtime/intrinsic/world/build_def:sdf_world.bzl", "sdf_world")
+load("//bazel:xacro.bzl", "xacro_file")
+load("//intrinsic/world/tools:scene_object_world.bzl", "scene_object_world")
+load("//intrinsic_sdk/intrinsic/scene/build_defs:sdf_scene_object.bzl", "sdf_scene_object")
 
 package(default_visibility = [
     "//visibility:public",
@@ -58,17 +60,30 @@ package_group(
     ],
 )
 
-sdf_world(
-    name = "ur5e_world",
+xacro_file(
+    name = "ur5e_non_intrinsic_default_xacro",
     testonly = True,
     src = "ur5e_non_intrinsic_default.sdf.xacro",
-    model_resource_names = {
-        "my_robot": "my_robot",
-    },
+    out = "ur5e_non_intrinsic_default.sdf",
+    data = ["//intrinsic_control/intrinsic/models/robot_definitions/ur:ur5e"],
+    visibility = ["//visibility:private"],
+)
+
+sdf_scene_object(
+    name = "ur5e_non_intrinsic_default_scene_object",
+    testonly = True,
+    src = ":ur5e_non_intrinsic_default.sdf",
     sdf_assets = ["//third_party/universal_robots:ur5e"],
-    set_default_model_aliases = True,
+    visibility = ["//visibility:private"],
+)
+
+scene_object_world(
+    name = "ur5e_world",
+    testonly = True,
+    scene_objects = {
+        "my_robot": ":ur5e_non_intrinsic_default_scene_object",
+    },
     visibility = [":non_intrinsic_default_ur5e_world_users"],
-    xacro_data = ["//intrinsic_control/intrinsic/models/robot_definitions/ur:ur5e"],
 )
 
 # Allowlist for `ur5_world`. Do not use `ur5_world` in new tests. This world uses

@@ -78,7 +78,11 @@ $ inctl skill install abc/skill.bundle.tar --solution=my-solution
 			var transfer imagetransfer.Transferer
 			if registry := flags.GetFlagRegistry(); registry != "" {
 				user, pwd := flags.GetFlagsRegistryAuthUserPassword()
-				transfer = imagetransfer.RemoteTransferer(registry, user, pwd)
+				transfer = imagetransfer.RemoteTransferer(
+					registry,
+					imagetransfer.WithBasicAuth(user, pwd),
+					imagetransfer.WithFallbackKeychainAuth(),
+				)
 			}
 			if !flags.GetFlagSkipDirectUpload() {
 				transfer = directupload.NewTransferer(

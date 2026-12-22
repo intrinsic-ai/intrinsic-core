@@ -20,10 +20,21 @@
 #include "intrinsic_sdk/intrinsic/middleware/buffers/allocators/buffer_allocator.h"
 #include "intrinsic_sdk/intrinsic/middleware/buffers/allocators/heap_buffer_allocator.h"
 #include "intrinsic/perception/cameras/capture_result.h"
+#include "intrinsic/perception/proto/v1/capture_result.pb.h"
 #include "intrinsic/perception/storage/kvstore_factory.h"
 #include "intrinsic/platform/pubsub/storage_location.pb.h"
 
 namespace intrinsic::perception {
+
+// Retrieves only the v1 `CaptureResult` metadata proto from the given storage
+// location without resolving any external `ImageBuffer.buffer_storage_location`
+// payloads (any inline `ImageBuffer.data` is returned as-is). Transient
+// `NotFound` errors are retried within a short bounded retry window capped by
+// `timeout`.
+absl::StatusOr<intrinsic_proto::perception::v1::CaptureResult>
+GetCaptureResultProto(
+    const intrinsic_proto::kvstore::StorageLocation& capture_result_location,
+    KeyValueStoreFactoryRef kvstore_factory, absl::Duration timeout);
 
 // Retrieves a capture result from the given storage location.
 //

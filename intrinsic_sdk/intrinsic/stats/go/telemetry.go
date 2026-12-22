@@ -23,6 +23,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net"
 	"net/http"
 	"slices"
@@ -32,7 +33,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/prometheus/otlptranslator"
-	"go.opencensus.io/plugin/ocgrpc"
 	"go.opencensus.io/stats/view"
 	"go.opencensus.io/trace"
 	"go.opentelemetry.io/contrib/detectors/gcp"
@@ -180,7 +180,6 @@ func (c *config) getMetricsConfig() *metricsConfig {
 		c.MetricsCfg = &metricsConfig{}
 		c.MetricsCfg.Enabled = false
 		c.MetricsCfg.MetricsPath = "/metrics"
-		c.MetricsCfg.Views = ocgrpc.DefaultServerViews
 	}
 	return c.MetricsCfg
 }
@@ -719,4 +718,43 @@ func WithAlwaysSample(ctx context.Context) context.Context {
 // Discouraged for general use, see [WithLocalSampler].
 func WithNeverSample(ctx context.Context) context.Context {
 	return WithLocalSampler(ctx, sdktrace.NeverSample())
+}
+
+// ExponentialBucketBoundaries returns count exponentially increasing histogram
+// bucket boundaries starting at start, where boundary i is start * factor^i.
+// It returns an error if count < 1, start is not positive and finite, factor is
+// not greater than 1 and finite, or any boundary overflows or fails to strictly
+// increase.
+func ExponentialBucketBoundaries(start, factor float64, count int) ([]float64, error) {
+	if count < 1 {
+		return nil, fmt.Errorf("count must be at least 1, got %d", count)
+	}
+	if math.IsNaN(start) || math.IsInf(start, 0) || start <= 0 {
+		return nil, fmt.Errorf("start must be positive and finite, got %v", start)
+	}
+	if math.IsNaN(factor) || math.IsInf(factor, 0) || factor <= 1 {
+		return nil, fmt.Errorf("factor must be greater than 1 and finite, got %v", factor)
+	}
+
+	bounds := make([]float64, count)
+	bounds[0] = start
+	for i := 1; i < count; i++ {
+		next := bounds[i-1] * factor
+		if math.IsInf(next, 0) || next <= bounds[i-1] {
+			return nil, fmt.Errorf("bucket boundary %d overflows or is not strictly increasing (start=%v, factor=%v)", i, start, factor)
+		}
+		bounds[i] = next
+	}
+	return bounds, nil
+}
+
+// MustExponentialBucketBoundaries is like ExponentialBucketBoundaries but
+// panics on invalid arguments. It is intended for package-level initialization
+// with constant inputs.
+func MustExponentialBucketBoundaries(start, factor float64, count int) []float64 {
+	bounds, err := ExponentialBucketBoundaries(start, factor, count)
+	if err != nil {
+		panic(fmt.Sprintf("telemetry.MustExponentialBucketBoundaries(%v, %v, %d): %v", start, factor, count, err))
+	}
+	return bounds
 }

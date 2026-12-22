@@ -29,7 +29,10 @@ message CreateObjectParams {
   // The resolved dependency for the Intrinsic runtime.
   intrinsic_proto.assets.v1.ResolvedDependency intrinsic_runtime = 9
       [(intrinsic_proto.assets.field_metadata).dependency = {
-        requires: "grpc://intrinsic_proto.assets.v1.InstalledAssetsReader"
+        requires: "grpc://intrinsic_proto.assets.v1.InstalledAssetsReader",
+        // Needed because `Preview()` reads the SceneObject asset to create.
+        // Safe because InstalledAssetsReader is read-only.
+        skill_annotations: { always_provide_connection_info: true }
       }];
 
   // The resolved dependency for the Spawner service. This field name matches
