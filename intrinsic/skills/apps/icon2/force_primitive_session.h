@@ -22,6 +22,7 @@
 #include "absl/container/flat_hash_map.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/assets/proto/v1/resolved_dependency.pb.h"
 #include "intrinsic/icon/actions/force_primitive.pb.h"
 #include "intrinsic/icon/actions/force_primitive_info.h"
@@ -150,9 +151,21 @@ class ForcePrimitiveSession {
 // and an optional `arm_part`. If `arm_part` is non-empty, looks up the
 // kinematic object directly in `context.object_world()` without connecting to
 // ICON; otherwise connects to `robot` and resolves its single arm part.
+//
+// Equivalent to calling the overload below with
+// `channel_factory = *icon::DefaultIconChannelFactory()`.
 absl::StatusOr<intrinsic_proto::skills::Footprint> GetForceSkillFootprint(
     GetFootprintContext& context,
     const intrinsic_proto::assets::v1::ResolvedDependency& robot,
+    const intrinsic_proto::world::ObjectReference& arm_part = {});
+
+// Same as above, but connects to ICON via `channel_factory` when `arm_part` is
+// empty. Custom factories should configure their channels with
+// `connect::UnlimitedMessageSizeGrpcChannelArgs()`.
+absl::StatusOr<intrinsic_proto::skills::Footprint> GetForceSkillFootprint(
+    GetFootprintContext& context,
+    const intrinsic_proto::assets::v1::ResolvedDependency& robot,
+    const assets::dependencies::ChannelFactory& channel_factory,
     const intrinsic_proto::world::ObjectReference& arm_part = {});
 
 }  // namespace intrinsic::skills

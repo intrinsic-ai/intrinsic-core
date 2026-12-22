@@ -15,10 +15,15 @@
 #include "intrinsic/skills/apps/icon2/apply_force_actions.h"
 
 #include <memory>
+#include <utility>
 
+#include "absl/base/nullability.h"
+#include "absl/log/check.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "google/protobuf/message.h"
+#include "intrinsic/assets/dependencies/cached_channel_factory.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/icon/control/primitives/force_control/proto/force_primitives.pb.h"
 #include "intrinsic/icon/control/primitives/force_control/proto/statemachine.pb.h"
 #include "intrinsic/icon/equipment/resolved_dependency_utils.h"
@@ -44,12 +49,25 @@ std::unique_ptr<SkillInterface> ApplyForceActions::CreateSkill() {
   return std::make_unique<ApplyForceActions>();
 }
 
+ApplyForceActions::ApplyForceActions()
+    : ApplyForceActions(
+          assets::dependencies::
+              SharedCachedChannelFactoryWithUnlimitedMessageSize()) {}
+
+ApplyForceActions::ApplyForceActions(
+    absl_nonnull std::shared_ptr<assets::dependencies::ChannelFactory>
+        channel_factory)
+    : channel_factory_(std::move(channel_factory)) {
+  CHECK_NE(channel_factory_, nullptr);
+}
+
 absl::StatusOr<intrinsic_proto::skills::Footprint>
 ApplyForceActions::GetFootprint(const GetFootprintRequest& request,
                                 GetFootprintContext& context) const {
   INTR_ASSIGN_OR_RETURN(ApplyForceActionsParams params,
                         request.params<ApplyForceActionsParams>());
-  return GetForceSkillFootprint(context, params.robot(), params.arm_part());
+  return GetForceSkillFootprint(context, params.robot(), *channel_factory_,
+                                params.arm_part());
 }
 
 // Dereferences the transform nodes to poses relative to the task frame.
@@ -97,8 +115,9 @@ ApplyForceActions::Execute(const ExecuteRequest& request,
   INTR_RETURN_IF_ERROR(
       DereferenceTransformNodes(world, task_frame, *params.mutable_actions()));
 
-  INTR_ASSIGN_OR_RETURN(icon::IconResolvedDependency icon_resolved_dependency,
-                        icon::ConnectToIconResolvedDependency(params.robot()));
+  INTR_ASSIGN_OR_RETURN(
+      icon::IconResolvedDependency icon_resolved_dependency,
+      icon::ConnectToIconResolvedDependency(params.robot(), *channel_factory_));
   INTR_ASSIGN_OR_RETURN(
       ForceRobotParts robot_parts,
       ResolveForceRobotParts(icon_resolved_dependency, world, params.arm_part(),
