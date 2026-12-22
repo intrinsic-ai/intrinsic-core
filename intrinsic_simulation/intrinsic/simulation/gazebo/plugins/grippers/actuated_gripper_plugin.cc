@@ -422,6 +422,7 @@ void ActuatedGripperPlugin::PreUpdate(const UpdateInfo& info,
 
   const double desired_position = [&]() {
     absl::MutexLock lock(command_mutex_);
+    holding_for_release_ = false;
     // Capture before physics moves the jaws toward the new target.
     if (command_.has_value() && !command_start_position_.has_value()) {
       command_start_position_ = GetCurrentPosition(ecm);
@@ -437,8 +438,7 @@ void ActuatedGripperPlugin::PreUpdate(const UpdateInfo& info,
       if (fixed_joint_gripper_->IsGrasping() ||
           fixed_joint_gripper_->GetCommand().command() ==
               GripperCommand::GRASP) {
-        // Don't count the intentional hold as a stall.
-        last_command_position_.reset();
+        holding_for_release_ = true;
         return CommandToPluginPosition(*command_start_position_);
       }
     }
@@ -514,7 +514,11 @@ void ActuatedGripperPlugin::PostUpdate(const UpdateInfo& info,
     command_start_position_ = current_position;
   }
 
-  const double position_delta = GetCurrentPositionDelta(current_position);
+  // Don't count the intentional hold as a stall. Leave last_command_position_
+  // unset so that the first opening step isn't compared to the held position.
+  const double position_delta =
+      holding_for_release_ ? std::numeric_limits<double>::max()
+                           : GetCurrentPositionDelta(current_position);
   const double requested_position = GetPositionFromCommand(command_.value());
 
   const double full_stroke =
