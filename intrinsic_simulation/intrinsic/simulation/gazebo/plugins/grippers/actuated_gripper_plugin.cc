@@ -516,9 +516,9 @@ void ActuatedGripperPlugin::PostUpdate(const UpdateInfo& info,
 
   // Don't count the intentional hold as a stall. Leave last_command_position_
   // unset so that the first opening step isn't compared to the held position.
-  const double position_delta =
-      holding_for_release_ ? std::numeric_limits<double>::max()
-                           : GetCurrentPositionDelta(current_position);
+  const double position_delta = holding_for_release_
+                                    ? std::numeric_limits<double>::max()
+                                    : GetCurrentPositionDelta(current_position);
   const double requested_position = GetPositionFromCommand(command_.value());
 
   const double full_stroke =
