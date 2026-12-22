@@ -23,6 +23,7 @@
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/assets/proto/v1/resolved_dependency.pb.h"
 #include "intrinsic/icon/actions/force_primitive.pb.h"
 #include "intrinsic/icon/actions/force_primitive_info.h"
@@ -415,6 +416,15 @@ absl::StatusOr<intrinsic_proto::skills::Footprint> GetForceSkillFootprint(
     GetFootprintContext& context,
     const intrinsic_proto::assets::v1::ResolvedDependency& robot,
     const intrinsic_proto::world::ObjectReference& arm_part) {
+  return GetForceSkillFootprint(context, robot,
+                                *icon::DefaultIconChannelFactory(), arm_part);
+}
+
+absl::StatusOr<intrinsic_proto::skills::Footprint> GetForceSkillFootprint(
+    GetFootprintContext& context,
+    const intrinsic_proto::assets::v1::ResolvedDependency& robot,
+    const assets::dependencies::ChannelFactory& channel_factory,
+    const intrinsic_proto::world::ObjectReference& arm_part) {
   std::string robot_name;
   if (!IsEmptyObjectReference(arm_part)) {
     // Avoid connecting to ICON if `arm_part` already refers to the robot's
@@ -425,8 +435,9 @@ absl::StatusOr<intrinsic_proto::skills::Footprint> GetForceSkillFootprint(
                           context.object_world().GetKinematicObject(arm_part));
     robot_name = robot_object.Name().value();
   } else {
-    INTR_ASSIGN_OR_RETURN(icon::IconResolvedDependency icon_resolved_dependency,
-                          icon::ConnectToIconResolvedDependency(robot));
+    INTR_ASSIGN_OR_RETURN(
+        icon::IconResolvedDependency icon_resolved_dependency,
+        icon::ConnectToIconResolvedDependency(robot, channel_factory));
     INTR_ASSIGN_OR_RETURN(
         icon::PositionPartWithObject part_with_object,
         icon_resolved_dependency.GetPositionPartAndKinematicObject(

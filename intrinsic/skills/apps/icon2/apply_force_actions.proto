@@ -43,8 +43,10 @@ message ApplyForceActionsParams {
         }
       }];
 
-  // Optional robot arm part to control. Only needed if the ICON instance has
-  // multiple arm parts.
+  // Optional robot arm part to control. If not provided, the single arm part in
+  // the ICON instance will be used. Must be specified if the ICON instance has
+  // multiple arm parts. When set, `get_footprint` looks up the arm part in the
+  // world instead of connecting to ICON.
   optional intrinsic_proto.world.ObjectReference arm_part = 8 [
     (intrinsic_proto.assets.field_metadata) = { is_icon2_position_part: true },
     (intrinsic_proto.icon.v1.field_metadata) = { resolved_at_runtime: "robot" }
