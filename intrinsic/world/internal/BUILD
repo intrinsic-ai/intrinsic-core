@@ -23,10 +23,7 @@ cc_library(
     srcs = ["inner_world.cc"],
     hdrs = ["inner_world.h"],
     deps = [
-        ":world_acl",
         "//intrinsic/world:entity",
-        "//intrinsic/world:world_acl_spec",
-        "//intrinsic/world:world_entity_acl_spec",
         "//intrinsic/world/collision:coal_collision_checker",
         "//intrinsic/world/collision:collision_check_cache",
         "//intrinsic/world/collision:collision_checker",
@@ -46,20 +43,5 @@ cc_library(
         "@intrinsic_apis//intrinsic/world/proto:collision_checker_config_cc_proto",
         "@or_tools//ortools/base:strong_int",
         "@ros2_geometry2//:tf2",
-    ],
-)
-
-cc_library(
-    name = "world_acl",
-    srcs = ["world_acl.cc"],
-    hdrs = ["world_acl.h"],
-    deps = [
-        "//intrinsic/world:world_acl_spec",
-        "//intrinsic/world:world_entity_acl_spec",
-        "//intrinsic_sdk/intrinsic/util/status:status_builder",
-        "//intrinsic_sdk/intrinsic/util/status:status_macros",
-        "//intrinsic_sdk/intrinsic/world:entity_id",
-        "//intrinsic_sdk/intrinsic/world/hashing",
-        "@abseil-cpp//absl/status:statusor",
     ],
 )

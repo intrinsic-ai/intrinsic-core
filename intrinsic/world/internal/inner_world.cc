@@ -39,9 +39,6 @@
 #include "intrinsic/world/entity.h"
 #include "intrinsic/world/entity_id.h"
 #include "intrinsic/world/hashing/hashing.h"
-#include "intrinsic/world/internal/world_acl.h"
-#include "intrinsic/world/world_acl_spec.h"
-#include "intrinsic/world/world_entity_acl_spec.h"
 #include "tf2/include/tf2/buffer_core.h"
 
 namespace intrinsic {
@@ -73,8 +70,7 @@ InnerWorld::InnerWorld(InnerWorld&& other) noexcept
     : next_entity_id_map_(std::move(other.next_entity_id_map_)),
       entities_(std::move(other.entities_)),
       default_rule_set_(std::move(other.default_rule_set_)),
-      cached_checks_(std::move(other.cached_checks_)),
-      spec_(std::move(other.spec_)) {
+      cached_checks_(std::move(other.cached_checks_)) {
   collision_checker_ = std::move(other.collision_checker_);
   // tf2_buffer_ is not copied
 }
@@ -85,21 +81,14 @@ InnerWorld& InnerWorld::operator=(InnerWorld&& other) noexcept {
   entities_ = std::move(other.entities_);
   default_rule_set_ = std::move(other.default_rule_set_);
   cached_checks_ = std::move(other.cached_checks_);
-  spec_ = std::move(other.spec_);
   return *this;
 }
 
 absl::Status InnerWorld::CloneFrom(const InnerWorld& other,
                                    const WorldHashSet<EntityId>& subset) {
-  // Reset the spec to empty so we can fill it in the for loop.
-  spec_.ClearAccessFor(spec_.GetAllSpecifiedEntities());
-
   for (const auto& id : subset) {
     INTR_ASSIGN_OR_RETURN(auto* entity, other.GetEntityById(id));
     entities_.emplace(id, entity->Clone());
-
-    // Ensure we have full access
-    spec_.SetAccessFor(id, WorldEntityACLSpec::FullAccess());
 
     const auto [prefix, counter] = SplitEntityId(id);
 
@@ -129,7 +118,6 @@ absl::Status InnerWorld::AddEntity(EntityId entity_id,
   }
 
   entities_.emplace(entity_id, std::move(entity));
-  spec_.SetAccessFor(entity_id, WorldEntityACLSpec::FullAccess());
 
   const auto [prefix, counter] = SplitEntityId(entity_id);
 
@@ -151,7 +139,6 @@ WorldHashSet<EntityId> InnerWorld::GetEntityIds() const {
 EntityId InnerWorld::CreateEntity(uint16_t prefix) {
   EntityId id = ReserveId(prefix);
   CHECK(entities_.emplace(id, WorldEntity::Create()).second) << id;
-  spec_.SetAccessFor(id, WorldEntityACLSpec::FullAccess());
   return id;
 }
 
@@ -175,7 +162,6 @@ absl::Status InnerWorld::RemoveEntity(EntityId entity_id) {
   }
 
   entities_.erase(entity_id);
-  spec_.ClearAccessFor({entity_id});
   return absl::OkStatus();
 }
 
@@ -295,33 +281,6 @@ InnerWorld::GetCollisionCheckerImpl(
   collision_checker_ = collision_checker;
   return collision_checker;
 }
-
-absl::StatusOr<WorldACL> InnerWorld::TryLock(const WorldACLSpec& narrow_spec) {
-  // Validate that we do not have any invalid entities or permissions.
-  for (const auto& entity_id : narrow_spec.GetAllSpecifiedEntities()) {
-    if (!HasEntity(entity_id)) {
-      return ::intrinsic::InvalidArgumentErrorBuilder()
-             << "Unknown entity id in subset spec: " << entity_id;
-    }
-
-    // Ensure our spec can be narrowed to the given spec.
-    const auto& our_spec = spec_.GetSpecForEntityId(entity_id);
-    const auto& entity_spec = narrow_spec.GetSpecForEntityId(entity_id);
-
-    INTR_RETURN_IF_ERROR(our_spec.CanNarrowTo(entity_spec))
-        << "Incompatible subset spec for entity id: " << entity_id
-        << " narrow_spec: " << narrow_spec << " our_spec: " << our_spec;
-
-    if (!entity_spec.CanReadEntityData()) {
-      return ::intrinsic::InvalidArgumentErrorBuilder()
-             << "Invalid spec, entity must have read permission: " << entity_id;
-    }
-  }
-
-  return spec_.TryLock(narrow_spec);
-}
-
-WorldACLSpec InnerWorld::GetACLSpec() const { return spec_.GetACLSpec(); }
 
 intrinsic_proto::RuleSet InnerWorld::GetDefaultRuleSet() const {
   return default_rule_set_;
