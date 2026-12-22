@@ -19,8 +19,10 @@ requests to the inference server implementation running inside the service.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 import dataclasses
 import threading
+from typing import TypeVar
 
 from absl import logging
 import grpc
@@ -39,6 +41,10 @@ GRPC_OPTIONS = [
     ("grpc.max_receive_message_length", -1),
     ("grpc.max_send_message_length", -1),
 ]
+_RequestT = TypeVar("_RequestT")
+_ResponseT = TypeVar("_ResponseT")
+
+
 
 
 @dataclasses.dataclass
@@ -317,13 +323,27 @@ class InferenceServiceServicer(
       self.stop()
     return state_proto.DisableResponse()
 
+  def _forward_rpc(
+      self,
+      rpc: Callable[[_RequestT], _ResponseT],
+      request: _RequestT,
+      context: grpc.ServicerContext,
+  ) -> _ResponseT:
+    """Calls Triton via `rpc`, aborting with Triton's status code on failure."""
+    try:
+      return rpc(request)
+    except grpc.RpcError as e:
+      message = f"Inference backend call failed: {e.details()}"
+      logging.warning("%s (%s)", message, e.code())
+      context.abort(e.code(), message)
+
   def ServerLive(
       self,
       request: triton_pb2.ServerLiveRequest,
       context: grpc.ServicerContext,
   ) -> triton_pb2.ServerLiveResponse:
     self._check_if_enabled(context)
-    return self.inference_runner.ServerLive(request)
+    return self._forward_rpc(self.inference_runner.ServerLive, request, context)
 
   def ServerReady(
       self,
@@ -331,7 +351,9 @@ class InferenceServiceServicer(
       context: grpc.ServicerContext,
   ) -> triton_pb2.ServerReadyResponse:
     self._check_if_enabled(context)
-    return self.inference_runner.ServerReady(request)
+    return self._forward_rpc(
+        self.inference_runner.ServerReady, request, context
+    )
 
   def ModelReady(
       self,
@@ -339,7 +361,7 @@ class InferenceServiceServicer(
       context: grpc.ServicerContext,
   ) -> triton_pb2.ModelReadyResponse:
     self._check_if_enabled(context)
-    return self.inference_runner.ModelReady(request)
+    return self._forward_rpc(self.inference_runner.ModelReady, request, context)
 
   def ServerMetadata(
       self,
@@ -347,7 +369,9 @@ class InferenceServiceServicer(
       context: grpc.ServicerContext,
   ) -> triton_pb2.ServerMetadataResponse:
     self._check_if_enabled(context)
-    response = self.inference_runner.ServerMetadata(request)
+    response = self._forward_rpc(
+        self.inference_runner.ServerMetadata, request, context
+    )
     # Clear default triton extensions.
     del response.extensions[:]
     return response
@@ -358,7 +382,9 @@ class InferenceServiceServicer(
       context: grpc.ServicerContext,
   ) -> triton_pb2.ModelMetadataResponse:
     self._check_if_enabled(context)
-    return self.inference_runner.ModelMetadata(request)
+    return self._forward_rpc(
+        self.inference_runner.ModelMetadata, request, context
+    )
 
   def ModelInfer(
       self,
@@ -367,4 +393,4 @@ class InferenceServiceServicer(
   ) -> triton_pb2.ModelInferResponse:
     """Forwards the inference request and returns the response."""
     self._check_if_enabled(context)
-    return self.inference_runner.ModelInfer(request)
+    return self._forward_rpc(self.inference_runner.ModelInfer, request, context)
