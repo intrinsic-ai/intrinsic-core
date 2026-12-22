@@ -26,6 +26,7 @@ package(
 cc_library(
     name = "plugins",
     deps = [
+        ":detachable_joint_kinematic_system_register",
         ":digital_input_output_register",
         ":hardware_module_launcher",
         ":hardware_module_launcher_register",
@@ -577,4 +578,35 @@ cc_library(
         "@gz-sim",
         "@sdformat",
     ],
+)
+
+cc_library(
+    name = "detachable_joint_kinematic_system",
+    srcs = ["detachable_joint_kinematic_system.cc"],
+    hdrs = ["detachable_joint_kinematic_system.h"],
+    deps = [
+        ":device_util",
+        ":priority_constants",
+        "//intrinsic_simulation/intrinsic/simulation/gazebo/components:detachable_joint_kinematic_components",
+        "@abseil-cpp//absl/container:flat_hash_map",
+        "@abseil-cpp//absl/container:flat_hash_set",
+        "@abseil-cpp//absl/log",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings:string_view",
+        "@gz-math",
+        "@gz-sim",
+        "@sdformat",
+    ],
+)
+
+cc_library(
+    name = "detachable_joint_kinematic_system_register",
+    srcs = ["detachable_joint_kinematic_system_register.cc"],
+    deps = [
+        ":detachable_joint_kinematic_system",
+        "//intrinsic_simulation/intrinsic/simulation/gazebo/components:detachable_joint_kinematic_components_register",
+        "@gz-plugin//:register",
+        "@gz-sim",
+    ],
+    alwayslink = True,
 )

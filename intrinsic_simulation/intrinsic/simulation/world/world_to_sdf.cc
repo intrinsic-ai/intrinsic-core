@@ -122,6 +122,7 @@
 #include "sdf/Error.hh"
 #include "sdf/ParserConfig.hh"
 #include "sdf/Physics.hh"
+#include "sdf/Plugin.hh"
 #include "sdf/Root.hh"
 #include "sdf/Sensor.hh"
 #include "sdf/World.hh"
@@ -1910,6 +1911,29 @@ absl::Status SetPhysicsSystemKinematicSettings(
   return absl::OkStatus();
 }
 
+// Ensures a world-scope `<plugin>` element with the given `filename` and `name`
+// is present on `sdf_world`. No-op if a plugin with `name` already exists.
+void EnsureWorldPlugin(::sdf::World& sdf_world, absl::string_view filename,
+                       absl::string_view name) {
+  ::sdf::ElementPtr world_elem = sdf_world.Element();
+  CHECK_NE(world_elem, nullptr);
+
+  if (world_elem->HasElement("plugin")) {
+    for (::sdf::ElementPtr plugin_elem = world_elem->GetElement("plugin");
+         plugin_elem != nullptr;
+         plugin_elem = plugin_elem->GetNextElement("plugin")) {
+      if (plugin_elem->Get<std::string>("name") == name) {
+        return;
+      }
+    }
+  }
+
+  ::sdf::Plugin plugin;
+  plugin.SetFilename(std::string(filename));
+  plugin.SetName(std::string(name));
+  world_elem->InsertElement(plugin.ToElement(), /*_setParentToSelf=*/true);
+}
+
 // Returns `Alias` if set.
 // If alias is not set, this returns the `LocalName` prepended by the entity id
 // to ensure uniqueness.
@@ -2508,6 +2532,12 @@ class WorldToSdfConverter {
     }
 
     if (hybrid_physics_mode_) {
+      constexpr absl::string_view kDetachableJointKinematicSystemName =
+          "intrinsic::simulation::DetachableJointKinematicSystem";
+      EnsureWorldPlugin(
+          *sdf_root.WorldByIndex(0),
+          absl::StrCat("static://", kDetachableJointKinematicSystemName),
+          kDetachableJointKinematicSystemName);
       LOG(INFO) << "Hybrid physics mode: " << dynamic_link_names_.size()
                 << " link(s) emitted as dynamic: "
                 << absl::StrJoin(dynamic_link_names_, ", ");

@@ -48,5 +48,12 @@ constexpr gz::sim::System::PriorityType kServiceStateAggregatorPriority =
 // DetachableJoint changes and avoid competing welds.
 constexpr gz::sim::System::PriorityType kWorldSyncSystemPriority =
     gz::sim::System::kDefaultPriority + 10;
+
+// Configure DetachableJointKinematicSystem to execute after default-priority
+// systems (and WorldSyncSystem) in PreUpdate so it observes DetachableJoints
+// created during the same tick (e.g. by WorldSyncSystem, FixedJointGripper, or
+// SpawnerManager) before Physics::Update runs.
+constexpr gz::sim::System::PriorityType
+    kDetachableJointKinematicSystemPriority = 100;
 }  // namespace intrinsic::simulation::plugins
 #endif  // INTRINSIC_SIMULATION_GAZEBO_PLUGINS_PRIORITY_CONSTANTS_H_

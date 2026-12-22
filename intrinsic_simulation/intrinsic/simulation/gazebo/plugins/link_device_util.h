@@ -38,15 +38,23 @@ absl::StatusOr<::gz::sim::Entity> GetLinkEntityFromRelativeScopedName(
     absl::string_view scope_separator, ::gz::sim::Entity parent_entity,
     const ::gz::sim::EntityComponentManager& ecm);
 
-// Creates a new DetachableJoint entity between parent link and child link
-// Parent entity for the new joint entity is the parent model of the parent link
+// Creates a new DetachableJoint entity between parent link and child link.
 // The new joint takes effect in the Physics system starting the same simulation
-// iteration, assuming that this function is called from a System PreUpdate call
-// Always returns a valid entity on success or an error code on failure.
+// iteration, assuming that this function is called from a System PreUpdate
+// call. Always returns a valid entity on success or an error code on failure.
 //
-// Note: Adding a detachable can create kinematic loops if a joint is added
-// between two links which share an ancestor link or model or world (if one of
-// the parent models is static). This function does not check for this
+// Parent-carries-child convention (PHYSICS_MODE_HYBRID):
+// DetachableJointKinematicSystem treats `parent_link` as the carrier of
+// `child_link`: when `parent_link` is natively dynamic and `child_link`'s
+// subtree contains kinematic links, those links are automatically promoted to
+// dynamic while the joint is active and restored with zero velocity on detach.
+// Attach `DisableKinematicInheritance` (see
+// `detachable_joint_kinematic_components.h`) to the returned joint entity to
+// opt a joint out of kinematic inheritance.
+//
+// Note: Adding a detachable joint can create kinematic loops if a joint is
+// added between two links which share an ancestor link or model or world (if
+// one of the parent models is static). This function does not check for this
 // possibility, but the Physics system does, and will fail.
 absl::StatusOr<::gz::sim::Entity> AddDetachableJoint(
     ::gz::sim::Entity parent_link, ::gz::sim::Entity child_link,
