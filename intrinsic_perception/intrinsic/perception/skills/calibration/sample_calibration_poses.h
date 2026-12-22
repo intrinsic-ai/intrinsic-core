@@ -17,8 +17,10 @@
 
 #include <memory>
 
+#include "absl/base/nullability.h"
 #include "absl/status/statusor.h"
 #include "google/protobuf/message.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/skills/cc/skill_interface.h"
 #include "intrinsic/skills/proto/footprint.pb.h"
 
@@ -44,6 +46,12 @@ class SampleCalibrationPoses : public SkillInterface {
 
   // Constructors and factories.
   static std::unique_ptr<SkillInterface> CreateSkill();
+  SampleCalibrationPoses();
+  // Constructs the skill with a custom `channel_factory`, e.g., to inject an
+  // `assets::dependencies::FakeChannelFactory` in tests.
+  explicit SampleCalibrationPoses(
+      absl_nonnull std::shared_ptr<assets::dependencies::ChannelFactory>
+          channel_factory);
   ~SampleCalibrationPoses() override = default;
 
  private:
@@ -52,6 +60,12 @@ class SampleCalibrationPoses : public SkillInterface {
   ExecuteWithRandomEngine(const ExecuteRequest& request,
                           ExecuteContext& context, bool multithreading,
                           URBG&& engine);
+
+  // Factory used to create gRPC channels for resolved dependencies (ICON and
+  // MotionPlannerService). Shared across default-constructed skill instances
+  // (including those created via `CreateSkill()`).
+  absl_nonnull std::shared_ptr<assets::dependencies::ChannelFactory>
+      channel_factory_;
 };
 
 }  // namespace skills

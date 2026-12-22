@@ -18,8 +18,11 @@
 #include <memory>
 #include <optional>
 #include <random>
+#include <utility>
 #include <vector>
 
+#include "absl/base/nullability.h"
+#include "absl/log/check.h"
 #include "absl/log/log.h"
 #include "absl/random/random.h"
 #include "absl/status/status.h"
@@ -28,6 +31,8 @@
 #include "absl/strings/string_view.h"
 #include "absl/synchronization/mutex.h"
 #include "google/protobuf/message.h"
+#include "intrinsic/assets/dependencies/cached_channel_factory.h"
+#include "intrinsic/assets/dependencies/channel_factory.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/math/pose3.h"
 #include "intrinsic/math/proto_conversion.h"
@@ -55,6 +60,18 @@ namespace intrinsic::skills {
 
 std::unique_ptr<SkillInterface> SampleCalibrationPoses::CreateSkill() {
   return std::make_unique<SampleCalibrationPoses>();
+}
+
+SampleCalibrationPoses::SampleCalibrationPoses()
+    : SampleCalibrationPoses(
+          assets::dependencies::
+              SharedCachedChannelFactoryWithUnlimitedMessageSize()) {}
+
+SampleCalibrationPoses::SampleCalibrationPoses(
+    absl_nonnull std::shared_ptr<assets::dependencies::ChannelFactory>
+        channel_factory)
+    : channel_factory_(std::move(channel_factory)) {
+  CHECK_NE(channel_factory_, nullptr);
 }
 
 namespace {
@@ -280,11 +297,11 @@ SampleCalibrationPoses::ExecuteWithRandomEngine(const ExecuteRequest& request,
   INTR_ASSIGN_OR_RETURN(
       CalibrationRobotSetup robot_setup,
       InitializeCalibrationRobot(params.robot(), params.arm_part(),
-                                 params.motion_planner_service(), context));
+                                 params.motion_planner_service(), context,
+                                 *channel_factory_));
   const world::KinematicObject& robot = robot_setup.robot;
   const world::Frame& flange = robot_setup.flange;
   const Pose3d& base_t_flange_initial = robot_setup.base_t_flange_initial;
-
   INTR_ASSIGN_OR_RETURN(const world::WorldObject calibration_object,
                         world.GetObject(params.calibration_object()));
 
