@@ -17,6 +17,7 @@
 
 #include <vector>
 
+#include "absl/status/statusor.h"
 #include "intrinsic/geometry/mesh/mesh.h"
 
 namespace intrinsic::geo {
@@ -24,12 +25,12 @@ namespace intrinsic::geo {
 // Create a single mesh by simple appending of vertex and triangles.
 // Note that the meshes are only concatenated, duplicate vertices or triangles
 // are not merged.
-Mesh ConcatenateMeshes(const std::vector<const Mesh*>& meshes);
+absl::StatusOr<Mesh> ConcatenateMeshes(const std::vector<const Mesh*>& meshes);
 
 // Create a single mesh by simple appending of vertex and triangles.
 // Note that the meshes are only concatenated, duplicate vertices or triangles
 // are not merged.
-Mesh ConcatenateMeshes(const std::vector<Mesh>& meshes);
+absl::StatusOr<Mesh> ConcatenateMeshes(const std::vector<Mesh>& meshes);
 
 }  // namespace intrinsic::geo
 #endif  // INTRINSIC_GEOMETRY_INTERNAL_LEGACY_MESH_CONCATENATE_MESHES_H_

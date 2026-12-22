@@ -28,21 +28,22 @@ namespace intrinsic::geo {
 // 'resolution' is the number of vertices per ring and also increases the
 // number of rings.
 // The capsule axis is z-aligned.
-Mesh CreateCapsule(int resolution, double radius, double height);
+absl::StatusOr<Mesh> CreateCapsule(int resolution, double radius,
+                                   double height);
 
 // The capped cylinder axis is z-aligned.
-Mesh CreateCylinder(int N, double radius, double length);
+absl::StatusOr<Mesh> CreateCylinder(int N, double radius, double length);
 
 // recursion_level is the number of times that the triangles are subdivided for
 // the geometry to be created: https://en.wikipedia.org/wiki/Icosphere
-Mesh CreateSphere(int recursion_level, double radius);
+absl::StatusOr<Mesh> CreateSphere(int recursion_level, double radius);
 
-Mesh CreateEllipsoid(int recursion_level, double radius_x, double radius_y,
-                     double radius_z);
+absl::StatusOr<Mesh> CreateEllipsoid(int recursion_level, double radius_x,
+                                     double radius_y, double radius_z);
 
 // Create a cuboid centered at the origin. The dimension is specified by
 // positive half edge.
-Mesh CreateCuboid(const Eigen::Vector3d& half_edge);
+absl::StatusOr<Mesh> CreateCuboid(const Eigen::Vector3d& half_edge);
 
 // Creates a cuboid using the given half_edge for size with a select set of
 // sides.
@@ -57,7 +58,8 @@ Mesh CreateCuboid(const Eigen::Vector3d& half_edge);
 // 5 +Z
 //
 // Setting bits 6 or 7 will result in an assert.
-Mesh CreatePartialCuboid(const Eigen::Vector3d& half_edge, uint8_t sides);
+absl::StatusOr<Mesh> CreatePartialCuboid(const Eigen::Vector3d& half_edge,
+                                         uint8_t sides);
 
 // Creates a frustum using the given angles and near far distances.
 // The frustum extend from the origin towards the +z direction with its tip at

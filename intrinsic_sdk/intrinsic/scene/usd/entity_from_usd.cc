@@ -624,8 +624,10 @@ absl::Status UsdMeshData::ParseMainMesh() {
     next_face_index += vert_count;
   }
 
+  INTR_ASSIGN_OR_RETURN(Mesh mesh,
+                        Mesh::Create(std::move(vertices), std::move(faces)));
   main_mesh_ = MeshWithMaterial{
-      .mesh = Mesh(vertices, faces),
+      .mesh = std::move(mesh),
       .material = TryGetMaterial(usd_mesh_.GetPrim()),
   };
 
@@ -727,7 +729,7 @@ absl::StatusOr<Mesh> UsdMeshData::CreateMeshWithFaceIndices(
       }
     }
   }
-  return Mesh(std::move(vertex_copies), std::move(subset_faces));
+  return Mesh::Create(std::move(vertex_copies), std::move(subset_faces));
 }
 
 // static

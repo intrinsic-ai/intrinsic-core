@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "absl/algorithm/container.h"
+#include "absl/strings/str_format.h"
 #include "absl/types/span.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/geometry/proto/mesh.pb.h"
@@ -57,11 +58,29 @@ bool HasValidVertexIndices(size_t num_vertices, const Mesh::Face& face) {
 
 }  // namespace
 
-bool Mesh::HasValidFaceIndices() const {
-  const size_t num_vertices = vertices_.size();
-  return absl::c_all_of(faces_, [num_vertices](const Face& face) {
-    return HasValidVertexIndices(num_vertices, face);
-  });
+absl::StatusOr<Mesh> Mesh::Create(VertexCollection vertices,
+                                  FaceCollection faces) {
+  for (size_t i = 0; i < vertices.size(); ++i) {
+    const Vertex& vertex = vertices[i];
+    if (!vertex.allFinite()) {
+      return absl::InvalidArgumentError(absl::StrFormat(
+          "Mesh vertex %zu (%g, %g, %g) has non-finite coordinates.", i,
+          vertex.x(), vertex.y(), vertex.z()));
+    }
+  }
+  const size_t num_vertices = vertices.size();
+  for (size_t i = 0; i < faces.size(); ++i) {
+    const Face& face = faces[i];
+    for (int corner = 0; corner < 3; ++corner) {
+      if (face[corner] < 0 || !std::cmp_less(face[corner], num_vertices)) {
+        return absl::InvalidArgumentError(absl::StrFormat(
+            "Mesh face %zu references out-of-bounds vertex index %d "
+            "(vertex_count=%zu).",
+            i, face[corner], num_vertices));
+      }
+    }
+  }
+  return Mesh(std::move(vertices), std::move(faces));
 }
 
 bool IsDegenerateTriangle(const eigenmath::Vector3d& vertex0,
@@ -237,7 +256,7 @@ absl::StatusOr<Mesh> FromProto(const intrinsic_proto::geometry::Mesh& proto) {
     faces.emplace_back(face_matrix.row(i));
   }
 
-  return Mesh(std::move(vertices), std::move(faces));
+  return Mesh::Create(std::move(vertices), std::move(faces));
 }
 
 namespace {
@@ -293,7 +312,7 @@ absl::StatusOr<Mesh> FromProtoImpl(const ProtoT& proto) {
                        proto.faces(i + 2));
   }
 
-  return Mesh(std::move(vertices), std::move(faces));
+  return Mesh::Create(std::move(vertices), std::move(faces));
 }
 
 }  // namespace

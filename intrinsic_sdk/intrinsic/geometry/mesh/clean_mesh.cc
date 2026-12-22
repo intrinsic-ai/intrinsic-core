@@ -70,10 +70,10 @@ WeldedVertices WeldExactVertices(const Mesh& mesh) {
 
 // Removes vertices not referenced by any surviving face and remaps face
 // indices in first-appearance order.
-Mesh CompactVertices(const Mesh::VertexCollection& vertices,
-                     const Mesh::FaceCollection& faces) {
+absl::StatusOr<Mesh> CompactVertices(const Mesh::VertexCollection& vertices,
+                                     const Mesh::FaceCollection& faces) {
   if (faces.empty()) {
-    return {};
+    return Mesh();
   }
 
   Mesh::VertexCollection compacted_vertices;
@@ -98,7 +98,8 @@ Mesh CompactVertices(const Mesh::VertexCollection& vertices,
     const Mesh::IndexType vertex2 = map_vertex(face[2]);
     compacted_faces.emplace_back(vertex0, vertex1, vertex2);
   }
-  return {std::move(compacted_vertices), std::move(compacted_faces)};
+  return Mesh::Create(std::move(compacted_vertices),
+                      std::move(compacted_faces));
 }
 
 bool ShouldDropDegenerateFace(const Mesh::VertexCollection& vertices,
@@ -160,10 +161,6 @@ absl::StatusOr<Mesh> CleanMesh(const Mesh& mesh,
         absl::StrFormat("Mesh has %zu vertices, exceeding Mesh index limit.",
                         mesh.vertex_count()));
   }
-  if (!mesh.HasValidFaceIndices()) {
-    return absl::InvalidArgumentError(
-        "Mesh contains out-of-bounds face vertex indices.");
-  }
   if (!mesh.HasFiniteVertices()) {
     return absl::InvalidArgumentError(
         "Mesh contains non-finite vertex coordinates.");
@@ -184,10 +181,10 @@ absl::StatusOr<Mesh> CleanMesh(const Mesh& mesh,
     return CompactVertices(working_vertices, filtered_faces);
   }
   if (welded.has_value()) {
-    return Mesh(std::move(welded->vertices), std::move(filtered_faces));
+    return Mesh::Create(std::move(welded->vertices), std::move(filtered_faces));
   }
-  return Mesh(Mesh::VertexCollection(mesh.vertices()),
-              std::move(filtered_faces));
+  return Mesh::Create(Mesh::VertexCollection(mesh.vertices()),
+                      std::move(filtered_faces));
 }
 
 }  // namespace intrinsic::geo

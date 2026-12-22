@@ -17,6 +17,7 @@
 
 #include <optional>
 
+#include "absl/status/statusor.h"
 #include "intrinsic/geometry/mesh/mesh.h"
 
 namespace intrinsic::geo {
@@ -28,7 +29,7 @@ namespace intrinsic::geo {
 //    cluster (default to have the previously used behavior).
 // 2. Exact ('maybe_epsilon' = nullopt): only vertices being exactly equal are
 //    considered duplicates.
-Mesh RemoveDuplicateVerticesFromMesh(
+absl::StatusOr<Mesh> RemoveDuplicateVerticesFromMesh(
     const Mesh& mesh, std::optional<double> maybe_epsilon = 1e-6);
 
 }  // namespace intrinsic::geo

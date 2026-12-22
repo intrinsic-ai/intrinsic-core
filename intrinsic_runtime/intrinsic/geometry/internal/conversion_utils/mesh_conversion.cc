@@ -23,7 +23,6 @@
 #include "CGAL/Polygon_mesh_processing/repair_polygon_soup.h"
 #include "CGAL/Surface_mesh/Surface_mesh.h"
 #include "absl/container/flat_hash_map.h"
-#include "absl/log/check.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "intrinsic/geometry/internal/conversion_utils/to_epic.h"
@@ -98,9 +97,10 @@ EpicIndexedTriangleSet3 ToEpicIndexedTriangleSet3(const Mesh& mesh) {
   return indexed_triangle_set;
 }
 
-EpicIndexedTriangleSet3 ToEpicIndexedTriangleSet3(
+absl::StatusOr<EpicIndexedTriangleSet3> ToEpicIndexedTriangleSet3(
     const EpicSurfaceMesh3& surface_mesh) {
-  return ToEpicIndexedTriangleSet3(ToMesh(surface_mesh));
+  INTR_ASSIGN_OR_RETURN(Mesh mesh, ToMesh(surface_mesh));
+  return ToEpicIndexedTriangleSet3(mesh);
 }
 
 const CleanMeshOptions& CleanMeshOptions::Strict() {
@@ -191,8 +191,10 @@ EpicSurfaceMesh3 ToEpicSurfaceMesh3(const Mesh& mesh) {
   return ToEpicSurfaceMesh3(ToEpicIndexedTriangleSet3(mesh));
 }
 
-Mesh ToMesh(const EpicSurfaceMesh3& surface_mesh) {
-  CHECK(surface_mesh.is_valid());
+absl::StatusOr<Mesh> ToMesh(const EpicSurfaceMesh3& surface_mesh) {
+  if (!surface_mesh.is_valid()) {
+    return absl::InvalidArgumentError("Surface mesh is not valid.");
+  }
 
   Mesh::VertexCollection vertices;
   vertices.reserve(surface_mesh.number_of_vertices());
@@ -219,10 +221,10 @@ Mesh ToMesh(const EpicSurfaceMesh3& surface_mesh) {
     auto k = map_vdx[surface_mesh.target(he)];
     faces.emplace_back(i, j, k);
   }
-  return Mesh(std::move(vertices), std::move(faces));
+  return Mesh::Create(std::move(vertices), std::move(faces));
 }
 
-Mesh ToMesh(const EpicIndexedTriangleSet3& set) {
+absl::StatusOr<Mesh> ToMesh(const EpicIndexedTriangleSet3& set) {
   Mesh::VertexCollection vertices;
   vertices.reserve(set.points().size());
   for (const auto& p : set.points()) {
@@ -233,7 +235,7 @@ Mesh ToMesh(const EpicIndexedTriangleSet3& set) {
   for (const auto& triple : set.triples()) {
     faces.emplace_back(triple[0], triple[1], triple[2]);
   }
-  return Mesh(std::move(vertices), std::move(faces));
+  return Mesh::Create(std::move(vertices), std::move(faces));
 }
 
 }  // namespace intrinsic::geo

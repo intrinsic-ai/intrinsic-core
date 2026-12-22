@@ -26,6 +26,7 @@
 #include "assimp/vector3.h"
 #include "intrinsic/geometry/internal/mesh/concatenate_meshes.h"
 #include "intrinsic/geometry/mesh/mesh.h"
+#include "intrinsic/util/status/status_macros.h"
 
 namespace intrinsic::geo {
 
@@ -66,7 +67,9 @@ absl::StatusOr<Mesh> AiSceneToMesh(const aiScene& scene) {
           absl::MakeConstSpan(face.mIndices, face.mNumIndices);
       faces.emplace_back(indices[0], indices[1], indices[2]);
     }
-    meshes.emplace_back(std::move(vertices), std::move(faces));
+    INTR_ASSIGN_OR_RETURN(Mesh mesh,
+                          Mesh::Create(std::move(vertices), std::move(faces)));
+    meshes.push_back(std::move(mesh));
   }
 
   return ConcatenateMeshes(meshes);

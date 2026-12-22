@@ -15,6 +15,7 @@
 #ifndef INTRINSIC_GEOMETRY_INTERNAL_LEGACY_MESH_MEMOIZED_MESH_FROM_TRIANGLE_MESH_H_
 #define INTRINSIC_GEOMETRY_INTERNAL_LEGACY_MESH_MEMOIZED_MESH_FROM_TRIANGLE_MESH_H_
 
+#include "absl/status/statusor.h"
 #include "intrinsic/geometry/mesh/mesh.h"
 #include "intrinsic/geometry/shapes/triangle_mesh.h"
 #include "intrinsic/util/object_store/object_ref.h"
@@ -22,7 +23,8 @@
 namespace intrinsic::geo {
 
 // Memoizes a geometry triangle mesh into the object store (as mesh).
-ObjectRef<Mesh> MemoizedMeshFromTriangleMesh(const TriangleMesh& triangle_mesh);
+absl::StatusOr<ObjectRef<Mesh>> MemoizedMeshFromTriangleMesh(
+    const TriangleMesh& triangle_mesh);
 
 }  // namespace intrinsic::geo
 #endif  // INTRINSIC_GEOMETRY_INTERNAL_LEGACY_MESH_MEMOIZED_MESH_FROM_TRIANGLE_MESH_H_

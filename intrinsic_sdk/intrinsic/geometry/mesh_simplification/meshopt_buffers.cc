@@ -50,12 +50,6 @@ absl::StatusOr<MeshoptBuffers> ToMeshoptBuffers(const Mesh& mesh) {
   for (size_t i = 0; i < face_count; ++i) {
     const auto& f = mesh.face(i);
     for (int corner = 0; corner < 3; ++corner) {
-      if (f[corner] < 0 || static_cast<size_t>(f[corner]) >= vertex_count) {
-        return absl::InvalidArgumentError(absl::StrFormat(
-            "Mesh face %zu references out-of-bounds vertex index %d "
-            "(vertex_count=%zu).",
-            i, f[corner], vertex_count));
-      }
       buffers.indices[i * 3 + corner] = static_cast<uint32_t>(f[corner]);
     }
   }
@@ -63,7 +57,7 @@ absl::StatusOr<MeshoptBuffers> ToMeshoptBuffers(const Mesh& mesh) {
   return buffers;
 }
 
-Mesh FromMeshoptBuffers(const MeshoptBuffers& buffers) {
+absl::StatusOr<Mesh> FromMeshoptBuffers(const MeshoptBuffers& buffers) {
   const size_t vertex_count = buffers.vertex_positions.size() / 3;
   const size_t index_count = buffers.indices.size();
 
@@ -84,7 +78,7 @@ Mesh FromMeshoptBuffers(const MeshoptBuffers& buffers) {
                        static_cast<Mesh::IndexType>(buffers.indices[i + 2]));
   }
 
-  return Mesh(std::move(vertices), std::move(faces));
+  return Mesh::Create(std::move(vertices), std::move(faces));
 }
 
 }  // namespace intrinsic::geo

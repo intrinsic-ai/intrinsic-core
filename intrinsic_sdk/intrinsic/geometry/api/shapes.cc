@@ -101,8 +101,9 @@ absl::StatusOr<ExactGeometry> FromShapeBaseImpl(const ShapeBase& shape,
     }
     case ShapeType::TRIANGLE_MESH: {
       const auto& triangle_mesh = shape.get<TriangleMesh>();
-      return ExactGeometry{MemoizedMeshFromTriangleMesh(triangle_mesh),
-                           std::move(options)};
+      INTR_ASSIGN_OR_RETURN(ObjectRef<Mesh> mesh,
+                            MemoizedMeshFromTriangleMesh(triangle_mesh));
+      return ExactGeometry{std::move(mesh), std::move(options)};
     }
     case ShapeType::LINE_STRIP:
       ABSL_FALLTHROUGH_INTENDED;

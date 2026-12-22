@@ -14,6 +14,7 @@
 
 #include "intrinsic/geometry/internal/mesh/memoized_mesh_from_triangle_mesh.h"
 
+#include "absl/status/statusor.h"
 #include "intrinsic/geometry/internal/mesh/mesh_from_triangle_mesh.h"
 #include "intrinsic/geometry/internal/mesh/triangle_mesh_riegeli_coder.h"
 #include "intrinsic/geometry/mesh/mesh.h"
@@ -23,7 +24,7 @@
 
 namespace intrinsic::geo {
 
-ObjectRef<Mesh> MemoizedMeshFromTriangleMesh(
+absl::StatusOr<ObjectRef<Mesh>> MemoizedMeshFromTriangleMesh(
     const TriangleMesh& triangle_mesh) {
   auto func = [](const TriangleMesh& triangle_mesh) {
     return MeshFromTriangleMesh(triangle_mesh);

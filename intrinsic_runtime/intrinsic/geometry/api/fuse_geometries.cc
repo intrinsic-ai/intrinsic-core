@@ -88,7 +88,7 @@ absl::StatusOr<TransformedGeometry> FuseGeometries(
     }
   }
 
-  auto mesh = ConcatenateMeshes(meshes);
+  INTR_ASSIGN_OR_RETURN(auto mesh, ConcatenateMeshes(meshes));
   ExactGeometry fused_geo = ExactGeometry::CreateEmpty();
   if (are_primitive_shapes_valid) {
     INTR_ASSIGN_OR_RETURN(

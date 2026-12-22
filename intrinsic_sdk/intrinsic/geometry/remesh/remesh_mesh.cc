@@ -95,7 +95,7 @@ absl::StatusOr<RemeshMeshResult> RemeshMesh(
   Mesh normalized_mesh = mesh.Clone();
   normalized_mesh.Transform(normalized_t_mesh);
 
-  // Rejects non-finite coordinates and invalid face indices.
+  // Rejects non-finite coordinates or coordinates outside float range.
   INTR_ASSIGN_OR_RETURN(const MeshoptBuffers input_buffers,
                         ToMeshoptBuffers(normalized_mesh));
 
@@ -206,10 +206,11 @@ absl::StatusOr<RemeshMeshResult> RemeshMesh(
   compact_vertices.resize(compact_vertex_count * 3);
 
   const size_t remeshed_face_count = remapped_indices.size() / 3;
-  Mesh result_mesh = FromMeshoptBuffers(MeshoptBuffers{
-      .vertex_positions = std::move(compact_vertices),
-      .indices = std::move(remapped_indices),
-  });
+  INTR_ASSIGN_OR_RETURN(Mesh result_mesh,
+                        FromMeshoptBuffers(MeshoptBuffers{
+                            .vertex_positions = std::move(compact_vertices),
+                            .indices = std::move(remapped_indices),
+                        }));
   result_mesh.Transform(normalized_t_mesh.inverse());
 
   return RemeshMeshResult{

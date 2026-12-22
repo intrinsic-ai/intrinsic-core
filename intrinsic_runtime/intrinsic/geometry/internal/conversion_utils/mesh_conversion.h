@@ -27,15 +27,16 @@ inline const EpicSurfaceMesh3& ToEpicSurfaceMesh3(
 }
 
 // Converts an EpicSurfaceMesh3 to EpicIndexedTriangleSet3.
-EpicIndexedTriangleSet3 ToEpicIndexedTriangleSet3(
+absl::StatusOr<EpicIndexedTriangleSet3> ToEpicIndexedTriangleSet3(
     const EpicSurfaceMesh3& surface_mesh);
 // Converts a Mesh to EpicIndexedTriangleSet3.
 EpicIndexedTriangleSet3 ToEpicIndexedTriangleSet3(const Mesh& mesh);
 
 // Converts an EpicSurfaceMesh3 to Mesh.
-Mesh ToMesh(const EpicSurfaceMesh3& surface_mesh);
+absl::StatusOr<Mesh> ToMesh(const EpicSurfaceMesh3& surface_mesh);
 // Converts an EpicIndexedTriangleSet3 to Mesh.
-Mesh ToMesh(const EpicIndexedTriangleSet3& indexed_triangle_set);
+absl::StatusOr<Mesh> ToMesh(
+    const EpicIndexedTriangleSet3& indexed_triangle_set);
 
 // Converts a Mesh to EpicSurfaceMesh3.
 EpicSurfaceMesh3 ToEpicSurfaceMesh3(const Mesh& mesh);

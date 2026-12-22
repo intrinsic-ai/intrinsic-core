@@ -15,13 +15,14 @@
 #ifndef INTRINSIC_GEOMETRY_INTERNAL_LEGACY_MESH_MESH_FROM_TRIANGLE_MESH_H_
 #define INTRINSIC_GEOMETRY_INTERNAL_LEGACY_MESH_MESH_FROM_TRIANGLE_MESH_H_
 
+#include "absl/status/statusor.h"
 #include "intrinsic/geometry/mesh/mesh.h"
 #include "intrinsic/geometry/shapes/triangle_mesh.h"
 
 namespace intrinsic::geo {
 
 // Creates a mesh from a geometry triangle mesh.
-Mesh MeshFromTriangleMesh(const TriangleMesh& triangle_mesh);
+absl::StatusOr<Mesh> MeshFromTriangleMesh(const TriangleMesh& triangle_mesh);
 
 }  // namespace intrinsic::geo
 #endif  // INTRINSIC_GEOMETRY_INTERNAL_LEGACY_MESH_MESH_FROM_TRIANGLE_MESH_H_

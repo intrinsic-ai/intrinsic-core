@@ -44,14 +44,14 @@ constexpr double kTetrahedronCentroidDivisor = 4.0;
 
 }  // namespace
 
-bool IsClosedMesh(const Mesh& mesh) {
-  if (mesh.empty() || mesh.vertex_count() < kMinClosedMeshVertices ||
-      !mesh.HasValidFaceIndices()) {
+absl::StatusOr<bool> IsClosedMesh(const Mesh& mesh) {
+  if (mesh.empty() || mesh.vertex_count() < kMinClosedMeshVertices) {
     return false;
   }
 
-  const Mesh deduped =
-      RemoveDuplicateVerticesFromMesh(mesh, /*maybe_epsilon=*/std::nullopt);
+  INTR_ASSIGN_OR_RETURN(
+      const Mesh deduped,
+      RemoveDuplicateVerticesFromMesh(mesh, /*maybe_epsilon=*/std::nullopt));
   if (deduped.empty() || deduped.vertex_count() < kMinClosedMeshVertices) {
     return false;
   }
@@ -80,10 +80,6 @@ absl::StatusOr<MeshVolumeProperties> ComputeMeshVolumeProperties(
     const Mesh& mesh) {
   if (mesh.empty()) {
     return MeshVolumeProperties{};
-  }
-  if (!mesh.HasValidFaceIndices()) {
-    return absl::InvalidArgumentError(
-        "Mesh contains out-of-bounds face index.");
   }
 
   // Shift vertices relative to an arbitrary reference point to preserve

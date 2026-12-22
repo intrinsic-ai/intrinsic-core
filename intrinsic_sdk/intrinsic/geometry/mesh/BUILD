@@ -83,6 +83,7 @@ cc_library(
         "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings:str_format",
         "@abseil-cpp//absl/types:span",
         "@intrinsic_apis//intrinsic/geometry/proto:mesh_cc_proto",
         "@intrinsic_apis//intrinsic/geometry/proto:triangle_mesh_cc_proto",

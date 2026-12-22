@@ -28,6 +28,7 @@
 #include "absl/status/statusor.h"
 #include "intrinsic/eigenmath/types.h"
 #include "intrinsic/geometry/mesh/mesh.h"
+#include "intrinsic/util/status/status_macros.h"
 
 namespace intrinsic::geo {
 
@@ -42,7 +43,7 @@ void CreateSphericalVertex(int i, int j, int N, double radius, int nb_cap_rings,
       radius * std::cos(phi) * std::sin(theta), radius * std::sin(phi));
 }
 
-Mesh CreateBaseOctahedron() {
+absl::StatusOr<Mesh> CreateBaseOctahedron() {
   constexpr int n = 0;
   constexpr int s = 1;
   constexpr int a = 2;
@@ -60,10 +61,10 @@ Mesh CreateBaseOctahedron() {
 
   Mesh::FaceCollection faces = {{n, b, a}, {n, c, b}, {n, d, c}, {n, a, d},
                                 {s, a, b}, {s, b, c}, {s, c, d}, {s, d, a}};
-  return Mesh(std::move(vertices), std::move(faces));
+  return Mesh::Create(std::move(vertices), std::move(faces));
 }
 
-Mesh SubdivideLinearOneIteration(const Mesh& mesh) {
+absl::StatusOr<Mesh> SubdivideLinearOneIteration(const Mesh& mesh) {
   const Mesh::FaceCollection& old_faces = mesh.faces();
   Mesh::VertexCollection vertices = mesh.vertices();
   vertices.reserve(vertices.size() + old_faces.size() * 2);
@@ -102,22 +103,23 @@ Mesh SubdivideLinearOneIteration(const Mesh& mesh) {
     new_faces.emplace_back(v2, m20, m12);
     new_faces.emplace_back(m01, m12, m20);
   }
-  return Mesh(std::move(vertices), std::move(new_faces));
+  return Mesh::Create(std::move(vertices), std::move(new_faces));
 }
 
-Mesh ProjectToUnitSphere(Mesh&& mesh) {
+absl::StatusOr<Mesh> ProjectToUnitSphere(Mesh&& mesh) {
   Mesh::VertexCollection vertices = std::move(mesh).vertices();
   for (auto& v : vertices) {
     v.normalize();
   }
-  return Mesh(std::move(vertices), std::move(mesh).faces());
+  return Mesh::Create(std::move(vertices), std::move(mesh).faces());
 }
 
-Mesh CreateUnitSphereOctahedron(int recursion_level) {
-  Mesh octahedron = CreateBaseOctahedron();
+absl::StatusOr<Mesh> CreateUnitSphereOctahedron(int recursion_level) {
+  INTR_ASSIGN_OR_RETURN(Mesh octahedron, CreateBaseOctahedron());
   for (int level = 0; level < recursion_level; ++level) {
-    octahedron = SubdivideLinearOneIteration(octahedron);
-    octahedron = ProjectToUnitSphere(std::move(octahedron));
+    INTR_ASSIGN_OR_RETURN(octahedron, SubdivideLinearOneIteration(octahedron));
+    INTR_ASSIGN_OR_RETURN(octahedron,
+                          ProjectToUnitSphere(std::move(octahedron)));
   }
   return octahedron;
 }
@@ -125,7 +127,8 @@ Mesh CreateUnitSphereOctahedron(int recursion_level) {
 }  // namespace
 
 // Interface implementation
-Mesh CreateCylinder(const int N, const double radius, const double length) {
+absl::StatusOr<Mesh> CreateCylinder(const int N, const double radius,
+                                    const double length) {
   CHECK(N >= 3) << "N should be at least 3 to approximate a cylinder.";
 
   Mesh::VertexCollection vertices(2 * N);
@@ -152,10 +155,11 @@ Mesh CreateCylinder(const int N, const double radius, const double length) {
     faces.emplace_back(next_i, N + i, N + next_i);
   }
 
-  return Mesh(std::move(vertices), std::move(faces));
+  return Mesh::Create(std::move(vertices), std::move(faces));
 }
 
-Mesh CreateCapsule(int resolution, double radius, double height) {
+absl::StatusOr<Mesh> CreateCapsule(int resolution, double radius,
+                                   double height) {
   CHECK_GE(resolution, 0) << "Resolution must be non-negative.";
   CHECK_LE(resolution, 28) << "Resolution must be less than or equal to 28 in "
                               "the current implementation.";
@@ -269,16 +273,21 @@ Mesh CreateCapsule(int resolution, double radius, double height) {
   d = 2 * nb_cap_rings * N;
   faces[index + 1] << a, d, c;
 
-  return Mesh{vertices, faces};
+  return Mesh::Create(std::move(vertices), std::move(faces));
 }
 
-Mesh CreateSphere(int recursion_level, double radius) {
+absl::StatusOr<Mesh> CreateSphere(int recursion_level, double radius) {
   return CreateEllipsoid(recursion_level, radius, radius, radius);
 }
 
-Mesh CreateEllipsoid(int recursion_level, double radius_x, double radius_y,
-                     double radius_z) {
-  Mesh ellipsoid = CreateUnitSphereOctahedron(recursion_level);
+absl::StatusOr<Mesh> CreateEllipsoid(int recursion_level, double radius_x,
+                                     double radius_y, double radius_z) {
+  if (!std::isfinite(radius_x) || !std::isfinite(radius_y) ||
+      !std::isfinite(radius_z)) {
+    return absl::InvalidArgumentError("Ellipsoid radii must be finite.");
+  }
+  INTR_ASSIGN_OR_RETURN(Mesh ellipsoid,
+                        CreateUnitSphereOctahedron(recursion_level));
 
   eigenmath::Vector3d radius_scaling;
   radius_scaling << radius_x, radius_y, radius_z;
@@ -286,7 +295,7 @@ Mesh CreateEllipsoid(int recursion_level, double radius_x, double radius_y,
   return ellipsoid;
 }
 
-Mesh CreateCuboid(const Eigen::Vector3d& half_edge) {
+absl::StatusOr<Mesh> CreateCuboid(const Eigen::Vector3d& half_edge) {
   Mesh::VertexCollection vertices;
 
   const double& x = half_edge(0);
@@ -321,10 +330,11 @@ Mesh CreateCuboid(const Eigen::Vector3d& half_edge) {
     return faces;
   }();
 
-  return Mesh(std::move(vertices), Mesh::FaceCollection(*faces));
+  return Mesh::Create(std::move(vertices), Mesh::FaceCollection(*faces));
 }
 
-Mesh CreatePartialCuboid(const Eigen::Vector3d& half_edge, uint8_t sides) {
+absl::StatusOr<Mesh> CreatePartialCuboid(const Eigen::Vector3d& half_edge,
+                                         uint8_t sides) {
   Mesh::VertexCollection vertices;
   Mesh::FaceCollection faces;
 
@@ -384,7 +394,7 @@ Mesh CreatePartialCuboid(const Eigen::Vector3d& half_edge, uint8_t sides) {
   CHECK(((sides & (1 << 6)) == 0) && ((sides & (1 << 7))) == 0)
       << "Illegal bits set on sides mask. Only bits 0-5 are legal.";
 
-  return Mesh(std::move(vertices), std::move(faces));
+  return Mesh::Create(std::move(vertices), std::move(faces));
 }
 
 absl::StatusOr<Mesh> CreateFrustumMesh(double x_angle, double y_angle,
@@ -465,6 +475,6 @@ absl::StatusOr<Mesh> CreateFrustumMesh(double x_angle, double y_angle,
   faces.emplace_back(1, 6, 2);
   faces.emplace_back(1, 5, 6);
 
-  return Mesh(std::move(vertices), std::move(faces));
+  return Mesh::Create(std::move(vertices), std::move(faces));
 }
 }  // namespace intrinsic::geo

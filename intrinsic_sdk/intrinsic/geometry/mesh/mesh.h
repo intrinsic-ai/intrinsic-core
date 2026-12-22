@@ -48,10 +48,11 @@ class Mesh {
 
   Mesh() = default;
 
-  Mesh(const VertexCollection& vertices, const FaceCollection& faces)
-      : vertices_(vertices), faces_(faces) {}
-  Mesh(VertexCollection&& vertices, FaceCollection&& faces)
-      : vertices_(std::move(vertices)), faces_(std::move(faces)) {}
+  // Returns a mesh with `vertices` and `faces`, or an error if any vertex has
+  // non-finite coordinates or any face references a vertex index outside
+  // [0, vertices.size()).
+  static absl::StatusOr<Mesh> Create(VertexCollection vertices,
+                                     FaceCollection faces);
 
   // Allow move construct/assign
   Mesh(Mesh&& other) noexcept;
@@ -90,10 +91,6 @@ class Mesh {
   // Returns true if every vertex has finite (non-NaN, non-Inf) coordinates.
   bool HasFiniteVertices() const;
 
-  // Returns true if every face references vertex indices in
-  // [0, vertex_count()).
-  bool HasValidFaceIndices() const;
-
   // Returns all faces as triangles.
   inline std::vector<Triangle> ExtractTriangles() const {
     std::vector<Triangle> result;
@@ -124,6 +121,11 @@ class Mesh {
   Mesh& Scale(const eigenmath::Vector3d& scaling);
 
  private:
+  Mesh(const VertexCollection& vertices, const FaceCollection& faces)
+      : vertices_(vertices), faces_(faces) {}
+  Mesh(VertexCollection&& vertices, FaceCollection&& faces)
+      : vertices_(std::move(vertices)), faces_(std::move(faces)) {}
+
   // Vertices
   VertexCollection vertices_;
 

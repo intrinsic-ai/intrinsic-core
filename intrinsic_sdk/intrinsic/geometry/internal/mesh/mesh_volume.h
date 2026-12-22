@@ -31,10 +31,10 @@ struct MeshVolumeProperties {
   eigenmath::Vector3d volumetric_centroid = eigenmath::Vector3d::Zero();
 };
 
-// Returns true if `mesh` is valid, non-empty, closed, and a consistently
-// oriented edge-manifold (pinch vertices touching at a single vertex are
-// allowed).
-[[nodiscard]] bool IsClosedMesh(const Mesh& mesh);
+// Returns true if `mesh` is non-empty, closed, and a consistently oriented
+// edge-manifold (pinch vertices touching at a single vertex are allowed).
+// Returns `absl::InvalidArgumentError` if `mesh` has non-finite vertices.
+absl::StatusOr<bool> IsClosedMesh(const Mesh& mesh);
 
 // Returns the signed volume and volumetric centroid of a valid `mesh`, or zero
 // properties if `mesh` is empty or has near-zero volume.

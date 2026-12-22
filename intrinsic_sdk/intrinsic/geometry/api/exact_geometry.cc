@@ -53,13 +53,17 @@ namespace {
 absl::StatusOr<ObjectRef<Mesh>> MeshFromBlueShape(
     const std::vector<TransformedPrimitiveShapePtr>& shapes) {
   INTR_ASSIGN_OR_RETURN(auto mesh, MeshFromPrimitives(shapes));
-  return DeDuplicate(RemoveDuplicateVerticesFromMesh(*mesh, std::nullopt));
+  INTR_ASSIGN_OR_RETURN(Mesh deduped,
+                        RemoveDuplicateVerticesFromMesh(*mesh, std::nullopt));
+  return DeDuplicate(std::move(deduped));
 }
 
 ObjectRef<Mesh> MeshFromBlueShapeOrDie(const ShapeBase& shape) {
   ASSIGN_OR_DIE(auto mesh, MeshFromPrimitive(shape));
   // TODO(stoyang): Maybe make RemoveDuplicateVerticesFromMesh take by value?
-  return DeDuplicate(RemoveDuplicateVerticesFromMesh(mesh, std::nullopt));
+  ASSIGN_OR_DIE(Mesh deduped,
+                RemoveDuplicateVerticesFromMesh(mesh, std::nullopt));
+  return DeDuplicate(std::move(deduped));
 }
 
 absl::Status ValidatePrimitiveShapes(

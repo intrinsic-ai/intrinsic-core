@@ -34,14 +34,15 @@ struct MeshoptBuffers {
 // uint32_t triangle indices for meshoptimizer.
 //
 // Returns kInvalidArgument if any vertex coordinate is non-finite or outside
-// the finite float range, or if any face references a negative or
-// out-of-bounds vertex index, since these cannot be represented safely in the
+// the finite float range, since these cannot be represented safely in the
 // meshoptimizer buffers.
 absl::StatusOr<MeshoptBuffers> ToMeshoptBuffers(const Mesh& mesh);
 
 // Converts flat float vertex coordinates and uint32_t triangle indices from
-// meshoptimizer back to a double-precision Mesh.
-Mesh FromMeshoptBuffers(const MeshoptBuffers& buffers);
+// meshoptimizer back to a double-precision Mesh. Returns kInvalidArgument if
+// any vertex has non-finite coordinates or any face references a vertex index
+// outside [0, vertex_count).
+absl::StatusOr<Mesh> FromMeshoptBuffers(const MeshoptBuffers& buffers);
 
 }  // namespace intrinsic::geo
 

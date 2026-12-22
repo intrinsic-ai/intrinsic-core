@@ -19,11 +19,14 @@
 #include <functional>
 #include <optional>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 #include "absl/log/check.h"
+#include "absl/status/statusor.h"
 #include "intrinsic/geometry/internal/mesh/remove_duplicate_vertices_from_mesh.h"
 #include "intrinsic/geometry/mesh/mesh.h"
+#include "intrinsic/util/status/status_macros.h"
 
 namespace intrinsic::geo {
 
@@ -38,7 +41,7 @@ size_t ComputeHash(const std::vector<T>& values) {
 
 }  // namespace
 
-Mesh ConcatenateMeshes(const std::vector<Mesh>& meshes) {
+absl::StatusOr<Mesh> ConcatenateMeshes(const std::vector<Mesh>& meshes) {
   std::vector<const Mesh*> mesh_references;
   mesh_references.reserve(meshes.size());
   for (const auto& mesh : meshes) {
@@ -72,15 +75,18 @@ Mesh ConcatenateMeshes(const std::vector<Mesh>& meshes) {
   return ConcatenateMeshes(mesh_references);
 }
 
-Mesh ConcatenateMeshes(const std::vector<const Mesh*>& meshes) {
+absl::StatusOr<Mesh> ConcatenateMeshes(const std::vector<const Mesh*>& meshes) {
   if (meshes.empty()) {
-    return {};
+    return Mesh();
   }
   CHECK(meshes[0] != nullptr) << "mesh at index 0 is NULL";
-  Mesh result = RemoveDuplicateVerticesFromMesh(*meshes[0], std::nullopt);
+  INTR_ASSIGN_OR_RETURN(
+      Mesh result, RemoveDuplicateVerticesFromMesh(*meshes[0], std::nullopt));
   for (size_t i = 1; i < meshes.size(); ++i) {
     CHECK(meshes[i] != nullptr) << "mesh at index " << i << " is NULL";
-    result.Append(RemoveDuplicateVerticesFromMesh(*meshes[i], std::nullopt));
+    INTR_ASSIGN_OR_RETURN(Mesh deduped, RemoveDuplicateVerticesFromMesh(
+                                            *meshes[i], std::nullopt));
+    result.Append(std::move(deduped));
   }
   return result;
 }

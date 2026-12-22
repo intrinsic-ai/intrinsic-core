@@ -100,13 +100,13 @@ absl::StatusOr<Mesh> FromCoacdMesh(const coacd::Mesh& coacd_mesh) {
   for (const std::array<int, 3>& tri : coacd_mesh.indices) {
     faces.emplace_back(tri[0], tri[1], tri[2]);
   }
-  Mesh result(std::move(vertices), std::move(faces));
-  if (!result.HasFiniteVertices()) {
-    return absl::InternalError("CoACD produced non-finite vertex coordinates.");
-  }
-  if (!result.HasValidFaceIndices()) {
-    return absl::InternalError(
-        "CoACD produced out-of-bounds face vertex indices.");
+  // Remap Mesh::Create's InvalidArgumentError to InternalError since the
+  // invalid geometry came from CoACD's output rather than caller input.
+  absl::StatusOr<Mesh> result =
+      Mesh::Create(std::move(vertices), std::move(faces));
+  if (!result.ok()) {
+    return absl::InternalError(absl::StrFormat(
+        "CoACD produced an invalid mesh: %s", result.status().message()));
   }
   return result;
 }

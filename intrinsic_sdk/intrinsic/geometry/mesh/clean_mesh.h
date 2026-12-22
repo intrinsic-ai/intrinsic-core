@@ -45,9 +45,8 @@ struct MeshCleaningOptions {
 
 // Validates and cleans a triangle soup `mesh` without CGAL.
 //
-// Returns `absl::InvalidArgumentError` if `mesh` has non-finite vertices,
-// out-of-bounds face indices, or more vertices than `Mesh::IndexType` can
-// address.
+// Returns `absl::InvalidArgumentError` if `mesh` has non-finite vertices or
+// more vertices than `Mesh::IndexType` can address.
 absl::StatusOr<Mesh> CleanMesh(const Mesh& mesh,
                                const MeshCleaningOptions& options = {});
 

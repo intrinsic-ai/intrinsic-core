@@ -98,18 +98,15 @@ absl::StatusOr<MeshStats> ComputeMeshStatsImpl(const Mesh& mesh,
   if (mesh.empty()) {
     return MeshStats();
   }
-  if (!mesh.HasValidFaceIndices()) {
-    return absl::InvalidArgumentError(
-        "Mesh contains out-of-bounds vertex index.");
-  }
 
-  const Mesh deduped =
-      RemoveDuplicateVerticesFromMesh(mesh, /*maybe_epsilon=*/std::nullopt);
+  INTR_ASSIGN_OR_RETURN(
+      const Mesh deduped,
+      RemoveDuplicateVerticesFromMesh(mesh, /*maybe_epsilon=*/std::nullopt));
   if (deduped.empty()) {
     return MeshStats();
   }
 
-  const bool closed = IsClosedMesh(deduped);
+  INTR_ASSIGN_OR_RETURN(const bool closed, IsClosedMesh(deduped));
   const eigenmath::Vector3d vertex_centroid = ComputeVertexCentroid(deduped);
   eigenmath::Vector3d volumetric_centroid = eigenmath::Vector3d::Zero();
   double volume = 0.0;

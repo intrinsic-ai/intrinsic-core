@@ -122,7 +122,8 @@ absl::StatusOr<std::unique_ptr<const Mesh>> MeshFromPrimitives(
     meshes.push_back(std::move(new_mesh));
   }
 
-  return std::make_unique<const Mesh>(ConcatenateMeshes(meshes));
+  INTR_ASSIGN_OR_RETURN(Mesh concatenated, ConcatenateMeshes(meshes));
+  return std::make_unique<const Mesh>(std::move(concatenated));
 }
 
 absl::StatusOr<std::unique_ptr<const Mesh>> MeshFromPrimitives(
@@ -138,7 +139,8 @@ absl::StatusOr<std::unique_ptr<const Mesh>> MeshFromPrimitives(
     meshes.push_back(std::move(new_mesh));
   }
 
-  return std::make_unique<const Mesh>(ConcatenateMeshes(meshes));
+  INTR_ASSIGN_OR_RETURN(Mesh concatenated, ConcatenateMeshes(meshes));
+  return std::make_unique<const Mesh>(std::move(concatenated));
 }
 
 }  // namespace intrinsic::geo

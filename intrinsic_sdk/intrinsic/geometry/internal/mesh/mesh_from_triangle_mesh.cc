@@ -18,12 +18,13 @@
 #include <utility>
 #include <vector>
 
+#include "absl/status/statusor.h"
 #include "intrinsic/geometry/mesh/mesh.h"
 #include "intrinsic/geometry/shapes/triangle_mesh.h"
 
 namespace intrinsic::geo {
 
-Mesh MeshFromTriangleMesh(const TriangleMesh& triangle_mesh) {
+absl::StatusOr<Mesh> MeshFromTriangleMesh(const TriangleMesh& triangle_mesh) {
   const auto& tm_vertices = triangle_mesh.getVertices();
   const auto& tm_triangles = triangle_mesh.getTriangles();
 
@@ -39,7 +40,7 @@ Mesh MeshFromTriangleMesh(const TriangleMesh& triangle_mesh) {
     }
   }
 
-  return {std::move(vertices), std::move(faces)};
+  return Mesh::Create(std::move(vertices), std::move(faces));
 }
 
 }  // namespace intrinsic::geo
