@@ -18,14 +18,12 @@
 #include <ostream>
 #include <string>
 
-#include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "intrinsic/world/proto/acl_spec.pb.h"
 
 namespace intrinsic {
 
-// Represents access permissions/restrictions for enforcement on a WorldEntity
-// type.
+// Represents read/write access permissions for an entity in a WorldACLSpec.
 class WorldEntityACLSpec {
  public:
   explicit WorldEntityACLSpec(bool can_read, bool can_write);
@@ -55,12 +53,6 @@ class WorldEntityACLSpec {
 
   // Returns true if the current and given spec are not equivalent.
   bool operator!=(const WorldEntityACLSpec& other) const;
-
-  // Returns Ok if this spec is actually compatible with the given narrower
-  // spec. Compatible in this case means that the narrow spec gives less
-  // permissions than the current spec and does not provide any specs that are
-  // not present in the existing one.
-  absl::Status CanNarrowTo(const WorldEntityACLSpec& narrow_spec) const;
 
   // Returns true if the given spec does not conflict with this spec. For
   // example only one spec can have a write permission while they can both share

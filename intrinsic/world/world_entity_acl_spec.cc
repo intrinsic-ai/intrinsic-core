@@ -17,7 +17,6 @@
 #include <ostream>
 #include <string>
 
-#include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
 #include "intrinsic/world/proto/acl_spec.pb.h"
@@ -63,21 +62,6 @@ bool WorldEntityACLSpec::operator==(const WorldEntityACLSpec& other) const {
 
 bool WorldEntityACLSpec::operator!=(const WorldEntityACLSpec& other) const {
   return !(*this == other);
-}
-
-absl::Status WorldEntityACLSpec::CanNarrowTo(
-    const WorldEntityACLSpec& narrow_spec) const {
-  if (!can_write_ && narrow_spec.CanWriteEntityData()) {
-    return absl::PermissionDeniedError(
-        "Cannot provide write access to the entity when it does not currently "
-        "have write access.");
-  } else if (!can_read_ && narrow_spec.CanReadEntityData()) {
-    return absl::PermissionDeniedError(
-        "Cannot provide read access to the entity when it does not currently "
-        "have read access.");
-  }
-
-  return absl::OkStatus();
 }
 
 bool WorldEntityACLSpec::IsCompatible(const WorldEntityACLSpec& other) const {

@@ -80,16 +80,10 @@ class WorldACLSpec {
   // itself to allow chaining calls.
   WorldACLSpec& SetAccessFor(EntityId entity_id, WorldEntityACLSpec acl);
 
-  // Removes any previously set specs for the given entity.
-  WorldACLSpec& ClearAccessFor(const WorldHashSet<EntityId>& entity_ids);
-
   // Returns the WorldEntityACLSpec for the given entity, or the default acl if
   // there wasn't one previous set specifically for the given entity id. Returns
   // itself to allow chaining calls.
   const WorldEntityACLSpec& GetSpecForEntityId(EntityId entity_id) const;
-
-  // Returns true if the given entity has a non default spec.
-  bool HasSpecForEntityId(EntityId entity_id) const;
 
   // Returns the set of entities that have specified ACLs.
   WorldHashSet<EntityId> GetAllSpecifiedEntities() const;

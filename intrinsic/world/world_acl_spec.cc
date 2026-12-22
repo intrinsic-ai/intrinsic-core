@@ -90,14 +90,6 @@ WorldACLSpec& WorldACLSpec::SetAccessFor(EntityId entity_id,
   return *this;
 }
 
-WorldACLSpec& WorldACLSpec::ClearAccessFor(
-    const WorldHashSet<EntityId>& entity_ids) {
-  for (const auto& entity_id : entity_ids) {
-    entity_acls_.erase(entity_id);
-  }
-  return *this;
-}
-
 const WorldEntityACLSpec& WorldACLSpec::GetSpecForEntityId(
     EntityId entity_id) const {
   if (!entity_acls_.contains(entity_id)) {
@@ -105,10 +97,6 @@ const WorldEntityACLSpec& WorldACLSpec::GetSpecForEntityId(
   }
 
   return entity_acls_.at(entity_id);
-}
-
-bool WorldACLSpec::HasSpecForEntityId(EntityId entity_id) const {
-  return entity_acls_.contains(entity_id);
 }
 
 WorldHashSet<EntityId> WorldACLSpec::GetAllSpecifiedEntities() const {

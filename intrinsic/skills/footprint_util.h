@@ -31,10 +31,10 @@ namespace intrinsic {
 // Returns an instance of the Footprint proto that locks the universe.
 const intrinsic_proto::skills::Footprint& LockTheUniverseFootprint();
 
-// Converts a Footprint proto to a WorldACLSpec for use with a World object.
+// Converts a Footprint proto to a WorldACLSpec for compatibility checking.
 // Processes explicit entity and object reservations (and lock_the_universe) to
-// establish read/write access control on world entities. Volume reservations do
-// not synthesize entity ACLs and are deconflicted geometrically in
+// compute read/write entity reservations. Volume reservations do not synthesize
+// entity ACLs and are deconflicted geometrically in
 // `AreFootprintsCompatible()`.
 absl::StatusOr<WorldACLSpec> ToWorldACLSpec(
     const World& world, const intrinsic_proto::skills::Footprint& footprint,

@@ -177,7 +177,6 @@ cc_library(
     hdrs = ["world_entity_acl_spec.h"],
     deps = [
         "//intrinsic_runtime/intrinsic/world/proto:acl_spec_cc_proto",
-        "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
     ],
