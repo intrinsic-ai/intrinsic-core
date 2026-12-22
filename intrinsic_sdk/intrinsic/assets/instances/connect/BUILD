@@ -31,6 +31,19 @@ go_library(
 )
 
 cc_library(
+    name = "channel_factory_cc",
+    srcs = ["channel_factory.cc"],
+    hdrs = ["channel_factory.h"],
+    visibility = ["//intrinsic:public_api_users"],
+    deps = [
+        ":connect_cc",
+        "@abseil-cpp//absl/status:statusor",
+        "@com_github_grpc_grpc//:grpc++",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:grpc_connection_cc_proto",
+    ],
+)
+
+cc_library(
     name = "connect_cc",
     srcs = ["connect.cc"],
     hdrs = ["connect.h"],

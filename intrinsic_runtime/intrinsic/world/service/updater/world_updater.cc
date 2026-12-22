@@ -41,25 +41,32 @@
 #include "absl/synchronization/notification.h"
 #include "absl/time/clock.h"
 #include "absl/time/time.h"
+#include "google/protobuf/any.pb.h"
 #include "google/protobuf/util/time_util.h"
+#include "grpcpp/channel.h"
+#include "grpcpp/client_context.h"
 #include "grpcpp/server_context.h"
 #include "grpcpp/support/status.h"
+#include "intrinsic/assets/instances/connect/channel_factory.h"
+#include "intrinsic/assets/proto/v1/asset_instances.grpc.pb.h"
+#include "intrinsic/assets/proto/v1/asset_instances.pb.h"
+#include "intrinsic/assets/proto/v1/grpc_connection.pb.h"
+#include "intrinsic/connect/cc/grpc/channel.h"
 #include "intrinsic/icon/cc_client/client.h"
 #include "intrinsic/icon/common/topic_names.h"
-#include "intrinsic/icon/equipment/channel_factory.h"
-#include "intrinsic/icon/equipment/equipment_utils.h"
-#include "intrinsic/icon/equipment/icon_equipment.pb.h"
+#include "intrinsic/icon/control/parts/proto/v1/realtime_part_config.pb.h"
 #include "intrinsic/icon/proto/part_status.pb.h"
+#include "intrinsic/icon/server/config/icon_main_config.pb.h"
+#include "intrinsic/icon/server/config/realtime_control_config.pb.h"
 #include "intrinsic/logging/proto/log_item.pb.h"
 #include "intrinsic/math/proto_conversion.h"
 #include "intrinsic/math/tf2_convert_intrinsic.h"
 #include "intrinsic/platform/pubsub/pubsub.h"
-#include "intrinsic/resources/client/resource_registry_client_interface.h"
-#include "intrinsic/resources/proto/resource_registry.pb.h"
-#include "intrinsic/skills/cc/skill_utils.h"
 #include "intrinsic/stats/metrics_utils.h"
+#include "intrinsic/util/grpc/channel.h"
 #include "intrinsic/util/proto_time.h"
 #include "intrinsic/util/status/ret_check.h"
+#include "intrinsic/util/status/status_conversion_grpc.h"
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/util/status/status_macros_grpc.h"
 #include "intrinsic/util/thread/thread.h"
@@ -143,6 +150,21 @@ opentelemetry::metrics::Counter<uint64_t>& AcceptedSampleCount() {
 }
 
 constexpr absl::string_view kResourceNameKey = "resource_name";
+constexpr absl::Duration kAssetInstancesRpcTimeout = absl::Seconds(60);
+constexpr absl::string_view kIconApiGrpcInterface =
+    "grpc://intrinsic_proto.icon.v1.IconApi";
+
+const google::protobuf::Any* GetServiceConfig(
+    const intrinsic_proto::assets::v1::AssetInstance& instance) {
+  if (instance.config().has_service()) {
+    return &instance.config().service().service_config();
+  }
+  if (instance.config().has_hardware_device() &&
+      instance.config().hardware_device().has_service()) {
+    return &instance.config().hardware_device().service().service_config();
+  }
+  return nullptr;
+}
 
 void RegisterMetrics() {
   static absl::once_flag called;
@@ -224,9 +246,9 @@ absl::StatusOr<std::unique_ptr<WorldUpdater>> WorldUpdater::Create(
     return absl::InvalidArgumentError(
         "Options.tf_echo_guard must be provided.");
   }
-  if (options.resource_registry_client == nullptr) {
+  if (options.asset_instances_reader_stub == nullptr) {
     return absl::InvalidArgumentError(
-        "Options.resource_registry_client must be provided.");
+        "Options.asset_instances_reader_stub must be provided.");
   }
   if (options.icon_channel_factory == nullptr) {
     return absl::InvalidArgumentError(
@@ -252,7 +274,7 @@ absl::StatusOr<std::unique_ptr<WorldUpdater>> WorldUpdater::Create(
       Thread([updater = updater.get()]() { updater->UpdateWorld(); });
 
   updater->reconfigure_thread_ = Thread([updater = updater.get()]() {
-    updater->ReconfigureFromResourceRegistry();
+    updater->ReconfigureFromAssetInstances();
   });
 
   updater->subscription_monitor_ = Thread([updater = updater.get()]() {
@@ -284,7 +306,7 @@ WorldUpdater::WorldUpdater(Options options)
     : belief_world_id_(std::move(options.belief_world_id)),
       sim_world_id_(std::move(options.sim_world_id)),
       world_storage_(options.world_storage),
-      resource_registry_client_(options.resource_registry_client),
+      asset_instances_reader_stub_(options.asset_instances_reader_stub),
       icon_channel_factory_(options.icon_channel_factory),
       paused_(false),
       tf_echo_guard_(options.tf_echo_guard),
@@ -988,16 +1010,16 @@ void WorldUpdater::UpdateWorld() {
   }
 }
 
-void WorldUpdater::ReconfigureFromResourceRegistry() {
+void WorldUpdater::ReconfigureFromAssetInstances() {
   while (!stop_.HasBeenNotified()) {
-    absl::Status reconfigure_status = ReconfigureFromResourceRegistryOnce();
+    absl::Status reconfigure_status = ReconfigureFromAssetInstancesOnce();
     LOG_IF(ERROR, !reconfigure_status.ok())
         << "Failed to reconfigure: " << reconfigure_status.message();
     stop_.WaitForNotificationWithTimeout(reconfigure_interval_);
   }
 }
 
-absl::Status WorldUpdater::ReconfigureFromResourceRegistryOnce() {
+absl::Status WorldUpdater::ReconfigureFromAssetInstancesOnce() {
   // This function is not reentrant, and can trigger data loss if called from
   // >1 thread concurrently. We serialize access here with a mutex that must
   // be free on every call.
@@ -1019,43 +1041,65 @@ absl::Status WorldUpdater::ReconfigureFromResourceRegistryOnce() {
 }
 
 absl::Status WorldUpdater::ReconfigureRobotSubscriptions() {
-  auto selector =
-      icon::Icon2ResourceSelectorBuilder().WithPositionControlledPart().Build();
-  intrinsic_proto::resources::ListResourceInstanceRequest::StrictFilter filter;
-  *filter.mutable_capability_names() = selector.capability_names();
-  auto matching_resources = resource_registry_client_->ListResources(filter);
-
-  if (!matching_resources.ok() &&
-      absl::IsNotFound(matching_resources.status())) {
-    // No matching equipment
-    return absl::OkStatus();
-  }
-  INTR_RETURN_IF_ERROR(matching_resources.status());
+  std::vector<intrinsic_proto::assets::v1::AssetInstance> icon_instances;
+  std::string next_page_token;
+  do {
+    grpc::ClientContext context;
+    context.set_deadline(
+        absl::ToChronoTime(absl::Now() + kAssetInstancesRpcTimeout));
+    intrinsic_proto::assets::v1::ListAssetInstancesRequest request;
+    request.set_view(intrinsic_proto::assets::v1::ASSET_INSTANCE_VIEW_DETAIL);
+    request.add_strict_filters()->mutable_fulfills()->add_requires_(
+        std::string(kIconApiGrpcInterface));
+    if (!next_page_token.empty()) {
+      request.set_page_token(next_page_token);
+    }
+    intrinsic_proto::assets::v1::ListAssetInstancesResponse response;
+    absl::Status status =
+        ToAbslStatus(asset_instances_reader_stub_->ListAssetInstances(
+            &context, request, &response));
+    if (absl::IsNotFound(status)) {
+      return absl::OkStatus();
+    }
+    INTR_RETURN_IF_ERROR(status);
+    for (const auto& instance : response.asset_instances()) {
+      icon_instances.push_back(instance);
+    }
+    next_page_token = response.next_page_token();
+  } while (!next_page_token.empty());
 
   auto register_subscription =
       [this](const absl::string_view part_name,
              const absl::string_view object_name,
-             const intrinsic_proto::resources::ResourceHandle& handle) {
+             const intrinsic_proto::assets::v1::AssetInstance& instance) {
         intrinsic_proto::world::IconRobotSubscriptionConfig sub_cfg;
 
         sub_cfg.set_part_name(part_name);
-        sub_cfg.set_equipment_name(handle.name());
+        sub_cfg.set_equipment_name(instance.name());
         if (!object_name.empty()) {
           sub_cfg.set_object_name(object_name);
         } else {
           LOG(ERROR) << "No dedicated kinematics model found for " << part_name
-                     << ". Using " << handle.name();
-          sub_cfg.set_object_name(handle.name());
+                     << ". Using " << instance.name();
+          sub_cfg.set_object_name(instance.name());
         }
-        sub_cfg.set_robot_id(handle.name());
+        sub_cfg.set_robot_id(instance.name());
 
         absl::Status add_subscription_status = [&]() -> absl::Status {
-          INTR_ASSIGN_OR_RETURN(auto connection_config,
-                                skills::GetConnectionParamsFromHandle(handle));
-          INTR_ASSIGN_OR_RETURN(auto channel,
-                                icon_channel_factory_->MakeChannel(
-                                    connection_config, absl::Seconds(1)));
-          icon::Client client(channel);
+          if (!instance.details().has_service() ||
+              !instance.details().service().has_grpc_connection()) {
+            return absl::InvalidArgumentError(
+                absl::StrCat("Asset instance \"", instance.name(),
+                             "\" does not specify gRPC connection info"));
+          }
+          INTR_ASSIGN_OR_RETURN(
+              std::shared_ptr<grpc::Channel> grpc_channel,
+              icon_channel_factory_->Connect(
+                  instance.details().service().grpc_connection()));
+          INTR_RETURN_IF_ERROR(
+              connect::WaitForChannelReady(grpc_channel, absl::Seconds(1)));
+          icon::Client client(
+              std::make_shared<Channel>(std::move(grpc_channel)));
           INTR_ASSIGN_OR_RETURN(auto icon_config, client.GetConfig());
           sub_cfg.set_robot_id(icon_config.GetServerName());
           LOG(INFO) << "Overrode name with " << icon_config.GetServerName();
@@ -1081,20 +1125,37 @@ absl::Status WorldUpdater::ReconfigureRobotSubscriptions() {
         }
       };
 
-  for (const intrinsic_proto::resources::ResourceInstance& resource :
-       *matching_resources) {
-    constexpr const std::string_view position_key = "Icon2PositionPart";
-    const intrinsic_proto::resources::ResourceHandle& handle =
-        resource.resource_handle();
-    auto resource_data = handle.resource_data().at(position_key);
-
-    intrinsic_proto::icon::Icon2PositionPart part;
-    if (!resource_data.contents().UnpackTo(&part)) {
-      return absl::InvalidArgumentError("Failed to unpack resource data.");
+  for (const intrinsic_proto::assets::v1::AssetInstance& instance :
+       icon_instances) {
+    const google::protobuf::Any* service_config = GetServiceConfig(instance);
+    intrinsic_proto::icon::IconMainConfig icon_main_config;
+    if (service_config == nullptr ||
+        !service_config->UnpackTo(&icon_main_config)) {
+      LOG_EVERY_N_SEC(WARNING, 10)
+          << "Skipping ICON asset instance '" << instance.name()
+          << "' without an unpackable IconMainConfig.";
+      continue;
     }
 
-    // register every individual arm part
-    for (const auto& [part_name, object_name] : part.object_names()) {
+    const absl::flat_hash_set<std::string> disabled_parts(
+        icon_main_config.deactivated_hardware_configuration()
+            .part_names()
+            .begin(),
+        icon_main_config.deactivated_hardware_configuration()
+            .part_names()
+            .end());
+
+    // Register every individual active arm part.
+    for (const auto& [part_name, part_config] :
+         icon_main_config.realtime_control_config().parts_by_name()) {
+      if (disabled_parts.contains(part_name) ||
+          part_config.part_type_name() != "HalArmPart") {
+        continue;
+      }
+      const std::string& object_name =
+          part_config.hardware_resource_name().empty()
+              ? instance.name()
+              : part_config.hardware_resource_name();
       bool part_sub_exists = false;
       {
         absl::ReaderMutexLock l(subscriptions_mu_);
@@ -1102,32 +1163,43 @@ absl::Status WorldUpdater::ReconfigureRobotSubscriptions() {
             robot_subscriptions_.begin(), robot_subscriptions_.end(),
             [&](const std::unique_ptr<RobotSubscription>& sub) {
               return sub->part_name == part_name &&
-                     sub->resource_name == handle.name();
+                     sub->resource_name == instance.name();
             });
       }
       if (part_sub_exists) {
         continue;
       }
-      register_subscription(part_name, object_name, handle);
+      register_subscription(part_name, object_name, instance);
     }
   }
   return absl::OkStatus();
 }
 
 absl::Status WorldUpdater::ReconfigureJointStateSubscriptions() {
-  intrinsic_proto::resources::ListResourceInstanceRequest::StrictFilter filter;
-  auto matching_resources = resource_registry_client_->ListResources(filter);
-
-  if (!matching_resources.ok() &&
-      absl::IsNotFound(matching_resources.status())) {
-    return absl::OkStatus();
-  }
-  INTR_RETURN_IF_ERROR(matching_resources.status());
-
   absl::flat_hash_set<std::string> active_resource_names;
-  for (const auto& resource : *matching_resources) {
-    active_resource_names.insert(resource.name());
-  }
+  std::string next_page_token;
+  do {
+    grpc::ClientContext context;
+    context.set_deadline(
+        absl::ToChronoTime(absl::Now() + kAssetInstancesRpcTimeout));
+    intrinsic_proto::assets::v1::ListAssetInstancesRequest request;
+    request.set_view(intrinsic_proto::assets::v1::ASSET_INSTANCE_VIEW_BASIC);
+    if (!next_page_token.empty()) {
+      request.set_page_token(next_page_token);
+    }
+    intrinsic_proto::assets::v1::ListAssetInstancesResponse response;
+    absl::Status status =
+        ToAbslStatus(asset_instances_reader_stub_->ListAssetInstances(
+            &context, request, &response));
+    if (absl::IsNotFound(status)) {
+      return absl::OkStatus();
+    }
+    INTR_RETURN_IF_ERROR(status);
+    for (const auto& instance : response.asset_instances()) {
+      active_resource_names.insert(instance.name());
+    }
+    next_page_token = response.next_page_token();
+  } while (!next_page_token.empty());
 
   {
     absl::MutexLock l(subscriptions_mu_);

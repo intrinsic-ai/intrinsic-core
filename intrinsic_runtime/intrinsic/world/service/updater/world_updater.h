@@ -34,13 +34,13 @@
 #include "absl/time/time.h"
 #include "grpcpp/server_context.h"
 #include "grpcpp/support/status.h"
-#include "intrinsic/icon/equipment/channel_factory.h"
+#include "intrinsic/assets/instances/connect/channel_factory.h"
+#include "intrinsic/assets/proto/v1/asset_instances.grpc.pb.h"
 #include "intrinsic/icon/utils/async_buffer.h"
 #include "intrinsic/logging/proto/log_item.pb.h"
 #include "intrinsic/math/proto/transform_stamped.pb.h"
 #include "intrinsic/platform/pubsub/pubsub.h"
 #include "intrinsic/platform/pubsub/subscription.h"
-#include "intrinsic/resources/client/resource_registry_client_interface.h"
 #include "intrinsic/util/thread/thread.h"
 #include "intrinsic/world/objects/object_world.h"
 #include "intrinsic/world/proto/v1/pubsub_world_updates.pb.h"
@@ -59,14 +59,15 @@ class WorldUpdater : public intrinsic_proto::world::WorldUpdater::Service {
   struct Options {
     Options(std::string belief_world_id, std::string sim_world_id,
             WorldStorage& world_storage,
-            resources::ResourceRegistryClientInterface* absl_nonnull
-                resource_registry_client,
-            icon::ChannelFactory* absl_nonnull icon_channel_factory,
+            intrinsic_proto::assets::v1::AssetInstancesReader::
+                StubInterface* absl_nonnull asset_instances_reader_stub,
+            assets::instances::connect::ChannelFactory* absl_nonnull
+                icon_channel_factory,
             TfEchoGuardSubscriberInterface* absl_nonnull tf_echo_guard)
         : belief_world_id(std::move(belief_world_id)),
           sim_world_id(std::move(sim_world_id)),
           world_storage(world_storage),
-          resource_registry_client(resource_registry_client),
+          asset_instances_reader_stub(asset_instances_reader_stub),
           icon_channel_factory(icon_channel_factory),
           tf_echo_guard(tf_echo_guard) {}
 
@@ -77,8 +78,9 @@ class WorldUpdater : public intrinsic_proto::world::WorldUpdater::Service {
     // coded option.
     std::string sim_world_id;
     WorldStorage& world_storage;
-    resources::ResourceRegistryClientInterface* resource_registry_client;
-    icon::ChannelFactory* icon_channel_factory;
+    intrinsic_proto::assets::v1::AssetInstancesReader::StubInterface*
+        asset_instances_reader_stub;
+    assets::instances::connect::ChannelFactory* icon_channel_factory;
     TfEchoGuardSubscriberInterface* tf_echo_guard;
     absl::Duration reconfigure_interval = absl::Seconds(3);
     absl::Duration idle_subscription_timeout = absl::Seconds(3);
@@ -96,9 +98,9 @@ class WorldUpdater : public intrinsic_proto::world::WorldUpdater::Service {
 
   void Shutdown();
 
-  void ReconfigureFromResourceRegistry() ABSL_LOCKS_EXCLUDED(subscriptions_mu_);
+  void ReconfigureFromAssetInstances() ABSL_LOCKS_EXCLUDED(subscriptions_mu_);
 
-  absl::Status ReconfigureFromResourceRegistryOnce()
+  absl::Status ReconfigureFromAssetInstancesOnce()
       ABSL_LOCKS_EXCLUDED(subscriptions_mu_);
 
   absl::Status AddTfSubscription() ABSL_LOCKS_EXCLUDED(subscriptions_mu_);
@@ -208,9 +210,10 @@ class WorldUpdater : public intrinsic_proto::world::WorldUpdater::Service {
 
   WorldStorage& world_storage_;
 
-  resources::ResourceRegistryClientInterface* resource_registry_client_;
+  intrinsic_proto::assets::v1::AssetInstancesReader::StubInterface*
+      asset_instances_reader_stub_;
 
-  icon::ChannelFactory* icon_channel_factory_;
+  assets::instances::connect::ChannelFactory* icon_channel_factory_;
 
   absl::Mutex paused_mu_;
   bool paused_ ABSL_GUARDED_BY(paused_mu_);
