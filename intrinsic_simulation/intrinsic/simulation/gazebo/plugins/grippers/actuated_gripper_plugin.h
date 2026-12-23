@@ -86,6 +86,8 @@ class ActuatedGripperPlugin final : public ::gz::sim::System,
 
   double GetPositionFromPercentage(double percentage) const;
   double GetPositionFromCommand(const PinchGripperCommand& command) const;
+  bool IsOpening(double requested_position) const
+      ABSL_EXCLUSIVE_LOCKS_REQUIRED(command_mutex_);
 
   absl::Status LoadSDF(sdf::Element* LoadSDF,
                        const EntityComponentManager& ecm);
@@ -222,8 +224,12 @@ class ActuatedGripperPlugin final : public ::gz::sim::System,
       explicit_gpio_command_ ABSL_GUARDED_BY(command_mutex_);
   double desired_position_ ABSL_GUARDED_BY(command_mutex_) = 0.0;
 
-  // Set during PostUpdate() and cleared when a new command is received.
+  // Set during PostUpdate(), except while holding for release, and cleared when
+  // a new command is received.
   std::optional<double> last_command_position_;
+  // Set in PreUpdate() while the jaws are held until the fixed joint is
+  // released.
+  bool holding_for_release_ ABSL_GUARDED_BY(command_mutex_) = false;
   // Captured in PreUpdate() (before physics moves the jaws) or PostUpdate()
   // and cleared when a new command is received or completes.
   std::optional<double> command_start_position_ ABSL_GUARDED_BY(command_mutex_);
