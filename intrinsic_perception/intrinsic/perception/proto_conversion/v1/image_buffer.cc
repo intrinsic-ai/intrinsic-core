@@ -997,6 +997,27 @@ CreateImageFromUnencodedExternalBuffer(
       });
 }
 
+template <typename ExpectedTrait, typename OutputTrait>
+absl::Status ValidateDecodedCvMat(const cv::Mat& cv_image) {
+  constexpr int kExpectedType =
+      intrinsic::perception::details::OpenCvTraits<ExpectedTrait>::kCvMatType;
+  if (cv_image.type() != kExpectedType) {
+    return absl::InvalidArgumentError(
+        absl::StrCat("Decoded image cv::Mat type mismatch: got ",
+                     cv_image.type(), ", expected ", kExpectedType));
+  }
+  if (cv_image.cols <= 0 || cv_image.rows <= 0) {
+    return absl::InvalidArgumentError("Invalid decoded image dimensions");
+  }
+  const uint64_t area = static_cast<uint64_t>(cv_image.cols) *
+                        static_cast<uint64_t>(cv_image.rows);
+  if (area > static_cast<uint64_t>(std::numeric_limits<int32_t>::max()) /
+                 sizeof(typename OutputTrait::PixelType)) {
+    return absl::InvalidArgumentError("Decoded image dimensions overflow");
+  }
+  return absl::OkStatus();
+}
+
 template <typename ImageTrait>
 absl::StatusOr<intrinsic::perception::Image<ImageTrait>>
 DecodeEncodedImageFromSpan(const ImageBuffer& image_buffer,
@@ -1009,17 +1030,29 @@ DecodeEncodedImageFromSpan(const ImageBuffer& image_buffer,
   }
   // WebP only supports 3 channels, so we need to convert it to gray on the fly.
   // TODO: b/417927632 - Use sandboxed imdecode.
-  cv::Mat image = cv::imdecode(
-      {raw_data.data(), static_cast<int>(raw_data.size())},
-      image_buffer.encoding() == ENCODING_WEBP && ImageTrait::kNumChannels == 1
-          ? cv::IMREAD_GRAYSCALE
-          : cv::IMREAD_UNCHANGED);
+  cv::Mat image;
+  INTR_RETURN_IF_ERROR(intrinsic::perception::TryCatchCvFunction(
+      [&]() {
+        image =
+            cv::imdecode({raw_data.data(), static_cast<int>(raw_data.size())},
+                         image_buffer.encoding() == ENCODING_WEBP &&
+                                 ImageTrait::kNumChannels == 1
+                             ? cv::IMREAD_GRAYSCALE
+                             : cv::IMREAD_UNCHANGED);
+      },
+      absl::StatusCode::kInvalidArgument));
   if (image.empty()) {
     return absl::InvalidArgumentError("Couldn't decode image from buffer");
   }
+  using DecodedTrait = std::conditional_t<
+      std::same_as<ImageTrait, intrinsic::perception::Normal32f>,
+      intrinsic::perception::Rgb8u, ImageTrait>;
+  INTR_RETURN_IF_ERROR((ValidateDecodedCvMat<DecodedTrait, ImageTrait>(image)));
   if (image.channels() == 3) {
     cv::Mat image_rgb;
-    cv::cvtColor(image, image_rgb, cv::COLOR_BGR2RGB);
+    INTR_RETURN_IF_ERROR(intrinsic::perception::TryCatchCvFunction(
+        [&]() { cv::cvtColor(image, image_rgb, cv::COLOR_BGR2RGB); },
+        absl::StatusCode::kInvalidArgument));
 
     if constexpr (std::same_as<ImageTrait, intrinsic::perception::Normal32f>) {
       if (image_buffer.encoding() != ENCODING_WEBP &&
