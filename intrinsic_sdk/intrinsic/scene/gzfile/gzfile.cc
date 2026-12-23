@@ -444,13 +444,13 @@ absl::Status GZFile::OpenImpl(int flags) {
   return absl::OkStatus();
 }
 
-absl::StatusOr<std::unique_ptr<GZFile>> GZFile::Open(absl::string_view path) {
-  auto gzfile = std::unique_ptr<GZFile>(new GZFile(path));
-  INTR_RETURN_IF_ERROR(gzfile->OpenImpl(/*flags=*/0))
-      << " while opening " << path;
+namespace {
 
+// Returns an error if the file version, which is stored in the archive comment,
+// is missing or unsupported.
+absl::Status CheckFileVersion(zip_t* archive) {
   int clen = 0;
-  const char* cmt = zip_get_archive_comment(gzfile->archive_, &clen, 0);
+  const char* cmt = zip_get_archive_comment(archive, &clen, 0);
   if (clen == 0) {
     return absl::InternalError("Missing file version");
   }
@@ -461,6 +461,21 @@ absl::StatusOr<std::unique_ptr<GZFile>> GZFile::Open(absl::string_view path) {
   if (file_version != kCurrentVersion) {
     return absl::OutOfRangeError(
         absl::StrCat("Unsupported header version: ", file_version));
+  }
+  return absl::OkStatus();
+}
+
+}  // namespace
+
+absl::StatusOr<std::unique_ptr<GZFile>> GZFile::Open(absl::string_view path) {
+  auto gzfile = std::unique_ptr<GZFile>(new GZFile(path));
+  INTR_RETURN_IF_ERROR(gzfile->OpenImpl(/*flags=*/0))
+      << " while opening " << path;
+
+  if (absl::Status status = CheckFileVersion(gzfile->archive_); !status.ok()) {
+    // Closing the archive would overwrite its version with kCurrentVersion.
+    gzfile->Discard();
+    return status;
   }
 
   return gzfile;
