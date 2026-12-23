@@ -93,6 +93,7 @@
 #include "intrinsic/world/component/physics_component.h"
 #include "intrinsic/world/component/ppr_component.h"
 #include "intrinsic/world/component/simulation_component.h"
+#include "intrinsic/world/conversion/object_world_to_proto.h"
 #include "intrinsic/world/conversion/world_from_object_proto.h"
 #include "intrinsic/world/entity.h"
 #include "intrinsic/world/entity_id.h"

@@ -128,6 +128,7 @@ cc_library(
         "//intrinsic/world/collision:collision_checker_utils",
         "//intrinsic/world/collision:collision_context_cc_proto",
         "//intrinsic/world/collision/util:make_collision_settings",
+        "//intrinsic/world/conversion:object_world_to_proto",
         "//intrinsic/world/conversion:world_from_object_proto",
         "//intrinsic/world/objects:footprint_object_utils",
         "//intrinsic/world/objects:lazy_object_view",

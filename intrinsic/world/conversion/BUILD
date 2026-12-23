@@ -19,6 +19,43 @@ package(default_visibility = [
 ])
 
 cc_library(
+    name = "object_world_to_proto",
+    srcs = ["object_world_to_proto.cc"],
+    hdrs = ["object_world_to_proto.h"],
+    deps = [
+        "//intrinsic/world",
+        "//intrinsic/world:entity",
+        "//intrinsic/world/component:attachment_component",
+        "//intrinsic/world/component:ppr_component",
+        "//intrinsic/world/component:simulation_component",
+        "//intrinsic/world/objects:object_world",
+        "//intrinsic/world/objects:object_world_creation_utils",
+        "//intrinsic_control/intrinsic/icon/proto:cart_space_conversion",
+        "//intrinsic_kinematics/intrinsic/kinematics/types:joint_limits_xd",
+        "//intrinsic_runtime/intrinsic/world/proto:ppr_component_cc_proto",
+        "//intrinsic_sdk/intrinsic/eigenmath",
+        "//intrinsic_sdk/intrinsic/math:pose3",
+        "//intrinsic_sdk/intrinsic/math:proto_conversion",
+        "//intrinsic_sdk/intrinsic/util:eigen",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "//intrinsic_sdk/intrinsic/world:entity_id",
+        "//intrinsic_sdk/intrinsic/world/component:geometry_component",
+        "//intrinsic_sdk/intrinsic/world/component:kinematics_component",
+        "//intrinsic_sdk/intrinsic/world/component:physics_component",
+        "//intrinsic_sdk/intrinsic/world/component:sensor_component",
+        "//intrinsic_sdk/intrinsic/world/hashing",
+        "//intrinsic_sdk/intrinsic/world/objects:object_world_ids",
+        "//intrinsic_sdk/intrinsic/world/proto:object_world_service_cc_proto",
+        "//intrinsic_sdk/intrinsic/world/robot_payload",
+        "@abseil-cpp//absl/log:check",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings:string_view",
+        "@intrinsic_apis//intrinsic/world/proto:object_world_refs_cc_proto",
+    ],
+)
+
+cc_library(
     name = "world_from_object_proto",
     srcs = ["world_from_object_proto.cc"],
     hdrs = ["world_from_object_proto.h"],
