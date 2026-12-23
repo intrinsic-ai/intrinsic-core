@@ -15,6 +15,7 @@
 #include "intrinsic/perception/core/conversion.h"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 
 #include "intrinsic/perception/core/image_traits.h"
@@ -38,6 +39,9 @@ Image<Gray8u> ConvertGeneric32fToGray8uImage(const Image<Generic32f>& input) {
   float min_gray_value = std::numeric_limits<float>::max();
   float max_gray_value = std::numeric_limits<float>::lowest();
   for (const auto& pixel : input) {
+    if (!std::isfinite(pixel)) {
+      continue;
+    }
     min_gray_value = std::min(pixel, min_gray_value);
     max_gray_value = std::max(pixel, max_gray_value);
   }
@@ -49,14 +53,19 @@ Image<Gray8u> ConvertGeneric32fToGray8uImage(const Image<Generic32f>& input) {
     min_gray_value = 0.0f;
     max_gray_value = 1.0f;
   }
-  return Transform<Gray8u>(input, [min_gray_value, max_gray_value](
-                                      const Generic32f::PixelType& pix) {
-    const int grayvalue_in_0_255_range = std::clamp(
-        static_cast<int>(0.5f + 255.0f * (pix - min_gray_value) /
-                                    (max_gray_value - min_gray_value)),
-        0, 255);
-    return Gray8u::PixelType(grayvalue_in_0_255_range);
-  });
+  // Preserve float rounding unless multiplying the range by 255 can overflow.
+  auto convert = [&input](auto minimum, auto range) {
+    return Transform<Gray8u>(
+        input, [minimum, range](const Generic32f::PixelType& pix) {
+          const auto gray = 0.5f + 255.0f * (pix - minimum) / range;
+          return Gray8u::PixelType(std::fmin(std::fmax(gray, 0.0f), 255.0f));
+        });
+  };
+  const double range = static_cast<double>(max_gray_value) - min_gray_value;
+  if (range > std::numeric_limits<float>::max() / 255.0) {
+    return convert(static_cast<double>(min_gray_value), range);
+  }
+  return convert(min_gray_value, max_gray_value - min_gray_value);
 }
 
 Image<Rgb8u> ConvertGray8uToRgb8uImage(const Image<Gray8u>& input) {
