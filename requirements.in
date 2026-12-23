@@ -145,6 +145,7 @@ pydantic==2.12.5
 pygltflib==1.16.4
 pyOpenSSL==25.1.0
 pyopengl==3.1.4
+pypdfium2==5.15.2
 pyrender @ https://us-central1-python.pkg.dev/intrinsic-mirror/intrinsic-public-python/pyrender/pyrender-0.1.46-py3-none-any.whl # TODO(b/455502017) Remove.
 pyink==25.12.0
 python-dateutil==2.9.0.post0
