@@ -97,6 +97,38 @@ enum RobotType {
   IRB_1300_10_115 = 2;
 }
 
+// Digital IO signals of the robot controller that are exposed as ICON
+// hardware interfaces. Inputs are advertised as `digital_inputs`, outputs as
+// `digital_outputs` (commands) and `digital_output_state` (actual levels).
+message DigitalIoConfig {
+  // How signal values are exchanged with the controller.
+  enum Transport {
+    TRANSPORT_UNSPECIFIED = 0;
+    // Robot Web Services, from a non-realtime worker thread.
+    RWS = 1;
+    // The EGM RAPID data channel, synchronized with the EGM stream.
+    EGM = 2;
+  }
+  Transport transport = 1;
+  // Names of digital input (DI) signals on the controller. The order defines
+  // the order in the `digital_inputs` interface. ICON's ADIO part and its
+  // skills address bits by index, not by this name: reordering this list
+  // silently changes which physical signal a given index drives. Give the
+  // ICON ADIO part's `export_name` a new version/hash whenever this list
+  // changes, so a process built against the old order fails loudly (block
+  // not found) instead of silently driving the wrong signal.
+  repeated string input_signals = 2;
+  // Names of digital output (DO) signals on the controller. The order defines
+  // the order in the `digital_outputs` and `digital_output_state` interfaces.
+  // Same reorder caveat as `input_signals` above.
+  repeated string output_signals = 3;
+  // EGM transport: time [ms] after which an unacknowledged frame is re-sent.
+  // Defaults to 200.
+  optional uint32 ack_timeout_ms = 4;
+  // Period [ms] at which input values are refreshed. Defaults to 20.
+  optional uint32 input_refresh_ms = 5;
+}
+
 message AbbConfig {
   // Number of degrees of freedom. Defaults to 6 if not specified.
   // Note: only 6 dofs are currently supported, so if you set this value to
@@ -155,6 +187,11 @@ message AbbConfig {
     DefaultAdvancedControl default_advanced_control = 12;
     CustomAdvancedControl custom_advanced_control = 13;
   }
+
+  // Digital IO signals to expose. If unset, or if no signals are listed, no
+  // IO interfaces are advertised. The total number of input and output signals
+  // is limited to 37.
+  optional DigitalIoConfig digital_io = 15;
 
   reserved 4, 5, 8, 9;
 }
