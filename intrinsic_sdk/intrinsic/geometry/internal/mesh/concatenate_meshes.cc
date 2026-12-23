@@ -22,8 +22,9 @@
 #include <utility>
 #include <vector>
 
-#include "absl/log/check.h"
+#include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/str_cat.h"
 #include "intrinsic/geometry/internal/mesh/remove_duplicate_vertices_from_mesh.h"
 #include "intrinsic/geometry/mesh/mesh.h"
 #include "intrinsic/util/status/status_macros.h"
@@ -76,17 +77,21 @@ absl::StatusOr<Mesh> ConcatenateMeshes(const std::vector<Mesh>& meshes) {
 }
 
 absl::StatusOr<Mesh> ConcatenateMeshes(const std::vector<const Mesh*>& meshes) {
-  if (meshes.empty()) {
-    return Mesh();
+  for (size_t i = 0; i < meshes.size(); ++i) {
+    if (meshes[i] == nullptr) {
+      return absl::InvalidArgumentError(
+          absl::StrCat("Mesh at index ", i, " is null."));
+    }
   }
-  CHECK(meshes[0] != nullptr) << "mesh at index 0 is NULL";
-  INTR_ASSIGN_OR_RETURN(
-      Mesh result, RemoveDuplicateVerticesFromMesh(*meshes[0], std::nullopt));
-  for (size_t i = 1; i < meshes.size(); ++i) {
-    CHECK(meshes[i] != nullptr) << "mesh at index " << i << " is NULL";
+  Mesh result;
+  for (size_t i = 0; i < meshes.size(); ++i) {
     INTR_ASSIGN_OR_RETURN(Mesh deduped, RemoveDuplicateVerticesFromMesh(
                                             *meshes[i], std::nullopt));
-    result.Append(std::move(deduped));
+    if (i == 0) {
+      result = std::move(deduped);
+    } else {
+      result.Append(deduped);
+    }
   }
   return result;
 }
