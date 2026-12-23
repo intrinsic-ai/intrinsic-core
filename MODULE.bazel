@@ -620,7 +620,7 @@ bazel_dep(name = "opengl-registry", version = "0.0.0-20250707", repo_name = "ope
 bazel_dep(name = "openmesh", version = "11.0")  
 bazel_dep(name = "opentelemetry-cpp", version = "1.29.0", repo_name = "io_opentelemetry_cpp")  
 bazel_dep(name = "opentelemetry-proto", version = "1.8.0", repo_name = "opentelemetry_proto")  
-bazel_dep(name = "openusd", version = "25.11.bcr.3")
+bazel_dep(name = "openusd", version = "26.11.1")
 bazel_dep(name = "or-tools", version = "9.15", repo_name = "or_tools")
 bazel_dep(name = "osqp-cpp", version = "0.0.0-20231004-4343373.bcr.2")  
 bazel_dep(name = "pcl", version = "1.15.1.bcr.4", repo_name = "com_github_pcl")  
