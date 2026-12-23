@@ -599,7 +599,7 @@ bazel_dep(name = "libmodbus", version = "3.1.12")
 bazel_dep(name = "libxml2-go", version = "0.0.0-20250331-c934e3f.bcr.2")
 bazel_dep(name = "libxml2", version = "2.15.4")
 bazel_dep(name = "libyuv", version = "1787")  
-bazel_dep(name = "libzip", version = "1.12.1")
+bazel_dep(name = "libzip", version = "1.12.1.bcr.1")
 bazel_dep(name = "libzmq", version = "4.3.5.bcr.7")  
 
 # Bump m4 past 1.4.21.bcr.4 (from rules_foreign_cc) for rules_cc_autoconf 0.35.0 compatibility.
