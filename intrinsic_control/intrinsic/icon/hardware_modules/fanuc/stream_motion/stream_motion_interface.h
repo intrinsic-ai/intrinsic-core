@@ -68,6 +68,7 @@ struct GeneralizedStatus {
   // of the auto-clamping Stream Motion protocol.
   std::optional<std::array<float, 3>> end_effector_force{};
   std::optional<std::array<float, 3>> end_effector_torque{};
+  std::optional<ForceSensorType> force_sensor_type{};
 };
 
 // Interface for sending commands to the robot.
@@ -170,6 +171,15 @@ class StreamMotionClientInterface {
   // Initializes the I/O configuration. This must be called before starting the
   // communication with the controller.
   virtual absl::Status InitializeIos() { return absl::OkStatus(); }
+
+  // Sends ForceSensorConfigurationSetPacket (packet 205) to select or reset the
+  // controller force/torque sensor while Stream Motion is active.
+  virtual intrinsic::icon::RealtimeStatus ConfigureForceSensor(
+      ForceSensorType sensor_type,
+      ForceSensorReset reset = ForceSensorReset::kDoNothing)
+      INTRINSIC_CHECK_REALTIME_SAFE {
+    return intrinsic::icon::OkStatus();
+  }
 
   // Start the communication with the robot.
   virtual intrinsic::icon::RealtimeStatus StartCommunication()

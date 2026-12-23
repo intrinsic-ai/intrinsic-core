@@ -53,6 +53,13 @@ class AutoClampingProtocolStreamMotionClient
   // therefore to be called before calling `StartCommunication` may be called.
   absl::Status InitializeIos() override INTRINSIC_NON_REALTIME_ONLY;
 
+  // Sends ForceSensorConfigurationSetPacket (packet 205) to select or reset the
+  // controller force/torque sensor while Stream Motion is active.
+  intrinsic::icon::RealtimeStatus ConfigureForceSensor(
+      ForceSensorType sensor_type,
+      ForceSensorReset reset = ForceSensorReset::kDoNothing) override
+      INTRINSIC_CHECK_REALTIME_SAFE;
+
   intrinsic::icon::RealtimeStatus StartCommunication() override
       INTRINSIC_CHECK_REALTIME_SAFE;
 
