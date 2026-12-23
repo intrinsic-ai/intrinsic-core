@@ -17,7 +17,6 @@
 #include <algorithm>
 #include <cstddef>
 #include <functional>
-#include <optional>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -25,7 +24,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
-#include "intrinsic/geometry/internal/mesh/remove_duplicate_vertices_from_mesh.h"
+#include "intrinsic/geometry/mesh/clean_mesh.h"
 #include "intrinsic/geometry/mesh/mesh.h"
 #include "intrinsic/util/status/status_macros.h"
 
@@ -85,12 +84,12 @@ absl::StatusOr<Mesh> ConcatenateMeshes(const std::vector<const Mesh*>& meshes) {
   }
   Mesh result;
   for (size_t i = 0; i < meshes.size(); ++i) {
-    INTR_ASSIGN_OR_RETURN(Mesh deduped, RemoveDuplicateVerticesFromMesh(
-                                            *meshes[i], std::nullopt));
+    INTR_ASSIGN_OR_RETURN(
+        Mesh welded, CleanMesh(*meshes[i], MeshCleaningOptions::WeldOnly()));
     if (i == 0) {
-      result = std::move(deduped);
+      result = std::move(welded);
     } else {
-      result.Append(deduped);
+      result.Append(welded);
     }
   }
   return result;

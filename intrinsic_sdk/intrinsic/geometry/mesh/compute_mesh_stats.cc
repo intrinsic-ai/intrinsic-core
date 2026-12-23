@@ -17,7 +17,6 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
-#include <optional>
 #include <utility>
 
 #include "absl/log/log.h"
@@ -28,7 +27,7 @@
 #include "intrinsic/geometry/api/exact_geometry.h"
 #include "intrinsic/geometry/api/geometry.h"
 #include "intrinsic/geometry/internal/mesh/mesh_volume.h"
-#include "intrinsic/geometry/internal/mesh/remove_duplicate_vertices_from_mesh.h"
+#include "intrinsic/geometry/mesh/clean_mesh.h"
 #include "intrinsic/geometry/mesh/mesh.h"
 #include "intrinsic/geometry/mesh/mesh_stats.h"
 #include "intrinsic/geometry/shapes/point_cloud.h"
@@ -99,9 +98,8 @@ absl::StatusOr<MeshStats> ComputeMeshStatsImpl(const Mesh& mesh,
     return MeshStats();
   }
 
-  INTR_ASSIGN_OR_RETURN(
-      const Mesh deduped,
-      RemoveDuplicateVerticesFromMesh(mesh, /*maybe_epsilon=*/std::nullopt));
+  INTR_ASSIGN_OR_RETURN(const Mesh deduped,
+                        CleanMesh(mesh, MeshCleaningOptions::WeldOnly()));
   if (deduped.empty()) {
     return MeshStats();
   }

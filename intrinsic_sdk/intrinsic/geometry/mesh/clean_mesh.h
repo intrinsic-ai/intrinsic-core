@@ -41,6 +41,17 @@ struct MeshCleaningOptions {
   bool drop_duplicate_faces = true;
   // Remove vertices not referenced by any remaining face.
   bool compact_isolated_vertices = true;
+
+  // Welds exact duplicate vertices (canonicalizing -0.0 to +0.0) while
+  // preserving all faces and unreferenced vertices.
+  static constexpr MeshCleaningOptions WeldOnly() {
+    return {
+        .weld_duplicate_vertices = true,
+        .degenerate_face_policy = DegenerateFacePolicy::kKeep,
+        .drop_duplicate_faces = false,
+        .compact_isolated_vertices = false,
+    };
+  }
 };
 
 // Validates and cleans a triangle soup `mesh` without CGAL.

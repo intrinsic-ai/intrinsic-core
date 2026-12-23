@@ -24,7 +24,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "intrinsic/eigenmath/types.h"
-#include "intrinsic/geometry/internal/mesh/remove_duplicate_vertices_from_mesh.h"
+#include "intrinsic/geometry/mesh/clean_mesh.h"
 #include "intrinsic/geometry/mesh/mesh.h"
 #include "intrinsic/util/status/status_macros.h"
 
@@ -49,9 +49,8 @@ absl::StatusOr<bool> IsClosedMesh(const Mesh& mesh) {
     return false;
   }
 
-  INTR_ASSIGN_OR_RETURN(
-      const Mesh deduped,
-      RemoveDuplicateVerticesFromMesh(mesh, /*maybe_epsilon=*/std::nullopt));
+  INTR_ASSIGN_OR_RETURN(const Mesh deduped,
+                        CleanMesh(mesh, MeshCleaningOptions::WeldOnly()));
   if (deduped.empty() || deduped.vertex_count() < kMinClosedMeshVertices) {
     return false;
   }
