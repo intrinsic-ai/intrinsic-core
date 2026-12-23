@@ -10,8 +10,8 @@ This reference covers `intrinsic_proto.motion_planning.v1.MotionPlannerService` 
 | `intrinsic_proto.motion_planning.v1.MotionPlannerService/ComputeIk` | `intrinsic_proto.motion_planning.v1.ComputeIkRequest` -> `intrinsic_proto.motion_planning.v1.ComputeIkResponse` | Solve inverse kinematics for one or more target poses with collision checking, solution limits (`max_num_solutions`), and branch consistency preferences (`prefer_same_branch`, `ensure_same_branch`). |
 | `intrinsic_proto.motion_planning.v1.MotionPlannerService/ClearCache` | `google.protobuf.Empty` -> `google.protobuf.Empty` | Invalidate cached collision-free paths after modifying collision geometry or spawning new obstacles in `intrinsic_proto.world.ObjectWorldService`. Do not call concurrently with active planning. |
 | `intrinsic_proto.icon.v1.IconApi/OpenSession` | `stream intrinsic_proto.icon.v1.OpenSessionRequest` <-> `stream intrinsic_proto.icon.v1.OpenSessionResponse` | Establish an exclusive real-time control session (at `ServerConfig.frequency_hz`, e.g., `500 Hz` / 2.0 ms on UR hardware modules or `1 kHz` on 1 kHz controllers) over one or more hardware parts (such as `"arm"`, `"adio"`, `"gripper"`, `"ft_sensor"`), or a zero-part monitoring session (`parts = []`) for non-locking freestanding reactions. Requires `--instance_name=icon` when calling via ingress (`localhost:17080`). |
-| `intrinsic_proto.icon.v1.IconApi/WatchReactions` | `intrinsic_proto.icon.v1.WatchReactionsRequest` -> `stream intrinsic_proto.icon.v1.WatchReactionsResponse` | Stream real-time reaction events triggered by action state variables (such as `"intrinsic.outputs_set"`, `"intrinsic.is_settled"`, or `"intrinsic.is_done"`) or freestanding part state variable paths (`@{part_name}.ADIOPart.di.{block_name}[{index}]`) during an active `OpenSession` stream. |
-| `intrinsic_proto.icon.v1.IconApi/GetStatus` | `intrinsic_proto.icon.v1.GetStatusRequest` -> `intrinsic_proto.icon.v1.GetStatusResponse` | Query point-in-time status for all parts managed by the ICON server (`PartStatus` map) as well as cell-level safety state (`intrinsic_proto.icon.SafetyStatus`). Call before opening a control session to verify `requested_behavior == REQUESTED_BEHAVIOR_NORMAL_OPERATION`. |
+| `intrinsic_proto.icon.v1.IconApi/WatchReactions` | `intrinsic_proto.icon.v1.WatchReactionsRequest` -> `stream intrinsic_proto.icon.v1.WatchReactionsResponse` | Stream real-time reaction events triggered by action state variables (such as `"intrinsic.outputs_set"`, `"is_settled"` on `trajectory_tracking` / `stop`, `"intrinsic.is_settled"` on `point_to_point_move` / admittance, or `"intrinsic.is_done"`) or freestanding part state variable paths (`@{part_name}.ADIOPart.di.{block_name}[{index}]`) during an active `OpenSession` stream. |
+| `intrinsic_proto.icon.v1.IconApi/GetStatus` | `intrinsic_proto.icon.v1.GetStatusRequest` -> `intrinsic_proto.icon.v1.GetStatusResponse` | Query point-in-time status for all parts managed by the ICON server (`PartStatus` map) as well as cell-level safety state (`intrinsic_proto.icon.SafetyStatus`). Call before opening a control session to verify `requested_behavior == safety_status_pb2.REQUESTED_BEHAVIOR_NORMAL_OPERATION`. |
 | `intrinsic_proto.icon.v1.IconApi/GetOperationalStatus` | `intrinsic_proto.icon.v1.GetOperationalStatusRequest` -> `intrinsic_proto.icon.v1.GetOperationalStatusResponse` | Query top-level operational state (`OperationalState`) and fault reason strings across the ICON server before inspecting detailed part statuses. |
 | `intrinsic_proto.icon.v1.IconApi/GetConfig` | `intrinsic_proto.icon.v1.GetConfigRequest` -> `intrinsic_proto.icon.v1.GetConfigResponse` | Retrieve static part configurations (`GenericPartConfig`), including Cartesian limits (`cartesian_limits_config`), ADIO block definitions (`adio_config`), and force-torque deadband settings. |
 | `intrinsic_proto.icon.v1.IconApi/ListActionSignatures` | `intrinsic_proto.icon.v1.ListActionSignaturesRequest` -> `intrinsic_proto.icon.v1.ListActionSignaturesResponse` | Introspect real-time action descriptors (`ActionSignature`), required part slots, parameter types, state variable names, and streaming input/output schemas (`streaming_input_infos`, `streaming_output_info`). Trajectory tracking is registered as `"intrinsic.trajectory_tracking"`. |
@@ -33,7 +33,7 @@ To prevent hardware collisions, control loop stalls, and unrecoverable session d
    - Inspect and wait on digital inputs using zero-part monitoring sessions (`parts = []`) with freestanding reactions (`@{part_name}.ADIOPart.di.{block_name}[{index}]`).
    - Do not claim exclusive `"adio"` part slots for passive condition polling, as claiming the slot blocks all concurrent services and skills from reading or writing ADIO lines.
 3. **Physical settling verification**:
-   - Verify mechanical manipulator settling by attaching reaction triggers to `"intrinsic.is_settled"` on motion actions (`intrinsic.point_to_point_move`, `intrinsic.trajectory_tracking`, `intrinsic.stop`).
+   - Verify mechanical manipulator settling by attaching reaction triggers to `"is_settled"` (no `"intrinsic."` prefix) on `intrinsic.trajectory_tracking`, `intrinsic.multi_trajectory_tracking`, `intrinsic.stop`, and `intrinsic.joint_impedance`, or `"intrinsic.is_settled"` on `intrinsic.point_to_point_move`, `intrinsic.cartesian_admittance_action`, `intrinsic.trajectory_admittance_action`, and `intrinsic.cartesian_impedance_action`.
    - Do not rely on `is_done()` or deleted legacy settling actions (`intrinsic.wait_for_settling_action`) for physical convergence before taring force-torque sensors or capturing camera images.
 4. **Fault remediation via lifecycle interfaces**:
    - Clear operational hardware faults through `inctl icon clear-faults --instance_name=icon --address=localhost:17080` and resolve physical E-stop conditions before retrying motion commands.
@@ -45,7 +45,7 @@ To prevent hardware collisions, control loop stalls, and unrecoverable session d
 
 Before executing state-mutating commands (such as opening exclusive control sessions, commanding trajectory tracking, setting controller gains, or configuring Cartesian limits), pause and perform this 5-point self-critique:
 
-1. **Controller state check**: Has `inctl icon status --instance_name=icon --address=localhost:17080` verified `Operational Status: ENABLED` and `safety_status.requested_behavior == REQUESTED_BEHAVIOR_NORMAL_OPERATION`?
+1. **Controller state check**: Has `inctl icon status --instance_name=icon --address=localhost:17080` verified `Operational Status: ENABLED` and `safety_status.requested_behavior == safety_status_pb2.REQUESTED_BEHAVIOR_NORMAL_OPERATION`?
 2. **Kinematic and derivative bound check**: Are translational position, velocity, and acceleration limits strictly compliant with `CartesianLimits` sign invariants (all min velocity/acceleration bounds `<= 0.0`, all max bounds `>= 0.0`), and is initial joint deviation below `0.1 rad`?
 3. **Part slot isolation check**: Does the session request only the strictly necessary part slots, and are concurrent sessions partitioned to prevent overlapping part ownership?
 4. **Cleanup and rollback guarantee**: Is the control session wrapped in a Python context manager (`with icon_client.start_session()`), and is physical motion wrapped in a `try...finally` block that guarantees rollback to a safe home pose upon failure?
@@ -68,12 +68,23 @@ Before executing state-mutating commands (such as opening exclusive control sess
 
 - **Instantiate `MotionPlannerClient` directly with `world_id` and `MotionPlannerServiceStub`**:
   - The factory `MotionPlannerClient.for_solution(solution)` returns a base class wrapper that lacks `compute_ik` and `plan_trajectory`.
-  - Always instantiate `intrinsic.motion_planning.motion_planner_client.MotionPlannerClient` directly by passing `world_id="world"` (or a cloned world ID) and a `MotionPlannerServiceStub` connected to the workcell ingress channel:
+  - Always instantiate `intrinsic.motion_planning.motion_planner_client.MotionPlannerClient` directly by passing `world_id="world"` (or a cloned world ID) and a `MotionPlannerServiceStub` connected to an Envoy-routed channel carrying `x-resource-instance-name: motion_planner_service`:
     ```python
+    import grpc
     from intrinsic.motion_planning import motion_planner_client
     from intrinsic.motion_planning.proto.v1 import motion_planner_service_pb2_grpc
+    from intrinsic.util.grpc import connection, interceptor
 
-    mp_stub = motion_planner_service_pb2_grpc.MotionPlannerServiceStub(channel)
+    params = connection.ConnectionParams(
+        address="localhost:17080",
+        instance_name="motion_planner_service",
+        header="x-resource-instance-name",
+    )
+    mp_channel = grpc.intercept_channel(
+        grpc.insecure_channel(params.address),
+        interceptor.HeaderAdderInterceptor(params.headers),
+    )
+    mp_stub = motion_planner_service_pb2_grpc.MotionPlannerServiceStub(mp_channel)
     mp_client = motion_planner_client.MotionPlannerClient(
         world_id="world", stub=mp_stub
     )
@@ -85,8 +96,8 @@ Before executing state-mutating commands (such as opening exclusive control sess
   - Calling `icon_client.set_payload(...)` while an `OpenSession` stream is holding the target arm part fails with `FAILED_PRECONDITION`. Always configure or update robot payload mass, center of gravity, and inertia tensor before opening a control session (or after closing the active session).
 - **Precede trajectory tracking with a point-to-point move (`< 0.1 rad` initial deviation)**:
   - `create_trajectory_tracking_action` requires the physical robot's current joint positions to match the first waypoint of `trajectory.discretized` within `< 0.1 rad` (`kMaxInitialJointPositionDeviation`). If the robot's initial configuration deviates from `trajectory.discretized.waypoints[0]` by more than `0.1 rad`, starting the trajectory tracking action aborts immediately. Always execute a point-to-point move (`create_action_utils.create_point_to_point_move_action`) to the initial waypoint before starting trajectory tracking.
-- **Wait on `"intrinsic.is_settled"` rather than `is_done()` for physical convergence**:
-  - Action completion (`is_done()`) fires as soon as the final trajectory setpoint is emitted to the controller buffer, while the physical manipulator may still have residual velocity or tracking lag. Note that standalone `"intrinsic.wait_for_settling_action"` is removed; settling detection is built into `intrinsic.point_to_point_move`, `intrinsic.trajectory_tracking`, and `intrinsic.stop` via `"intrinsic.is_settled"`. Attach reactions or completion checks directly to `"intrinsic.is_settled"` before triggering camera captures, force taring, or precision insertion.
+- **Wait on the action's settling state variable (`"is_settled"` or `"intrinsic.is_settled"`) rather than `is_done()` for physical convergence**:
+  - Action completion (`is_done()`) fires as soon as the final trajectory setpoint is emitted to the controller buffer, while the physical manipulator may still have residual velocity or tracking lag. Note that standalone `"intrinsic.wait_for_settling_action"` is removed; settling detection is built directly into motion actions via `"is_settled"` (on `intrinsic.trajectory_tracking`, `intrinsic.multi_trajectory_tracking`, `intrinsic.stop`, and `intrinsic.joint_impedance`) or `"intrinsic.is_settled"` (on `intrinsic.point_to_point_move` and Cartesian compliance/admittance actions). Attach reactions or completion checks directly to the matching settling variable before triggering camera captures, force taring, or precision insertion.
 - **Bypass fuzzy cache hits on dynamic coordinate frames**:
   - When executing motions with path constraints tied to coordinate frames that move between calls, set `skip_fuzzy_cache_check=True` in `MotionPlanningOptions` to prevent the planner from returning a cached trajectory computed for the previous frame pose.
   - Do not invoke cache clearing (`clear_cache`) concurrently while a motion planning request is actively executing.
@@ -144,8 +155,8 @@ When interacting with `intrinsic_proto.icon.v1.IconApi/OpenSession`:
 - **`"intrinsic.trajectory_tracking"`**, **`"intrinsic.point_to_point_move"`**, and **`"intrinsic.stop"`**:
   - Claims part slot `"arm"` (requires `FEATURE_INTERFACE_JOINT_POSITION`, `FEATURE_INTERFACE_JOINT_POSITION_SENSOR`, `FEATURE_INTERFACE_JOINT_LIMITS`, and `FEATURE_INTERFACE_JOINT_VELOCITY_ESTIMATOR`).
   - The trajectory tracking action signature is registered as `"intrinsic.trajectory_tracking"`.
-  - Exposes state variables `"intrinsic.is_done"`, `"intrinsic.is_settled"`, `"intrinsic.is_stopped"`, `"elapsed_time_seconds"`, and `"maximum_joint_velocity_magnitude"`.
-  - Note: standalone `"intrinsic.wait_for_settling_action"` is removed; settling detection is built directly into `intrinsic.point_to_point_move`, `intrinsic.trajectory_tracking`, and `intrinsic.stop` via `"intrinsic.is_settled"`.
+  - Exposes state variables `"intrinsic.is_done"`, `"is_settled_uncertainty"`, and action-specific settling flags: `"is_settled"` (no `"intrinsic."` prefix) on `intrinsic.trajectory_tracking` and `intrinsic.stop`, vs. `"intrinsic.is_settled"` on `intrinsic.point_to_point_move`.
+  - Note: standalone `"intrinsic.wait_for_settling_action"` is removed; settling detection is built directly into these motion actions.
 - **`"intrinsic.adio"`** (`intrinsic_proto.icon.actions.proto.ADIOFixedParams`):
   - Claims part slot `"adio"` (requires `FEATURE_INTERFACE_ADIO` and a configured `GenericAdioConfig`).
   - Exposes state variables `"intrinsic.all_inputs_match"` (`TYPE_BOOL`, true when all analog comparisons and digital bit expectations match live inputs) and `"intrinsic.outputs_set"` (`TYPE_BOOL`, true on the `Sense()` cycle immediately following the `Control()` cycle in which output values were written).
@@ -247,9 +258,9 @@ Before executing compliant insertion, surface following (`CartesianAdmittanceAct
   - Target contact forces must strictly exceed:
     `F_target > 2.0 * ||force_control_settings.sensed_wrench_deadband||`
     as configured in `HalForceTorqueSensorPartConfig`. Otherwise, the contact force is masked by the sensor deadband and contact detection will never trigger.
-- **Built-in settling detection via `"intrinsic.is_settled"`**:
-  - Note that standalone `"intrinsic.wait_for_settling_action"` is removed; settling detection is built directly into `intrinsic.point_to_point_move`, `intrinsic.trajectory_tracking`, and `intrinsic.stop` via the `"intrinsic.is_settled"` state variable.
-  - Always wait for `IsTrue("intrinsic.is_settled")` on the motion action so the physical manipulator has decelerated and settled before taring the force-torque sensor.
+- **Built-in settling detection (`"is_settled"` vs. `"intrinsic.is_settled"`)**:
+  - Note that standalone `"intrinsic.wait_for_settling_action"` is removed; settling detection is built directly into `intrinsic.trajectory_tracking` and `intrinsic.stop` via `"is_settled"` (no `"intrinsic."` prefix), and into `intrinsic.point_to_point_move` (plus compliance/admittance actions) via `"intrinsic.is_settled"`.
+  - Always wait for `IsTrue("is_settled")` (or `IsTrue("intrinsic.is_settled")` after `point_to_point_move`) on the motion action so the physical manipulator has decelerated and settled before taring the force-torque sensor.
 - **Selecting `num_taring_cycles` in `TareForceTorqueSensorParams`**:
   - Explicitly setting `num_taring_cycles: 0` fails action creation with `INVALID_ARGUMENT: num_taring_cycles must be > 0`.
   - While omitting the field defaults to `1` cycle, a single real-time cycle is susceptible to high-frequency sensor noise; production admittance workflows set `num_taring_cycles: 100` to reduce sample mean standard deviation (standard error = sigma / sqrt(N)).
@@ -370,7 +381,7 @@ Before starting a compliant insertion or surface-following action (`CartesianAdm
 2. **Approach trajectory and built-in settling**:
    - Execute a point-to-point move (`intrinsic.point_to_point_move` or `intrinsic.trajectory_tracking`) to the pre-contact pose.
 3. **Wait for physical arm settling**:
-   - Guard transition on reaction condition `IsTrue("intrinsic.is_settled")` exposed directly by `intrinsic.point_to_point_move`, `intrinsic.trajectory_tracking`, or `intrinsic.stop` (standalone `"intrinsic.wait_for_settling_action"` is removed).
+   - Guard transition on reaction condition `IsTrue("is_settled")` for `intrinsic.trajectory_tracking` or `intrinsic.stop`, or `IsTrue("intrinsic.is_settled")` for `intrinsic.point_to_point_move` (standalone `"intrinsic.wait_for_settling_action"` is removed).
 4. **Tare force-torque sensor bias**:
    - Transition to `"intrinsic.tare_force_torque_sensor"` on the `"ft_sensor"` slot with `TareForceTorqueSensorParams{num_taring_cycles: 100}`, waiting for reaction condition `IsTrue("intrinsic.is_done")`.
 5. **Execute compliance action**:

@@ -104,7 +104,7 @@
   - Distinguish ICON hardware module resets from independent asset device services; if an upstream sensor service pod fails, restart that specific service via `inctl service state restart <name> --address=localhost:17080`.
 - **Verified ICON action signatures and 6x6 matrix validation**:
   - Trajectory tracking is registered as `"intrinsic.trajectory_tracking"` (not `"intrinsic.trajectory_tracking_action"`).
-  - Standalone `"intrinsic.wait_for_settling_action"` is absent on the server; wait on the `"intrinsic.is_settled"` state variable integrated into `"intrinsic.point_to_point_move"`, `"intrinsic.trajectory_tracking"`, and `"intrinsic.stop"`.
+  - Standalone `"intrinsic.wait_for_settling_action"` is absent on the server; wait on `"is_settled"` (no `"intrinsic."` prefix) for `"intrinsic.trajectory_tracking"`, `"intrinsic.multi_trajectory_tracking"`, `"intrinsic.stop"`, and `"intrinsic.joint_impedance"`, or `"intrinsic.is_settled"` for `"intrinsic.point_to_point_move"` and Cartesian admittance/impedance actions.
   - In `intrinsic.icon.proto.matrix_conversions.from_ndarray`, explicitly verify `matrix.shape == (6, 6)` before passing NumPy arrays, as internal chained inequalities (`matrix.shape[0] != matrix.shape[1] != 6`) evaluate `False` for square 3x3 or 4x4 matrices.
   - In `intrinsic_proto.icon.HalForceTorqueSensorPartConfig`, center-of-gravity `ft_t_cog` requires 3 entries (`[x, y, z]`), and `sensed_wrench_deadband` is nested inside `force_control_settings`.
   - On Universal Robots (`ur_module`), ignore false-positive `Failed to tare within the specified number of cycles` logs after protective stops unless accompanied by `Failed to send 'retare' command to ur_robot.`.
