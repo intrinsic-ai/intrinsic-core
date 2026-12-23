@@ -39,10 +39,16 @@ cc_library(
 
 cc_library(
     name = "buffer_internal",
+    srcs = [
+        "buffer_internal.cc",
+    ],
     hdrs = [
         "buffer_internal.h",
     ],
     visibility = ["//intrinsic_sdk/intrinsic/middleware:__subpackages__"],
+    deps = [
+        "@zenoh-c",
+    ],
 )
 
 cc_library(

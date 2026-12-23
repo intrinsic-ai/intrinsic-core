@@ -114,6 +114,9 @@ ImmutableBuffer PrivateAccessor::Freeze(MutableBuffer&& buffer) noexcept {
   const size_t size = buffer.size_;
   const bool is_shm = buffer.is_shm_;
   BufferControlBlock* const impl = buffer.ReleaseImpl();
+  if (impl != nullptr) {
+    impl->OnFreeze();
+  }
   return ImmutableBuffer(data, size, impl, is_shm);
 }
 
@@ -136,6 +139,19 @@ std::optional<MutableBuffer> PrivateAccessor::TryUnfreeze(
 ImmutableBuffer PrivateAccessor::CreateAdoptedImmutableBuffer(
     const uint8_t* data, size_t size, BufferControlBlock* impl) noexcept {
   return ImmutableBuffer(data, size, impl, /*is_shm=*/false);
+}
+
+ImmutableBuffer PrivateAccessor::CreateShmImmutableBuffer(
+    const uint8_t* data, size_t size, BufferControlBlock* impl) noexcept {
+  return ImmutableBuffer(data, size, impl, /*is_shm=*/true);
+}
+
+std::optional<OwnedZenohBytes> PrivateAccessor::ToZenohBytes(
+    const ImmutableBuffer& buffer) noexcept {
+  if (!buffer.valid()) {
+    return std::nullopt;
+  }
+  return buffer.impl_->ToZenohBytes(buffer.data_, buffer.size_);
 }
 
 }  // namespace buffer_internal

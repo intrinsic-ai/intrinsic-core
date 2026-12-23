@@ -97,16 +97,22 @@ absl::StatusOr<MutableBuffer> UnfreezeOrCopy(
 // non-null static dummy byte.
 //
 // Ownership and `deleter`:
-//   `deleter` (if non-null) is invoked exactly once when the final
-//   `ImmutableBuffer` reference (including copies and `Slice()` views) drops,
-//   or immediately before returning an error on validation or control-block
-//   allocation failure so caller-owned storage never leaks. `deleter` may be
-//   invoked from any thread that drops the final reference, must not throw,
-//   and must not assume the caller holds the Python GIL or that middleware
-//   sessions or subscriptions are still alive (matching `ImmutableBuffer`'s
-//   destruction guarantees). Adopted buffers are read-only, so
-//   `UnfreezeOrCopy()` always copies into a newly allocated writable
-//   `MutableBuffer`.
+//   `deleter` (if non-null) is invoked exactly once when the final reference
+//   drops, including copies, `Slice()` views, and any outstanding non-empty
+//   middleware payload exported from them (which can outlive every
+//   `ImmutableBuffer` handle), or immediately before returning an error on
+//   validation or control-block allocation failure so caller-owned storage
+//   never leaks. Adopted storage must remain valid and unmodified until
+//   `deleter` runs. `deleter` may be invoked from any thread that drops the
+//   final reference (including a middleware transport thread), must stay
+//   short-lived without unbounded waits or I/O (bounded lock or Python GIL
+//   acquisition is permitted, provided callers do not hold that lock or the
+//   GIL across blocking middleware calls), must not throw, must not re-enter
+//   middleware session, publisher, or subscription APIs, and must not assume
+//   the caller holds the Python GIL or that middleware sessions or
+//   subscriptions are still alive (matching `ImmutableBuffer`'s destruction
+//   guarantees). Adopted buffers are read-only, so `UnfreezeOrCopy()` always
+//   copies into a newly allocated writable `MutableBuffer`.
 //
 // Caller pitfalls:
 //   Because C++ function-argument evaluation order is unspecified, do not pass
