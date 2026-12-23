@@ -366,20 +366,22 @@ def _compute_output_byte_size(
 @telemetry_base.trace_span("triton_shm_utils.setup_input_shm")
 def _setup_input_shm_params(
     request: service_pb2.ModelInferRequest,
+    raw_input_contents: Sequence[bytes],
     region: SharedMemoryRegionData,
     max_capacity: int,
 ) -> None:
   """Writes raw inputs to shared memory and sets SHM parameters on request inputs."""
-  if len(request.raw_input_contents) != len(request.inputs):
+  if len(raw_input_contents) != len(request.inputs):
     raise ValueError(
         f"Mismatch between number of inputs ({len(request.inputs)}) and"
-        f" raw_input_contents ({len(request.raw_input_contents)})."
+        f" raw_input_contents ({len(raw_input_contents)})."
     )
   zero_copy_views = []
   current_offset = 0
 
-  for i, input_tensor in enumerate(request.inputs):
-    raw_bytes = request.raw_input_contents[i]
+  for input_tensor, raw_bytes in zip(
+      request.inputs, raw_input_contents, strict=True
+  ):
     actual_byte_size = len(raw_bytes)
     if current_offset + actual_byte_size > max_capacity:
       raise ValueError(
@@ -545,16 +547,17 @@ def run_inference(
     stub: service_pb2_grpc.GRPCInferenceServiceStub,
     model_config: model_config_pb2.ModelConfig,
     use_shm_for_outputs: bool = True,
+    *,
+    resolved_inputs: Sequence[bytes] | None = None,
 ) -> service_pb2.ModelInferResponse:
   """Executes a Triton gRPC ModelInferRequest using system shared memory.
 
-  Acquires a shared memory region pair from the pool, extracts raw_input_contents
-  from the request, writes them into the input shared memory region, attaches
-  shared memory parameters to request inputs (and optionally outputs), clears
-  raw_input_contents from the request, calls ModelInfer, and releases the region
-  back to the pool. If shared memory inference fails on the server (e.g. due to
-  an invalid shared memory region offset/size), restores the request and falls
-  back to standard gRPC ModelInfer.
+  Acquires a region pair from the pool, writes the inputs into shared memory,
+  attaches shared memory parameters to request inputs (and optionally outputs),
+  clears raw_input_contents from the request, calls ModelInfer, and releases
+  the region back to the pool. If shared memory inference fails on the server
+  (e.g. due to an invalid shared memory region offset/size), restores the
+  request and falls back to standard gRPC ModelInfer.
 
   Args:
     request: The ModelInferRequest proto instance defining the model and tensor metadata.
@@ -563,16 +566,35 @@ def run_inference(
     model_config: ModelConfig proto defining expected input/output model specs.
     use_shm_for_outputs: Whether to write outputs to system shared memory (True) or
       return them inline via standard gRPC response (False). Defaults to True.
+    resolved_inputs: Buffers in input order instead of inline raw contents. If
+      None, extract the buffers from the request once. When provided,
+      request.raw_input_contents is populated in place on recoverable setup or
+      SHM failures (including an empty pool), and left empty on direct non-SHM
+      errors.
 
   Returns:
     The ModelInferResponse proto returned by Triton.
+
+  Raises:
+    ValueError: If resolved_inputs is passed alongside raw_input_contents, or if
+      SHM setup rejects the request payload or capacity.
+    RuntimeError: If no shared memory region is available in the pool.
   """
-  saved_raw_input_contents = list(request.raw_input_contents)
+  if resolved_inputs is not None and request.raw_input_contents:
+    raise ValueError("Resolved inputs and inline data are mutually exclusive.")
+  raw_inputs = (
+      list(request.raw_input_contents)
+      if resolved_inputs is None
+      else resolved_inputs
+  )
   had_outputs = bool(request.outputs)
   try:
     region = pool.acquire(block=False)
   except queue.Empty as e:
-    # pool.acquire uses a standard queue so we can check for this exception.
+    # Populate raw_input_contents so callers falling back to gRPC have intact
+    # inputs without forcing an extra copy when SHM succeeds.
+    if resolved_inputs is not None:
+      restore_request(request, raw_inputs, had_outputs)
     raise RuntimeError("Failed to acquire Triton SHM region: pool empty") from e
 
   fallback_error = None
@@ -580,6 +602,7 @@ def run_inference(
     try:
       _setup_input_shm_params(
           request=request,
+          raw_input_contents=raw_inputs,
           region=region,
           max_capacity=pool.byte_size,
       )
@@ -591,7 +614,7 @@ def run_inference(
           use_shm_for_outputs=use_shm_for_outputs,
       )
     except Exception:
-      restore_request(request, saved_raw_input_contents, had_outputs)
+      restore_request(request, raw_inputs, had_outputs)
       raise
 
     logging.debug(
@@ -604,8 +627,8 @@ def run_inference(
       _read_output_from_shm(request=request, response=response, region=region)
       return response
     except Exception as e:  # pylint: disable=broad-except
-      if saved_raw_input_contents and is_shm_error(e):
-        restore_request(request, saved_raw_input_contents, had_outputs)
+      if raw_inputs and is_shm_error(e):
+        restore_request(request, raw_inputs, had_outputs)
         fallback_error = e
       else:
         raise

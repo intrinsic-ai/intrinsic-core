@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from collections.abc import Sequence
 import dataclasses
 import enum
 import threading
@@ -337,42 +338,69 @@ class InferenceRunner:
   def ModelInfer(
       self,
       request: triton_pb2.ModelInferRequest,
+      *,
+      resolved_inputs: Sequence[bytes] | None = None,
   ) -> triton_pb2.ModelInferResponse:
-    """Forwards the inference request and returns the response."""
-    if self._shm_pool is not None and request.raw_input_contents:
-      saved_raw_input_contents = list(request.raw_input_contents)
-      had_outputs = bool(request.outputs)
+    """Forwards the inference request and returns the response.
+
+    Args:
+      request: Triton request, mutated in place for transport.
+      resolved_inputs: One buffer per input, in order, instead of the proto's
+        raw contents. If None, uses the request as supplied.
+
+    Raises:
+      ValueError: If buffers conflict with inline payload or input count.
+    """
+    # Optional hook for an experimental transport feature that supplies input
+    # buffers out of band (may have no callers when that feature is omitted).
+    if resolved_inputs is not None:
+      if request.raw_input_contents:
+        raise ValueError(
+            "Expected no inline payload when resolved_inputs is provided."
+        )
+      if len(resolved_inputs) != len(request.inputs):
+        raise ValueError(
+            f"Expected one buffer per input ({len(request.inputs)}), got"
+            f" {len(resolved_inputs)}."
+        )
+    shm_pool = self._shm_pool
+    if shm_pool is not None and (resolved_inputs or request.raw_input_contents):
       try:
         model_config = self._get_triton_model_config(request.model_name)
-        return triton_shm_utils.run_inference(
-            request=request,
-            pool=self._shm_pool,
-            stub=self._triton_stub,
-            model_config=model_config,
-        )
-      except ValueError as e:
-        if not request.raw_input_contents:
-          triton_shm_utils.restore_request(
-              request, saved_raw_input_contents, had_outputs
-          )
-        logging.warning(
-            "SHM inference failed (%s), falling back to standard gRPC"
-            " ModelInfer.",
-            e,
-        )
-        triton_shm_utils.clear_shm_parameters(request)
+      # Model lookup or protobuf unpacking may fail before any RPC is sent.
       except Exception as e:  # pylint: disable=broad-except
-        if not request.raw_input_contents:
-          if triton_shm_utils.is_shm_error(e):
-            triton_shm_utils.restore_request(
-                request, saved_raw_input_contents, had_outputs
-            )
-          else:
-            raise
         logging.warning(
             "Unexpected error in SHM inference (%s), falling back to standard"
             " gRPC ModelInfer.",
             e,
         )
-        triton_shm_utils.clear_shm_parameters(request)
+      else:
+        try:
+          return triton_shm_utils.run_inference(
+              request=request,
+              pool=shm_pool,
+              stub=self._triton_stub,
+              model_config=model_config,
+              resolved_inputs=resolved_inputs,
+          )
+        except grpc.RpcError:
+          # run_inference owns SHM-error fallback; do not replay failed RPCs.
+          raise
+        # Recoverable setup errors leave raw_input_contents populated; cleared
+        # inputs mean an RPC may already have been sent, so propagate instead.
+        # TODO(lhecht): Guard against non-RpcError exceptions thrown post-send
+        # on the inline fallback path (e.g. via a dedicated setup exception).
+        except Exception as e:  # pylint: disable=broad-except
+          if not request.raw_input_contents:
+            raise
+          logging.warning(
+              "SHM inference failed (%s), falling back to standard gRPC"
+              " ModelInfer.",
+              e,
+          )
+          triton_shm_utils.clear_shm_parameters(request)
+    # Populate raw_input_contents only for gRPC fallback or when SHM is off;
+    # recoverable SHM setup failures in run_inference may already restore them.
+    if resolved_inputs is not None and not request.raw_input_contents:
+      request.raw_input_contents.extend(resolved_inputs)
     return self._triton_stub.ModelInfer(request)
