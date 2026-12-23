@@ -107,8 +107,7 @@
                        (status PROJECTED))
   (skill-info (skill-id ?skill-id))
  =>
-  (printout debug "Skill projection for action "
-                  (plan-action-tostring ?plan-id ?id)
+  (printout debug "Skill projection for action " ?plan-id ":" ?id
                   " (skill " ?skill-id ") has succeeded" crlf)
   (if (<> ?span-id ?*TRACING-INVALID-SPAN-ID*) then
     (span-add-event-annotation ?span-id "projected")

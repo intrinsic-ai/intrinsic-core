@@ -99,7 +99,7 @@
   ?sf <- (skill-status (action-id ?uid) (status RUNNING))
   (skill-info (skill-id ?skill-id))
  =>
-  (printout debug "Action " (plan-action-tostring ?plan-id ?action-id)
+  (printout debug "Action " ?plan-id ":" ?action-id
                   " (skill " ?skill-id ") is running" crlf)
   (modify ?af (state RUNNING))
   (retract ?sf)
@@ -115,8 +115,7 @@
   ; For example, the skill could have succeeded in the meantime.
   (not (skill-status (action-id ?uid)))
  =>
-  (printout debug "Triggering cancellation of action "
-                  (plan-action-tostring ?plan-id ?action-id)
+  (printout debug "Triggering cancellation of action " ?plan-id ":" ?action-id
                   " (skill " ?skill-id ")." crlf)
   (bind ?sim-mode (operation-get-simulation-mode-by-tree ?tree-id))
   (skill-cancel-async ?uid ?sim-mode)
@@ -132,7 +131,7 @@
   ?sf <- (skill-status (action-id ?uid) (status CANCELING))
   (skill-info (skill-id ?skill-id))
  =>
-  (printout debug "Action " (plan-action-tostring ?plan-id ?action-id)
+  (printout debug "Action " ?plan-id ":" ?action-id
                   " (skill " ?skill-id ") is cancelling." crlf)
   (modify ?action (state CANCELING))
   (retract ?sf)
@@ -149,7 +148,7 @@
   ?sf <- (skill-status (action-id ?uid) (status CANCELED))
   (skill-info (skill-id ?skill-id))
  =>
-  (printout debug "Action " (plan-action-tostring ?plan-id ?action-id)
+  (printout debug "Action " ?plan-id ":" ?action-id
                   " (skill " ?skill-id ") has been canceled." crlf)
   (modify ?action (state CANCELED)
           (world-id-execution-after
@@ -256,8 +255,8 @@
   (if (<> ?return-value-proto-id 0) then
     (pb-remove ?return-value-proto-id)
   )
-  (printout debug (str-cat "Action " (plan-action-tostring ?plan-id ?action-id)
-            " (skill " ?skill-id ") finished in " ?result-state) crlf)
+  (printout debug "Action " ?plan-id ":" ?action-id
+                  " (skill " ?skill-id ") finished in " ?result-state crlf)
   (modify ?af (state ?result-state)
               (world-id-execution-after
                 (world-clone ?world-id "skill_succeeded" ?trace-span-id))

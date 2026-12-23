@@ -27,8 +27,8 @@
                       (log-id ~0) (span-reference-id ?trace-span-id))
   (noop-action-info (noop-action-names $? ?action-skill-id $?))
  =>
-  (printout debug "Treating action '" (plan-action-tostring ?plan-id ?id)
-                  "' as a no-op." crlf)
+  (printout debug "Treating action '" ?plan-id ":" ?id
+                  "' (skill " ?action-skill-id ") as a no-op." crlf)
   (bind ?now (now))
   (modify ?af (state EXECUTION-SUCCEEDED)
           (execution-start-time ?now)

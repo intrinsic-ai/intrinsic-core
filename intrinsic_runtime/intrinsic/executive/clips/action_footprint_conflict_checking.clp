@@ -34,7 +34,7 @@
   ; running, yet.
   (not (exists (plan-action (plan-id ?plan-id) (state FOOTPRINT-CHECKING))))
  =>
-  (printout debug "Checking for conflicts " (plan-action-tostring ?plan-id ?id)
+  (printout debug "Checking for conflicts " ?plan-id ":" ?id
                   " (skill " ?skill-id ")" crlf)
   (bind ?running-action-uids (create$))
   (bind ?running-footprint-ids (create$))
