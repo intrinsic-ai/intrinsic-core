@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <iostream>
@@ -248,7 +249,7 @@ class FakeUdpServer : public UDPServerInterface {
 
  private:
   MessageHandler handler_;
-  bool bShouldDie = false;
+  std::atomic<bool> bShouldDie = false;
 };
 
 TEST(EgmServerTest, Init) {
@@ -289,6 +290,15 @@ TEST(EgmServerTest, BasicUsage) {
     ASSERT_EQ(egm_sensor_proto.SerializeAsString(),
               udp_server_ptr->last_response);
   }
+}
+
+TEST(EgmServerTest, StopTwiceIsSafe) {
+  // Shutdown stops the server, and its destructor stops it again.
+  intrinsic::ThreadOptions test_thread_options;
+  EgmServer egm_server(std::make_unique<FakeUdpServer>(), test_thread_options);
+  ASSERT_TRUE(egm_server.Init().ok());
+  egm_server.Stop();
+  egm_server.Stop();
 }
 
 TEST(EgmSequenceCheckerTest, CorrectSequence) {

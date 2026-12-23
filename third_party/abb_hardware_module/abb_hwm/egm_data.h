@@ -134,9 +134,18 @@ struct EgmCollisionInfo {
   intrinsic::eigenmath::VectorNd collDetQuota;
 };
 
+// Maximum number of dnum values in the EGM RAPID data channel, in each
+// direction (EGM_MAX_RAPID_DNUM on the controller).
+inline constexpr int kEgmMaxRapidDnum = 40;
+
+// Fixed-capacity vector for the RAPID data channel, so that copies never
+// allocate.
+using EgmRapidDnum =
+    intrinsic::eigenmath::VectorNdWithMaxSize<kEgmMaxRapidDnum>;
+
 struct EgmRAPIDdata {
   std::optional<bool> digVal;
-  intrinsic::eigenmath::VectorNd dnum;
+  EgmRapidDnum dnum;
 };
 
 struct EgmRobot {
