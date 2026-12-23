@@ -6,7 +6,9 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
+#include <vector>
 
 #include "absl/log/log.h"
 #include "absl/status/status.h"
@@ -91,6 +93,52 @@ enum class StateMachineState : uint8_t {
   kRunEgmRoutine = 3,
 };
 
+// Properties of an IO signal on the controller, as reported by RWS.
+struct RwsSignalInfo {
+  // Signal type, e.g. "DI", "DO", "AI", "AO", "GI", "GO".
+  std::string type;
+  // Name of the IO device the signal is mapped to, empty if deviceless.
+  std::string device;
+  // Access level, e.g. "Default", "All", "ReadOnly".
+  std::string access_level;
+  // Current logical value, e.g. "0" or "1" for digital signals.
+  std::string lvalue;
+};
+
+// An RWS 2.0 subscription. Its events are delivered through a WebSocket at
+// `socket_path`.
+struct RwsSubscription {
+  std::string id;
+  std::string socket_path;
+};
+
+// A WebSocket connection to RWS, used to receive subscription events.
+class RwsWebSocket {
+ public:
+  // Takes ownership of `curl`, a handle that has completed the WebSocket
+  // upgrade (CURLOPT_CONNECT_ONLY = 2).
+  explicit RwsWebSocket(CURL* curl) : curl_(curl) {}
+  // Sends a close frame and closes the connection.
+  ~RwsWebSocket() INTRINSIC_NON_REALTIME_ONLY;
+
+  RwsWebSocket(const RwsWebSocket&) = delete;
+  RwsWebSocket& operator=(const RwsWebSocket&) = delete;
+
+  // Waits up to `timeout` for the next text message. Returns std::nullopt if
+  // none arrived in time, and UnavailableError if the connection was closed or
+  // failed.
+  absl::StatusOr<std::optional<std::string>> Receive(absl::Duration timeout)
+      INTRINSIC_NON_REALTIME_ONLY;
+
+ private:
+  absl::Status WaitUntilReadable(absl::Duration timeout)
+      INTRINSIC_NON_REALTIME_ONLY;
+
+  CURL* curl_;
+  // Fragments of a message that has not been received completely yet.
+  std::string partial_message_;
+};
+
 // RWSClient is used to communicate with the ABB robot controller via the Robot
 // Web Services (RWS) API. Only the 2.0 version of RWS (hosted on Omnicore
 // controllers) is supported. Older ABB Controllers (IRC5) host an earlier
@@ -110,7 +158,7 @@ enum class StateMachineState : uint8_t {
 // docstrings contain information about mastership requirements.
 class RwsClient {
  public:
-  RwsClient(const std::string& base_url) : base_url_(base_url) {};
+  RwsClient(const std::string& base_url) : base_url_(base_url) {}
   ~RwsClient();
   absl::Status Init() INTRINSIC_NON_REALTIME_ONLY;
 
@@ -128,6 +176,9 @@ class RwsClient {
   // Set a signal on the controller.
   absl::Status SetSignal(absl::string_view signal,
                          absl::string_view value) INTRINSIC_NON_REALTIME_ONLY;
+  // Get the properties of a signal on the controller.
+  absl::StatusOr<RwsSignalInfo> GetSignalInfo(absl::string_view signal)
+      INTRINSIC_NON_REALTIME_ONLY;
   // Reset rapid program pointer to main.
   // Mastership is required.
   absl::Status SetProgramPointerToMain() INTRINSIC_NON_REALTIME_ONLY;
@@ -189,10 +240,30 @@ class RwsClient {
   absl::StatusOr<std::string> GetSymbolValue(absl::string_view symbol_path)
       INTRINSIC_NON_REALTIME_ONLY;
   // Required mastership.
-  absl::Status SetSymbolValue(absl::string_view symbol, absl::string_view value)
+  absl::Status SetSymbolValue(absl::string_view symbol,
+                              absl::string_view value)
       INTRINSIC_NON_REALTIME_ONLY;
 
   bool IsConnected() INTRINSIC_CHECK_REALTIME_SAFE;
+
+  // Subscribes to `resources` (e.g. "/rw/iosystem/signals/DI1;state") with
+  // `priority` (0-2). Open the WebSocket to receive the events with
+  // OpenWebSocket, and delete the subscription with DeleteSubscription.
+  absl::StatusOr<RwsSubscription> CreateSubscription(
+      const std::vector<std::string>& resources,
+      int priority) INTRINSIC_NON_REALTIME_ONLY;
+  absl::Status DeleteSubscription(absl::string_view id)
+      INTRINSIC_NON_REALTIME_ONLY;
+  // Opens a WebSocket connection to `path` with the given subprotocol, in the
+  // session of this client. The socket may outlive the client.
+  absl::StatusOr<std::unique_ptr<RwsWebSocket>> OpenWebSocket(
+      absl::string_view path,
+      absl::string_view subprotocol) INTRINSIC_NON_REALTIME_ONLY;
+
+  // Ends the RWS session. The controller only allows a limited number of
+  // sessions, so clients that are not used for the lifetime of the process
+  // should log out. The client must not be used afterwards.
+  absl::Status Logout() INTRINSIC_NON_REALTIME_ONLY;
 
   // Get event logs from the ABB controller. You can specify the desiderd level
   // of severeity, default errors only.

@@ -61,3 +61,53 @@ cc_test(
         "@com_google_googletest//:gtest_main",
     ],
 )
+
+cc_test(
+    name = "egm_rapid_data_channel_test",
+    srcs = ["egm_rapid_data_channel_test.cc"],
+    deps = [
+        "//third_party/abb_hardware_module/abb_hwm:egm_serialization",
+        "//third_party/abb_hardware_module/abb_hwm/digital_io:egm_rapid_data_channel",
+        "@com_google_googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "digital_io_config_test",
+    srcs = ["digital_io_config_test.cc"],
+    deps = [
+        "//third_party/abb_hardware_module/abb_hwm:abb_config_cc_proto",
+        "//third_party/abb_hardware_module/abb_hwm/digital_io:digital_io_config",
+        "//third_party/abb_hardware_module/abb_hwm/digital_io:digital_io_types",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/strings:string_view",
+        "@com_google_googletest//:gtest_main",
+        "@com_google_protobuf//:protobuf",
+    ],
+)
+
+cc_test(
+    name = "rws_digital_io_backend_test",
+    srcs = ["rws_digital_io_backend_test.cc"],
+    deps = [
+        "//third_party/abb_hardware_module/abb_hwm/digital_io:digital_io_types",
+        "//third_party/abb_hardware_module/abb_hwm/digital_io:rws_digital_io_backend",
+        "//third_party/abb_hardware_module/abb_hwm/digital_io:rws_signal_api",
+        "@abseil-cpp//absl/container:flat_hash_map",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/time",
+        "@com_google_googletest//:gtest_main",
+    ],
+)
+
+cc_test(
+    name = "rws_signal_api_test",
+    srcs = ["rws_signal_api_test.cc"],
+    deps = [
+        "//third_party/abb_hardware_module/abb_hwm/digital_io:rws_signal_api",
+        "@com_google_googletest//:gtest_main",
+    ],
+)

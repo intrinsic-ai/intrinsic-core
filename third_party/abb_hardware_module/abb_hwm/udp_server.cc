@@ -1,5 +1,6 @@
 #include "third_party/abb_hardware_module/abb_hwm/udp_server.h"
 
+#include <cerrno>
 #include <chrono>
 #include <cstring>
 #include <functional>
@@ -100,6 +101,11 @@ absl::Status UDPServer::Init(MessageHandler handler) {
     close(sockfd_);
     return absl::InternalError("Error on binding");
   }
+  // Wake up regularly so that Stop() is noticed even when the controller has
+  // stopped sending (e.g. after RAPID was stopped in Shutdown).
+  struct timeval receive_timeout = {.tv_sec = 0, .tv_usec = 100000};
+  setsockopt(sockfd_, SOL_SOCKET, SO_RCVTIMEO, &receive_timeout,
+             sizeof(receive_timeout));
   return absl::OkStatus();
 }
 
@@ -120,7 +126,9 @@ void UDPServer::run() {
     // iterations sample_time_collector.LogStats();
 
     if (recvMsgSize < 0) {
-      LOG(ERROR) << "Error in recvfrom()";
+      if (errno != EAGAIN && errno != EWOULDBLOCK) {
+        LOG(ERROR) << "Error in recvfrom(): " << strerror(errno);
+      }
       continue;
     }
 
