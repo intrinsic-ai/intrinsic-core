@@ -31,6 +31,7 @@ proto_library(
 
 py_proto_library(
     name = "controller_params_py_pb2",
+    visibility = ["//visibility:public"],
     deps = [":controller_params_proto"],
 )
 
@@ -52,6 +53,7 @@ proto_library(
 
 py_proto_library(
     name = "force_primitives_py_pb2",
+    visibility = ["//visibility:public"],
     deps = [":force_primitives_proto"],
 )
 
@@ -71,6 +73,7 @@ proto_library(
 
 py_proto_library(
     name = "statemachine_py_pb2",
+    visibility = ["//visibility:public"],
     deps = [":statemachine_proto"],
 )
 
@@ -87,6 +90,7 @@ proto_library(
 
 py_proto_library(
     name = "conditions_py_pb2",
+    visibility = ["//visibility:public"],
     deps = [":conditions_proto"],
 )
 
