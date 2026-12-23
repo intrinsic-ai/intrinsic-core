@@ -567,7 +567,8 @@ class ClipsExecutor {
   absl::CondVar loop_cv_;       // Used to wait until loop signal to be done.
   absl::CondVar terminate_cv_;  // Used to wait until termination done.
   absl::Mutex loop_wait_mutex_;
-  absl::CondVar loop_wait_cv_;      // Used to wait until next loop must run.
+  absl::CondVar loop_wait_cv_;  // Used to wait until next loop must run.
+  bool runner_notified_ ABSL_GUARDED_BY(loop_wait_mutex_) = false;
   std::unique_ptr<Thread> thread_;  // Continuous loops run in this thread.
 
   // TraceSpanReferenceId of the last execution span that the ClipsExecutor

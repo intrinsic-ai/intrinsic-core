@@ -574,8 +574,11 @@ absl::Status ClipsExecutor::Init() {
     // Setup runner notification
     {
       absl::MutexLock lock(*clips_->mutex());
-      INTR_RETURN_IF_ERROR(
-          clips_->SetRunnerCallback([this] { loop_wait_cv_.SignalAll(); }));
+      INTR_RETURN_IF_ERROR(clips_->SetRunnerCallback([this] {
+        absl::MutexLock lock(loop_wait_mutex_);
+        runner_notified_ = true;
+        loop_wait_cv_.SignalAll();
+      }));
     }
 
     // Run the thread and wait until the initialization is done.
@@ -2400,6 +2403,10 @@ void ClipsExecutor::Run(StopToken stop_token)
 absl::Status ClipsExecutor::RunWithStatus(StopToken stop_token)
     ABSL_LOCKS_EXCLUDED(clips_->mutex()) {
   while (!stop_token.stop_requested()) {
+    {
+      absl::MutexLock lock(loop_wait_mutex_);
+      runner_notified_ = false;
+    }
     auto expected_end_time =
         absl::Now() + absl::Milliseconds(config_.loop_time_ms());
     absl::Status local_run_status;
@@ -2413,14 +2420,16 @@ absl::Status ClipsExecutor::RunWithStatus(StopToken stop_token)
 
     {
       absl::MutexLock lock(loop_wait_mutex_);
-      loop_wait_cv_.WaitWithDeadline(&loop_wait_mutex_, expected_end_time);
+      if (!runner_notified_ && !stop_token.stop_requested()) {
+        // Ensure at least kRunThreadSleepTime of yield window so other threads
+        // can acquire clips_->mutex() or call WaitForLoop() when the loop ran
+        // close to or past loop_time_ms, while still waking immediately on
+        // notify.
+        const absl::Time wait_deadline =
+            std::max(expected_end_time, absl::Now() + kRunThreadSleepTime);
+        loop_wait_cv_.WaitWithDeadline(&loop_wait_mutex_, wait_deadline);
+      }
     }
-
-    // This sleep is here to ensure that this thread yields to others to
-    // acquire the mutex, e.g., to assert CLIPS facts or to call
-    // WaitForLoop(). If the loop ran longer than loop_time_ms, other
-    // threads could otherwise starve.
-    absl::SleepFor(kRunThreadSleepTime);
   }
   return absl::OkStatus();
 }
