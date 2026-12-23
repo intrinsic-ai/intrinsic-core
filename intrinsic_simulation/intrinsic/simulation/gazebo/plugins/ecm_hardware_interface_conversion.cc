@@ -17,18 +17,27 @@
 #include <chrono>  // NOLINT(build/c++11)
 #include <cmath>
 #include <cstddef>
+#include <deque>
 #include <memory>
 #include <optional>
+#include <string>
 #include <vector>
 
+#include "absl/container/flat_hash_map.h"
+#include "absl/container/flat_hash_set.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
+#include "absl/strings/string_view.h"
 #include "absl/types/span.h"
 #include "gz/msgs/MessageTypes.hh"
 #include "gz/sim/Entity.hh"
 #include "gz/sim/EntityComponentManager.hh"
+#include "gz/sim/Model.hh"
+#include "gz/sim/Util.hh"
+#include "gz/sim/components/ChildLinkName.hh"
+#include "gz/sim/components/Joint.hh"
 #include "gz/sim/components/JointForce.hh"
 #include "gz/sim/components/JointForceCmd.hh"
 #include "gz/sim/components/JointPosition.hh"
@@ -36,6 +45,9 @@
 #include "gz/sim/components/JointVelocity.hh"
 #include "gz/sim/components/JointVelocityCmd.hh"
 #include "gz/sim/components/JointVelocityReset.hh"
+#include "gz/sim/components/Kinematic.hh"
+#include "gz/sim/components/Model.hh"
+#include "gz/sim/components/ParentLinkName.hh"
 #include "gz/sim/components/WrenchMeasured.hh"
 #include "intrinsic/icon/hal/interfaces/force_sensor.fbs.h"
 #include "intrinsic/icon/hal/interfaces/force_torque.fbs.h"
@@ -46,11 +58,14 @@
 #include "intrinsic/icon/hal/interfaces/payload_state.fbs.h"
 #include "intrinsic/icon/hal/interfaces/robot_payload_utils.h"
 #include "intrinsic/icon/utils/sensor_utils.h"
+#include "intrinsic/simulation/gazebo/components/detachable_joint_kinematic_components.h"
 #include "intrinsic/simulation/gazebo/components/digital_io_components.h"
 #include "intrinsic/simulation/gazebo/components/ft_sensor_tare_components.h"
 #include "intrinsic/simulation/gazebo/components/joint_commanded_position.h"
 #include "intrinsic/simulation/gazebo/components/kinematic_chain_payload_component.h"
+#include "intrinsic/simulation/gazebo/plugins/detachable_joint_kinematic_system.h"
 #include "intrinsic/simulation/gazebo/plugins/gravity_compensator.h"
+#include "intrinsic/simulation/gazebo/plugins/link_device_util.h"
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/world/robot_payload/robot_payload_base.h"
 
@@ -456,6 +471,142 @@ absl::Status ApplyJointPositionCommandsToEcmUsingPositionResetAndVelocityReset(
   return absl::OkStatus();
 }
 
+namespace {
+
+constexpr int kMaxAncestryDepth = 32;
+
+std::optional<bool> EffectiveLinkKinematic(
+    ::gz::sim::Entity link, const ::gz::sim::EntityComponentManager& ecm) {
+  if (const auto* cmd =
+          ecm.Component<::gz::sim::components::KinematicCmd>(link);
+      cmd != nullptr) {
+    return cmd->Data();
+  }
+  return ecm.ComponentData<::gz::sim::components::Kinematic>(link);
+}
+
+bool NeedsDynamicPromotion(::gz::sim::Entity link,
+                           const ::gz::sim::EntityComponentManager& ecm) {
+  return EffectiveLinkKinematic(link, ecm).value_or(false) ||
+         ecm.Component<PromotedKinematicLink>(link) != nullptr;
+}
+
+bool HasStaticAncestorModel(::gz::sim::Entity entity,
+                            const ::gz::sim::EntityComponentManager& ecm) {
+  ::gz::sim::Entity current = ecm.ParentEntity(entity);
+  for (int depth = 0;
+       depth < kMaxAncestryDepth && current != ::gz::sim::kNullEntity;
+       ++depth) {
+    if (ecm.Component<::gz::sim::components::Model>(current) != nullptr &&
+        ::gz::sim::Model(current).Static(ecm)) {
+      return true;
+    }
+    current = ecm.ParentEntity(current);
+  }
+  return false;
+}
+
+::gz::sim::Entity ResolveJointLink(
+    absl::string_view link_name, ::gz::sim::Entity joint_model,
+    const ::gz::sim::EntityComponentManager& ecm) {
+  if (link_name == "world" || joint_model == ::gz::sim::kNullEntity) {
+    return ::gz::sim::kNullEntity;
+  }
+  absl::StatusOr<::gz::sim::Entity> link = GetLinkEntityFromRelativeScopedName(
+      link_name, kLinkDeviceLinkNameScopeSeparator, joint_model, ecm);
+  return link.ok() ? *link : ::gz::sim::kNullEntity;
+}
+
+// Ensures that the child links of torque-commanded joints (and any kinematic
+// links attached downstream via structural joints) are natively dynamic so that
+// Bullet-Featherstone integrates JointForceCmd torques.
+void EnsureJointsDynamicForTorqueControl(
+    absl::Span<const ::gz::sim::Entity> joint_entities,
+    ::gz::sim::EntityComponentManager& ecm) {
+  std::deque<::gz::sim::Entity> queue;
+  absl::flat_hash_set<::gz::sim::Entity> visited;
+
+  for (const ::gz::sim::Entity joint_entity : joint_entities) {
+    const auto* child_name =
+        ecm.Component<::gz::sim::components::ChildLinkName>(joint_entity);
+    if (child_name == nullptr) {
+      continue;
+    }
+    const ::gz::sim::Entity child_link = ResolveJointLink(
+        child_name->Data(), ecm.ParentEntity(joint_entity), ecm);
+    if (child_link == ::gz::sim::kNullEntity ||
+        HasStaticAncestorModel(child_link, ecm)) {
+      continue;
+    }
+    if (NeedsDynamicPromotion(child_link, ecm) &&
+        visited.insert(child_link).second) {
+      queue.push_back(child_link);
+    }
+  }
+
+  // Fast path: all actuated links are already natively dynamic.
+  if (queue.empty()) {
+    return;
+  }
+
+  // Only promote kinematic links in PHYSICS_MODE_HYBRID; in
+  // PHYSICS_MODE_KINEMATIC all links must remain kinematic.
+  if (ecm.EntityByComponents(HybridPhysicsMode()) == ::gz::sim::kNullEntity) {
+    LOG_EVERY_N_SEC(WARNING, kChattyLogInterval)
+        << "Joint torque commands are applied to kinematic link '"
+        << ::gz::sim::scopedName(queue.front(), ecm)
+        << "' outside hybrid physics mode (e.g. PHYSICS_MODE_KINEMATIC); "
+           "torque commands have no effect on kinematic links.";
+    return;
+  }
+
+  // Collect directed structural joint edges (parent -> child) so we also
+  // promote kinematic links attached downstream (e.g. a flange or prismatic
+  // gripper fingers on arms without a force-torque sensor).
+  absl::flat_hash_map<::gz::sim::Entity, std::vector<::gz::sim::Entity>>
+      child_links_by_parent;
+  ecm.Each<::gz::sim::components::Joint, ::gz::sim::components::ParentLinkName,
+           ::gz::sim::components::ChildLinkName>(
+      [&](const ::gz::sim::Entity& joint, const ::gz::sim::components::Joint*,
+          const ::gz::sim::components::ParentLinkName* parent_name,
+          const ::gz::sim::components::ChildLinkName* child_name) -> bool {
+        const ::gz::sim::Entity joint_model = ecm.ParentEntity(joint);
+        const ::gz::sim::Entity parent =
+            ResolveJointLink(parent_name->Data(), joint_model, ecm);
+        const ::gz::sim::Entity child =
+            ResolveJointLink(child_name->Data(), joint_model, ecm);
+        if (parent != ::gz::sim::kNullEntity &&
+            child != ::gz::sim::kNullEntity) {
+          child_links_by_parent[parent].push_back(child);
+        }
+        return true;
+      });
+
+  while (!queue.empty()) {
+    const ::gz::sim::Entity link = queue.front();
+    queue.pop_front();
+    if (!ecm.HasEntity(link) || HasStaticAncestorModel(link, ecm)) {
+      continue;
+    }
+    if (NeedsDynamicPromotion(link, ecm)) {
+      SetLinkNativeKinematic(link, /*kinematic=*/false, ecm);
+      LOG(INFO) << "Promoting kinematic link '"
+                << ::gz::sim::scopedName(link, ecm)
+                << "' to dynamic for joint torque control.";
+    }
+    if (auto it = child_links_by_parent.find(link);
+        it != child_links_by_parent.end()) {
+      for (const ::gz::sim::Entity child : it->second) {
+        if (visited.insert(child).second) {
+          queue.push_back(child);
+        }
+      }
+    }
+  }
+}
+
+}  // namespace
+
 absl::Status ApplyJointTorqueCommandsToEcm(
     absl::Span<const std::unique_ptr<GravityCompensator>> gravity_compensators,
     const intrinsic_fbs::JointTorqueCommand& torque_command_interface,
@@ -472,6 +623,7 @@ absl::Status ApplyJointTorqueCommandsToEcm(
         "Torque command interface has ", num_joints, " joints, but there are ",
         joint_entities.size(), " gravity compensator pointers"));
   }
+  EnsureJointsDynamicForTorqueControl(joint_entities, ecm);
   for (int i = 0; i < joint_entities.size(); ++i) {
     const gz::sim::Entity& joint_entity = joint_entities.at(i);
     if (!ecm.HasEntity(joint_entity)) {

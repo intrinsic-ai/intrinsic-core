@@ -20,6 +20,7 @@ namespace intrinsic {
 namespace simulation {
 
 GZ_ADD_STATIC_PLUGIN(DetachableJointKinematicSystem, ::gz::sim::System,
+                     DetachableJointKinematicSystem::ISystemConfigure,
                      DetachableJointKinematicSystem::ISystemConfigurePriority,
                      DetachableJointKinematicSystem::ISystemPreUpdate)
 

@@ -68,6 +68,15 @@ using PendingKinematicVelocityReset =
     ::gz::sim::components::Component<::gz::sim::components::NoData,
                                      class PendingKinematicVelocityResetTag>;
 
+// World-level marker indicating that the simulation is running in
+// PHYSICS_MODE_HYBRID (set by DetachableJointKinematicSystem::Configure(),
+// which WorldToSdfConverter only injects in hybrid mode). Systems such as
+// torque-command promotion check this marker so links remain kinematic in
+// PHYSICS_MODE_KINEMATIC.
+using HybridPhysicsMode =
+    ::gz::sim::components::Component<::gz::sim::components::NoData,
+                                     class HybridPhysicsModeTag>;
+
 }  // namespace intrinsic::simulation
 
 #endif  // INTRINSIC_SIMULATION_GAZEBO_COMPONENTS_DETACHABLE_JOINT_KINEMATIC_COMPONENTS_H_

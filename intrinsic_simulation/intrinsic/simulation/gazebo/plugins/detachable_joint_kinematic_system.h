@@ -15,12 +15,15 @@
 #ifndef INTRINSIC_SIMULATION_GAZEBO_PLUGINS_DETACHABLE_JOINT_KINEMATIC_SYSTEM_H_
 #define INTRINSIC_SIMULATION_GAZEBO_PLUGINS_DETACHABLE_JOINT_KINEMATIC_SYSTEM_H_
 
+#include <memory>
 #include <vector>
 
 #include "gz/sim/Entity.hh"
 #include "gz/sim/EntityComponentManager.hh"
+#include "gz/sim/EventManager.hh"
 #include "gz/sim/System.hh"
 #include "gz/sim/Types.hh"
+#include "sdf/Element.hh"
 
 namespace intrinsic::simulation {
 
@@ -100,9 +103,15 @@ void SetLinkNativeKinematic(::gz::sim::Entity link, bool kinematic,
 // created during a tick are promoted in the same physics step.
 class DetachableJointKinematicSystem final
     : public ::gz::sim::System,
+      public ::gz::sim::ISystemConfigure,
       public ::gz::sim::ISystemConfigurePriority,
       public ::gz::sim::ISystemPreUpdate {
  public:
+  void Configure(const ::gz::sim::Entity& entity,
+                 const std::shared_ptr<const ::sdf::Element>& sdf,
+                 ::gz::sim::EntityComponentManager& ecm,
+                 ::gz::sim::EventManager& event_manager) override;
+
   ::gz::sim::System::PriorityType ConfigurePriority() override;
 
   void PreUpdate(const ::gz::sim::UpdateInfo& info,

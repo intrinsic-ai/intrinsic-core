@@ -543,6 +543,13 @@ void SetLinkNativeKinematic(Entity link, bool kinematic,
   ::gz::sim::Link(link).SetKinematic(ecm, kinematic);
 }
 
+void DetachableJointKinematicSystem::Configure(
+    const ::gz::sim::Entity& entity,
+    const std::shared_ptr<const ::sdf::Element>&, EntityComponentManager& ecm,
+    ::gz::sim::EventManager&) {
+  ecm.CreateComponent(entity, HybridPhysicsMode());
+}
+
 ::gz::sim::System::PriorityType
 DetachableJointKinematicSystem::ConfigurePriority() {
   return plugins::kDetachableJointKinematicSystemPriority;

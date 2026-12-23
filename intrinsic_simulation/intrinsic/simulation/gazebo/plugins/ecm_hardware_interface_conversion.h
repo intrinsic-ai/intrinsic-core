@@ -293,6 +293,14 @@ absl::Status ApplyJointPositionCommandsToEcmUsingPositionResetAndVelocityReset(
 // Commands on that interface do not take into account gravity compensation, and
 // the hardware module *must* do so instead.
 //
+// When running in PHYSICS_MODE_HYBRID (`HybridPhysicsMode` component present in
+// `ecm`), if any joint's child link is currently kinematic or temporarily
+// promoted via `PromotedKinematicLink`, promotes that link — and any kinematic
+// links attached downstream via structural joints — to natively dynamic via
+// `SetLinkNativeKinematic()` so that Bullet-Featherstone integrates the applied
+// joint torques. Outside hybrid mode (e.g. PHYSICS_MODE_KINEMATIC), link
+// kinematic states are left unchanged.
+//
 // Returns InvalidArgument if `joint_entities` has a different size than
 // `torque_command_interface`.
 // Returns InvalidArgument if `gravity_compensators` has a different size than

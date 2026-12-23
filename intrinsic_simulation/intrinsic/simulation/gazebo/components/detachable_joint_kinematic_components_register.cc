@@ -23,5 +23,7 @@ GZ_SIM_REGISTER_COMPONENT("intrinsic_components.PromotedKinematicLink",
                           PromotedKinematicLink)
 GZ_SIM_REGISTER_COMPONENT("intrinsic_components.PendingKinematicVelocityReset",
                           PendingKinematicVelocityReset)
+GZ_SIM_REGISTER_COMPONENT("intrinsic_components.HybridPhysicsMode",
+                          HybridPhysicsMode)
 
 }  // namespace intrinsic::simulation
