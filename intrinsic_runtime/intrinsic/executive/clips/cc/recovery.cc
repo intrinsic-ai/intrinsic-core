@@ -1086,8 +1086,62 @@ absl::Status RecoverConditionState(clips::Environment* absl_nonnull env,
 struct RecoverOperationStateContext {
   clips::TraceSpanReferenceId parent_span_id =
       clips::TraceSpanManager::kInvalidTraceSpanReferenceId;
+  clips::TraceSpanReferenceId tree_span_id =
+      clips::TraceSpanManager::kInvalidTraceSpanReferenceId;
+  uint32_t tree_start_node_id = 0;
+  std::string action_plan_id;
   bool is_start_tree = false;
 };
+
+absl::StatusOr<NodeSpanInputs> BuildRecoveryNodeSpanInputs(
+    const clips::Fact& node_fact, absl::string_view tree_id, uint32_t node_id,
+    absl::string_view operation_name,
+    const RecoverOperationStateContext& parent_context) {
+  INTR_ASSIGN_OR_RETURN(clips::Value node_type_val,
+                        node_fact.GetSlotValue("type"));
+  INTR_ASSIGN_OR_RETURN(clips::Symbol node_type, node_type_val.GetSymbol());
+  INTR_ASSIGN_OR_RETURN(clips::Value node_name_val,
+                        node_fact.GetSlotValue("name"));
+  INTR_ASSIGN_OR_RETURN(std::string node_name, node_name_val.GetString());
+  INTR_ASSIGN_OR_RETURN(clips::Value current_span_val,
+                        node_fact.GetSlotValue("span-reference-id"));
+  INTR_ASSIGN_OR_RETURN(int64_t current_span_id, current_span_val.GetInteger());
+
+  NodeSpanInputs inputs{
+      .tree_id = tree_id,
+      .node_id = node_id,
+      .node_type = node_type,
+      .node_name = std::move(node_name),
+      .current_node_span_id = clips::TraceSpanReferenceId(current_span_id),
+      .parent_span_id = (node_id == parent_context.tree_start_node_id)
+                            ? parent_context.tree_span_id
+                            : parent_context.parent_span_id,
+      .operation_name = std::string(operation_name),
+  };
+  if (node_type == clips::Symbol("TASK")) {
+    INTR_ASSIGN_OR_RETURN(inputs.task_action_prototype_uid,
+                          node_fact.GetSlotValue("task-action-prototype-uid"));
+    INTR_ASSIGN_OR_RETURN(clips::Value skill_id_val,
+                          node_fact.GetSlotValue("task-action-skill-id"));
+    INTR_ASSIGN_OR_RETURN(inputs.task_action_skill_id,
+                          skill_id_val.GetString());
+    INTR_ASSIGN_OR_RETURN(clips::Value action_id_val,
+                          node_fact.GetSlotValue("task-action-id"));
+    INTR_ASSIGN_OR_RETURN(inputs.task_action_id, action_id_val.GetInteger());
+    INTR_ASSIGN_OR_RETURN(
+        clips::Value proto_plan_id_val,
+        node_fact.GetSlotValue("task-action-prototype-plan-id"));
+    INTR_ASSIGN_OR_RETURN(inputs.task_action_prototype_plan_id,
+                          proto_plan_id_val.GetSymbol());
+    INTR_ASSIGN_OR_RETURN(inputs.behavior_call_instance_uid,
+                          node_fact.GetSlotValue("behavior-call-instance-uid"));
+    inputs.action_plan_id = parent_context.action_plan_id;
+  } else if (node_type == clips::Symbol("SUB-TREE")) {
+    INTR_ASSIGN_OR_RETURN(inputs.sub_tree_id,
+                          node_fact.GetSlotValue("sub-tree-id"));
+  }
+  return inputs;
+}
 
 absl::StatusOr<RecoverOperationStateContext> RecoverNodeState(
     clips::Environment* absl_nonnull env,
@@ -1126,8 +1180,12 @@ absl::StatusOr<RecoverOperationStateContext> RecoverNodeState(
       clips::TraceSpanManager::kInvalidTraceSpanReferenceId;
   if (node.state() == BehaviorTree::Node::SELECTED ||
       node.state() == BehaviorTree::Node::RUNNING) {
-    absl::StatusOr<clips::TraceSpanReferenceId> node_span_or = StartNodeSpan(
-        env, proto_mgr, span_mgr, containing_tree.tree_id(), node.id());
+    INTR_ASSIGN_OR_RETURN(
+        NodeSpanInputs span_inputs,
+        BuildRecoveryNodeSpanInputs(node_fact, containing_tree.tree_id(),
+                                    node.id(), operation_name, parent_context));
+    absl::StatusOr<clips::TraceSpanReferenceId> node_span_or =
+        StartNodeSpan(env, proto_mgr, span_mgr, std::move(span_inputs));
     // Failing to recover spans must not fail the recover. Just log the issue.
     node_span = node_span_or.value_or(
         clips::TraceSpanManager::kInvalidTraceSpanReferenceId);
@@ -1137,7 +1195,12 @@ absl::StatusOr<RecoverOperationStateContext> RecoverNodeState(
     }
   }
 
-  RecoverOperationStateContext node_context{.parent_span_id = node_span};
+  RecoverOperationStateContext node_context{
+      .parent_span_id = node_span,
+      .tree_span_id = parent_context.tree_span_id,
+      .tree_start_node_id = parent_context.tree_start_node_id,
+      .action_plan_id = parent_context.action_plan_id,
+  };
 
   clips::Symbol recovered_state =
       clips::Symbol(BehaviorTree::Node::State_Name(node.state()));
@@ -1206,8 +1269,11 @@ absl::StatusOr<RecoverOperationStateContext> RecoverNodeState(
     // contrast to starting node spans also for SELECTED nodes) as a SELECTED
     // node will start executing and then start the iteration span itself
     absl::StatusOr<clips::TraceSpanReferenceId> iteration_span_or =
-        StartNodeIterationSpan(env, span_mgr, containing_tree.tree_id(),
-                               node.id(), node.retry().num_tries() - 1);
+        StartNodeIterationSpan(
+            env, span_mgr, containing_tree.tree_id(), node.id(),
+            node.retry().num_tries() - 1, operation_name,
+            clips::Symbol("RETRY"), node.name(), node_span,
+            clips::TraceSpanManager::kInvalidTraceSpanReferenceId);
     // Failing to recover spans must not fail the recover. Just log the issue.
     clips::TraceSpanReferenceId iteration_span = iteration_span_or.value_or(
         clips::TraceSpanManager::kInvalidTraceSpanReferenceId);
@@ -1233,8 +1299,11 @@ absl::StatusOr<RecoverOperationStateContext> RecoverNodeState(
     // contrast to starting node spans also for SELECTED nodes) as a SELECTED
     // node will start executing and then start the iteration span itself
     absl::StatusOr<clips::TraceSpanReferenceId> iteration_span_or =
-        StartNodeIterationSpan(env, span_mgr, containing_tree.tree_id(),
-                               node.id(), node.loop().num_times() - 1);
+        StartNodeIterationSpan(
+            env, span_mgr, containing_tree.tree_id(), node.id(),
+            node.loop().num_times() - 1, operation_name, clips::Symbol("LOOP"),
+            node.name(), node_span,
+            clips::TraceSpanManager::kInvalidTraceSpanReferenceId);
     // Failing to recover spans must not fail the recover. Just log the issue.
     clips::TraceSpanReferenceId iteration_span = iteration_span_or.value_or(
         clips::TraceSpanManager::kInvalidTraceSpanReferenceId);
@@ -1287,13 +1356,25 @@ absl::StatusOr<RecoverOperationStateContext> RecoverTreeState(
       }
     }
   }
+  INTR_ASSIGN_OR_RETURN(clips::Value start_node_id_val,
+                        tree_fact.GetSlotValue("start-node-id"));
+  INTR_ASSIGN_OR_RETURN(uint32_t start_node_id, start_node_id_val.GetInteger());
+  INTR_ASSIGN_OR_RETURN(clips::Value plan_id_val,
+                        tree_fact.GetSlotValue("plan-id"));
+  INTR_ASSIGN_OR_RETURN(std::string plan_id, plan_id_val.GetSymbolAsString());
+
   INTR_RETURN_IF_ERROR(
       env->ModifyFact(
              std::move(tree_fact),
              {{"state", clips::Symbol(BehaviorTree::State_Name(tree.state()))},
               {"span-reference-id", tree_span.value()}})
           .status());
-  return RecoverOperationStateContext{.parent_span_id = tree_span};
+  return RecoverOperationStateContext{
+      .parent_span_id = tree_span,
+      .tree_span_id = tree_span,
+      .tree_start_node_id = start_node_id,
+      .action_plan_id = std::move(plan_id),
+  };
 }
 
 absl::Status RecoverOperationStateImpl(

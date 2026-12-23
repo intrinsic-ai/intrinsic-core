@@ -582,6 +582,9 @@
   (bind ?node-comparison-value nil)
   (bind ?node-task-type NOT-SET)
   (bind ?node-action-prototype-uid nil)
+  (bind ?node-task-action-skill-id "")
+  (bind ?node-task-action-id 0)
+  (bind ?node-task-action-prototype-plan-id nil)
   (bind ?node-behavior-call-instance-uid nil)
   (bind ?node-condition-id nil)
   (bind ?node-branch-if-id nil)
@@ -1141,11 +1144,19 @@
                     plan-action) then
               (bind ?node-action-prototype-uid
                 (fact-slot-value ?action-or-behavior-call-instance uid))
+              (bind ?node-task-action-skill-id
+                (fact-slot-value ?action-or-behavior-call-instance skill-id))
+              (bind ?node-task-action-id
+                (fact-slot-value ?action-or-behavior-call-instance id))
+              (bind ?node-task-action-prototype-plan-id
+                (fact-slot-value ?action-or-behavior-call-instance plan-id))
             )
             (if (eq (fact-relation ?action-or-behavior-call-instance)
                                    behavior-call-instance) then
               (bind ?node-behavior-call-instance-uid
                 (fact-slot-value ?action-or-behavior-call-instance uid))
+              (bind ?node-task-action-skill-id
+                (pb-get-field ?behavior-call-proto "skill_id"))
             )
            else
              (pb-remove ?behavior-call-proto)
@@ -1293,6 +1304,9 @@
        (condition-id ?node-condition-id)
        (task-type ?node-task-type)
        (task-action-prototype-uid ?node-action-prototype-uid)
+       (task-action-skill-id ?node-task-action-skill-id)
+       (task-action-id ?node-task-action-id)
+       (task-action-prototype-plan-id ?node-task-action-prototype-plan-id)
        (behavior-call-instance-uid ?node-behavior-call-instance-uid)
        (retry-child-id ?node-retry-child-id)
        (retry-recovery-id ?node-retry-recovery-id)

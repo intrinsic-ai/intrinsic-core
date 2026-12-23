@@ -16,6 +16,7 @@
 #define INTRINSIC_EXECUTIVE_CLIPS_CC_TRACING_H_
 
 #include <cstdint>
+#include <string>
 
 #include "absl/base/nullability.h"
 #include "absl/base/thread_annotations.h"
@@ -25,9 +26,29 @@
 #include "intrinsic/executive/clips_cpp/environment.h"
 #include "intrinsic/executive/clips_cpp/protobuf.h"
 #include "intrinsic/executive/clips_cpp/trace_span_manager.h"
+#include "intrinsic/executive/clips_cpp/value.h"
 #include "intrinsic/executive/proto/behavior_tree.pb.h"
 
 namespace intrinsic::executive {
+
+struct NodeSpanInputs {
+  absl::string_view tree_id;
+  uint32_t node_id = 0;
+  clips::Symbol node_type;
+  std::string node_name;
+  clips::TraceSpanReferenceId current_node_span_id =
+      clips::TraceSpanManager::kInvalidTraceSpanReferenceId;
+  clips::TraceSpanReferenceId parent_span_id =
+      clips::TraceSpanManager::kInvalidTraceSpanReferenceId;
+  std::string operation_name;
+  std::string action_plan_id;
+  clips::Value task_action_prototype_uid = clips::Value(clips::Symbol::Nil());
+  std::string task_action_skill_id;
+  int64_t task_action_id = 0;
+  clips::Symbol task_action_prototype_plan_id = clips::Symbol::Nil();
+  clips::Value behavior_call_instance_uid = clips::Value(clips::Symbol::Nil());
+  clips::Value sub_tree_id = clips::Value(clips::Symbol::Nil());
+};
 
 // Starts a span for a behavior-tree.
 // Typically called, when ?tree is selected.
@@ -37,21 +58,22 @@ absl::StatusOr<clips::TraceSpanReferenceId> StartTreeSpan(
     clips::TraceSpanReferenceId parent_span_id)
     ABSL_EXCLUSIVE_LOCKS_REQUIRED(env->mutex());
 
-// Starts a span for a node. Typically called, when the node is selected.
-// The node is identified by its node_id and the tree_id that it is in.
+// Starts a span for a node using pre-extracted metadata from CLIPS/recovery.
 absl::StatusOr<clips::TraceSpanReferenceId> StartNodeSpan(
     clips::Environment* absl_nonnull env,
     clips::ProtobufManager* absl_nonnull proto_mgr,
-    clips::TraceSpanManager* absl_nonnull span_mgr, absl::string_view tree_id,
-    uint32_t node_id) ABSL_EXCLUSIVE_LOCKS_REQUIRED(env->mutex());
+    clips::TraceSpanManager* absl_nonnull span_mgr, NodeSpanInputs inputs)
+    ABSL_EXCLUSIVE_LOCKS_REQUIRED(env->mutex());
 
-//  Starts an iteration span for a node. Typically called, when the do child of
-//  a loop or retry node is selected. iteration will be set as the iteration
-//  attribute.
+// Starts an iteration span for a LOOP or RETRY node using pre-extracted
+// metadata. iteration will be set as the iteration attribute.
 absl::StatusOr<clips::TraceSpanReferenceId> StartNodeIterationSpan(
     clips::Environment* absl_nonnull env,
     clips::TraceSpanManager* absl_nonnull span_mgr, absl::string_view tree_id,
-    uint32_t node_id, int iteration)
+    uint32_t node_id, int iteration, absl::string_view operation_name,
+    const clips::Symbol& node_type, absl::string_view node_name,
+    clips::TraceSpanReferenceId parent_span_id,
+    clips::TraceSpanReferenceId current_iteration_span_id)
     ABSL_EXCLUSIVE_LOCKS_REQUIRED(env->mutex());
 
 absl::Status AddClipsTracingFunctions(

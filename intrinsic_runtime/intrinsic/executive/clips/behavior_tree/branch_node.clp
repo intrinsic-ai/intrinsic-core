@@ -52,9 +52,11 @@
 
 (defrule behavior-tree-branch-node-if-satisfied-then
   "The branch node's if-condition is satisfied, select 'then' child."
-  (behavior-tree (id ?tree-id) (state RUNNING))
+  (behavior-tree (id ?tree-id) (state RUNNING) (operation-name ?op-name)
+                 (plan-id ?plan-id))
   (behavior-tree-node (id ?node-id) (tree-id ?tree-id)
                       (type BRANCH) (state RUNNING)
+                      (span-reference-id ?parent-span)
                       (branch-if-id ?if-condition-id)
                       (branch-then-id ?branch-then-id&~0))
   (behavior-tree-condition (id ?if-condition-id) (state FINISHED)
@@ -63,7 +65,7 @@
   ?child <- (behavior-tree-node (id ?branch-then-id) (tree-id ?tree-id)
                                 (state ACCEPTED))
  =>
-  (behavior-tree-select-node ?child)
+  (behavior-tree-select-node ?child ?parent-span ?op-name ?plan-id)
 )
 
 (defrule behavior-tree-branch-node-if-satisfied-then-succeeded
@@ -116,9 +118,11 @@
 
 (defrule behavior-tree-branch-node-if-unsatisfied-else
   "The branch node's if-condition is unsatisfied, select 'else' child."
-  (behavior-tree (id ?tree-id) (state RUNNING))
+  (behavior-tree (id ?tree-id) (state RUNNING) (operation-name ?op-name)
+                 (plan-id ?plan-id))
   (behavior-tree-node (id ?node-id) (tree-id ?tree-id)
                       (type BRANCH) (state RUNNING)
+                      (span-reference-id ?parent-span)
                       (branch-if-id ?if-condition-id)
                       (branch-else-id ?branch-else-id&~0))
   (behavior-tree-condition (id ?if-condition-id) (state FINISHED)
@@ -127,7 +131,7 @@
   ?child <- (behavior-tree-node (id ?branch-else-id) (tree-id ?tree-id)
                                 (state ACCEPTED))
  =>
-  (behavior-tree-select-node ?child)
+  (behavior-tree-select-node ?child ?parent-span ?op-name ?plan-id)
 )
 
 (defrule behavior-tree-branch-node-if-unsatisfied-else-succeeded

@@ -106,18 +106,23 @@
   (behavior-tree (id ?tree-id) (state RUNNING) (operation-name ?op-name)
                  (blackboard-scope ?bb-scope))
   ?node <- (behavior-tree-node (id ?node-id) (tree-id ?tree-id)
-                               (type LOOP) (loop-mode WHILE) (state READY)
+                               (type LOOP) (name ?node-name)
+                               (loop-mode WHILE) (state READY)
                                (loop-while-id ?while-condition-id&~nil)
                                (loop-max-times ?max-times)
                                (loop-num-times ?num-times
                                                &:(or (= ?max-times 0)
                                                      (< ?num-times ?max-times)))
-                               (loop-counter-blackboard-key ?key))
+                               (loop-counter-blackboard-key ?key)
+                               (span-reference-id ?node-span)
+                               (iteration-span-reference-id ?cur-iter-span))
   ?cond <- (behavior-tree-condition (id ?while-condition-id) (state ACCEPTED)
                                     (node-id ?node-id) (tree-id ?tree-id))
  =>
   (bind ?iteration-span
-    (tracing-cc-start-node-iteration-span ?tree-id ?node-id ?num-times))
+    (tracing-cc-start-node-iteration-span
+      ?tree-id ?node-id ?num-times ?op-name LOOP ?node-name
+      ?node-span ?cur-iter-span))
   (modify ?node (state RUNNING) (loop-num-times (+ ?num-times 1))
     (iteration-span-reference-id ?iteration-span))
   (if (neq ?key "") then
@@ -135,20 +140,25 @@
 (defrule behavior-tree-loop-node-start-count
   "If no condition is given we assume simply 'true' as the condition."
   (behavior-tree (id ?tree-id) (state RUNNING) (blackboard-scope ?bb-scope)
-                 (operation-name ?op-name))
+                 (operation-name ?op-name) (plan-id ?plan-id))
   ?node <- (behavior-tree-node (id ?node-id) (tree-id ?tree-id)
-                               (type LOOP) (loop-mode COUNT) (state READY)
+                               (type LOOP) (name ?node-name)
+                               (loop-mode COUNT) (state READY)
                                (loop-max-times ?max-times)
                                (loop-num-times ?num-times
                                                &:(or (= ?max-times 0)
                                                      (< ?num-times ?max-times)))
                                (loop-do-id ?loop-do-id)
-                               (loop-counter-blackboard-key ?key))
+                               (loop-counter-blackboard-key ?key)
+                               (span-reference-id ?node-span)
+                               (iteration-span-reference-id ?cur-iter-span))
   ?child <- (behavior-tree-node (id ?loop-do-id) (tree-id ?tree-id)
                                 (state ACCEPTED))
  =>
   (bind ?iteration-span
-    (tracing-cc-start-node-iteration-span ?tree-id ?node-id ?num-times))
+    (tracing-cc-start-node-iteration-span
+      ?tree-id ?node-id ?num-times ?op-name LOOP ?node-name
+      ?node-span ?cur-iter-span))
   (modify ?node (state RUNNING) (loop-num-times (+ ?num-times 1))
     (iteration-span-reference-id ?iteration-span))
   (if (neq ?key "") then
@@ -160,27 +170,32 @@
                                (source-tree-id ?tree-id)
                                (source-node-id ?node-id)))
   )
-  (behavior-tree-select-node ?child)
+  (behavior-tree-select-node ?child ?iteration-span ?op-name ?plan-id)
 )
 
 (defrule behavior-tree-loop-node-start-for-each
   "Start a for-each node iteration"
   (behavior-tree (id ?tree-id) (state RUNNING) (blackboard-scope ?bb-scope)
-                 (operation-name ?op-name))
+                 (operation-name ?op-name) (plan-id ?plan-id))
   ?node <- (behavior-tree-node (id ?node-id) (tree-id ?tree-id)
-                               (type LOOP) (loop-mode FOR-EACH) (state READY)
+                               (type LOOP) (name ?node-name)
+                               (loop-mode FOR-EACH) (state READY)
                                (loop-for-each-loop-protos $?loop-protos)
                                (loop-for-each-value-blackboard-key
                                  ?current-value-key)
                                (loop-num-times ?num-times&
                                  :(< ?num-times (length$ ?loop-protos)))
                                (loop-do-id ?loop-do-id)
-                               (loop-counter-blackboard-key ?loop-counter-key))
+                               (loop-counter-blackboard-key ?loop-counter-key)
+                               (span-reference-id ?node-span)
+                               (iteration-span-reference-id ?cur-iter-span))
   ?child <- (behavior-tree-node (id ?loop-do-id) (tree-id ?tree-id)
                                 (state ACCEPTED))
  =>
   (bind ?iteration-span
-    (tracing-cc-start-node-iteration-span ?tree-id ?node-id ?num-times))
+    (tracing-cc-start-node-iteration-span
+      ?tree-id ?node-id ?num-times ?op-name LOOP ?node-name
+      ?node-span ?cur-iter-span))
   (modify ?node (state RUNNING) (loop-num-times (+ ?num-times 1))
                 (iteration-span-reference-id ?iteration-span))
   (if (neq ?loop-counter-key "") then
@@ -202,7 +217,7 @@
                                (source-node-id ?node-id)))
   )
 
-  (behavior-tree-select-node ?child)
+  (behavior-tree-select-node ?child ?iteration-span ?op-name ?plan-id)
 )
 
 (defrule behavior-tree-loop-node-for-each-generate-loop-protos
@@ -285,18 +300,20 @@
 
 (defrule behavior-tree-loop-node-condition-satisfied
   "The loop while condition is satisfied, execute loop, reset condition."
-  (behavior-tree (id ?tree-id) (state RUNNING) (operation-name ?op-name))
+  (behavior-tree (id ?tree-id) (state RUNNING) (operation-name ?op-name)
+                 (plan-id ?plan-id))
   (behavior-tree-node (id ?node-id) (tree-id ?tree-id)
                       (type LOOP) (loop-mode WHILE) (state RUNNING)
                       (loop-while-id ?while-condition-id&~nil)
-                      (loop-do-id ?loop-do-id))
+                      (loop-do-id ?loop-do-id)
+                      (iteration-span-reference-id ?iteration-span))
   (behavior-tree-condition (id ?while-condition-id) (state FINISHED)
                            (node-id ?node-id) (tree-id ?tree-id)
                            (satisfied TRUE))
   ?child <- (behavior-tree-node (id ?loop-do-id) (tree-id ?tree-id)
                                 (state ACCEPTED))
  =>
-  (behavior-tree-select-node ?child)
+  (behavior-tree-select-node ?child ?iteration-span ?op-name ?plan-id)
   (behavior-tree-condition-reset ?while-condition-id ?op-name FALSE)
 )
 

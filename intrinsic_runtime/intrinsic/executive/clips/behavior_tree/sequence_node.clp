@@ -29,9 +29,11 @@
 
 (defrule behavior-tree-sequence-node-select-child
   "Select the next child in the sequence"
-  (behavior-tree (id ?tree-id) (state RUNNING))
+  (behavior-tree (id ?tree-id) (state RUNNING) (operation-name ?op-name)
+                 (plan-id ?plan-id))
   (behavior-tree-node (id ?node-id) (tree-id ?tree-id)
-                      (type SEQUENCE) (state RUNNING))
+                      (type SEQUENCE) (state RUNNING)
+                      (span-reference-id ?parent-span))
   ?child <- (behavior-tree-node (index ?child-index) (tree-id ?tree-id)
                                 (parent-id ?node-id) (state ACCEPTED))
   (not (behavior-tree-node (index ?other-child-index&:(< ?other-child-index
@@ -39,7 +41,7 @@
                            (tree-id ?tree-id) (parent-id ?node-id)
                            (state ~SUCCEEDED)))
  =>
-  (behavior-tree-select-node ?child)
+  (behavior-tree-select-node ?child ?parent-span ?op-name ?plan-id)
 )
 
 (defrule behavior-tree-sequence-node-success

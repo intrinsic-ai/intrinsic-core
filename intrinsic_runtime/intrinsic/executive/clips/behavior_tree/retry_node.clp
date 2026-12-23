@@ -54,21 +54,26 @@
 
 (defrule behavior-tree-retry-node-select-child
   "Select the single child"
-  (behavior-tree (id ?tree-id) (state RUNNING))
+  (behavior-tree (id ?tree-id) (state RUNNING) (operation-name ?op-name)
+                 (plan-id ?plan-id))
   ?node <- (behavior-tree-node (id ?node-id)
                                (tree-id ?tree-id)
-                               (type RETRY) (state RUNNING)
+                               (type RETRY) (name ?node-name) (state RUNNING)
                                (retry-num-tries ?num-tries)
-                               (retry-child-id ?retry-child-id))
+                               (retry-child-id ?retry-child-id)
+                               (span-reference-id ?node-span)
+                               (iteration-span-reference-id ?cur-iter-span))
   ?child <- (behavior-tree-node (tree-id ?tree-id) (id ?retry-child-id)
                                 (state ACCEPTED))
  =>
   ; behavior-tree-retry-node-start already increased the counter
   ; Thus we start the iteration span 1 less than the current one
   (bind ?iteration-span
-    (tracing-cc-start-node-iteration-span ?tree-id ?node-id (- ?num-tries 1)))
+    (tracing-cc-start-node-iteration-span
+      ?tree-id ?node-id (- ?num-tries 1) ?op-name RETRY ?node-name
+      ?node-span ?cur-iter-span))
   (modify ?node (iteration-span-reference-id ?iteration-span))
-  (behavior-tree-select-node ?child)
+  (behavior-tree-select-node ?child ?iteration-span ?op-name ?plan-id)
 )
 
 (defrule behavior-tree-retry-node-child-success
@@ -165,7 +170,8 @@
 
 (defrule behavior-tree-retry-node-child-failure-with-recovery
   "Child failed, run recovery."
-  (behavior-tree (id ?tree-id) (state RUNNING))
+  (behavior-tree (id ?tree-id) (state RUNNING) (operation-name ?op-name)
+                 (plan-id ?plan-id))
   ?node <- (behavior-tree-node (tree-id ?tree-id)
                                (condition-id ?condition-id)
                                (type RETRY) (state RUNNING)
@@ -174,7 +180,8 @@
                                                 :(or (= ?max-tries 0)
                                                      (< ?num-tries ?max-tries)))
                                (retry-child-id ?retry-child-id)
-                               (retry-recovery-id ?retry-recovery-id&~0))
+                               (retry-recovery-id ?retry-recovery-id&~0)
+                               (iteration-span-reference-id ?iteration-span))
   ?child <- (behavior-tree-node (tree-id ?tree-id) (id ?retry-child-id)
                                 (state FAILED)
                                 (extended-status-proto-id ?context-es))
@@ -185,7 +192,7 @@
     (behavior-tree-node-collect-extended-status ?node 31300 ?context-es))
   (modify ?node (extended-status-proto-id ?es-proto))
 
-  (behavior-tree-select-node ?recovery)
+  (behavior-tree-select-node ?recovery ?iteration-span ?op-name ?plan-id)
 )
 
 (defrule behavior-tree-retry-node-recovery-success

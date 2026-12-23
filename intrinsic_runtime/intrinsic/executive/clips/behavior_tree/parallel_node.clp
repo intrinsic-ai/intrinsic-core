@@ -33,13 +33,15 @@
 
 (defrule behavior-tree-parallel-node-select-child
   "Select child if no other child has failed yet"
-  (behavior-tree (id ?tree-id) (state RUNNING))
+  (behavior-tree (id ?tree-id) (state RUNNING) (operation-name ?op-name)
+                 (plan-id ?plan-id))
   (behavior-tree-node (id ?node-id) (tree-id ?tree-id)
-                      (type PARALLEL) (state RUNNING))
+                      (type PARALLEL) (state RUNNING)
+                      (span-reference-id ?parent-span))
   ?child <- (behavior-tree-node (id ?child-id) (tree-id ?tree-id)
                                 (parent-id ?node-id) (state ACCEPTED))
  =>
-  (behavior-tree-select-node ?child)
+  (behavior-tree-select-node ?child ?parent-span ?op-name ?plan-id)
 )
 
 (defrule behavior-tree-parallel-node-success

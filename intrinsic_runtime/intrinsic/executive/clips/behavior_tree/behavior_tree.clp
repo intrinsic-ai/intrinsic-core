@@ -421,6 +421,11 @@
   ; selected, this action will be copied and added to the plan.
   ; Ignored if the node type is not TASK.
   (slot task-action-prototype-uid (type SYMBOL))  ; references plan-action
+  ; Cached prototype metadata populated at import time so tracing can start
+  ; node spans without scanning plan-action or behavior-call-instance facts.
+  (slot task-action-skill-id (type STRING) (default ""))
+  (slot task-action-id (type INTEGER) (default 0))
+  (slot task-action-prototype-plan-id (type SYMBOL) (default nil))
   ; The actual action being executed
   (slot task-action-uid (type SYMBOL))            ; references plan-action
   ; The behavior call associated with a TASK node
@@ -824,13 +829,39 @@
 ; Select the specific node for execution.
 ;
 ; Args:
-;   ?node: fact addresses of node to start. Will be invalidated by this function
-(deffunction behavior-tree-select-node (?node)
-  (bind ?new-span-id
-    (tracing-cc-start-node-span (fact-slot-value ?node tree-id)
-                                (fact-slot-value ?node id)))
-
-  (modify ?node (state SELECTED) (span-reference-id ?new-span-id))
+;   ?node: fact address of node to start. Will be invalidated by this function.
+;   $?context: (parent-span-id operation-name plan-id) tuple to start a new node
+;     tracing span without scanning behavior-tree and behavior-tree-node facts.
+;     Omit only when re-selecting a node whose span is already active (e.g.
+;     RETRY re-entry), in which case its existing span-reference-id is kept.
+(deffunction behavior-tree-select-node (?node $?context)
+  (if (= (length$ ?context) 3) then
+    (bind ?new-span-id
+      (tracing-cc-start-node-span
+        (fact-slot-value ?node tree-id)
+        (fact-slot-value ?node id)
+        (nth$ 1 ?context)
+        (fact-slot-value ?node type)
+        (fact-slot-value ?node name)
+        (fact-slot-value ?node span-reference-id)
+        (create$ (nth$ 2 ?context)
+                 (nth$ 3 ?context)
+                 (fact-slot-value ?node task-action-prototype-uid)
+                 (fact-slot-value ?node task-action-skill-id)
+                 (fact-slot-value ?node task-action-id)
+                 (fact-slot-value ?node task-action-prototype-plan-id)
+                 (fact-slot-value ?node behavior-call-instance-uid)
+                 (fact-slot-value ?node sub-tree-id))))
+    (modify ?node (state SELECTED) (span-reference-id ?new-span-id))
+   else
+    (if (neq (fact-slot-value ?node type) RETRY) then
+      (printout error "behavior-tree-select-node called without tracing "
+                "context for non-RETRY node "
+                (fact-slot-value ?node tree-id) ":"
+                (fact-slot-value ?node id) crlf)
+    )
+    (modify ?node (state SELECTED))
+  )
 )
 
 ; Mark the given ?node from the behavior tree ?tree as succeeded.
@@ -1345,11 +1376,13 @@
 
 (defrule behavior-tree-select-start-node
   "Selects the start node when the behavior tree is RUNNING."
-  (behavior-tree (id ?tree-id) (start-node-id ?start-node-id) (state RUNNING))
+  (behavior-tree (id ?tree-id) (start-node-id ?start-node-id) (state RUNNING)
+                 (operation-name ?op-name) (plan-id ?plan-id)
+                 (span-reference-id ?tree-span))
   ?start-node <- (behavior-tree-node (id ?start-node-id) (tree-id ?tree-id)
                                (state ACCEPTED))
  =>
-  (behavior-tree-select-node ?start-node)
+  (behavior-tree-select-node ?start-node ?tree-span ?op-name ?plan-id)
 )
 
 (defrule behavior-tree-cancel-start-node

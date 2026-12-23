@@ -34,9 +34,11 @@
 
 (defrule behavior-tree-fallback-node-select-child
   "Select the first child that has not failed yet"
-  (behavior-tree (id ?tree-id) (state RUNNING))
+  (behavior-tree (id ?tree-id) (state RUNNING) (operation-name ?op-name)
+                 (plan-id ?plan-id))
   (behavior-tree-node (id ?node-id) (tree-id ?tree-id)
-                      (type FALLBACK) (state RUNNING))
+                      (type FALLBACK) (state RUNNING)
+                      (span-reference-id ?parent-span))
   ?child <- (behavior-tree-node (tree-id ?tree-id) (index ?child-index)
                                 (parent-id ?node-id) (state ACCEPTED))
   (not (behavior-tree-node (index ?other-child-index&:(< ?other-child-index
@@ -44,7 +46,7 @@
                            (tree-id ?tree-id) (parent-id ?node-id)
                            (state ~FAILED)))
  =>
-  (behavior-tree-select-node ?child)
+  (behavior-tree-select-node ?child ?parent-span ?op-name ?plan-id)
 )
 
 (defrule behavior-tree-fallback-node-success
