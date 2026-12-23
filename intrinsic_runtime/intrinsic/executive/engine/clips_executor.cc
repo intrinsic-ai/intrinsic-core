@@ -1011,7 +1011,9 @@ absl::Status ClipsExecutor::InternalLoop()
           std::max(absl::ZeroDuration(), clips_run_end - clips_run_start)),
       opentelemetry::context::RuntimeContext::GetCurrent());
 
-  RemoveClipsRunContext();
+  if (run_span_id != clips::TraceSpanManager::kInvalidTraceSpanReferenceId) {
+    RemoveClipsRunContext();
+  }
 
   int64_t rules_fired = run_result.rules_fired;
   RuleInvocationsMeasure().Record(

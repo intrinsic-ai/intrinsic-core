@@ -283,16 +283,26 @@ std::vector<std::string> Environment::GetFactsAsStrings(
 
   if (template_name.empty()) {
     fact_strings.reserve(GetNumberOfFacts(c_env_));
+    void* fact_p = EnvGetNextFact(c_env_, nullptr);
+    while (fact_p != nullptr) {
+      Fact fact(const_cast<Environment*>(this), fact_p);
+      fact_strings.emplace_back(fact.DebugString(include_identifier));
+      fact_p = EnvGetNextFact(c_env_, fact_p);
+    }
+    return fact_strings;
   }
 
-  // nullptr: start a new retrieval of all facts
-  void* fact_p = EnvGetNextFact(c_env_, nullptr);
+  void* template_p =
+      EnvFindDeftemplate(c_env_, std::string(template_name).c_str());
+  if (template_p == nullptr) {
+    return fact_strings;
+  }
+
+  void* fact_p = EnvGetNextFactInTemplate(c_env_, template_p, nullptr);
   while (fact_p != nullptr) {
     Fact fact(const_cast<Environment*>(this), fact_p);
-    if (template_name.empty() || template_name == fact.GetTemplateName()) {
-      fact_strings.emplace_back(fact.DebugString(include_identifier));
-    }
-    fact_p = EnvGetNextFact(c_env_, fact_p);
+    fact_strings.emplace_back(fact.DebugString(include_identifier));
+    fact_p = EnvGetNextFactInTemplate(c_env_, template_p, fact_p);
   }
   return fact_strings;
 }
@@ -302,28 +312,57 @@ std::vector<Fact> Environment::GetFacts(absl::string_view template_name) const {
 
   if (template_name.empty()) {
     facts.reserve(GetNumberOfFacts(c_env_));
+    void* fact_p = EnvGetNextFact(c_env_, nullptr);
+    while (fact_p != nullptr) {
+      facts.emplace_back(const_cast<Environment*>(this), fact_p);
+      fact_p = EnvGetNextFact(c_env_, fact_p);
+    }
+    return facts;
   }
 
-  // nullptr: start a new retrieval of all facts
-  void* fact_p = EnvGetNextFact(c_env_, nullptr);
+  void* template_p =
+      EnvFindDeftemplate(c_env_, std::string(template_name).c_str());
+  if (template_p == nullptr) {
+    return facts;
+  }
+
+  void* fact_p = EnvGetNextFactInTemplate(c_env_, template_p, nullptr);
   while (fact_p != nullptr) {
-    void* template_p = EnvFactDeftemplate(c_env_, fact_p);
-    std::string fact_template = EnvGetDeftemplateName(c_env_, template_p);
-    if (template_name.empty() || template_name == fact_template) {
-      facts.emplace_back(const_cast<Environment*>(this), fact_p);
-    }
-    fact_p = EnvGetNextFact(c_env_, fact_p);
+    facts.emplace_back(const_cast<Environment*>(this), fact_p);
+    fact_p = EnvGetNextFactInTemplate(c_env_, template_p, fact_p);
   }
   return facts;
 }
 
 std::vector<Fact> Environment::QueryFacts(
     absl::string_view template_name, absl::Span<const SlotValue> slots) const {
-  std::vector<Fact> facts = GetFacts(template_name);
-  facts.erase(std::remove_if(
-                  facts.begin(), facts.end(),
-                  [slots](const Fact& fact) { return !fact.Matches(slots); }),
-              facts.end());
+  std::vector<Fact> facts;
+  if (template_name.empty()) {
+    void* fact_p = EnvGetNextFact(c_env_, nullptr);
+    while (fact_p != nullptr) {
+      Fact fact(const_cast<Environment*>(this), fact_p);
+      if (fact.Matches(slots)) {
+        facts.emplace_back(std::move(fact));
+      }
+      fact_p = EnvGetNextFact(c_env_, fact_p);
+    }
+    return facts;
+  }
+
+  void* template_p =
+      EnvFindDeftemplate(c_env_, std::string(template_name).c_str());
+  if (template_p == nullptr) {
+    return facts;
+  }
+
+  void* fact_p = EnvGetNextFactInTemplate(c_env_, template_p, nullptr);
+  while (fact_p != nullptr) {
+    Fact fact(const_cast<Environment*>(this), fact_p);
+    if (fact.Matches(slots)) {
+      facts.emplace_back(std::move(fact));
+    }
+    fact_p = EnvGetNextFactInTemplate(c_env_, template_p, fact_p);
+  }
   return facts;
 }
 
