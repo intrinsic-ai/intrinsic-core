@@ -917,26 +917,6 @@ template absl::StatusOr<ImageBuffer> ToProto(
 
 namespace {
 
-template <typename ImageTrait, typename ImageBufferRef>
-absl::StatusOr<intrinsic::perception::Image<ImageTrait>>
-CreateImageFromUnencodedBuffer(ImageBufferRef&& image_buffer) {
-  if (image_buffer.type() != GetDataType<ImageTrait>()) {
-    return absl::InvalidArgumentError("Incompatible image buffer data type");
-  }
-  if (image_buffer.num_channels() != ImageTrait::kNumChannels) {
-    return absl::InvalidArgumentError("Incompatible image buffer num channels");
-  }
-  const intrinsic::perception::Dimensions dimensions =
-      FromProto(image_buffer.dimensions());
-  if constexpr (std::is_rvalue_reference_v<ImageBufferRef&&>) {
-    return CreateImageFromMemory<ImageTrait>(
-        dimensions, std::move(*image_buffer.mutable_data()));
-  } else {
-    std::string data = image_buffer.data();
-    return CreateImageFromMemory<ImageTrait>(dimensions, std::move(data));
-  }
-}
-
 struct UnencodedImageMetadata {
   intrinsic::perception::Dimensions dimensions;
   size_t expected_size;
@@ -967,6 +947,28 @@ absl::StatusOr<UnencodedImageMetadata> ValidateUnencodedImageMetadata(
       .expected_size =
           static_cast<size_t>(area) * sizeof(typename ImageTrait::PixelType),
   };
+}
+
+template <typename ImageTrait, typename ImageBufferRef>
+absl::StatusOr<intrinsic::perception::Image<ImageTrait>>
+CreateImageFromUnencodedBuffer(ImageBufferRef&& image_buffer) {
+  INTR_ASSIGN_OR_RETURN(
+      const UnencodedImageMetadata metadata,
+      ValidateUnencodedImageMetadata<ImageTrait>(image_buffer));
+  if (image_buffer.data().size() != metadata.expected_size) {
+    return absl::InvalidArgumentError(
+        absl::StrCat("Unencoded image buffer size mismatch: got ",
+                     image_buffer.data().size(), " bytes, expected ",
+                     metadata.expected_size));
+  }
+  if constexpr (std::is_rvalue_reference_v<ImageBufferRef&&>) {
+    return CreateImageFromMemory<ImageTrait>(
+        metadata.dimensions, std::move(*image_buffer.mutable_data()));
+  } else {
+    std::string data = image_buffer.data();
+    return CreateImageFromMemory<ImageTrait>(metadata.dimensions,
+                                             std::move(data));
+  }
 }
 
 template <typename ImageTrait>
