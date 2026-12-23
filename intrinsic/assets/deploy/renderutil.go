@@ -109,7 +109,6 @@ const (
 	maxAllowedResourceServices = 256
 
 	maxLengthResourceName = 63
-
 	// httpProxyPathPrefix specifies the path prefix under which services are served
 	httpProxyPathPrefix = "/ext/services/"
 
@@ -119,7 +118,6 @@ const (
 	// resourceK8sPrefix is the value prepended to resource pods when not
 	// sideloaded.
 	resourceK8sPrefix string = "rs-"
-
 	dataFilesLabel      = "data-files"
 	dataFilesVolumeName = "/data"
 	// dataFilesVolumeSizeLimit limits the size of the data files' volume that is provided for
