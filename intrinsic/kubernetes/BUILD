@@ -18,7 +18,7 @@ load("@rules_python//python/entry_points:py_console_script_binary.bzl", "py_cons
 load("//bazel:python.bzl", "py_binary", "py_library")
 load("//intrinsic/util/wrapped_executable:wrapped_executable.bzl", "wrapped_binary")
 load("//intrinsic_sdk/bazel:container.bzl", "container_image")
-load("//intrinsic_sdk/bazel:go_macros.bzl", "go_binary", "go_library")
+load("//intrinsic_sdk/bazel:go_macros.bzl", "go_binary", "go_library", "go_test")
 load("//intrinsic_sdk/bazel:sh_macros.bzl", "sh_binary")
 
 package(default_visibility = [":intrinsic_kubernetes_users"])
@@ -203,15 +203,13 @@ go_library(
     ],
 )
 
-go_binary(
-    name = "chart_executable",
+go_library(
+    name = "chart_executable_lib",
     srcs = [
         "chart_executable.go",
     ],
-    importpath = "intrinsic/kubernetes/chart_executable",
-    visibility = [
-        "//intrinsic:intrinsic_internal",
-    ],
+    importpath = "intrinsic/kubernetes/chart_executable_lib",
+    visibility = ["//visibility:private"],
     deps = [
         ":chartassignmentrelease",
         ":chartrelease",
@@ -234,6 +232,21 @@ go_binary(
         "@io_k8s_client_go//dynamic:go_default_library",
         "@io_k8s_client_go//kubernetes:go_default_library",
     ] + [],
+)
+
+go_binary(
+    name = "chart_executable",
+    embed = [":chart_executable_lib"],
+    importpath = "intrinsic/kubernetes/chart_executable",
+    visibility = [
+        "//intrinsic:intrinsic_internal",
+    ],
+)
+
+go_test(
+    name = "chart_executable_test",
+    srcs = ["chart_executable_test.go"],
+    embed = [":chart_executable_lib"],
 )
 
 go_library(

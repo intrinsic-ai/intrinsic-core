@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/bazelbuild/rules_go/go/runfiles"
@@ -79,13 +80,67 @@ func validateSpec(spec *apipb.WorkcellSpec) error {
 	return nil
 }
 
+const (
+	defaultContainerdAddress = "/run/k3s/containerd/containerd.sock"
+	containerdAddressEnvVar  = "INTRINSIC_CONTAINERD_SOCK"
+)
+
+func isUnixSocket(path string) bool {
+	info, err := os.Stat(path)
+	if err != nil {
+		return false
+	}
+	return info.Mode()&os.ModeSocket != 0
+}
+
+func resolveContainerdAddress(
+	flagAddress string,
+	envAddress string,
+	xdgRuntimeDir string,
+	uid int,
+	socketExists func(string) bool,
+) string {
+	if flagAddress != "" {
+		return flagAddress
+	}
+	if envAddress != "" {
+		return envAddress
+	}
+	candidates := []string{defaultContainerdAddress}
+	if xdgRuntimeDir != "" {
+		candidates = append(candidates, filepath.Join(xdgRuntimeDir, "intrinsic-kind", "containerd.sock"))
+	}
+	candidates = append(
+		candidates,
+		fmt.Sprintf("/run/user/%d/intrinsic-kind/containerd.sock", uid),
+		fmt.Sprintf("/tmp/intrinsic-kind-%d/containerd.sock", uid),
+	)
+	for _, candidate := range candidates {
+		if socketExists(candidate) {
+			return candidate
+		}
+	}
+	return defaultContainerdAddress
+}
+
+func defaultContainerdSocketAddress(flagAddress string) string {
+	return resolveContainerdAddress(
+		flagAddress,
+		os.Getenv(containerdAddressEnvVar),
+		os.Getenv("XDG_RUNTIME_DIR"),
+		os.Getuid(),
+		isUnixSocket,
+	)
+}
+
 func chartStartCommand() *cobra.Command {
 	var (
-		flagDryRun         bool
-		flagFeatureOptions string
-		flagValues         string
-		flagSkipAppstat    bool
-		flagSkipLinting    bool
+		flagContainerdAddress string
+		flagDryRun            bool
+		flagFeatureOptions    string
+		flagValues            string
+		flagSkipAppstat       bool
+		flagSkipLinting       bool
 	)
 	cmd := &cobra.Command{
 		Use:   "start [chart name]",
@@ -101,7 +156,10 @@ func chartStartCommand() *cobra.Command {
 			chartAssignmentRlocationpath := args[1]
 
 			var err error
-			imagePub, err := imagepublisher.NewContainerDPublisher(imagepublisher.WithContainerDAddress("/run/k3s/containerd/containerd.sock"))
+			containerdAddr := defaultContainerdSocketAddress(flagContainerdAddress)
+			imagePub, err := imagepublisher.NewContainerDPublisher(
+				imagepublisher.WithContainerDAddress(containerdAddr),
+			)
 			if err != nil {
 				return fmt.Errorf("cannot create containerd publisher: %w", err)
 			}
@@ -197,6 +255,12 @@ func chartStartCommand() *cobra.Command {
 		},
 	}
 
+	cmd.Flags().StringVar(
+		&flagContainerdAddress,
+		"containerd_address",
+		"",
+		"Path to the containerd UNIX socket used for pushing container images.",
+	)
 	cmd.Flags().BoolVar(&flagDryRun, "dry_run", false, "Do not push apps to Firestore or charts to GCS. Do push dependent data such as worlds or images.")
 	cmd.Flags().StringVar(&flagFeatureOptions, "feature_options", "", "Comma-separated values to override project-specific feature options. Example: 'has_apiserver: true'")
 	cmd.Flags().StringVarP(&flagValues, "values", "v", "", "Comma-separated helm values, e.g. 'flag: true,  parameter: 50'.")
