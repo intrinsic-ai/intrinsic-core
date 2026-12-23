@@ -85,6 +85,20 @@ absl::StatusOr<double> ComputeSharpnessScore(
                         "equal to 0, but is %d",
                         highpass_filter_size_in_pixel));
   }
+  if (image.cols() <= 0 || image.rows() <= 0) {
+    return absl::InvalidArgumentError(
+        absl::StrFormat("Image dimensions must be positive, but are %dx%d",
+                        image.cols(), image.rows()));
+  }
+  // Only require each OpenCV corner ROI to fit. Preserve the zero score when
+  // both image dimensions are at most twice the filter size and the four
+  // masks together cover the entire DFT.
+  if (highpass_filter_size_in_pixel > std::min(image.cols(), image.rows())) {
+    return absl::OutOfRangeError(absl::StrFormat(
+        "highpass_filter_size_in_pixel (%d) must not exceed the minimum image "
+        "dimension (%dx%d)",
+        highpass_filter_size_in_pixel, image.cols(), image.rows()));
+  }
   INTR_ASSIGN_OR_RETURN(cv::Mat dft, [&image]() -> absl::StatusOr<cv::Mat> {
     if constexpr (std::is_same_v<Rgb8u, ImageTraits>) {
       const Image<Gray8u> gray_image = ConvertRgb8uToGray8u(image);
