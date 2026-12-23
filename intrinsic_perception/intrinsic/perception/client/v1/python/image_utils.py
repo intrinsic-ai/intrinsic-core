@@ -199,21 +199,26 @@ def _image_buffer_decoded(
     array = np.frombuffer(
         raw_bytes, dtype=_image_buffer_data_type(image_buffer)
     )
+  elif image_buffer.encoding == image_buffer_pb2.ENCODING_YUV420P:
+    raise ValueError(f"Encoding not supported for decoding: {encoding}.")
   else:
-    with (
-        io.BytesIO(raw_bytes) as stream,
-        Image.open(stream, formats=[encoding]) as pil_image,
-    ):
-      expected_size = (
-          image_buffer.dimensions.cols,
-          image_buffer.dimensions.rows,
-      )
-      if pil_image.size != expected_size:
-        raise ValueError(
-            f"Decoded image dimensions {pil_image.size} do not match"
-            f" ImageBuffer dimensions {expected_size}."
+    try:
+      with (
+          io.BytesIO(raw_bytes) as stream,
+          Image.open(stream, formats=[encoding]) as pil_image,
+      ):
+        expected_size = (
+            image_buffer.dimensions.cols,
+            image_buffer.dimensions.rows,
         )
-      array = np.asarray(pil_image)
+        if pil_image.size != expected_size:
+          raise ValueError(
+              f"Decoded image dimensions {pil_image.size} do not match"
+              f" ImageBuffer dimensions {expected_size}."
+          )
+        array = np.asarray(pil_image)
+    except (OSError, EOFError, SyntaxError, Image.DecompressionBombError) as e:
+      raise ValueError(f"Failed to decode image buffer: {e}") from e
   if pixel_type is not None:
     metadata = (
         array.dtype.metadata.copy() if array.dtype.metadata is not None else {}
@@ -278,7 +283,9 @@ def serialize_image_buffer(
     The serialized image buffer proto.
 
   Raises:
-    ValueError if the buffer size is invalid.
+    ValueError: If `image_array.dtype`, `encoding`, or the array metadata
+      `pixel_type` is not supported, or if the image array cannot be encoded as
+      `encoding`.
   """
   if image_array.dtype == np.uint8:
     data_type = image_buffer_pb2.DataType.TYPE_UINT8
@@ -299,13 +306,22 @@ def serialize_image_buffer(
   else:
     raise ValueError(f"Data type not supported: {image_array.dtype}.")
 
-  if encoding is None:
+  proto_encoding = _get_image_buffer_encoding(encoding)
+  if proto_encoding == image_buffer_pb2.ENCODING_UNSPECIFIED:
     buffer = image_array.tobytes()
+  elif proto_encoding == image_buffer_pb2.ENCODING_YUV420P:
+    raise ValueError(f"Encoding not supported for serialization: {encoding}.")
   else:
-    image = Image.fromarray(image_array)
-    image_bytes = io.BytesIO()
-    image.save(image_bytes, format=encoding)
-    buffer = image_bytes.getvalue()
+    try:
+      image = Image.fromarray(image_array)
+      image_bytes = io.BytesIO()
+      image.save(image_bytes, format=encoding)
+      buffer = image_bytes.getvalue()
+    except (OSError, TypeError) as e:
+      raise ValueError(
+          f"Could not serialize image array with dtype {image_array.dtype} and"
+          f" shape {image_array.shape} as {encoding}: {e}"
+      ) from e
 
   if (
       pixel_type == image_buffer_pb2.PixelType.PIXEL_UNSPECIFIED
@@ -328,7 +344,7 @@ def serialize_image_buffer(
       ),
       pixel_type=pixel_type,
       type=data_type,
-      encoding=_get_image_buffer_encoding(encoding),
+      encoding=proto_encoding,
       num_channels=num_channels,
       packing_type=packing_type,
   )
@@ -473,8 +489,9 @@ def deserialize_image_buffer(
       not a read-only PEP 3118 buffer.
     ValueError: If no buffer data is present, the buffer is not C-contiguous,
       image dimensions/channels are not positive, external storage
-      location/timeout is invalid, or the buffer size does not match the
-      declared dimensions.
+      location/timeout is invalid, the encoding is unsupported or the payload
+      cannot be decoded, or the buffer size does not match the declared
+      dimensions.
   """
   if resolved_bytes is not None:
     if _validate_buffer_nbytes(resolved_bytes) == 0:
