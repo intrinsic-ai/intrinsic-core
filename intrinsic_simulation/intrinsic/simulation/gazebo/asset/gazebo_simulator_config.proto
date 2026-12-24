@@ -45,9 +45,12 @@ message GazeboConfig {
     // Physics Modes:
     // - Use PHYSICS_MODE_DYNAMIC (default) when full rigid-body contact forces
     //   and gravity interactions are needed across the scene.
-    // - Use PHYSICS_MODE_KINEMATIC for motion-only workflows where contact
-    //   forces and force-torque sensor readings are not needed, to maximize
-    //   simulation speed and stability.
+    // - Use PHYSICS_MODE_KINEMATIC for motion-focused workflows where physical
+    //   contact response and gravity are not needed, to maximize simulation
+    //   speed and stability. Force-torque sensors synthesize approximate mock
+    //   wrenches from geometric contact overlaps on links attached below the
+    //   sensor at startup (contacts on links attached at runtime, such as
+    //   detachable fingers or grasped workpieces, are not synthesized).
     // - Use PHYSICS_MODE_HYBRID when only specific links or objects need to be
     //   dynamic (e.g. end-effector links for force-torque sensing/contact
     //   compliance, or scene objects that should respond to gravity and contact
@@ -58,7 +61,9 @@ message GazeboConfig {
       // All links are dynamic.
       PHYSICS_MODE_DYNAMIC = 1;
       // All links are kinematic. Nothing falls due to gravity, nothing responds
-      // to contact.
+      // physically to contact (force-torque sensors report mock contact
+      // wrenches synthesized from geometric overlaps on links attached below
+      // the sensor at startup; runtime attachments are not synthesized).
       PHYSICS_MODE_KINEMATIC = 2;
       // Links can be kinematic or dynamic.
       PHYSICS_MODE_HYBRID = 3;

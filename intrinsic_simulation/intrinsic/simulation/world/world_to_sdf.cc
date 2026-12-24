@@ -1247,7 +1247,8 @@ absl::StatusOr<GeneratedLinkInfo> WorldEntityToLink(
     AttachmentEntityId pose_reference_id, std::string_view parent_model_name,
     const WorldSdfAdapter::Options& conversion_options,
     std::optional<uint32_t> collision_mask,
-    std::optional<bool> kinematic_override = std::nullopt) {
+    std::optional<bool> kinematic_override = std::nullopt,
+    bool force_collide_without_contact = false) {
   intrinsic::stats::ScopedSpan entity_span(
       "WorldToSdfConverter/WorldEntityToLink", parent_span);
   INTR_ASSIGN_OR_RETURN(const auto* entity, world.GetEntityById(attachment_id));
@@ -1352,11 +1353,14 @@ absl::StatusOr<GeneratedLinkInfo> WorldEntityToLink(
         }
 
         // If this entity has a collision component, then we should use it to
-        // see if we have a collision response
+        // see if we have a collision response. In full kinematic mode, links
+        // below force-torque sensors also enable collide_without_contact so
+        // contacts with static/kinematic links are detected for mock forces.
         auto maybe_collision_component =
             entity->GetComponent<CollisionComponent>();
-        if (maybe_collision_component.ok() &&
-            !(maybe_collision_component.value()->HasCollisionResponse())) {
+        if (force_collide_without_contact ||
+            (maybe_collision_component.ok() &&
+             !(maybe_collision_component.value()->HasCollisionResponse()))) {
           absl::StrAppend(
               &contact,
               "<collide_without_contact>true</collide_without_contact>");
@@ -2035,7 +2039,10 @@ class WorldToSdfConverter {
       : options_(options),
         hybrid_physics_mode_(
             options.world_template_overrides.physics_mode ==
-            WorldSdfAdapter::WorldTemplateOverrides::PhysicsMode::kHybrid) {}
+            WorldSdfAdapter::WorldTemplateOverrides::PhysicsMode::kHybrid),
+        kinematic_physics_mode_(
+            options.world_template_overrides.physics_mode ==
+            WorldSdfAdapter::WorldTemplateOverrides::PhysicsMode::kKinematic) {}
 
   absl::StatusOr<std::string> Convert(const World& world_orig) {
     // Converting World entities into an SDF string. A World generated from
@@ -2086,17 +2093,25 @@ class WorldToSdfConverter {
     // serializing links to SDF
     INTR_ASSIGN_OR_RETURN(collision_masks_, ProcessCollisionExclusions(world));
 
-    // In hybrid physics mode, links are kinematic by default while selected
-    // links (such as those below force-torque sensors) are dynamic.
-    if (hybrid_physics_mode_) {
-      INTR_ASSIGN_OR_RETURN(dynamic_entity_ids_,
+    // In hybrid and kinematic physics modes, identify the subtrees below
+    // force-torque sensors at startup: hybrid mode makes those links dynamic,
+    // while kinematic mode enables <collide_without_contact> on them so
+    // KinematicForceTorque can synthesize mock wrenches from geometric
+    // contacts. Links attached at runtime (such as detachable fingers or
+    // grasped workpieces) keep collide_without_contact=false and do not
+    // synthesize mock wrenches.
+    if (hybrid_physics_mode_ || kinematic_physics_mode_) {
+      INTR_ASSIGN_OR_RETURN(entities_below_ft_sensors_,
                             EntitiesBelowForceTorqueSensors(world));
-      if (dynamic_entity_ids_.empty()) {
-        LOG(INFO) << "Hybrid physics mode: no dynamic links identified, all "
-                     "links are kinematic.";
-      } else {
-        LOG(INFO) << "Hybrid physics mode: " << dynamic_entity_ids_.size()
-                  << " entities identified as dynamic.";
+      if (hybrid_physics_mode_) {
+        if (entities_below_ft_sensors_.empty()) {
+          LOG(INFO) << "Hybrid physics mode: no dynamic links identified, all "
+                       "links are kinematic.";
+        } else {
+          LOG(INFO) << "Hybrid physics mode: "
+                    << entities_below_ft_sensors_.size()
+                    << " entities identified as dynamic.";
+        }
       }
     }
 
@@ -2177,7 +2192,8 @@ class WorldToSdfConverter {
           WorldEntityToLink(convert_span, world, entity_id,
                             /*pose_reference_id=*/kRootEntityId, model_name,
                             options_, /*collision_mask=*/{},
-                            GetLinkKinematicOverride(world, entity_id)));
+                            GetLinkKinematicOverride(world, entity_id),
+                            ShouldForceCollideWithoutContact(entity_id)));
       if (!link_info.topic_infos.empty()) {
         object_topics_[model_name] = std::move(link_info.topic_infos);
       }
@@ -2508,13 +2524,18 @@ class WorldToSdfConverter {
           INTR_ASSIGN_OR_RETURN(const std::vector<std::string> ft_sensor_names,
                                 GetForceTorqueSensorNames(world));
           if (!ft_sensor_names.empty()) {
-            LOG(WARNING)
-                << "Kinematic physics mode is enabled, but the world contains "
-                   "force-torque sensor(s) ["
-                << absl::StrJoin(ft_sensor_names, ", ")
-                << "]. Because all links are kinematic and do not respond to "
-                   "contact forces, force-torque sensor readings will not be "
-                   "valid.";
+            constexpr absl::string_view kKinematicForceTorquePluginName =
+                "gz::sim::systems::KinematicForceTorque";
+            constexpr absl::string_view kKinematicForceTorquePluginFilename =
+                "static://gz::sim::systems::KinematicForceTorque";
+            EnsureWorldPlugin(*sdf_root.WorldByIndex(0),
+                              kKinematicForceTorquePluginFilename,
+                              kKinematicForceTorquePluginName);
+            LOG(INFO) << "Kinematic physics mode: enabled "
+                      << kKinematicForceTorquePluginName
+                      << " to synthesize mock contact wrenches for "
+                         "force-torque sensor(s) ["
+                      << absl::StrJoin(ft_sensor_names, ", ") << "].";
           }
           ABSL_FALLTHROUGH_INTENDED;
         }
@@ -2609,7 +2630,8 @@ class WorldToSdfConverter {
           WorldEntityToLink(collection_to_model_span.span(), world, link_id,
                             /*pose_reference_id=*/base_id, model_name, options_,
                             collision_masks_[link_id],
-                            GetLinkKinematicOverride(world, link_id)));
+                            GetLinkKinematicOverride(world, link_id),
+                            ShouldForceCollideWithoutContact(link_id)));
       model_topics_list.reserve(model_topics_list.size() +
                                 link_info.topic_infos.size());
       std::ranges::move(link_info.topic_infos,
@@ -2988,7 +3010,7 @@ class WorldToSdfConverter {
         return physics->GetKinematic();
       }
     }
-    if (hybrid_physics_mode_ && dynamic_entity_ids_.contains(link_id)) {
+    if (hybrid_physics_mode_ && entities_below_ft_sensors_.contains(link_id)) {
       return false;
     }
     return std::nullopt;
@@ -3046,11 +3068,20 @@ class WorldToSdfConverter {
     return scoped_name;
   }
 
+  bool ShouldForceCollideWithoutContact(AttachmentEntityId link_id) const {
+    return kinematic_physics_mode_ &&
+           entities_below_ft_sensors_.contains(link_id);
+  }
+
   WorldSdfAdapter::Options options_;
   // True if the physics mode is kHybrid; see GetLinkKinematicOverride().
   const bool hybrid_physics_mode_;
-  // Entities that should be dynamic in hybrid physics mode.
-  absl::flat_hash_set<AttachmentEntityId> dynamic_entity_ids_;
+  // True if the physics mode is kKinematic; see
+  // ShouldForceCollideWithoutContact().
+  const bool kinematic_physics_mode_;
+  // Entities below force-torque sensors (dynamic in hybrid mode; marked
+  // collide_without_contact in kinematic mode).
+  absl::flat_hash_set<AttachmentEntityId> entities_below_ft_sensors_;
   // Scoped names of the links emitted as dynamic in hybrid physics mode, for
   // logging.
   std::vector<std::string> dynamic_link_names_;

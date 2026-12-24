@@ -108,6 +108,7 @@ cc_library(
         "@gz-sim//:gz-sim-joint-controller-system-static",
         "@gz-sim//:gz-sim-joint-position-controller-system-static",
         "@gz-sim//:gz-sim-joint-state-publisher-system-static",
+        "@gz-sim//:gz-sim-kinematic-force-torque-system-static",
         "@gz-sim//:gz-sim-log-system-static",
         "@gz-sim//:gz-sim-logical-camera-system-static",
         "@gz-sim//:gz-sim-magnetometer-system-static",

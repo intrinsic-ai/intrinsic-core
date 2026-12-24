@@ -117,8 +117,9 @@ class FixedJointGripper {
   std::string gripper_link_name_;
 
  private:
-  void UpdateContactSensorDataComponent(
-      ::gz::sim::EntityComponentManager& ecm) const;
+  bool ShouldKeepContactSensorData(
+      const ::gz::sim::EntityComponentManager& ecm) const;
+  void UpdateContactSensorDataComponent(::gz::sim::EntityComponentManager& ecm);
 
   // Recomputes tool_link_entities_ and collision_test_entities_ from the
   // current rigid-attachment topology of the ECM, and updates the
@@ -137,11 +138,17 @@ class FixedJointGripper {
   // not yet removed. They must not be traversed when computing the contact
   // surface.
   absl::flat_hash_set<::gz::sim::Entity> released_payload_joints_;
+
   // Tool links on which this gripper set Interaction(kRobotTip), mapped to
   // their previous InteractionType (or std::nullopt if they had no Interaction
   // component before attachment) so it can be restored when detached.
   absl::flat_hash_map<::gz::sim::Entity, std::optional<int>>
       previous_tool_link_interactions_;
+
+  // Collision entities on which this gripper created the ContactSensorData
+  // component (so pre-existing ContactSensorData components managed by other
+  // systems are not removed when grasping is inactive).
+  absl::flat_hash_set<::gz::sim::Entity> enabled_contact_sensor_entities_;
 
   mutable absl::Mutex command_mutex_;
   intrinsic_proto::simulation::gazebo::GripperCommand command_

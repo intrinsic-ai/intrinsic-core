@@ -39,6 +39,7 @@
 #include "gz/sim/components/ChildLinkName.hh"
 #include "gz/sim/components/ContactSensorData.hh"
 #include "gz/sim/components/DetachableJoint.hh"
+#include "gz/sim/components/ForceTorque.hh"
 #include "gz/sim/components/JointType.hh"
 #include "gz/sim/components/Name.hh"
 #include "gz/sim/components/ParentLinkName.hh"
@@ -263,9 +264,11 @@ void FixedJointGripper::RefreshContactSurface(
   }
   absl::flat_hash_set<Entity> new_collision_set(new_collisions.begin(),
                                                 new_collisions.end());
-  if (!absl::GetFlag(FLAGS_fixed_joint_gripper_keep_contact_sensor_data)) {
-    for (Entity collision : collision_test_entities_) {
-      if (!new_collision_set.contains(collision) && ecm.HasEntity(collision)) {
+  const bool keep_contact_sensor_data = ShouldKeepContactSensorData(ecm);
+  for (Entity collision : collision_test_entities_) {
+    if (!new_collision_set.contains(collision)) {
+      if (enabled_contact_sensor_entities_.erase(collision) > 0 &&
+          !keep_contact_sensor_data && ecm.HasEntity(collision)) {
         gz::sim::enableComponent<ContactSensorData>(ecm, collision,
                                                     /*_enable=*/false);
       }
@@ -534,18 +537,49 @@ gz::sim::Entity FixedJointGripper::GraspedLink() const {
   return IsGrasping() ? grasped_object_link_entity_ : kNullEntity;
 }
 
+bool FixedJointGripper::ShouldKeepContactSensorData(
+    const gz::sim::EntityComponentManager& ecm) const {
+  if (absl::GetFlag(FLAGS_fixed_joint_gripper_keep_contact_sensor_data)) {
+    return true;
+  }
+  // In kinematic physics mode with force-torque sensors, KinematicForceTorque
+  // relies on ContactSensorData on links downstream of F/T sensors (and only
+  // enables it during Update(), after PreUpdate()). Keep ContactSensorData
+  // enabled so we do not strip it after creating it first on tick 1 or on a
+  // runtime finger attach.
+  if (gripper_link_.Kinematic(ecm) != true) {
+    return false;
+  }
+  bool has_force_torque_sensor = false;
+  ecm.Each<gz::sim::components::ForceTorque>(
+      [&](const Entity&, const gz::sim::components::ForceTorque*) -> bool {
+        has_force_torque_sensor = true;
+        return false;
+      });
+  return has_force_torque_sensor;
+}
+
 void FixedJointGripper::UpdateContactSensorDataComponent(
-    gz::sim::EntityComponentManager& ecm) const {
+    gz::sim::EntityComponentManager& ecm) {
   if (collision_test_entities_.empty()) return;
   const bool need_contact_sensor_data =
       GetCommand().command() == GripperCommand::GRASP && !IsGrasping();
-  if (absl::GetFlag(FLAGS_fixed_joint_gripper_keep_contact_sensor_data) &&
-      !need_contact_sensor_data) {
+  if (!need_contact_sensor_data && (enabled_contact_sensor_entities_.empty() ||
+                                    ShouldKeepContactSensorData(ecm))) {
     return;
   }
   for (auto entity : collision_test_entities_) {
-    gz::sim::enableComponent<ContactSensorData>(
-        ecm, entity, /*_enable=*/need_contact_sensor_data);
+    if (need_contact_sensor_data) {
+      if (!ecm.EntityHasComponentType(entity, ContactSensorData::typeId)) {
+        gz::sim::enableComponent<ContactSensorData>(ecm, entity,
+                                                    /*_enable=*/true);
+        enabled_contact_sensor_entities_.insert(entity);
+      }
+    } else if (enabled_contact_sensor_entities_.erase(entity) > 0 &&
+               ecm.HasEntity(entity)) {
+      gz::sim::enableComponent<ContactSensorData>(ecm, entity,
+                                                  /*_enable=*/false);
+    }
   }
 }
 
