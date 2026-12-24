@@ -185,7 +185,8 @@ struct imw_shm_provider_options_t {
 };
 
 // Creates a session-scoped POSIX SHM provider (requires SHM enabled in config)
-// and returns a unique non-zero handle ID for it. Does not pin the session;
+// and returns a unique non-zero handle ID for it. Prefer `ShmBufferAllocator`
+// for RAII provider lifetime outside IMW internals. Does not pin the session;
 // session teardown destroys all active providers. Non-zero
 // `options.pool_size_bytes` is rounded up to a multiple of
 // `options.alignment_bytes` (default 256 bytes, MutableBuffer::kAlignment).

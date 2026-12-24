@@ -53,7 +53,9 @@ class BufferAllocator {
 
   // Allocates a writable `MutableBuffer::kAlignment`-aligned (256-byte) buffer
   // of `size` uninitialized bytes. Returns
-  // `absl::StatusCode::kResourceExhausted` if allocation fails.
+  // `absl::StatusCode::kResourceExhausted` if allocation fails due to memory
+  // exhaustion; concrete allocators may also return allocator-specific errors
+  // (such as `kFailedPrecondition`, `kNotFound`, or `kInvalidArgument`).
   [[nodiscard]] virtual absl::StatusOr<MutableBuffer> Allocate(
       size_t size) const = 0;
 
@@ -65,6 +67,7 @@ class BufferAllocator {
  private:
   friend class HeapBufferAllocator;
   friend class PooledHeapBufferAllocator;
+  friend class ShmBufferAllocator;
 
   constexpr BufferAllocator() noexcept = default;
 };

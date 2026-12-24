@@ -27,8 +27,8 @@
 namespace intrinsic {
 
 // Allocates a writable 256-byte-aligned buffer of `size` uninitialized bytes
-// using `allocator` (defaulting to `HeapBufferAllocator::Instance()`). Returns
-// `absl::StatusCode::kResourceExhausted` if allocation fails.
+// using `allocator` (defaulting to `HeapBufferAllocator::Instance()`).
+// Forwards the allocation error if `allocator.Allocate(size)` fails.
 //
 // Lifetime: `allocator` only needs to remain alive for the duration of this
 // call; the returned `MutableBuffer` can safely outlive `allocator`.
