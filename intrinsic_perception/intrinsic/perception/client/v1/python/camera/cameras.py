@@ -323,30 +323,32 @@ class Camera:
       RuntimeError: The camera's config could not be parsed from the
         resource handle.
     """
+    camera_config = _camera_utils.unpack_camera_config(resource_handle)
+    owned_channel: grpc.Channel | None = None
     if channel is None:
-      channel = _camera_utils.initialize_camera_grpc_channel(
+      owned_channel = _camera_utils.initialize_camera_grpc_channel(
           resource_handle,
           channel_creds,
       )
-    camera_config = _camera_utils.unpack_camera_config(resource_handle)
-    if not camera_config:
-      raise RuntimeError(
-          "Could not parse camera config from resource handle: %s."
-          % resource_handle.name
+      channel = owned_channel
+    try:
+      grpc_info = resource_handle.connection_info.grpc
+      connection_params = connection.ConnectionParams(
+          grpc_info.address, grpc_info.server_instance, grpc_info.header
       )
-    grpc_info = resource_handle.connection_info.grpc
-    connection_params = connection.ConnectionParams(
-        grpc_info.address, grpc_info.server_instance, grpc_info.header
-    )
-    client = camera_client.CameraClient(
-        channel, connection_params, camera_config.identifier
-    )
-    return cls(
-        client=client,
-        camera_config=camera_config,
-        asset_instance=resource_handle,
-        world_client=world_client,
-    )
+      client = camera_client.CameraClient(
+          channel, connection_params, camera_config.identifier
+      )
+      return cls(
+          client=client,
+          camera_config=camera_config,
+          asset_instance=resource_handle,
+          world_client=world_client,
+      )
+    except BaseException:
+      if owned_channel is not None:
+        owned_channel.close()
+      raise
 
   def __init__(
       self,

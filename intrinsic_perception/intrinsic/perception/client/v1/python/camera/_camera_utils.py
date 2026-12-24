@@ -16,10 +16,9 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from typing import Optional
 
-from absl import logging
+from google.protobuf import message
 import grpc
 import numpy as np
 
@@ -94,27 +93,34 @@ def extract_distortion_params(
 
 def unpack_camera_config(
     resource_handle: resource_handle_pb2.ResourceHandle,
-) -> Optional[camera_config_pb2.CameraConfig]:
-  """Returns the camera config from a camera resource handle or None if equipment is not a camera."""
-  data: Mapping[str, resource_handle_pb2.ResourceHandle.ResourceData] = (
-      resource_handle.resource_data
-  )
-  config = data.get(CAMERA_RESOURCE_CAPABILITY, None)
+) -> camera_config_pb2.CameraConfig:
+  """Returns the camera config from a resource handle.
 
+  Args:
+    resource_handle: Resource handle to unpack the `CameraConfig` from.
+
+  Returns:
+    The unpacked `CameraConfig`.
+
+  Raises:
+    RuntimeError: If the `CameraConfig` capability is absent, has an empty or
+      mismatched `Any` type, or cannot be decoded.
+  """
+  config = resource_handle.resource_data.get(CAMERA_RESOURCE_CAPABILITY)
   if config is None:
-    return None
-
-  try:
-    camera_config = camera_config_pb2.CameraConfig()
-    proto_utils.unpack_any(config.contents, camera_config)
-    return camera_config
-  except TypeError as e:
-    logging.exception(
-        "Failed to unpack camera config: %s. Are you using"
-        " intrinsic_proto::perception::v1::CameraConfig?",
-        e,
+    raise RuntimeError(
+        "Could not parse camera config from resource handle:"
+        f" {resource_handle.name}."
     )
-    return None
+  try:
+    return proto_utils.unpack_any(
+        config.contents, camera_config_pb2.CameraConfig()
+    )
+  except (TypeError, message.DecodeError) as e:
+    raise RuntimeError(
+        "Could not parse camera config from resource handle:"
+        f" {resource_handle.name}."
+    ) from e
 
 
 def initialize_camera_grpc_channel(

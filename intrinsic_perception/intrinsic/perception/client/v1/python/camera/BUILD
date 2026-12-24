@@ -23,7 +23,7 @@ py_library(
         "//intrinsic_sdk/intrinsic/skills/python:proto_utils",
         "@ai_intrinsic_sdks_pip_deps//numpy",
         "@com_github_grpc_grpc//src/python/grpcio/grpc:grpcio",
-        "@com_google_absl_py//absl/logging",
+        "@com_google_protobuf//:protobuf_python",
         "@intrinsic_apis//intrinsic/perception/proto/v1:camera_config_py_pb2",
         "@intrinsic_apis//intrinsic/perception/proto/v1:dimensions_py_pb2",
         "@intrinsic_apis//intrinsic/perception/proto/v1:distortion_params_py_pb2",
