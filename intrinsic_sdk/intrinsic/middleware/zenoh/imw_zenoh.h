@@ -28,9 +28,11 @@
 #include "absl/container/flat_hash_map.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/strings/string_view.h"
 #include "absl/synchronization/mutex.h"
 #include "absl/synchronization/notification.h"
 #include "absl/time/time.h"
+#include "intrinsic_sdk/intrinsic/middleware/buffers/immutable_buffer.h"
 #include "intrinsic_sdk/intrinsic/middleware/buffers/mutable_buffer.h"
 #include "intrinsic_sdk/intrinsic/middleware/imw.h"
 #include "intrinsic_sdk/intrinsic/middleware/zenoh/imw_zenoh_liveliness_subscription.h"
@@ -136,6 +138,8 @@ class IMWZenoh {
   imw_ret_t destroy_publisher(const char* keyexpr);
   imw_ret_t publish(const char* keyexpr, const void* bytes,
                     const size_t bytes_len);
+  imw_ret_t publish_buffer(const char* keyexpr, const ImmutableBuffer& buffer,
+                           imw_encoding_t encoding);
   imw_ret_t publisher_has_matching_subscribers(const char* keyexpr,
                                                bool* has_matching);
 
@@ -257,7 +261,7 @@ class IMWZenoh {
   // Returns the publisher matching the given keyexpr if one exists, otherwise
   // nullptr.
   std::shared_ptr<IMWZenohPublisher>
-  resolve_pending_publishers_and_get_matching(const std::string& keyexpr)
+  resolve_pending_publishers_and_get_matching(absl::string_view keyexpr)
       ABSL_EXCLUSIVE_LOCKS_REQUIRED(publishers_mutex_)
           ABSL_LOCKS_EXCLUDED(new_publishers_mutex_);
 

@@ -32,6 +32,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <optional>
 #include <system_error>
 #include <utility>
 #include <vector>
@@ -48,6 +49,8 @@
 #include "absl/strings/string_view.h"
 #include "absl/time/time.h"
 #include "intrinsic_sdk/intrinsic/middleware/buffers/allocators/heap_buffer_allocator.h"
+#include "intrinsic_sdk/intrinsic/middleware/buffers/buffer_internal.h"
+#include "intrinsic_sdk/intrinsic/middleware/buffers/immutable_buffer.h"
 #include "intrinsic_sdk/intrinsic/middleware/buffers/mutable_buffer.h"
 #include "intrinsic_sdk/intrinsic/middleware/zenoh/imw_zenoh_data_callback_context.h"
 #include "intrinsic_sdk/intrinsic/middleware/zenoh/imw_zenoh_liveliness_get_context.h"
@@ -95,6 +98,18 @@ bool IsValidEncoding(imw_encoding_t encoding) {
     case IMW_ENCODING_APPLICATION_OCTET_STREAM:
     case IMW_ENCODING_APPLICATION_PROTOBUF:
       return true;
+    case IMW_ENCODING_UNKNOWN:
+      return false;
+  }
+  return false;
+}
+
+bool IsUnframedBufferEncoding(imw_encoding_t encoding) {
+  switch (encoding) {
+    case IMW_ENCODING_APPLICATION_OCTET_STREAM:
+    case IMW_ENCODING_APPLICATION_PROTOBUF:
+      return true;
+    case IMW_ENCODING_VARINT_PREFIXED_BYTES:
     case IMW_ENCODING_UNKNOWN:
       return false;
   }
@@ -1201,7 +1216,7 @@ imw_ret_t IMWZenoh::destroy_publisher(const char* keyexpr) {
 
 std::shared_ptr<IMWZenohPublisher>
 IMWZenoh::resolve_pending_publishers_and_get_matching(
-    const std::string& keyexpr) {
+    absl::string_view keyexpr) {
   // first add any new publishers, if any exist
   {
     absl::MutexLock lock(&new_publishers_mutex_);
@@ -1247,11 +1262,10 @@ imw_ret_t IMWZenoh::publish(const char* keyexpr, const void* bytes,
     return IMW_ERROR;
   }
 
-  const string keyexpr_s(keyexpr);
   std::shared_ptr<IMWZenohPublisher> publisher;
   {
     absl::MutexLock lock(&publishers_mutex_);
-    publisher = resolve_pending_publishers_and_get_matching(keyexpr_s);
+    publisher = resolve_pending_publishers_and_get_matching(keyexpr);
     if (publisher) {
       publisher->record_message_size(bytes_len);
     }
@@ -1268,6 +1282,66 @@ imw_ret_t IMWZenoh::publish(const char* keyexpr, const void* bytes,
   ze_serialize_buf(&payload, static_cast<const uint8_t*>(bytes), bytes_len);
   z_publisher_put(z_loan(publisher->get_zenoh_pub()), z_move(payload),
                   &options);
+  return IMW_OK;
+}
+
+imw_ret_t IMWZenoh::publish_buffer(const char* keyexpr,
+                                   const ImmutableBuffer& buffer,
+                                   imw_encoding_t encoding) {
+  if (!z_internal_check(session_)) {
+    LOG(ERROR) << "Invalid session in IMWZenoh::publish_buffer()";
+    return IMW_ERROR;
+  }
+  if (keyexpr == nullptr || !IsUnframedBufferEncoding(encoding)) {
+    LOG(ERROR) << "Invalid arguments in IMWZenoh::publish_buffer()";
+    return IMW_ERROR;
+  }
+  if (!buffer.valid()) {
+    LOG(ERROR) << "Invalid buffer in IMWZenoh::publish_buffer()";
+    return IMW_ERROR;
+  }
+
+  std::optional<buffer_internal::OwnedZenohBytes> payload =
+      buffer_internal::PrivateAccessor::ToZenohBytes(buffer);
+  if (!payload.has_value()) {
+    LOG(ERROR) << "Failed to export buffer to Zenoh bytes in "
+                  "IMWZenoh::publish_buffer()";
+    return IMW_ERROR;
+  }
+
+  std::shared_ptr<IMWZenohPublisher> publisher;
+  {
+    absl::MutexLock lock(&publishers_mutex_);
+    publisher = resolve_pending_publishers_and_get_matching(keyexpr);
+    if (publisher) {
+      // Match IMWZenoh::publish(): stats fields are non-atomic and guarded by
+      // `publishers_mutex_`.
+      publisher->record_message_size(buffer.size());
+    }
+  }
+  if (!publisher) {
+    LOG(ERROR) << "No publisher exists for keyexpr " << keyexpr;
+    return IMW_ERROR;
+  }
+
+  z_publisher_put_options_t options;
+  z_publisher_put_options_default(&options);
+  z_owned_encoding_t owned_encoding;
+  bool has_encoding = false;
+  if (AttachZenohEncoding(encoding, &owned_encoding, &has_encoding) != IMW_OK) {
+    return IMW_ERROR;
+  }
+  if (has_encoding) {
+    options.encoding = z_move(owned_encoding);
+  }
+
+  const z_result_t result = z_publisher_put(z_loan(publisher->get_zenoh_pub()),
+                                            payload->move(), &options);
+  if (result != Z_OK) {
+    LOG(ERROR) << "z_publisher_put failed (" << static_cast<int>(result)
+               << ") for keyexpr " << keyexpr;
+    return IMW_ERROR;
+  }
   return IMW_OK;
 }
 

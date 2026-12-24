@@ -20,6 +20,7 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "intrinsic_sdk/intrinsic/middleware/buffers/immutable_buffer.h"
 #include "intrinsic_sdk/intrinsic/middleware/buffers/mutable_buffer.h"
 
 namespace intrinsic {
@@ -246,6 +247,22 @@ imw_ret_t imw_create_publisher(const char* keyexpr, const char* qos);
 imw_ret_t imw_destroy_publisher(const char* keyexpr);
 imw_ret_t imw_publish(const char* keyexpr, const void* bytes,
                       const size_t bytes_len);
+// Publishes `buffer` on an existing publisher for `keyexpr` without copying
+// payload bytes (zero-copy Zenoh SHM for full-span SHM buffers, borrowed host
+// bytes for host buffers and slices, empty payload for valid 0-byte buffers).
+// `buffer` is not consumed and callers may drop or reuse it after return
+// because the published payload retains its backing storage. `buffer.valid()`
+// must be true (invalid or default-constructed buffers return `IMW_ERROR`).
+// Published Zenoh SHM buffers remain backed by shared POSIX memory, so peers
+// with write access to the SHM directory can mutate payload bytes after
+// publish. Only unframed encodings (`IMW_ENCODING_APPLICATION_OCTET_STREAM`
+// and `IMW_ENCODING_APPLICATION_PROTOBUF`) are accepted; legacy
+// `IMW_ENCODING_VARINT_PREFIXED_BYTES` and read-only `IMW_ENCODING_UNKNOWN`
+// return `IMW_ERROR`. Also returns `IMW_ERROR` for a null `keyexpr`, no
+// existing publisher for `keyexpr`, or a failed Zenoh put, and
+// `IMW_NOT_INITIALIZED` if IMW is not initialized.
+imw_ret_t imw_publish_buffer(const char* keyexpr, const ImmutableBuffer& buffer,
+                             imw_encoding_t encoding);
 imw_ret_t imw_create_subscription(const char* keyexpr,
                                   imw_subscription_callback_fn* callback,
                                   const char* qos, void* user_context);

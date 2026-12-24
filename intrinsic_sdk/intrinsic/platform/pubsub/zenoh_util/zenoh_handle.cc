@@ -108,6 +108,7 @@ void ZenohHandle::Initialize() {
   this->imw_create_publisher = ::intrinsic::imw_create_publisher;
   this->imw_destroy_publisher = ::intrinsic::imw_destroy_publisher;
   this->imw_publish = ::intrinsic::imw_publish;
+  this->imw_publish_buffer = ::intrinsic::imw_publish_buffer;
   this->imw_publisher_has_matching_subscribers =
       ::intrinsic::imw_publisher_has_matching_subscribers;
   this->imw_create_subscription = ::intrinsic::imw_create_subscription;

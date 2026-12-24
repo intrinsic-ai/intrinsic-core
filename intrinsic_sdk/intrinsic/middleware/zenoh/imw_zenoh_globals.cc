@@ -26,6 +26,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/synchronization/mutex.h"
+#include "intrinsic_sdk/intrinsic/middleware/buffers/immutable_buffer.h"
 #include "intrinsic_sdk/intrinsic/middleware/buffers/mutable_buffer.h"
 #include "intrinsic_sdk/intrinsic/middleware/imw.h"
 #include "intrinsic_sdk/intrinsic/middleware/zenoh/imw_zenoh.h"
@@ -386,6 +387,14 @@ imw_ret_t imw_publish(const char* keyexpr, const void* bytes,
   if (singleton == nullptr) return IMW_NOT_INITIALIZED;
 
   return singleton->publish(keyexpr, bytes, bytes_len);
+}
+
+imw_ret_t imw_publish_buffer(const char* keyexpr, const ImmutableBuffer& buffer,
+                             imw_encoding_t encoding) {
+  const std::shared_ptr<IMWZenoh> singleton = GetSingleton();
+  if (singleton == nullptr) return IMW_NOT_INITIALIZED;
+
+  return singleton->publish_buffer(keyexpr, buffer, encoding);
 }
 
 imw_ret_t imw_create_subscription(const char* keyexpr,

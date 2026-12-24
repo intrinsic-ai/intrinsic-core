@@ -25,6 +25,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
+#include "intrinsic_sdk/intrinsic/middleware/buffers/immutable_buffer.h"
 #include "intrinsic_sdk/intrinsic/middleware/buffers/mutable_buffer.h"
 #include "intrinsic_sdk/intrinsic/middleware/imw.h"
 
@@ -114,6 +115,11 @@ struct ZenohHandle {
   std::add_pointer_t<imw_ret_t(const char* keyexpr, const void* bytes,
                                const size_t bytes_len)>
       imw_publish;
+
+  std::add_pointer_t<imw_ret_t(const char* keyexpr,
+                               const ImmutableBuffer& buffer,
+                               imw_encoding_t encoding)>
+      imw_publish_buffer;
 
   std::add_pointer_t<imw_ret_t(const char* keyexpr, bool* has_matching)>
       imw_publisher_has_matching_subscribers;
