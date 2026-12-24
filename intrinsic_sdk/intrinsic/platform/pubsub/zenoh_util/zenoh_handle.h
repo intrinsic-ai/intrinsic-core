@@ -25,6 +25,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
+#include "intrinsic_sdk/intrinsic/middleware/buffers/mutable_buffer.h"
 #include "intrinsic_sdk/intrinsic/middleware/imw.h"
 
 namespace intrinsic {
@@ -100,6 +101,10 @@ struct ZenohHandle {
 
   std::add_pointer_t<absl::Status(imw_shm_provider_id_t provider_id)>
       imw_destroy_shm_provider;
+
+  std::add_pointer_t<absl::StatusOr<MutableBuffer>(
+      imw_shm_provider_id_t provider_id, size_t size_bytes)>
+      imw_allocate_shm_buffer;
 
   std::add_pointer_t<imw_ret_t(const char* keyexpr, const char* qos)>
       imw_create_publisher;

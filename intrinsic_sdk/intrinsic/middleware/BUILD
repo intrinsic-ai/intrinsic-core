@@ -27,6 +27,7 @@ cc_library(
     ],
     visibility = ["//visibility:public"],
     deps = [
+        "//intrinsic_sdk/intrinsic/middleware/buffers:mutable_buffer",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
     ],

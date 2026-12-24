@@ -20,6 +20,7 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "intrinsic_sdk/intrinsic/middleware/buffers/mutable_buffer.h"
 
 namespace intrinsic {
 
@@ -212,6 +213,33 @@ absl::StatusOr<imw_shm_provider_id_t> imw_create_shm_provider(
 //   - absl::StatusCode::kNotFound: No active provider exists with
 //     `provider_id`.
 absl::Status imw_destroy_shm_provider(imw_shm_provider_id_t provider_id);
+
+// Allocates a mutable buffer of `size_bytes` from the SHM provider identified
+// by `provider_id`. Non-zero allocations return a Zenoh SHM-backed
+// `MutableBuffer` (`is_shm() == true`) aligned to the provider's configured
+// `alignment_bytes`. Zero-byte allocations validate the session and provider
+// ID, then return a valid empty host buffer (`is_shm() == false`) aligned to
+// `MutableBuffer::kAlignment` (256 bytes). Returned `MutableBuffer`s (and
+// `ImmutableBuffer`s frozen from them) are RAII-owned and release their SHM
+// slot automatically when the last reference is destroyed (there is no
+// separate free function); they safely outlive `imw_destroy_shm_provider()`
+// and session teardown.
+//
+// Possible error status codes:
+//   - absl::StatusCode::kFailedPrecondition: IMW is not initialized or session
+//     is tearing down.
+//   - absl::StatusCode::kInvalidArgument: `provider_id` is
+//     `kImwInvalidShmProviderId` (0), `size_bytes` exceeds
+//     `PTRDIFF_MAX - (alignment_bytes - 1)`, or `size_bytes` is rejected by
+//     Zenoh's layout checks.
+//   - absl::StatusCode::kNotFound: No active provider exists with
+//     `provider_id`.
+//   - absl::StatusCode::kResourceExhausted: Provider pool is out of memory or
+//     fragmented after garbage collection and defragmentation.
+//   - absl::StatusCode::kInternal: Unexpected Zenoh allocation or wrapping
+//     failure.
+absl::StatusOr<MutableBuffer> imw_allocate_shm_buffer(
+    imw_shm_provider_id_t provider_id, size_t size_bytes);
 
 imw_ret_t imw_create_publisher(const char* keyexpr, const char* qos);
 imw_ret_t imw_destroy_publisher(const char* keyexpr);

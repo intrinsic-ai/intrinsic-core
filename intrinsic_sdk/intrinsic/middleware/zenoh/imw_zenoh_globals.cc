@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+#include <cstddef>
 #include <cstring>
 #include <memory>
 #include <string>
@@ -25,6 +26,7 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/synchronization/mutex.h"
+#include "intrinsic_sdk/intrinsic/middleware/buffers/mutable_buffer.h"
 #include "intrinsic_sdk/intrinsic/middleware/imw.h"
 #include "intrinsic_sdk/intrinsic/middleware/zenoh/imw_zenoh.h"
 #include "intrinsic_sdk/intrinsic/middleware/zenoh/imw_zenoh_data_callback_context.h"
@@ -357,6 +359,15 @@ absl::Status imw_destroy_shm_provider(imw_shm_provider_id_t provider_id) {
     return absl::FailedPreconditionError("IMW is not initialized");
   }
   return singleton->destroy_shm_provider(provider_id);
+}
+
+absl::StatusOr<MutableBuffer> imw_allocate_shm_buffer(
+    imw_shm_provider_id_t provider_id, size_t size_bytes) {
+  const std::shared_ptr<IMWZenoh> singleton = GetSingleton();
+  if (singleton == nullptr) {
+    return absl::FailedPreconditionError("IMW is not initialized");
+  }
+  return singleton->allocate_shm_buffer(provider_id, size_bytes);
 }
 
 imw_ret_t imw_create_publisher(const char* keyexpr, const char* qos) {

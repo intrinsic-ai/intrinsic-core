@@ -46,8 +46,10 @@ cc_library(
         "//intrinsic_sdk/intrinsic/platform/pubsub/zenoh_util:__pkg__",
     ],
     deps = [
+        ":imw_zenoh_shm_buffer",
         "//intrinsic_sdk/intrinsic/middleware:imw_interface",
         "//intrinsic_sdk/intrinsic/middleware/buffers:mutable_buffer",
+        "//intrinsic_sdk/intrinsic/middleware/buffers/allocators:heap_buffer_allocator",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/base:no_destructor",
         "@abseil-cpp//absl/cleanup",
@@ -63,6 +65,21 @@ cc_library(
         "@com_github_nlohmann_json//:json",
         "@zenoh-c",
         "@zenoh-cpp",
+    ],
+)
+
+cc_library(
+    name = "imw_zenoh_shm_buffer",
+    srcs = ["imw_zenoh_shm_buffer.cc"],
+    hdrs = ["imw_zenoh_shm_buffer.h"],
+    visibility = [
+        "//intrinsic_sdk/intrinsic/middleware:__subpackages__",
+    ],
+    deps = [
+        "//intrinsic_sdk/intrinsic/middleware/buffers:buffer_internal",
+        "//intrinsic_sdk/intrinsic/middleware/buffers:immutable_buffer",
+        "//intrinsic_sdk/intrinsic/middleware/buffers:mutable_buffer",
+        "@zenoh-c",
     ],
 )
 

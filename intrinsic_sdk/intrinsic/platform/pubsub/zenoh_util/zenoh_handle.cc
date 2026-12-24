@@ -104,6 +104,7 @@ void ZenohHandle::Initialize() {
   this->imw_is_shm_enabled = ::intrinsic::imw_is_shm_enabled;
   this->imw_create_shm_provider = ::intrinsic::imw_create_shm_provider;
   this->imw_destroy_shm_provider = ::intrinsic::imw_destroy_shm_provider;
+  this->imw_allocate_shm_buffer = ::intrinsic::imw_allocate_shm_buffer;
   this->imw_create_publisher = ::intrinsic::imw_create_publisher;
   this->imw_destroy_publisher = ::intrinsic::imw_destroy_publisher;
   this->imw_publish = ::intrinsic::imw_publish;

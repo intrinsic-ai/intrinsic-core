@@ -26,6 +26,7 @@
 #include <atomic>
 #include <bit>
 #include <cerrno>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -46,6 +47,7 @@
 #include "absl/strings/str_format.h"
 #include "absl/strings/string_view.h"
 #include "absl/time/time.h"
+#include "intrinsic_sdk/intrinsic/middleware/buffers/allocators/heap_buffer_allocator.h"
 #include "intrinsic_sdk/intrinsic/middleware/buffers/mutable_buffer.h"
 #include "intrinsic_sdk/intrinsic/middleware/zenoh/imw_zenoh_data_callback_context.h"
 #include "intrinsic_sdk/intrinsic/middleware/zenoh/imw_zenoh_liveliness_get_context.h"
@@ -53,6 +55,7 @@
 #include "intrinsic_sdk/intrinsic/middleware/zenoh/imw_zenoh_query_context.h"
 #include "intrinsic_sdk/intrinsic/middleware/zenoh/imw_zenoh_queryable_context.h"
 #include "intrinsic_sdk/intrinsic/middleware/zenoh/imw_zenoh_reply_context.h"
+#include "intrinsic_sdk/intrinsic/middleware/zenoh/imw_zenoh_shm_buffer.h"
 #include "nlohmann/json.hpp"
 
 using json = nlohmann::json;
@@ -487,6 +490,11 @@ absl::StatusOr<AlignedShmProviderLayout> ValidateAndAlignShmProviderOptions(
 IMWZenoh::ShmProviderId NextShmProviderId() {
   static std::atomic<IMWZenoh::ShmProviderId> next_id{1};
   return next_id.fetch_add(1, std::memory_order_relaxed);
+}
+
+bool IsExhaustionAllocError(z_alloc_error_t alloc_error) {
+  return alloc_error == Z_ALLOC_ERROR_OUT_OF_MEMORY ||
+         alloc_error == Z_ALLOC_ERROR_NEED_DEFRAGMENT;
 }
 
 absl::StatusOr<std::string> ReadZenohConfigJson(
@@ -1040,6 +1048,95 @@ absl::Status IMWZenoh::destroy_shm_provider(ShmProviderId provider_id) {
   LOG(INFO) << "Released Zenoh POSIX SHM provider " << provider_id
             << " (pool size " << released_pool_size << " bytes)";
   return absl::OkStatus();
+}
+
+absl::StatusOr<MutableBuffer> IMWZenoh::allocate_shm_buffer(
+    ShmProviderId provider_id, size_t size_bytes) {
+  std::shared_ptr<ShmProvider> shm_provider;
+  {
+    absl::MutexLock lock(&shm_provider_mutex_);
+    if (!session_open_) {
+      return absl::FailedPreconditionError(
+          "Invalid session in IMWZenoh::allocate_shm_buffer");
+    }
+    if (provider_id == kInvalidShmProviderId) {
+      return absl::InvalidArgumentError("SHM provider ID must be non-zero");
+    }
+    auto it = shm_providers_.find(provider_id);
+    if (it == shm_providers_.end()) {
+      return absl::NotFoundError(
+          absl::StrCat("No SHM provider exists with ID ", provider_id));
+    }
+    shm_provider = it->second;
+  }
+
+  if (size_bytes == 0) {
+    return HeapBufferAllocator::Instance().Allocate(0);
+  }
+
+  // Guard before entering Zenoh FFI: PosixShmProviderBackendTalc::layout_for()
+  // rounds `size_bytes` up to `alignment_bytes` via AllocAlignment::align_size
+  // (which panics on usize overflow) and passes the rounded size to Rust's
+  // Layout::from_size_align_unchecked (which requires rounded_size <=
+  // isize::MAX).
+  const size_t align_mask = shm_provider->alignment_bytes - 1;
+  if (size_bytes >
+      static_cast<size_t>(std::numeric_limits<std::ptrdiff_t>::max()) -
+          align_mask) {
+    return absl::InvalidArgumentError(absl::StrCat(
+        "SHM allocation size ", size_bytes, " exceeds maximum layout size for ",
+        shm_provider->alignment_bytes, "-byte alignment"));
+  }
+
+  // Use the unaligned alloc API so Zenoh accepts arbitrary non-multiple
+  // `size_bytes`; PosixShmProviderBackendTalc::layout_for() applies the
+  // provider's configured `alignment_bytes` while preserving exact
+  // `z_shm_mut_len() == size_bytes`.
+  z_buf_layout_alloc_result_t result;
+  z_shm_provider_alloc_gc_defrag(&result, z_loan(shm_provider->provider),
+                                 size_bytes);
+  if (result.status == ZC_BUF_LAYOUT_ALLOC_STATUS_ALLOC_ERROR &&
+      IsExhaustionAllocError(result.alloc_error)) {
+    // Work around zenoh-shm 1.8's GarbageCollect policy skipping its retry
+    // when GC frees smaller chunks that coalesce into enough contiguous space
+    // (`garbage_collect()` returns only the largest single freed chunk).
+    z_shm_provider_alloc(&result, z_loan(shm_provider->provider), size_bytes);
+  }
+  switch (result.status) {
+    case ZC_BUF_LAYOUT_ALLOC_STATUS_OK: {
+      MutableBuffer buffer = WrapZenohShmMut(z_move(result.buf));
+      if (!buffer.valid()) {
+        return absl::InternalError(
+            absl::StrCat("Failed to wrap Zenoh SHM chunk of ", size_bytes,
+                         " bytes from provider ", provider_id,
+                         " (alignment=", shm_provider->alignment_bytes, ")"));
+      }
+      return buffer;
+    }
+    case ZC_BUF_LAYOUT_ALLOC_STATUS_ALLOC_ERROR: {
+      if (IsExhaustionAllocError(result.alloc_error)) {
+        return absl::ResourceExhaustedError(absl::StrCat(
+            "Zenoh SHM provider ", provider_id, " exhausted while allocating ",
+            size_bytes, " bytes (pool_size=", shm_provider->pool_size_bytes,
+            ", alignment=", shm_provider->alignment_bytes,
+            ", alloc_error=", static_cast<int>(result.alloc_error), ")"));
+      }
+      return absl::InternalError(absl::StrCat(
+          "Zenoh SHM provider ", provider_id, " failed to allocate ",
+          size_bytes,
+          " bytes (alloc_error=", static_cast<int>(result.alloc_error), ")"));
+    }
+    case ZC_BUF_LAYOUT_ALLOC_STATUS_LAYOUT_ERROR: {
+      return absl::InvalidArgumentError(absl::StrCat(
+          "Invalid Zenoh SHM allocation layout for ", size_bytes,
+          " bytes on provider ", provider_id,
+          " (alignment=", shm_provider->alignment_bytes,
+          ", layout_error=", static_cast<int>(result.layout_error), ")"));
+    }
+  }
+  return absl::InternalError(absl::StrCat(
+      "Unexpected Zenoh SHM allocation status ",
+      static_cast<int>(result.status), " for provider ", provider_id));
 }
 
 imw_ret_t IMWZenoh::create_publisher(const char* keyexpr, const char* qos) {
