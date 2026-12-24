@@ -31,6 +31,10 @@ common --host_cxxopt='-std=c++20'
 
 common --@llvm//config:fastbuild_optimization_mode=O1
 
+# curl's http_only (on by default) also disables WebSockets, which the ABB
+# hardware module's RWS digital IO transport uses for signal subscriptions.
+common --@com_github_curl_curl//:http_only=false
+
 
 # Silences spurious warnings like:
 # `bazel-out/k8-fastbuild/bin/external/com_github_grpc_grpc/external/com_github_grpc_grpc: warning: directory does not exist`
