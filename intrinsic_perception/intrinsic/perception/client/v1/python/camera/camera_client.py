@@ -273,7 +273,7 @@ class CameraClient:
     if timeout is not None:
       response, _ = self._camera_stub.Capture.with_call(
           request,
-          timeout=timeout.seconds,
+          timeout=timeout.total_seconds(),
       )
     else:
       response = self._camera_stub.Capture(request)
