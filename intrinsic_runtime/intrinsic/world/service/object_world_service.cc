@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
@@ -437,12 +438,12 @@ MaybeExtractUpdateKinematicObjectPropertiesRequest(
   // Adds the new named joint configurations.
   for (const std::string& name : sorted_names(visitor.joint_configurations)) {
     const eigenmath::VectorXd& config = visitor.joint_configurations.at(name);
-    const auto& baseline_configs = baseline_visitor.joint_configurations;
-    bool approx_equal = baseline_configs.contains(name);
-    for (int i = 0; i < config.size(); ++i) {
-      approx_equal = approx_equal &&
-                     std::abs(config[i] - baseline_configs.at(name)[i]) < 1e-6;
-    }
+    const auto baseline_it = baseline_visitor.joint_configurations.find(name);
+    const bool approx_equal =
+        baseline_it != baseline_visitor.joint_configurations.end() &&
+        std::ranges::equal(
+            config, baseline_it->second,
+            [](double lhs, double rhs) { return std::abs(lhs - rhs) < 1e-6; });
 
     if (!approx_equal) {
       auto* config_proto =
