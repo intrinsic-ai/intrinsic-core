@@ -29,11 +29,14 @@ readonly PROMETHEUS_OPERATOR_CRDS_VERSION="30.0.1"
 readonly NVIDIA_DEVICE_PLUGIN_VERSION="0.20.1"
 readonly ISTIO_HTTP_EXTERNAL_NODEPORT="30080"
 readonly ISTIO_ZENOH_NODEPORT="30447"
+readonly DEFAULT_CLUSTER_NAME="intrinsic"
+readonly MAX_UNIX_SOCKET_PATH_LEN=104
 
-IOC_KIND_CLUSTER_NAME="${IOC_KIND_CLUSTER_NAME:-intrinsic}"
+IOC_KIND_CLUSTER_NAME="${IOC_KIND_CLUSTER_NAME:-${DEFAULT_CLUSTER_NAME}}"
 IOC_KIND_PROVIDER="${IOC_KIND_PROVIDER:-auto}"
 IOC_KIND_GPU="${IOC_KIND_GPU:-false}"
 IOC_KIND_LISTEN_ADDRESS="${IOC_KIND_LISTEN_ADDRESS:-0.0.0.0}"
+IOC_KIND_NO_HOST_PORTS="${IOC_KIND_NO_HOST_PORTS:-false}"
 IOC_BIN_DIR="${IOC_BIN_DIR:-${HOME}/.local/bin}"
 
 WORK_DIR=""
@@ -57,6 +60,9 @@ Options:
                  Docker only)
   --listen-address <addr>
                  Host IP address to bind exposed ports (default: 0.0.0.0)
+  --no-host-ports
+                 Do not bind fixed host ports in kind extraPortMappings
+                 (for running parallel clusters; use kubectl port-forward)
   --delete       Delete the kind cluster, proxy container, data directory, and
                  containerd socket
   -h, --help     Show this help message
@@ -66,6 +72,7 @@ Environment variables:
   IOC_KIND_PROVIDER        Container runtime provider (default: auto)
   IOC_KIND_GPU             Enable GPU passthrough: true/false (default: false)
   IOC_KIND_LISTEN_ADDRESS  Host IP address for port mappings (default: 0.0.0.0)
+  IOC_KIND_NO_HOST_PORTS   Disable host extraPortMappings: true/false (default: false)
   IOC_BIN_DIR              Directory for CLI tools (default: ${HOME}/.local/bin)
 EOF
 }
@@ -228,7 +235,8 @@ EOF
     containerPath: /var/run/nvidia-container-devices/all
 EOF
     fi
-    cat << EOF
+    if [[ "${IOC_KIND_NO_HOST_PORTS}" != "true" ]]; then
+      cat << EOF
   extraPortMappings:
   - containerPort: ${ISTIO_HTTP_EXTERNAL_NODEPORT}
     hostPort: 17080
@@ -250,6 +258,9 @@ EOF
     hostPort: 32123
     listenAddress: "${IOC_KIND_LISTEN_ADDRESS}"
     protocol: UDP
+EOF
+    fi
+    cat << 'EOF'
   kubeadmConfigPatches:
   - |
     kind: KubeletConfiguration
@@ -423,17 +434,33 @@ function run_silent() {
   trap - INT TERM
 }
 
+function socket_filename() {
+  echo "${IOC_KIND_CLUSTER_NAME}.sock"
+}
+
 function resolve_socket_dir() {
   local uid
   uid=$(id -u)
+  local sock_file
+  sock_file=$(socket_filename)
+  local candidate_dir candidate_path
+
   if [[ -n "${XDG_RUNTIME_DIR:-}" && -d "${XDG_RUNTIME_DIR}" \
       && -w "${XDG_RUNTIME_DIR}" ]]; then
-    echo "${XDG_RUNTIME_DIR}/intrinsic-kind"
-    return
+    candidate_dir="${XDG_RUNTIME_DIR}/intrinsic-kind"
+    candidate_path="${candidate_dir}/${sock_file}"
+    if (( ${#candidate_path} <= MAX_UNIX_SOCKET_PATH_LEN )); then
+      echo "${candidate_dir}"
+      return
+    fi
   fi
   if [[ -d "/run/user/${uid}" && -w "/run/user/${uid}" ]]; then
-    echo "/run/user/${uid}/intrinsic-kind"
-    return
+    candidate_dir="/run/user/${uid}/intrinsic-kind"
+    candidate_path="${candidate_dir}/${sock_file}"
+    if (( ${#candidate_path} <= MAX_UNIX_SOCKET_PATH_LEN )); then
+      echo "${candidate_dir}"
+      return
+    fi
   fi
   echo "/tmp/intrinsic-kind-${uid}"
 }
@@ -483,6 +510,16 @@ function validate_inputs() {
       "'${IOC_KIND_LISTEN_ADDRESS}'." >&2
     exit 1
   fi
+
+  case "${IOC_KIND_NO_HOST_PORTS}" in
+    true|false)
+      ;;
+    *)
+      echo "Error: IOC_KIND_NO_HOST_PORTS must be 'true' or 'false'" \
+        "(got '${IOC_KIND_NO_HOST_PORTS}')." >&2
+      exit 1
+      ;;
+  esac
 }
 
 function check_base_prerequisites() {
@@ -679,13 +716,15 @@ function install_kind() {
   echo "Installing kind version ${KIND_VERSION}..."
   local asset="kind-${HOST_OS}-${HOST_ARCH}"
   local bin_tmp="${WORK_DIR}/${asset}"
+  local tmp_dest="${IOC_BIN_DIR}/.kind.tmp.$$"
   local expected_sha
   expected_sha=$(kind_sha256)
   curl -fsSL \
     "https://github.com/kubernetes-sigs/kind/releases/download/${KIND_VERSION}/${asset}" \
     -o "${bin_tmp}"
   verify_sha256 "${expected_sha}" "${bin_tmp}"
-  install -m 0755 "${bin_tmp}" "${dest}"
+  install -m 0755 "${bin_tmp}" "${tmp_dest}"
+  mv -f "${tmp_dest}" "${dest}"
 }
 
 function install_helm() {
@@ -698,15 +737,19 @@ function install_helm() {
   echo "Installing Helm version ${HELM_VERSION}..."
   local archive="helm-${HELM_VERSION}-${HOST_OS}-${HOST_ARCH}.tar.gz"
   local tarball="${WORK_DIR}/${archive}"
+  local extract_dir="${WORK_DIR}/helm-extract"
+  local tmp_dest="${IOC_BIN_DIR}/.helm.tmp.$$"
   local expected_sha
   expected_sha=$(helm_sha256)
   curl -fsSL \
     "https://get.helm.sh/${archive}" \
     -o "${tarball}"
   verify_sha256 "${expected_sha}" "${tarball}"
-  tar --strip-components=1 -C "${IOC_BIN_DIR}" -zxf "${tarball}" \
+  mkdir -p "${extract_dir}"
+  tar --strip-components=1 -C "${extract_dir}" -zxf "${tarball}" \
     "${HOST_OS}-${HOST_ARCH}/helm"
-  chmod 0755 "${dest}"
+  install -m 0755 "${extract_dir}/helm" "${tmp_dest}"
+  mv -f "${tmp_dest}" "${dest}"
 }
 
 function install_k9s() {
@@ -723,14 +766,18 @@ function install_k9s() {
   fi
   local archive="k9s_${k9s_os}_${HOST_ARCH}.tar.gz"
   local tarball="${WORK_DIR}/${archive}"
+  local extract_dir="${WORK_DIR}/k9s-extract"
+  local tmp_dest="${IOC_BIN_DIR}/.k9s.tmp.$$"
   local expected_sha
   expected_sha=$(k9s_sha256)
   curl -fsSL \
     "https://github.com/derailed/k9s/releases/download/${K9S_VERSION}/${archive}" \
     -o "${tarball}"
   verify_sha256 "${expected_sha}" "${tarball}"
-  tar -C "${IOC_BIN_DIR}" -zxf "${tarball}" k9s
-  chmod 0755 "${dest}"
+  mkdir -p "${extract_dir}"
+  tar -C "${extract_dir}" -zxf "${tarball}" k9s
+  install -m 0755 "${extract_dir}/k9s" "${tmp_dest}"
+  mv -f "${tmp_dest}" "${dest}"
 }
 
 function install_istioctl() {
@@ -744,14 +791,18 @@ function install_istioctl() {
   local archive
   archive=$(istio_archive_name)
   local tarball="${WORK_DIR}/${archive}"
+  local extract_dir="${WORK_DIR}/istioctl-extract"
+  local tmp_dest="${IOC_BIN_DIR}/.istioctl.tmp.$$"
   local expected_sha
   expected_sha=$(istio_sha256)
   curl -fsSL \
     "https://github.com/istio/istio/releases/download/${ISTIO_VERSION}/${archive}" \
     -o "${tarball}"
   verify_sha256 "${expected_sha}" "${tarball}"
-  tar -C "${IOC_BIN_DIR}" -zxf "${tarball}" istioctl
-  chmod 0755 "${dest}"
+  mkdir -p "${extract_dir}"
+  tar -C "${extract_dir}" -zxf "${tarball}" istioctl
+  install -m 0755 "${extract_dir}/istioctl" "${tmp_dest}"
+  mv -f "${tmp_dest}" "${dest}"
 }
 
 function backup_kubeconfig() {
@@ -937,9 +988,15 @@ function ensure_containerd_proxy() {
   if [[ "${HOST_OS}" == "darwin" ]]; then
     echo "NOTE: Skipping host containerd UNIX socket proxy on macOS" \
       "(container VMs do not forward UNIX domain sockets across host mounts)."
-    echo "      Containerd is available inside the node at" \
-      "/run/k3s/containerd/containerd.sock, and the artifacts registry is" \
-      "mapped to ${IOC_KIND_LISTEN_ADDRESS}:17127."
+    if [[ "${IOC_KIND_NO_HOST_PORTS}" == "true" ]]; then
+      echo "      Containerd is available inside the node at" \
+        "/run/k3s/containerd/containerd.sock (host port mappings disabled" \
+        "via --no-host-ports)."
+    else
+      echo "      Containerd is available inside the node at" \
+        "/run/k3s/containerd/containerd.sock, and the artifacts registry is" \
+        "mapped to ${IOC_KIND_LISTEN_ADDRESS}:17127."
+    fi
     return
   fi
 
@@ -947,7 +1004,9 @@ function ensure_containerd_proxy() {
   local proxy_container="kind-${IOC_KIND_CLUSTER_NAME}-containerd-proxy"
   local socket_dir
   socket_dir=$(resolve_socket_dir)
-  local socket_path="${socket_dir}/containerd.sock"
+  local sock_file
+  sock_file=$(socket_filename)
+  local socket_path="${socket_dir}/${sock_file}"
   local node_sock="/run/containerd/containerd.sock"
 
   mkdir -p "${socket_dir}"
@@ -971,7 +1030,7 @@ function ensure_containerd_proxy() {
   "${CONTAINER_CLI}" rm -f "${proxy_container}" >/dev/null 2>&1 || true
   rm -f "${socket_path}"
 
-  local listen_addr="UNIX-LISTEN:/sock/containerd.sock,fork,unlink-early"
+  local listen_addr="UNIX-LISTEN:/sock/${sock_file},fork,unlink-early"
   listen_addr+=",uid=${sock_uid},gid=${sock_gid},mode=0600"
 
   local run_args=(
@@ -998,6 +1057,9 @@ function ensure_containerd_proxy() {
     if [[ -S "${socket_path}" ]] && curl -sS -o /dev/null \
         --http2-prior-knowledge --unix-socket "${socket_path}" \
         http://localhost/ >/dev/null 2>&1; then
+      if [[ "${IOC_KIND_CLUSTER_NAME}" == "${DEFAULT_CLUSTER_NAME}" ]]; then
+        ln -sfn "${sock_file}" "${socket_dir}/containerd.sock"
+      fi
       return
     fi
     sleep 1
@@ -1019,6 +1081,8 @@ function delete_cluster() {
   var_apps_dir=$(resolve_var_apps_dir)
   local socket_dir
   socket_dir=$(resolve_socket_dir)
+  local sock_file
+  sock_file=$(socket_filename)
 
   echo "Deleting kind cluster '${IOC_KIND_CLUSTER_NAME}'..."
   "${CONTAINER_CLI}" rm -f "${proxy_container}" >/dev/null 2>&1 || true
@@ -1039,7 +1103,12 @@ function delete_cluster() {
     rmdir "$(dirname "$(dirname "${var_apps_dir}")")" 2>/dev/null || true
   fi
 
-  rm -f "${socket_dir}/containerd.sock"
+  rm -f "${socket_dir}/${sock_file}"
+  if [[ -L "${socket_dir}/containerd.sock" ]] \
+      && [[ "$(readlink "${socket_dir}/containerd.sock" 2>/dev/null || true)" \
+        == "${sock_file}" ]]; then
+    rm -f "${socket_dir}/containerd.sock"
+  fi
   rmdir "${socket_dir}" 2>/dev/null || true
   echo "Deleted kind cluster '${IOC_KIND_CLUSTER_NAME}'."
 }
@@ -1078,6 +1147,10 @@ function main() {
         ;;
       --listen-address=*)
         IOC_KIND_LISTEN_ADDRESS="${1#--listen-address=}"
+        shift
+        ;;
+      --no-host-ports)
+        IOC_KIND_NO_HOST_PORTS="true"
         shift
         ;;
       --delete)
@@ -1177,12 +1250,24 @@ function main() {
   echo "Setup complete."
   echo "Provider: ${CONTAINER_CLI}"
   echo "Kubectl context: ${kube_context}"
-  echo "Ports: http=${IOC_KIND_LISTEN_ADDRESS}:17080," \
-    "zenoh=${IOC_KIND_LISTEN_ADDRESS}:7447/${IOC_KIND_LISTEN_ADDRESS}:17447," \
-    "artifacts=${IOC_KIND_LISTEN_ADDRESS}:17127," \
-    "webrtc-udp=${IOC_KIND_LISTEN_ADDRESS}:32123"
+  if [[ "${IOC_KIND_NO_HOST_PORTS}" == "true" ]]; then
+    echo "Ports: host port mappings disabled" \
+      "(--no-host-ports; use kubectl port-forward)"
+  else
+    echo "Ports: http=${IOC_KIND_LISTEN_ADDRESS}:17080," \
+      "zenoh=${IOC_KIND_LISTEN_ADDRESS}:7447/${IOC_KIND_LISTEN_ADDRESS}:17447," \
+      "artifacts=${IOC_KIND_LISTEN_ADDRESS}:17127," \
+      "webrtc-udp=${IOC_KIND_LISTEN_ADDRESS}:32123"
+  fi
   if [[ "${HOST_OS}" != "darwin" ]]; then
-    echo "Containerd socket: $(resolve_socket_dir)/containerd.sock"
+    local socket_path
+    socket_path="$(resolve_socket_dir)/$(socket_filename)"
+    echo "Containerd socket: ${socket_path}"
+    if [[ "${IOC_KIND_CLUSTER_NAME}" != "${DEFAULT_CLUSTER_NAME}" ]]; then
+      echo "NOTE: With kube context '${kube_context}', chart tools" \
+        "auto-discover '${socket_path}' (or set" \
+        "INTRINSIC_CONTAINERD_SOCK='${socket_path}')."
+    fi
   fi
   if [[ "${path_had_bin_dir}" != "true" ]]; then
     echo "NOTE: Add '${IOC_BIN_DIR}' to PATH to invoke kind, helm, k9s," \

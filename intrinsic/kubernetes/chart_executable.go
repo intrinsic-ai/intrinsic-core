@@ -24,6 +24,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/bazelbuild/rules_go/go/runfiles"
@@ -33,6 +34,7 @@ import (
 	"github.com/spf13/cobra"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/tools/clientcmd"
 
 	appstat "intrinsic/kubernetes/appstat/inspect"
 	"intrinsic/kubernetes/chartassignmentrelease"
@@ -85,6 +87,19 @@ const (
 	containerdAddressEnvVar  = "INTRINSIC_CONTAINERD_SOCK"
 )
 
+func kindClusterNameFromContext(kubeContext string) string {
+	cluster, ok := strings.CutPrefix(kubeContext, "kind-")
+	if !ok || cluster == "" || strings.HasPrefix(cluster, "-") || strings.HasSuffix(cluster, "-") {
+		return ""
+	}
+	for _, r := range cluster {
+		if !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-') {
+			return ""
+		}
+	}
+	return cluster
+}
+
 func isUnixSocket(path string) bool {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -96,6 +111,7 @@ func isUnixSocket(path string) bool {
 func resolveContainerdAddress(
 	flagAddress string,
 	envAddress string,
+	kubeContext string,
 	xdgRuntimeDir string,
 	uid int,
 	socketExists func(string) bool,
@@ -106,7 +122,18 @@ func resolveContainerdAddress(
 	if envAddress != "" {
 		return envAddress
 	}
-	candidates := []string{defaultContainerdAddress}
+	candidates := []string{}
+	if cluster := kindClusterNameFromContext(kubeContext); cluster != "" {
+		if xdgRuntimeDir != "" {
+			candidates = append(candidates, filepath.Join(xdgRuntimeDir, "intrinsic-kind", cluster+".sock"))
+		}
+		candidates = append(
+			candidates,
+			fmt.Sprintf("/run/user/%d/intrinsic-kind/%s.sock", uid, cluster),
+			fmt.Sprintf("/tmp/intrinsic-kind-%d/%s.sock", uid, cluster),
+		)
+	}
+	candidates = append(candidates, defaultContainerdAddress)
 	if xdgRuntimeDir != "" {
 		candidates = append(candidates, filepath.Join(xdgRuntimeDir, "intrinsic-kind", "containerd.sock"))
 	}
@@ -123,10 +150,19 @@ func resolveContainerdAddress(
 	return defaultContainerdAddress
 }
 
+func currentKubeContext() string {
+	rawCfg, err := clientcmd.NewDefaultClientConfigLoadingRules().Load()
+	if err != nil {
+		return ""
+	}
+	return rawCfg.CurrentContext
+}
+
 func defaultContainerdSocketAddress(flagAddress string) string {
 	return resolveContainerdAddress(
 		flagAddress,
 		os.Getenv(containerdAddressEnvVar),
+		currentKubeContext(),
 		os.Getenv("XDG_RUNTIME_DIR"),
 		os.Getuid(),
 		isUnixSocket,
