@@ -63,8 +63,8 @@ fire==0.7.0
 ftfy==6.3.1
 gevent==25.9.1
 glfw==2.10.2
-google-adk[a2a, eval]==2.3.0
-google-antigravity==0.1.5
+google-adk[a2a, eval, antigravity]==2.16.1
+google-antigravity==0.1.12
 google-auth[requests]==2.56.0
 google-api-core[grpc]==2.30.2
 google-api-python-client==2.193.0
