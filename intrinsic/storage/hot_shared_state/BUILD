@@ -40,6 +40,7 @@ go_library(
         "@intrinsic_apis//intrinsic/config/proto:resource_set_go_proto",
         "@intrinsic_apis//intrinsic/storage/content_addressable_storage/proto:cas_service_go_proto",
         "@io_opencensus_go//trace:go_default_library",
+        "@org_golang_google_grpc//:go_default_library",
         "@org_golang_google_grpc//codes:go_default_library",
         "@org_golang_google_grpc//status:go_default_library",
         "@org_golang_google_protobuf//proto",
@@ -59,19 +60,22 @@ go_library(
         "//intrinsic/storage/hot_shared_state/proto/v1:cluster_service_go_proto",
         "@com_github_golang_glog//:go_default_library",
         "@intrinsic_apis//intrinsic/config/proto:common_go_proto",
+        "@org_golang_google_grpc//:go_default_library",
         "@org_golang_google_protobuf//proto",
     ],
 )
 
-go_binary(
-    name = "hot_shared_state_main",
+go_library(
+    name = "hot_shared_state_main_lib",
     srcs = ["hot_shared_state_main.go"],
     importpath = "intrinsic/storage/hot_shared_state/hot_shared_state_main",
+    visibility = ["//visibility:private"],
     deps = [
         ":hotsharedstateservice",
         ":onpreminit",
         "//intrinsic/kubernetes:intrinsic",
-        "//intrinsic/kubernetes/data_store:datastoreserver",
+        "//intrinsic/kubernetes/data_store:clusterservice",
+        "//intrinsic/kubernetes/data_store/bolt_adapter:boltadapter",
         "//intrinsic/kubernetes/data_store/proto:cluster_service_go_proto",
         "//intrinsic/storage/hot_shared_state/proto:application_service_go_proto",
         "//intrinsic/storage/hot_shared_state/proto/v1:cluster_service_go_proto",
@@ -79,14 +83,22 @@ go_binary(
         "//intrinsic_sdk/intrinsic/stats/go:telemetry",
         "@com_github_golang_glog//:go_default_library",
         "@intrinsic_apis//intrinsic/storage/content_addressable_storage/proto:cas_service_go_proto",
+        "@io_etcd_go_bbolt//:go_default_library",
         "@org_golang_google_grpc//:go_default_library",
         "@org_golang_google_grpc//credentials:go_default_library",
         "@org_golang_google_grpc//credentials/insecure:go_default_library",
         "@org_golang_google_grpc//credentials/oauth:go_default_library",
         "@org_golang_google_grpc//reflection:go_default_library",
+        "@org_golang_google_protobuf//proto",
         "@org_golang_x_oauth2//google:go_default_library",
         "@org_golang_x_sys//unix:go_default_library",
     ],
+)
+
+go_binary(
+    name = "hot_shared_state_main",
+    embed = [":hot_shared_state_main_lib"],
+    importpath = "intrinsic/storage/hot_shared_state/hot_shared_state_main",
 )
 
 container_image(

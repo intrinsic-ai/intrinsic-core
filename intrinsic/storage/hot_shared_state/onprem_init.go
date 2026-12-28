@@ -23,6 +23,7 @@ import (
 	"intrinsic/storage/hot_shared_state/hotsharedstateservice"
 
 	log "github.com/golang/glog"
+	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 
 	clusterpb "intrinsic/config/proto/cluster_go_proto"
@@ -32,12 +33,17 @@ import (
 	hsspb "intrinsic/storage/hot_shared_state/proto/v1/cluster_service_go_proto"
 )
 
+// OnpremClusterGetter retrieves the current cluster document from the onprem volume.
+type OnpremClusterGetter interface {
+	GetClusterOnprem(ctx context.Context, in *pb.GetClusterRequest, opts ...grpc.CallOption) (*pb.GetClusterResponse, error)
+}
+
 // InitCurrentCluster initializes the current cluster. This function must be
-// used directly after starting IntrinsicDB, but before the server opens the
-// port (lest we serve uninitialized data). It first tries to obtain a cluster
-// document from the onprem volume (BoltDB); if it fails, from the cloud volume
-// (Firestore); and generates an empty cluster proto as the last resort.
-func InitCurrentCluster(ctx context.Context, onpremClusterC, cloudClusterC grpcpb.ClusterServiceClient, hss *hotsharedstateservice.HSS, cluster string) error {
+// used directly after opening the onprem BoltDB store, but before the server
+// opens the port (lest we serve uninitialized data). It first tries to obtain a
+// cluster document from the onprem volume (BoltDB); if it fails, from the cloud
+// volume (Firestore); and generates an empty cluster proto as the last resort.
+func InitCurrentCluster(ctx context.Context, onpremClusterC OnpremClusterGetter, cloudClusterC grpcpb.ClusterServiceClient, hss *hotsharedstateservice.HSS, cluster string) error {
 	var cOnprem *clusterpb.Cluster
 	if c, err := initFromOnpremVolume(ctx, onpremClusterC, cluster); err == nil { // If NO error.
 		cOnprem = c
@@ -81,7 +87,7 @@ func combineDocuments(cOnprem, cCloud *clusterpb.Cluster, name string) *clusterp
 	return c
 }
 
-func initFromOnpremVolume(ctx context.Context, cs grpcpb.ClusterServiceClient, cluster string) (*clusterpb.Cluster, error) {
+func initFromOnpremVolume(ctx context.Context, cs OnpremClusterGetter, cluster string) (*clusterpb.Cluster, error) {
 	res, err := cs.GetClusterOnprem(ctx, &pb.GetClusterRequest{Name: cluster})
 	if err != nil {
 		return nil, err

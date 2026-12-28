@@ -24,17 +24,20 @@ import (
 	"os"
 	"os/signal"
 
-	"intrinsic/kubernetes/data_store/datastoreserver"
+	"intrinsic/kubernetes/data_store/bolt_adapter/boltadapter"
+	"intrinsic/kubernetes/data_store/clusterservice"
 	"intrinsic/kubernetes/intrinsic"
 	"intrinsic/stats/go/telemetry"
 	"intrinsic/storage/hot_shared_state/hotsharedstateservice"
 	"intrinsic/storage/hot_shared_state/onpreminit"
 
 	log "github.com/golang/glog"
+	bolt "go.etcd.io/bbolt"
 	"golang.org/x/sys/unix"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/reflection"
+	"google.golang.org/protobuf/proto"
 
 	idbcsgrpcpb "intrinsic/kubernetes/data_store/proto/cluster_service_go_proto"
 	casgrpcpb "intrinsic/storage/content_addressable_storage/proto/cas_service_go_proto"
@@ -51,7 +54,7 @@ var (
 	cloudIntrinsicDBAddress = flag.String("cloud_intrinsic_db_address", "", "Address of the cloud IntrinsicDB deployment.")
 	pdfAddress              = flag.String("polymorphic_data_frontend_address", "", "Address of the onprem polymorphic data frontend.")
 	portHSS                 = flag.Int("port", 0, "The hot shared state server port")
-	portIntrinsicDB         = flag.Int("port_intrinsic_db", 0, "The IntrinsicDB server port")
+	portIntrinsicDB         = flag.Int("port_intrinsic_db", 0, "Deprecated: unused; HSS no longer serves IntrinsicDB ClusterService.")
 	// Temp flag for disabling the cluster doc backup
 	disableClusterDocBackup = flag.Bool("disable_cluster_doc_backup", false, "Whether to disable the cluster doc backup (b/330691458).")
 
@@ -61,19 +64,37 @@ var (
 	opencensusTracing = flag.Bool("opencensus_tracing", false, "Whether to send traces to opencensus.")
 )
 
-func startHSS(ctx context.Context, hssPort, intrinsicDBPort int, cloudAddress, casAddress, cluster string, disableClusterDocBackup bool) {
-	log.InfoContext(ctx, "Using hot shared state service.")
+// localOnpremClusterClient calls the BoltDB-backed onprem handlers of
+// [clusterservice.ClusterService] in-process without serving the Firestore-backed
+// ClusterService RPCs over gRPC.
+type localOnpremClusterClient struct {
+	cs *clusterservice.ClusterService
+}
 
-	onpremIntrinsicDBAddress := fmt.Sprintf("0.0.0.0:%d", intrinsicDBPort)
-	onpremOpts := append(telemetry.NewOtelGRPCClientOptions(),
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
-		grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(maxRecvMsgBytes)),
-	)
-	onpremIntrinsicDBConn, err := grpc.NewClient(onpremIntrinsicDBAddress, onpremOpts...)
+func (c *localOnpremClusterClient) GetClusterOnprem(ctx context.Context, in *idbcsgrpcpb.GetClusterRequest, _ ...grpc.CallOption) (*idbcsgrpcpb.GetClusterResponse, error) {
+	return c.cs.GetClusterOnprem(ctx, in)
+}
+
+func (c *localOnpremClusterClient) SetClusterOnprem(ctx context.Context, in *idbcsgrpcpb.SetClusterRequest, _ ...grpc.CallOption) (*idbcsgrpcpb.SetClusterResponse, error) {
+	// Clone the request so in-place mutations inside SetClusterOnprem (onIngress
+	// and metadata fields) cannot affect the caller, matching gRPC isolation.
+	return c.cs.SetClusterOnprem(ctx, proto.Clone(in).(*idbcsgrpcpb.SetClusterRequest))
+}
+
+func openOnpremClusterStore(ctx context.Context, boltPath string) (*localOnpremClusterClient, *boltadapter.BoltAdapter, error) {
+	boltOpts := bolt.DefaultOptions
+	boltOpts.FreelistType = bolt.FreelistMapType
+	bdb, err := boltadapter.BoltForceOpen(boltPath, 0o600, boltOpts)
 	if err != nil {
-		log.ExitContextf(ctx, "Failed to establish connection to the onprem IntrinsicDB service at %q: %v", onpremIntrinsicDBAddress, err)
+		return nil, nil, fmt.Errorf("cannot open BoltDB volume at %q: %w", boltPath, err)
 	}
-	onpremClusterC := idbcsgrpcpb.NewClusterServiceClient(onpremIntrinsicDBConn)
+	log.InfoContextf(ctx, "Opened BoltDB volume at %q", boltPath)
+	ba := boltadapter.New(bdb)
+	return &localOnpremClusterClient{cs: clusterservice.New(nil, ba, "")}, ba, nil
+}
+
+func startHSS(ctx context.Context, hssPort int, onpremClusterC *localOnpremClusterClient, cloudAddress, casAddress, cluster string, disableClusterDocBackup bool, errors chan<- error) *grpc.Server {
+	log.InfoContext(ctx, "Using hot shared state service.")
 
 
 	var casC casgrpcpb.ContentAddressableStorageServiceClient
@@ -112,7 +133,12 @@ func startHSS(ctx context.Context, hssPort, intrinsicDBPort int, cloudAddress, c
 	}
 	reflection.Register(grpcServer)
 	log.InfoContextf(ctx, "Starting HSS service at %q", lis.Addr())
-	go grpcServer.Serve(lis)
+	go func() {
+		if err := grpcServer.Serve(lis); err != nil {
+			errors <- err
+		}
+	}()
+	return grpcServer
 }
 
 func main() {
@@ -120,8 +146,11 @@ func main() {
 	if *boltPath == "" {
 		log.Exitf("--bolt_path must be specified.")
 	}
+	if *portIntrinsicDB != 0 {
+		log.Warning("--port_intrinsic_db is deprecated and ignored; HSS no longer serves IntrinsicDB ClusterService.")
+	}
 
-	errors := make(chan error)
+	errors := make(chan error, 1)
 	sigs := make(chan os.Signal, 1)
 	signal.Notify(sigs, unix.SIGTERM)
 
@@ -135,25 +164,25 @@ func main() {
 
 	ctx := context.Background()
 
-	dss, err := datastoreserver.NewClusterServiceBoltDB(ctx, *boltPath)
+	onpremClusterC, ba, err := openOnpremClusterStore(ctx, *boltPath)
 	if err != nil {
 		log.ExitContext(ctx, err)
 	}
-	dss.Start(*portIntrinsicDB, errors)
 
-	startHSS(ctx, *portHSS, *portIntrinsicDB, *cloudIntrinsicDBAddress, *pdfAddress, *clusterName, *disableClusterDocBackup)
+	grpcServer := startHSS(ctx, *portHSS, onpremClusterC, *cloudIntrinsicDBAddress, *pdfAddress, *clusterName, *disableClusterDocBackup, errors)
 
-	for {
-		select {
-		case <-sigs:
-			dss.Stop()
-		case err := <-errors:
-			if err == nil {
-				log.InfoContext(ctx, "Shutting down cleanly.")
-				os.Exit(0)
-			} else {
-				log.FatalContextf(ctx, "Shutting down due to an error: %v", err)
-			}
+	select {
+	case <-sigs:
+		grpcServer.Stop()
+		if err := ba.Close(); err != nil {
+			log.FatalContextf(ctx, "Shutting down due to an error closing BoltDB: %v", err)
 		}
+		log.InfoContext(ctx, "Shutting down cleanly.")
+		os.Exit(0)
+	case err := <-errors:
+		if closeErr := ba.Close(); closeErr != nil {
+			log.ErrorContextf(ctx, "Failed to close BoltDB: %v", closeErr)
+		}
+		log.FatalContextf(ctx, "Shutting down due to an error: %v", err)
 	}
 }

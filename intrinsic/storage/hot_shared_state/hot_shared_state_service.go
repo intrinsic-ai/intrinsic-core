@@ -30,6 +30,7 @@ import (
 	log "github.com/golang/glog"
 	"github.com/pborman/uuid"
 	"go.opencensus.io/trace"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
@@ -70,6 +71,11 @@ func DefaultOptions() Options {
 	}
 }
 
+// OnpremClusterSetter persists the current cluster document to the onprem volume.
+type OnpremClusterSetter interface {
+	SetClusterOnprem(ctx context.Context, in *idbcspb.SetClusterRequest, opts ...grpc.CallOption) (*idbcspb.SetClusterResponse, error)
+}
+
 // HSS implements the hot shared state services for cluster, application,
 // and resource set protos.
 type HSS struct {
@@ -77,14 +83,14 @@ type HSS struct {
 	cluster        *clusterpb.Cluster
 	revision       revision.Revision
 	tq             chan func()
-	onpremClusterC idbcsgrpcpb.ClusterServiceClient
+	onpremClusterC OnpremClusterSetter
 	cloudClusterC  idbcsgrpcpb.ClusterServiceClient
 	casC           casgrpcpb.ContentAddressableStorageServiceClient
 	opts           Options
 }
 
 // New returns a [HSS]. It is initialized with an empty cluster document.
-func New(opts Options, onpremClusterC, cloudClusterC idbcsgrpcpb.ClusterServiceClient, casC casgrpcpb.ContentAddressableStorageServiceClient) *HSS {
+func New(opts Options, onpremClusterC OnpremClusterSetter, cloudClusterC idbcsgrpcpb.ClusterServiceClient, casC casgrpcpb.ContentAddressableStorageServiceClient) *HSS {
 	tq := make(chan func(), 10)
 	go func() {
 		for f := range tq {

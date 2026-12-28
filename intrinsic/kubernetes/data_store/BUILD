@@ -55,23 +55,3 @@ go_library(
         "@org_golang_google_protobuf//types/known/timestamppb",
     ],
 )
-
-go_library(
-    name = "datastoreserver",
-    srcs = ["data_store_server.go"],
-    importpath = "intrinsic/kubernetes/data_store/datastoreserver",
-    visibility = [
-        "//intrinsic/storage/hot_shared_state:__pkg__",
-    ],
-    deps = [
-        ":clusterservice",
-        "//intrinsic/kubernetes/data_store/bolt_adapter:boltadapter",
-        "//intrinsic/kubernetes/data_store/proto:cluster_service_go_proto",
-        "//intrinsic_sdk/intrinsic/stats/go:telemetry",
-        "@com_github_golang_glog//:go_default_library",
-        "@com_github_pkg_errors//:go_default_library",
-        "@io_etcd_go_bbolt//:go_default_library",
-        "@org_golang_google_grpc//:go_default_library",
-        "@org_golang_google_grpc//reflection:go_default_library",
-    ],
-)
