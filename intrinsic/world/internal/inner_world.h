@@ -22,7 +22,6 @@
 #include "absl/status/statusor.h"
 #include "intrinsic/world/collision/collision_check_cache.h"
 #include "intrinsic/world/collision/collision_checker.h"
-#include "intrinsic/world/collision/collision_checker_utils.h"
 #include "intrinsic/world/collision/collision_checker_world.h"
 #include "intrinsic/world/collision/collision_context.pb.h"
 #include "intrinsic/world/entity.h"
@@ -42,9 +41,11 @@ class InnerWorld {
   InnerWorld();
   ~InnerWorld() = default;
 
-  InnerWorld(InnerWorld&& other) noexcept;
-  InnerWorld& operator=(InnerWorld&& other) noexcept;
-
+  // InnerWorld is non-copyable and non-movable because it owns a non-movable
+  // tf2::BufferCore and is managed via smart pointers (e.g., World holds a
+  // std::shared_ptr<InnerWorld>).
+  InnerWorld(InnerWorld&& other) = delete;
+  InnerWorld& operator=(InnerWorld&& other) = delete;
   InnerWorld(const InnerWorld& other) = delete;
   InnerWorld& operator=(const InnerWorld& other) = delete;
 

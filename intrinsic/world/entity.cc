@@ -22,7 +22,6 @@
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
-#include "intrinsic/geometry/storage/dummy_storage.h"
 #include "intrinsic/geometry/storage/geometry_deserializer.h"
 #include "intrinsic/geometry/storage/geometry_serializer.h"
 #include "intrinsic/util/status/status_macros.h"
@@ -48,8 +47,10 @@
 #include "intrinsic/world/proto/kinematics_component.pb.h"
 #include "intrinsic/world/proto/physics_component.pb.h"
 #include "intrinsic/world/proto/ppr_component.pb.h"
+#include "intrinsic/world/proto/projector_component.pb.h"
 #include "intrinsic/world/proto/robot_component.pb.h"
 #include "intrinsic/world/proto/sensor_component.pb.h"
+#include "intrinsic/world/proto/simulation_component.pb.h"
 #include "intrinsic/world/proto/user_data_component.pb.h"
 #include "intrinsic/world/proto/world_entity.pb.h"
 
@@ -77,6 +78,10 @@ absl::Status WorldEntity::AddLabels(const std::set<LabelId>& labels) {
 }
 
 absl::Status WorldEntity::RemoveLabels(const std::set<LabelId>& labels) {
+  if (&labels == &data_.labels) {
+    data_.labels.clear();
+    return absl::OkStatus();
+  }
   for (const auto& label : labels) {
     data_.labels.erase(label);
   }

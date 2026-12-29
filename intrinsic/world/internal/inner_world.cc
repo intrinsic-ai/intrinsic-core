@@ -25,20 +25,19 @@
 #include "absl/log/check.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
-#include "intrinsic/util/macros.h"
 #include "intrinsic/util/status/ret_check.h"
 #include "intrinsic/util/status/status_builder.h"
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/world/collision/coal_collision_checker.h"
 #include "intrinsic/world/collision/collision_check_cache.h"
 #include "intrinsic/world/collision/collision_checker.h"
-#include "intrinsic/world/collision/collision_checker_utils.h"
 #include "intrinsic/world/collision/collision_checker_world.h"
 #include "intrinsic/world/collision/collision_context.pb.h"
 #include "intrinsic/world/collision/util/rule_set_util.h"
 #include "intrinsic/world/entity.h"
 #include "intrinsic/world/entity_id.h"
 #include "intrinsic/world/hashing/hashing.h"
+#include "intrinsic/world/proto/collision_checker_config.pb.h"
 #include "tf2/include/tf2/buffer_core.h"
 
 namespace intrinsic {
@@ -64,24 +63,6 @@ InnerWorld::InnerWorld() {
   constexpr size_t kMaxNumEntriesInCollisionCache = 1 << 20;
   cached_checks_ =
       std::make_shared<CollisionCheckCache>(kMaxNumEntriesInCollisionCache);
-}
-
-InnerWorld::InnerWorld(InnerWorld&& other) noexcept
-    : next_entity_id_map_(std::move(other.next_entity_id_map_)),
-      entities_(std::move(other.entities_)),
-      default_rule_set_(std::move(other.default_rule_set_)),
-      cached_checks_(std::move(other.cached_checks_)) {
-  collision_checker_ = std::move(other.collision_checker_);
-  // tf2_buffer_ is not copied
-}
-
-InnerWorld& InnerWorld::operator=(InnerWorld&& other) noexcept {
-  next_entity_id_map_ = other.next_entity_id_map_;
-  collision_checker_ = std::move(other.collision_checker_);
-  entities_ = std::move(other.entities_);
-  default_rule_set_ = std::move(other.default_rule_set_);
-  cached_checks_ = std::move(other.cached_checks_);
-  return *this;
 }
 
 absl::Status InnerWorld::CloneFrom(const InnerWorld& other,

@@ -21,6 +21,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/base/attributes.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
@@ -43,7 +44,10 @@
 #include "intrinsic/world/component/user_data_component.h"
 #include "intrinsic/world/entity_id.h"
 #include "intrinsic/world/labels.h"
+#include "intrinsic/world/proto/geometry_component.pb.h"
+#include "intrinsic/world/proto/kinematics_component.pb.h"
 #include "intrinsic/world/proto/physics_component.pb.h"
+#include "intrinsic/world/proto/projector_component.pb.h"
 #include "intrinsic/world/proto/sensor_component.pb.h"
 #include "intrinsic/world/proto/world_entity.pb.h"
 
