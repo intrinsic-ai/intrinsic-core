@@ -221,6 +221,28 @@ cc_library(
 )
 
 cc_library(
+    name = "geometry_store",
+    srcs = ["geometry_store.cc"],
+    hdrs = ["geometry_store.h"],
+    implementation_deps = [
+        ":file_system_storage",
+        ":geometry_serializer",
+        ":gzf_storage",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "@abseil-cpp//absl/strings",
+    ],
+    deps = [
+        ":geometry_library",
+        "//intrinsic_sdk/intrinsic/geometry/api:geometry",
+        "//intrinsic_sdk/intrinsic/scene/gzfile",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings:string_view",
+        "@intrinsic_apis//intrinsic/geometry/proto/v1:geometry_storage_refs_cc_proto",
+    ],
+)
+
+cc_library(
     name = "reserialize_geometry",
     srcs = ["reserialize_geometry.cc"],
     hdrs = ["reserialize_geometry.h"],

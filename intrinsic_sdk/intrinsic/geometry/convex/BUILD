@@ -40,7 +40,10 @@ cc_library(
     srcs = ["compute_coacd.cc"],
     hdrs = ["compute_coacd.h"],
     copts = ["-fexceptions"],
-    visibility = ["//intrinsic_runtime/intrinsic/geometry/processing/processors:__pkg__"],
+    visibility = [
+        "//intrinsic_runtime/intrinsic/geometry/processing/processors:__pkg__",
+        "//intrinsic_sdk/intrinsic/geometry/tools/geotk:__pkg__",
+    ],
     deps = [
         ":coacd_mesh_conversion",
         "//intrinsic_sdk/intrinsic/geometry/api:exact_geometry",

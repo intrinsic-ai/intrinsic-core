@@ -35,6 +35,9 @@ sotk edit add_joint \
   --type revolute --origin <x> <y> <z> --axis <ax> <ay> <az> --limits <lower> <upper>
 ```
 
+Optionally replace collision meshes before bundling by following
+[meshes.md](meshes.md) on `$D/dir_edited`.
+
 Write `$D/manifest.pbtxt`:
 
 ```textproto

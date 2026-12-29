@@ -391,7 +391,10 @@ cc_library(
     name = "simplify_mesh_strict_memoize",
     srcs = ["simplify_mesh_strict_memoize.cc"],
     hdrs = ["simplify_mesh_strict_memoize.h"],
-    visibility = ["//intrinsic_runtime/intrinsic/geometry:__subpackages__"],
+    visibility = [
+        "//intrinsic_runtime/intrinsic/geometry:__subpackages__",
+        "//intrinsic_sdk/intrinsic/geometry/tools/geotk:__pkg__",
+    ],
     deps = [
         ":exact_geometry",
         ":geometry",
@@ -414,7 +417,10 @@ cc_library(
     name = "simplify_preserving_appearance_memoize",
     srcs = ["simplify_preserving_appearance_memoize.cc"],
     hdrs = ["simplify_preserving_appearance_memoize.h"],
-    visibility = ["//intrinsic_runtime/intrinsic/geometry:__subpackages__"],
+    visibility = [
+        "//intrinsic_runtime/intrinsic/geometry:__subpackages__",
+        "//intrinsic_sdk/intrinsic/geometry/tools/geotk:__pkg__",
+    ],
     deps = [
         ":exact_geometry",
         ":geometry",
