@@ -21,6 +21,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"io/fs"
 	"maps"
@@ -35,26 +36,35 @@ import (
 	sopb "intrinsic/scene/proto/v1/scene_object_go_proto"
 )
 
+// ErrChunkNotFound indicates a requested chunk is missing from a GZF archive.
+var ErrChunkNotFound = errors.New("chunk not found in GZF")
+
+// errInvalidGeometryRef indicates a geometry filename is not a safe local filename.
 var errInvalidGeometryRef = errors.New("invalid geometry ref")
 
 // GZF archive and chunk format constants matching the C++ writers in
 // intrinsic/scene/gzfile/gzfile.cc, intrinsic/scene/util/scene_object_gzf.cc,
 // and intrinsic/geometry/storage/gzf_storage.cc.
 const (
-	// gzfArchiveVersion is the GZF file format version stored in the ZIP archive comment.
-	gzfArchiveVersion = "1"
+	// ArchiveVersion is the GZF file format version stored in the ZIP archive comment.
+	ArchiveVersion = "1"
 
+	// GeomChunkPrefix and GeomChunkVersion identify binary v1 ExactGeometry proto chunks.
+	GeomChunkPrefix  = "GEOM/"
+	GeomChunkVersion = "1"
+
+	// GLTFChunkPrefix and GLTFChunkVersion identify binary glTF (.glb) renderable chunks.
+	GLTFChunkPrefix  = "GLTF/"
+	GLTFChunkVersion = "0"
+)
+
+const (
 	// sobjChunkName and sobjChunkVersion identify the binary SceneObject proto chunk.
 	sobjChunkName    = "SOBJ/0"
 	sobjChunkVersion = "0"
 
-	// geomChunkPrefix and geomChunkVersion identify binary v1 ExactGeometry proto chunks.
-	geomChunkPrefix  = "GEOM/"
-	geomChunkVersion = "1"
-
-	// gltfChunkPrefix and gltfChunkVersion identify binary glTF (.glb) renderable chunks.
-	gltfChunkPrefix  = "GLTF/"
-	gltfChunkVersion = "0"
+	// expoChunkPrefix identifies legacy V0 geometry chunks.
+	expoChunkPrefix = "EXPO/"
 )
 
 // ExtractSceneObject unpacks a GZF file into the specified directory.
@@ -62,13 +72,13 @@ const (
 // The geometry files are extracted and named by their hex hashes.
 // The SceneObject proto is returned.
 func ExtractSceneObject(filename string, dir string) (*sopb.SceneObject, error) {
-	r, err := zip.OpenReader(filename)
+	r, err := Open(filename)
 	if err != nil {
-		return nil, fmt.Errorf("failed to open zip reader for %q: %w", filename, err)
+		return nil, err
 	}
 	defer r.Close()
 
-	return extractSceneObject(&r.Reader, dir)
+	return extractSceneObjectReader(r, dir)
 }
 
 // Write packs a SceneObject proto and its referenced V1 geometry files from
@@ -99,46 +109,20 @@ func Write(w io.Writer, so *sopb.SceneObject, geometries fs.FS) error {
 		return fmt.Errorf("failed to marshal SceneObject proto: %w", err)
 	}
 
-	zw := zip.NewWriter(w)
-	// GZF stores the file format version in the ZIP archive comment.
-	if err := zw.SetComment(gzfArchiveVersion); err != nil {
-		return fmt.Errorf("failed to set GZF archive comment: %w", err)
-	}
-	if err := writeZipEntry(zw, sobjChunkName, sobjChunkVersion, soBytes); err != nil {
-		return err
-	}
-	for _, chunk := range chunks {
-		if err := writeChunkFromFS(zw, chunk, geometries); err != nil {
-			return err
-		}
-	}
-	if err := zw.Close(); err != nil {
-		return fmt.Errorf("failed to close GZF zip writer: %w", err)
-	}
-	return nil
+	allChunks := make([]Chunk, 0, 1+len(chunks))
+	allChunks = append(allChunks, Chunk{
+		Name:    sobjChunkName,
+		Version: sobjChunkVersion,
+		Data:    soBytes,
+	})
+	allChunks = append(allChunks, chunks...)
+	return WriteArchive(w, allChunks)
 }
 
-func extractSceneObject(zipReader *zip.Reader, dir string) (*sopb.SceneObject, error) {
-	zipMap := make(map[string]*zip.File)
-	for _, f := range zipReader.File {
-		zipMap[f.Name] = f
-	}
-
-	// Extract and parse the SceneObject manifest.
-	soFile, ok := zipMap["SOBJ/0"]
-	if !ok {
-		return nil, fmt.Errorf("SOBJ/0 not found in GZF")
-	}
-
-	rc, err := soFile.Open()
+func extractSceneObjectReader(r *Reader, dir string) (*sopb.SceneObject, error) {
+	soBytes, _, err := r.ReadChunk(sobjChunkName)
 	if err != nil {
-		return nil, fmt.Errorf("failed to open SOBJ/0: %w", err)
-	}
-	defer rc.Close()
-
-	soBytes, err := io.ReadAll(rc)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read SOBJ/0: %w", err)
+		return nil, err
 	}
 
 	so := &sopb.SceneObject{}
@@ -146,48 +130,14 @@ func extractSceneObject(zipReader *zip.Reader, dir string) (*sopb.SceneObject, e
 		return nil, fmt.Errorf("failed to unmarshal SceneObject proto: %w", err)
 	}
 
-	// Find the geometry refs.
 	v0Exact, v0Renderable, v1Exact, v1Renderable := findGeometryRefs(so)
-	if len(v0Exact) == 0 && len(v0Renderable) == 0 && len(v1Exact) == 0 && len(v1Renderable) == 0 {
-		return so, nil
-	}
-
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return nil, fmt.Errorf("failed to open destination directory %q: %w", dir, err)
-	}
-	defer root.Close()
-
-	// Extract V1 geometries.
-	for _, ref := range v1Exact {
-		decKey, err := hexToDec(ref)
-		if err != nil {
-			return nil, fmt.Errorf("failed to convert hex %q to dec: %w", ref, err)
-		}
-		if err := extractZipEntry(zipMap, "GEOM/"+decKey, root, ref); err != nil {
-			return nil, fmt.Errorf("failed to extract GEOM chunk for %q: %w", ref, err)
-		}
-	}
-	for _, ref := range v1Renderable {
-		decKey, err := hexToDec(ref)
-		if err != nil {
-			return nil, fmt.Errorf("failed to convert hex %q to dec: %w", ref, err)
-		}
-		if err := extractZipEntry(zipMap, "GLTF/"+decKey, root, ref); err != nil {
-			return nil, fmt.Errorf("failed to extract GLTF chunk for %q: %w", ref, err)
-		}
-	}
-
-	// Extract V0 geometries.
-	for _, ref := range v0Exact {
-		if err := extractZipEntry(zipMap, "EXPO/"+ref, root, ref); err != nil {
-			return nil, fmt.Errorf("failed to extract EXPO chunk for %q: %w", ref, err)
-		}
-	}
-	for _, ref := range v0Renderable {
-		if err := extractZipEntry(zipMap, "EXPO/"+ref, root, ref); err != nil {
-			return nil, fmt.Errorf("failed to extract EXPO chunk for %q: %w", ref, err)
-		}
+	if err := r.ExtractGeometries(dir, GeometryRefs{
+		V0Exact:      v0Exact,
+		V0Renderable: v0Renderable,
+		V1Exact:      v1Exact,
+		V1Renderable: v1Renderable,
+	}); err != nil {
+		return nil, err
 	}
 
 	return so, nil
@@ -233,21 +183,23 @@ func findGeometryRefs(so *sopb.SceneObject) (v0Exact, v0Renderable, v1Exact, v1R
 			}
 		}
 	}
-	return unique(v0Exact), unique(v0Renderable), unique(v1Exact), unique(v1Renderable)
+	return uniqueStrings(v0Exact), uniqueStrings(v0Renderable), uniqueStrings(v1Exact), uniqueStrings(v1Renderable)
 }
 
-func unique(slice []string) []string {
-	keys := make(map[string]bool)
-	list := []string{}
+func uniqueStrings(slice []string) []string {
+	seen := make(map[string]struct{}, len(slice))
+	var out []string
 	for _, entry := range slice {
-		if _, value := keys[entry]; !value {
-			keys[entry] = true
-			list = append(list, entry)
+		if _, ok := seen[entry]; !ok {
+			seen[entry] = struct{}{}
+			out = append(out, entry)
 		}
 	}
-	return list
+	return out
 }
 
+// validateGeometryRef verifies that ref is a safe local filename without path
+// separators.
 func validateGeometryRef(ref string) error {
 	if ref == "" || ref == "." || ref == ".." || strings.ContainsAny(ref, `/\`) || !filepath.IsLocal(ref) {
 		return fmt.Errorf("%w %q: must be a local filename without path separators", errInvalidGeometryRef, ref)
@@ -255,6 +207,7 @@ func validateGeometryRef(ref string) error {
 	return nil
 }
 
+// hexToDec converts a 64-bit unsigned hex string to its base-10 decimal string.
 func hexToDec(hexStr string) (string, error) {
 	if hexStr == "" {
 		return "", fmt.Errorf("empty hex string")
@@ -266,14 +219,104 @@ func hexToDec(hexStr string) (string, error) {
 	return strconv.FormatUint(val, 10), nil
 }
 
-func extractZipEntry(zipMap map[string]*zip.File, zipPath string, root *os.Root, ref string) error {
-	if err := validateGeometryRef(ref); err != nil {
+// Chunk describes an entry to write into a GZF archive. When FS is non-nil,
+// Path is streamed directly from FS into the archive; otherwise Data is written
+// as an in-memory payload. When ExpectedSHA256 is non-nil, the payload digest
+// is verified while writing.
+type Chunk struct {
+	Name           string
+	Version        string
+	Data           []byte
+	FS             fs.FS
+	Path           string
+	ExpectedSHA256 *[32]byte
+}
+
+// GeometryRefs lists geometry file references to extract from a GZF archive.
+type GeometryRefs struct {
+	V0Exact      []string
+	V0Renderable []string
+	V1Exact      []string
+	V1Renderable []string
+}
+
+// Reader provides random-access chunk reading and geometry extraction over a
+// GZF ZIP archive.
+type Reader struct {
+	rc     *zip.ReadCloser
+	zipMap map[string]*zip.File
+}
+
+// Open opens filename as a GZF archive for reading. Callers must call Close
+// when done.
+func Open(filename string) (*Reader, error) {
+	rc, err := zip.OpenReader(filename)
+	if err != nil {
+		return nil, fmt.Errorf("failed to open zip reader for %q: %w", filename, err)
+	}
+	r := NewReader(&rc.Reader)
+	r.rc = rc
+	return r, nil
+}
+
+// NewReader wraps an already-open *zip.Reader as a GZF Reader.
+func NewReader(zr *zip.Reader) *Reader {
+	if zr == nil {
+		return &Reader{}
+	}
+	zipMap := make(map[string]*zip.File, len(zr.File))
+	for _, f := range zr.File {
+		zipMap[f.Name] = f
+	}
+	return &Reader{zipMap: zipMap}
+}
+
+// Close closes the underlying archive file if Reader was created by Open.
+func (r *Reader) Close() error {
+	if r == nil || r.rc == nil {
+		return nil
+	}
+	return r.rc.Close()
+}
+
+// ReadChunk reads the payload and entry comment version of chunk name.
+func (r *Reader) ReadChunk(name string) ([]byte, string, error) {
+	if r == nil {
+		return nil, "", fmt.Errorf("GZF reader must not be nil")
+	}
+	f, ok := r.zipMap[name]
+	if !ok {
+		return nil, "", fmt.Errorf("%s: %w", name, ErrChunkNotFound)
+	}
+	rc, err := f.Open()
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to open %s: %w", name, err)
+	}
+	defer rc.Close()
+
+	data, err := io.ReadAll(rc)
+	if err != nil {
+		return nil, "", fmt.Errorf("failed to read %s: %w", name, err)
+	}
+	return data, f.Comment, nil
+}
+
+// extractEntry extracts zipPath from r into destName under root after
+// validating that destName is a safe local filename.
+func (r *Reader) extractEntry(zipPath string, root *os.Root, destName string) error {
+	if r == nil {
+		return fmt.Errorf("GZF reader must not be nil")
+	}
+	if root == nil {
+		return fmt.Errorf("destination root must not be nil")
+	}
+	if err := validateGeometryRef(destName); err != nil {
 		return err
 	}
 
-	targetFile, ok := zipMap[zipPath]
+	targetFile, ok := r.zipMap[zipPath]
 	if !ok {
-		return fmt.Errorf("zip entry %q not found", zipPath)
+		return fmt.Errorf("zip entry %q: %w", zipPath, ErrChunkNotFound)
 	}
 
 	rc, err := targetFile.Open()
@@ -282,72 +325,136 @@ func extractZipEntry(zipMap map[string]*zip.File, zipPath string, root *os.Root,
 	}
 	defer rc.Close()
 
-	out, err := root.Create(ref)
+	out, err := root.Create(destName)
 	if err != nil {
 		return err
 	}
 	defer out.Close() // Safety fallback.
 
-	_, err = io.Copy(out, rc)
-	if err != nil {
+	if _, err := io.Copy(out, rc); err != nil {
 		return err
 	}
 	return out.Close() // Explicit close to catch write errors.
 }
 
-// Write uses a two-pass streaming design to avoid buffering all geometry files
-// in memory while still producing a deterministic GZF archive:
-//   - Pass 1 (collectV1GZFChunks) hashes each referenced file to translate
-//     non-hex paths into 64-bit hex keys for SOBJ/0, deduplicate identical
-//     files, and reject key collisions before writing anything to w.
-//   - Pass 2 (writeChunkFromFS) streams each staged chunk into the ZIP in
-//     sorted order and re-checks its SHA-256 against pass 1 to catch concurrent
-//     file edits.
+// ExtractGeometries extracts all referenced V0 and V1 geometry chunks into dir
+// using root-confined writes. Empty refs returns nil without opening dir.
+func (r *Reader) ExtractGeometries(dir string, refs GeometryRefs) error {
+	if r == nil {
+		return fmt.Errorf("GZF reader must not be nil")
+	}
+	v0Exact := uniqueStrings(refs.V0Exact)
+	v0Renderable := uniqueStrings(refs.V0Renderable)
+	v1Exact := uniqueStrings(refs.V1Exact)
+	v1Renderable := uniqueStrings(refs.V1Renderable)
 
-// gzfChunk holds a staged GZF geometry zip entry and the SHA-256 digest
-// recorded in pass 1 for deduplication and pass-2 mutation detection.
-type gzfChunk struct {
-	name    string
-	version string
-	ref     string
-	sha256  [32]byte
+	if len(v0Exact) == 0 && len(v0Renderable) == 0 && len(v1Exact) == 0 && len(v1Renderable) == 0 {
+		return nil
+	}
+
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return fmt.Errorf("failed to open destination directory %q: %w", dir, err)
+	}
+	defer root.Close()
+
+	// Extract V1 geometries.
+	for _, ref := range v1Exact {
+		decKey, err := hexToDec(ref)
+		if err != nil {
+			return fmt.Errorf("failed to convert hex %q to dec: %w", ref, err)
+		}
+		if err := r.extractEntry(GeomChunkPrefix+decKey, root, ref); err != nil {
+			return fmt.Errorf("failed to extract GEOM chunk for %q: %w", ref, err)
+		}
+	}
+	for _, ref := range v1Renderable {
+		decKey, err := hexToDec(ref)
+		if err != nil {
+			return fmt.Errorf("failed to convert hex %q to dec: %w", ref, err)
+		}
+		if err := r.extractEntry(GLTFChunkPrefix+decKey, root, ref); err != nil {
+			return fmt.Errorf("failed to extract GLTF chunk for %q: %w", ref, err)
+		}
+	}
+
+	// Extract V0 geometries.
+	for _, ref := range v0Exact {
+		if err := r.extractEntry(expoChunkPrefix+ref, root, ref); err != nil {
+			return fmt.Errorf("failed to extract EXPO chunk for %q: %w", ref, err)
+		}
+	}
+	for _, ref := range v0Renderable {
+		if err := r.extractEntry(expoChunkPrefix+ref, root, ref); err != nil {
+			return fmt.Errorf("failed to extract EXPO chunk for %q: %w", ref, err)
+		}
+	}
+
+	return nil
+}
+
+type stagedChunk struct {
+	chunk  Chunk
+	ref    string
+	sha256 [32]byte
 }
 
 // decKeyOwner records which chunk namespace (GEOM/ vs GLTF/) first claimed a
-// decimal key. ExtractSceneObject writes both namespaces into the same flat
-// output directory keyed by hex ID, so exact and renderable chunks cannot share
-// a key without overwriting each other on extract.
+// decimal key. Extraction writes both namespaces into the same flat output
+// directory keyed by hex ID, so exact and renderable chunks cannot share a key
+// without overwriting each other on extract.
 type decKeyOwner struct {
 	prefix string
 	ref    string
 }
 
-// gzfChunkCollector builds the pass-1 chunk plan, tracking chunk deduplication,
-// cross-namespace key collisions, and non-hex ref rewrites for SOBJ/0.
-type gzfChunkCollector struct {
+// ChunkCollector plans V1 geometry chunks for a GZF archive, enforcing content
+// deduplication, cross-namespace key collision checks, and non-hex ref rewrites.
+//
+// Filesystem-backed chunks use a two-pass streaming design to avoid buffering
+// geometry files in memory while still producing deterministic archives:
+//   - Pass 1 (StageFSRef) hashes each referenced file to translate non-hex
+//     paths into 64-bit hex keys for RefMap, deduplicate identical files, and
+//     reject key collisions before writing anything to the archive.
+//   - Pass 2 (WriteArchive) streams each staged chunk into the ZIP in sorted
+//     order and re-checks its SHA-256 against pass 1 to catch concurrent edits.
+type ChunkCollector struct {
 	geometries fs.FS
-	byName     map[string]gzfChunk
+	byName     map[string]stagedChunk
 	byDecKey   map[string]decKeyOwner
 	refMap     map[string]string
 }
 
-// addRef hashes ref from geometries, validates key ownership, and stages its GZF chunk.
-func (c *gzfChunkCollector) addRef(chunkPrefix, chunkVersion, ref string) error {
-	if strings.Contains(ref, "://") {
-		return fmt.Errorf("remote URI geometry reference %q is not supported by Write (expected a local relative path)", ref)
+// NewChunkCollector creates a ChunkCollector for staging V1 geometry chunks.
+// geometries may be nil when only StageHashedBytes will be called.
+func NewChunkCollector(geometries fs.FS, capacity int) *ChunkCollector {
+	return &ChunkCollector{
+		geometries: geometries,
+		byName:     make(map[string]stagedChunk, capacity),
+		byDecKey:   make(map[string]decKeyOwner, capacity),
+		refMap:     make(map[string]string),
 	}
-	sum, err := hashFSFile(c.geometries, ref)
-	if err != nil {
+}
+
+func (c *ChunkCollector) stageChunk(chunkPrefix, chunkVersion, decKey, ref string, data []byte, fsys fs.FS, path string, expectedSHA256 *[32]byte, sum [32]byte) error {
+	if c == nil {
+		return fmt.Errorf("chunk collector must not be nil")
+	}
+	if !strings.HasSuffix(chunkPrefix, "/") {
+		return fmt.Errorf("invalid chunk prefix %q: must have format <4-char-ID>/", chunkPrefix)
+	}
+	name := chunkPrefix + decKey
+	if err := validateChunkName(name); err != nil {
 		return err
 	}
-	// GZF chunk keys must be decimal uint64 values (matching C++ gzf_storage).
-	// Keep valid 64-bit hex refs as-is; hash non-hex relative paths to a
-	// deterministic 64-bit key and record the rewrite for SOBJ/0.
-	decKey, err := hexToDec(ref)
-	if err != nil {
-		val := binary.BigEndian.Uint64(sum[:8])
-		c.refMap[ref] = strconv.FormatUint(val, 16)
-		decKey = strconv.FormatUint(val, 10)
+	if err := validateChunkVersion(chunkVersion); err != nil {
+		return err
+	}
+	if c.byName == nil {
+		c.byName = make(map[string]stagedChunk)
+	}
+	if c.byDecKey == nil {
+		c.byDecKey = make(map[string]decKeyOwner)
 	}
 	// Reject exact and renderable refs sharing a key because extraction writes
 	// both GEOM/ and GLTF/ entries into one flat directory.
@@ -355,21 +462,117 @@ func (c *gzfChunkCollector) addRef(chunkPrefix, chunkVersion, ref string) error 
 		return fmt.Errorf("exact and renderable geometry references %q and %q share resolved key %q", prev.ref, ref, decKey)
 	}
 	// Deduplicate refs mapping to the same chunk when their content matches;
-	// reject distinct files that collide on the same chunk name (e.g. "0a" vs "a").
-	name := chunkPrefix + decKey
+	// reject distinct payloads that collide on the same chunk name (e.g. "0a" vs "a").
 	if existing, dup := c.byName[name]; dup {
 		if existing.sha256 != sum {
 			return fmt.Errorf("geometry references %q and %q collide on chunk %q", existing.ref, ref, name)
 		}
+		if existing.chunk.Version != chunkVersion {
+			return fmt.Errorf("geometry references %q and %q collide on chunk %q with different versions (%q vs %q)", existing.ref, ref, name, existing.chunk.Version, chunkVersion)
+		}
 		return nil
 	}
-	c.byName[name] = gzfChunk{name: name, version: chunkVersion, ref: ref, sha256: sum}
+	c.byName[name] = stagedChunk{
+		chunk: Chunk{
+			Name:           name,
+			Version:        chunkVersion,
+			Data:           data,
+			FS:             fsys,
+			Path:           path,
+			ExpectedSHA256: expectedSHA256,
+		},
+		ref:    ref,
+		sha256: sum,
+	}
 	c.byDecKey[decKey] = decKeyOwner{prefix: chunkPrefix, ref: ref}
 	return nil
 }
 
+// StageHashedBytes hashes data with SHA-256, derives its 64-bit hex and decimal
+// keys, stages a copy of the chunk for in-memory writing, and returns the hex key.
+func (c *ChunkCollector) StageHashedBytes(chunkPrefix, chunkVersion, ref string, data []byte) (string, error) {
+	if c == nil {
+		return "", fmt.Errorf("chunk collector must not be nil")
+	}
+	copied := slices.Clone(data)
+	sum := sha256.Sum256(copied)
+	hexKey, decKey := SHA256Key(sum)
+	expected := sum
+	if err := c.stageChunk(chunkPrefix, chunkVersion, decKey, ref, copied, nil, "", &expected, sum); err != nil {
+		return "", err
+	}
+	return hexKey, nil
+}
+
+// StageFSRef hashes ref from the collector's filesystem, translates non-hex
+// relative paths into deterministic 64-bit hex keys recorded in RefMap, and
+// stages the file for streaming into the archive.
+func (c *ChunkCollector) StageFSRef(chunkPrefix, chunkVersion, ref string) error {
+	if c == nil {
+		return fmt.Errorf("chunk collector must not be nil")
+	}
+	if strings.Contains(ref, "://") {
+		return fmt.Errorf("remote URI geometry reference %q is not supported by Write (expected a local relative path)", ref)
+	}
+	if c.geometries == nil {
+		return fmt.Errorf("geometries filesystem must not be nil when staging geometry file %q", ref)
+	}
+	sum, err := hashFSFile(c.geometries, ref)
+	if err != nil {
+		return err
+	}
+	// GZF chunk keys must be decimal uint64 values (matching C++ gzf_storage).
+	// Keep valid 64-bit hex refs as-is; hash non-hex relative paths to a
+	// deterministic 64-bit key and record the rewrite for the root proto.
+	decKey, err := hexToDec(ref)
+	needsRewrite := err != nil
+	var rewrittenHexKey string
+	if needsRewrite {
+		rewrittenHexKey, decKey = SHA256Key(sum)
+	}
+	expected := sum
+	if err := c.stageChunk(chunkPrefix, chunkVersion, decKey, ref, nil, c.geometries, ref, &expected, sum); err != nil {
+		return err
+	}
+	if needsRewrite {
+		if c.refMap == nil {
+			c.refMap = make(map[string]string)
+		}
+		c.refMap[ref] = rewrittenHexKey
+	}
+	return nil
+}
+
+// RefMap returns the mapping from non-hex relative paths staged via StageFSRef
+// to their rewritten 64-bit hex keys.
+func (c *ChunkCollector) RefMap() map[string]string {
+	if c == nil {
+		return nil
+	}
+	return maps.Clone(c.refMap)
+}
+
+// Chunks returns the staged chunks sorted by chunk name for deterministic GZF
+// output.
+func (c *ChunkCollector) Chunks() []Chunk {
+	if c == nil {
+		return nil
+	}
+	chunks := make([]Chunk, 0, len(c.byName))
+	for _, name := range slices.Sorted(maps.Keys(c.byName)) {
+		chunk := c.byName[name].chunk
+		chunk.Data = slices.Clone(chunk.Data)
+		if chunk.ExpectedSHA256 != nil {
+			expected := *chunk.ExpectedSHA256
+			chunk.ExpectedSHA256 = &expected
+		}
+		chunks = append(chunks, chunk)
+	}
+	return chunks
+}
+
 // collectV1GZFChunks gathers and deduplicates V1 geometry chunks and non-hex ref rewrites.
-func collectV1GZFChunks(so *sopb.SceneObject, geometries fs.FS) ([]gzfChunk, map[string]string, error) {
+func collectV1GZFChunks(so *sopb.SceneObject, geometries fs.FS) ([]Chunk, map[string]string, error) {
 	v0Exact, v0Renderable, v1Exact, v1Renderable := findGeometryRefs(so)
 	if len(v0Exact) > 0 || len(v0Renderable) > 0 {
 		return nil, nil, fmt.Errorf("legacy V0 geometry references are not supported by Write")
@@ -387,30 +590,19 @@ func collectV1GZFChunks(so *sopb.SceneObject, geometries fs.FS) ([]gzfChunk, map
 	slices.Sort(v1Exact)
 	slices.Sort(v1Renderable)
 
-	n := len(v1Exact) + len(v1Renderable)
-	collector := &gzfChunkCollector{
-		geometries: geometries,
-		byName:     make(map[string]gzfChunk, n),
-		byDecKey:   make(map[string]decKeyOwner, n),
-		refMap:     make(map[string]string),
-	}
+	collector := NewChunkCollector(geometries, len(v1Exact)+len(v1Renderable))
 	for _, ref := range v1Exact {
-		if err := collector.addRef(geomChunkPrefix, geomChunkVersion, ref); err != nil {
+		if err := collector.StageFSRef(GeomChunkPrefix, GeomChunkVersion, ref); err != nil {
 			return nil, nil, err
 		}
 	}
 	for _, ref := range v1Renderable {
-		if err := collector.addRef(gltfChunkPrefix, gltfChunkVersion, ref); err != nil {
+		if err := collector.StageFSRef(GLTFChunkPrefix, GLTFChunkVersion, ref); err != nil {
 			return nil, nil, err
 		}
 	}
 
-	// Emit chunks in sorted entry-name order for byte-for-byte deterministic ZIP output.
-	chunks := make([]gzfChunk, 0, len(collector.byName))
-	for _, name := range slices.Sorted(maps.Keys(collector.byName)) {
-		chunks = append(chunks, collector.byName[name])
-	}
-	return chunks, collector.refMap, nil
+	return collector.Chunks(), collector.RefMap(), nil
 }
 
 // hashFSFile computes the SHA-256 digest of ref in fsys.
@@ -483,23 +675,116 @@ func writeZipEntry(zw *zip.Writer, name, chunkVersion string, data []byte) error
 	return nil
 }
 
-// writeChunkFromFS streams a geometry file from geometries into zw and verifies its digest.
-func writeChunkFromFS(zw *zip.Writer, c gzfChunk, geometries fs.FS) error {
-	f, err := geometries.Open(c.ref)
+// writeChunkFromFS streams chunk.Path from chunk.FS into zw and verifies its digest
+// when chunk.ExpectedSHA256 is non-nil.
+func writeChunkFromFS(zw *zip.Writer, c Chunk) error {
+	if !fs.ValidPath(c.Path) {
+		return fmt.Errorf("failed to read geometry file %q: %w", c.Path, fs.ErrInvalid)
+	}
+	f, err := c.FS.Open(c.Path)
 	if err != nil {
-		return fmt.Errorf("failed to read geometry file %q: %w", c.ref, err)
+		return fmt.Errorf("failed to read geometry file %q: %w", c.Path, err)
 	}
 	defer f.Close()
-	w, err := createZipEntry(zw, c.name, c.version)
+	w, err := createZipEntry(zw, c.Name, c.Version)
 	if err != nil {
 		return err
 	}
-	h := sha256.New()
-	if _, err := io.Copy(w, io.TeeReader(f, h)); err != nil {
-		return fmt.Errorf("failed to write zip entry %q: %w", c.name, err)
+	var r io.Reader = f
+	var h hash.Hash
+	if c.ExpectedSHA256 != nil {
+		h = sha256.New()
+		r = io.TeeReader(f, h)
 	}
-	if [32]byte(h.Sum(nil)) != c.sha256 {
-		return fmt.Errorf("geometry file %q changed while writing GZF archive", c.ref)
+	if _, err := io.Copy(w, r); err != nil {
+		return fmt.Errorf("failed to write zip entry %q: %w", c.Name, err)
+	}
+	if h != nil {
+		if [32]byte(h.Sum(nil)) != *c.ExpectedSHA256 {
+			return fmt.Errorf("geometry file %q changed while writing GZF archive", c.Path)
+		}
 	}
 	return nil
+}
+
+// validateChunkName verifies that name follows the C++ GZFile "<4-char-ID>/<key>"
+// naming convention (4 printable ASCII bytes, single '/', non-empty key).
+func validateChunkName(name string) error {
+	if name == "" {
+		return fmt.Errorf("chunk name must not be empty")
+	}
+	chunkID, key, ok := strings.Cut(name, "/")
+	if !ok || strings.Contains(key, "/") || len(chunkID) != 4 || key == "" {
+		return fmt.Errorf("invalid chunk name %q: must have format <4-char-ID>/<key>", name)
+	}
+	for i := 0; i < len(chunkID); i++ {
+		if chunkID[i] < 0x20 || chunkID[i] > 0x7e {
+			return fmt.Errorf("invalid chunk name %q: chunk ID must be printable ASCII", name)
+		}
+	}
+	return nil
+}
+
+// validateChunkVersion verifies that version is a base-10 uint32 string, matching
+// C++ GZFile::GetChunkByIx version parsing.
+func validateChunkVersion(version string) error {
+	if _, err := strconv.ParseUint(version, 10, 32); err != nil {
+		return fmt.Errorf("invalid chunk version %q: must be an unsigned 32-bit integer", version)
+	}
+	return nil
+}
+
+// WriteArchive writes chunks in order into a deterministic GZF ZIP archive
+// with archive version ArchiveVersion.
+func WriteArchive(w io.Writer, chunks []Chunk) error {
+	if w == nil {
+		return fmt.Errorf("output writer must not be nil")
+	}
+	seen := make(map[string]struct{}, len(chunks))
+	for _, chunk := range chunks {
+		if err := validateChunkName(chunk.Name); err != nil {
+			return err
+		}
+		if err := validateChunkVersion(chunk.Version); err != nil {
+			return err
+		}
+		if _, dup := seen[chunk.Name]; dup {
+			return fmt.Errorf("duplicate chunk name %q", chunk.Name)
+		}
+		if chunk.FS != nil && !fs.ValidPath(chunk.Path) {
+			return fmt.Errorf("failed to read geometry file %q: %w", chunk.Path, fs.ErrInvalid)
+		}
+		if chunk.FS == nil && chunk.ExpectedSHA256 != nil && sha256.Sum256(chunk.Data) != *chunk.ExpectedSHA256 {
+			return fmt.Errorf("chunk %q data changed while writing GZF archive", chunk.Name)
+		}
+		seen[chunk.Name] = struct{}{}
+	}
+
+	zw := zip.NewWriter(w)
+	// GZF stores the file format version in the ZIP archive comment.
+	if err := zw.SetComment(ArchiveVersion); err != nil {
+		return fmt.Errorf("failed to set GZF archive comment: %w", err)
+	}
+	for _, chunk := range chunks {
+		if chunk.FS != nil {
+			if err := writeChunkFromFS(zw, chunk); err != nil {
+				return err
+			}
+			continue
+		}
+		if err := writeZipEntry(zw, chunk.Name, chunk.Version, chunk.Data); err != nil {
+			return err
+		}
+	}
+	if err := zw.Close(); err != nil {
+		return fmt.Errorf("failed to close GZF zip writer: %w", err)
+	}
+	return nil
+}
+
+// SHA256Key derives the 64-bit lowercase hex and base-10 decimal GZF geometry
+// keys from the leading 8 big-endian bytes of sum.
+func SHA256Key(sum [32]byte) (hexKey, decKey string) {
+	val := binary.BigEndian.Uint64(sum[:8])
+	return strconv.FormatUint(val, 16), strconv.FormatUint(val, 10)
 }
