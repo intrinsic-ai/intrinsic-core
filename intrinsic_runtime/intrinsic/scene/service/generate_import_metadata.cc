@@ -45,6 +45,7 @@ namespace intrinsic {
 namespace {
 
 using ::intrinsic::scene_object::SceneObjectView;
+using ::intrinsic_proto::scene_object::v1::Entity;
 using ::intrinsic_proto::scene_object::v1::GeometryStats;
 using ::intrinsic_proto::scene_object::v1::ImportedScene;
 using ::intrinsic_proto::scene_object::v1::ImportResultMetadata;
@@ -155,16 +156,14 @@ absl::StatusOr<ImportResultMetadata> GenerateImportMetadata(
                           SceneObjectView::Create(scene_object));
     INTR_ASSIGN_OR_RETURN(const auto absolute_poses, view.GetRootPoses());
 
-    for (const auto& entity : scene_object.entities()) {
-      if (!entity.has_link()) continue;
-
+    for (const Entity* entity : view.FilterEntities(&Entity::has_link)) {
       // The absolute position of this specific entity relative to the Scene
       // Object's root.
-      const Pose3d& root_t_entity = absolute_poses.at(entity.name());
+      const Pose3d& root_t_entity = absolute_poses.at(entity->name());
 
       INTR_ASSIGN_OR_RETURN(
           auto geom_component,
-          GeometryComponent::FromProto(entity.link().geometry_component()));
+          GeometryComponent::FromProto(entity->link().geometry_component()));
 
       for (const auto& [geo_type, stats_map] : {
                std::make_pair(kKindVisualGeometry, &scene_to_visual_stats),

@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "absl/container/flat_hash_map.h"
+#include "absl/functional/function_ref.h"
 #include "absl/log/absl_check.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/string_view.h"
@@ -115,6 +116,11 @@ class SceneObjectView {
   // no entity named `name`.
   absl::Span<const Entity* const> GetSubtreeInTreeOrder(
       absl::string_view name) const;
+
+  // Returns all entities for which `predicate` returns true, in the same
+  // depth-first pre-order as `GetEntitiesInTreeOrder()`.
+  std::vector<const Entity*> FilterEntities(
+      absl::FunctionRef<bool(const Entity&)> predicate) const;
 
   // Returns true if the entity named `name` belongs to the subtree rooted at
   // `subtree_root` (including when `name == subtree_root`). Returns false if

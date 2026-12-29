@@ -92,10 +92,10 @@ absl::Status RunPoses(const PosesOptions& opts) {
         absl::StrCat("Unknown entity '", opts.entity_name, "'"));
   }
   INTR_ASSIGN_OR_RETURN(const RootPoseMap root_poses, view.GetRootPoses());
-  for (const Entity* const entity : view.GetEntitiesInTreeOrder()) {
-    if (!opts.entity_name.empty() && entity->name() != opts.entity_name) {
-      continue;
-    }
+  for (const Entity* const entity :
+       view.FilterEntities([&opts](const Entity& entity) {
+         return opts.entity_name.empty() || entity.name() == opts.entity_name;
+       })) {
     if (const auto pose_it = root_poses.find(entity->name());
         pose_it != root_poses.end()) {
       const Vector3d& translation = pose_it->second.translation();

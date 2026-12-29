@@ -17,11 +17,13 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <utility>
 #include <vector>
 
 #include "absl/container/flat_hash_map.h"
+#include "absl/functional/function_ref.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
 #include "absl/strings/str_cat.h"
@@ -258,6 +260,15 @@ SceneObjectView::GetSubtreeInTreeOrder(absl::string_view name) const {
   const Node& node = nodes_[entity_it->second];
   return absl::MakeConstSpan(tree_order_)
       .subspan(node.subtree_begin, node.subtree_end - node.subtree_begin);
+}
+
+std::vector<const SceneObjectView::Entity*> SceneObjectView::FilterEntities(
+    absl::FunctionRef<bool(const Entity&)> predicate) const {
+  std::vector<const Entity*> result;
+  std::ranges::copy_if(
+      tree_order_, std::back_inserter(result),
+      [predicate](const Entity* entity) { return predicate(*entity); });
+  return result;
 }
 
 bool SceneObjectView::IsInSubtree(absl::string_view name,

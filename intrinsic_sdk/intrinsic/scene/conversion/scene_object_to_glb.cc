@@ -239,10 +239,7 @@ absl::StatusOr<tinygltf::Model> SceneObjectToGltf(
       (const absl::flat_hash_map<std::string, int> entity_name_to_node_idx),
       BuildEntityNodeHierarchy(view, model));
 
-  for (const Entity* entity : view.GetEntitiesInTreeOrder()) {
-    if (!entity->has_link()) {
-      continue;
-    }
+  for (const Entity* entity : view.FilterEntities(&Entity::has_link)) {
     const int entity_node_idx = entity_name_to_node_idx.at(entity->name());
     const auto& named_geos =
         entity->link().geometry_component().named_geometries();
