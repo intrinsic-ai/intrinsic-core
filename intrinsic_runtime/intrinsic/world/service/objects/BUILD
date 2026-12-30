@@ -22,6 +22,7 @@ cc_library(
     name = "object_world_converter",
     srcs = ["object_world_converter.cc"],
     hdrs = ["object_world_converter.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_runtime/intrinsic/world/service:world_mutex",
         "//intrinsic_sdk/intrinsic/util:proto_time",

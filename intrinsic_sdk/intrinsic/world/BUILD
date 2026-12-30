@@ -20,6 +20,7 @@ cc_library(
     name = "entity_id",
     srcs = ["entity_id.cc"],
     hdrs = ["entity_id.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_sdk/intrinsic/util:aggregate_type",
         "@or_tools//ortools/base:strong_int",

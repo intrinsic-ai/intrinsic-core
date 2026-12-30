@@ -20,6 +20,7 @@ cc_library(
     name = "attachment_component",
     srcs = ["attachment_component.cc"],
     hdrs = ["attachment_component.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_runtime/intrinsic/world/proto:attachment_component_cc_proto",
         "//intrinsic_sdk/intrinsic/math:pose3",
@@ -37,6 +38,7 @@ cc_library(
     name = "collections_component",
     srcs = ["collections_component.cc"],
     hdrs = ["collections_component.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_runtime/intrinsic/world/proto:collections_component_cc_proto",
         "//intrinsic_sdk/intrinsic/util/status:status_builder",
@@ -54,6 +56,7 @@ cc_library(
     name = "collections_member_component",
     srcs = ["collections_member_component.cc"],
     hdrs = ["collections_member_component.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_runtime/intrinsic/world/proto:collections_component_cc_proto",
         "//intrinsic_runtime/intrinsic/world/proto:collections_member_component_cc_proto",
@@ -72,6 +75,7 @@ cc_library(
     name = "collision_component",
     srcs = ["collision_component.cc"],
     hdrs = ["collision_component.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_runtime/intrinsic/world/proto:collision_component_cc_proto",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
@@ -87,6 +91,7 @@ cc_library(
     name = "simulation_component",
     srcs = ["simulation_component.cc"],
     hdrs = ["simulation_component.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/log",
@@ -127,6 +132,7 @@ cc_library(
     name = "user_data_component",
     srcs = ["user_data_component.cc"],
     hdrs = ["user_data_component.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_runtime/intrinsic/world/proto:user_data_component_cc_proto",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",

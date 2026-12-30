@@ -22,6 +22,7 @@ cc_library(
     name = "object_properties_conversion",
     srcs = ["object_properties_conversion.cc"],
     hdrs = ["object_properties_conversion.h"],
+    tags = ["clang-tidy"],
     visibility = [
         "//intrinsic/world:__subpackages__",
         "//intrinsic_runtime/intrinsic/scene/sdf:__subpackages__",
@@ -63,6 +64,7 @@ cc_library(
     name = "scene_object_to_glb",
     srcs = ["scene_object_to_glb.cc"],
     hdrs = ["scene_object_to_glb.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/geometry/api:apply_material_properties",
@@ -98,6 +100,7 @@ cc_library(
     name = "user_data",
     srcs = ["user_data.cc"],
     hdrs = ["user_data.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_sdk/intrinsic/util/proto:descriptors",
         "//intrinsic_sdk/intrinsic/util/proto:dynamic_message_parser",

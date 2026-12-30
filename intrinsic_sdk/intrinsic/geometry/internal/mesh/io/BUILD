@@ -25,6 +25,7 @@ cc_library(
     name = "ai_scene_to_mesh",
     srcs = ["ai_scene_to_mesh.cc"],
     hdrs = ["ai_scene_to_mesh.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_sdk/intrinsic/geometry/internal/mesh:concatenate_meshes",
         "//intrinsic_sdk/intrinsic/geometry/mesh",
@@ -40,6 +41,7 @@ cc_library(
     name = "load_ai_scene_from_buffer",
     srcs = ["load_ai_scene_from_buffer.cc"],
     hdrs = ["load_ai_scene_from_buffer.h"],
+    tags = ["clang-tidy"],
     deps = [
         ":check_gltf_binary_header",
         ":restrict_importer",
@@ -74,6 +76,7 @@ cc_library(
     name = "restrict_importer",
     srcs = ["restrict_importer.cc"],
     hdrs = ["restrict_importer.h"],
+    tags = ["clang-tidy"],
     deps = [
         "@abseil-cpp//absl/strings",
         "@assimp",
@@ -104,6 +107,7 @@ cc_library(
     name = "load_mesh_from_file",
     srcs = ["load_mesh_from_file.cc"],
     hdrs = ["load_mesh_from_file.h"],
+    tags = ["clang-tidy"],
     visibility = [
         "//intrinsic_runtime/intrinsic/scene/sdf:__pkg__",
         "//intrinsic_sdk/intrinsic/geometry/internal/mesh:__pkg__",
@@ -126,6 +130,7 @@ cc_library(
     name = "mesh_to_ai_scene",
     srcs = ["mesh_to_ai_scene.cc"],
     hdrs = ["mesh_to_ai_scene.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_sdk/intrinsic/geometry/api:material",
         "//intrinsic_sdk/intrinsic/geometry/mesh",

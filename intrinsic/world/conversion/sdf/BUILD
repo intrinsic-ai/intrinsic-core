@@ -20,6 +20,7 @@ cc_library(
     name = "collision_component_from_sdf",
     srcs = ["collision_component_from_sdf.cc"],
     hdrs = ["collision_component_from_sdf.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic/world/component:collision_component",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",

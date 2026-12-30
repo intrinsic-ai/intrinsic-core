@@ -80,6 +80,7 @@ cc_library(
     name = "make_rule_set",
     srcs = ["make_rule_set.cc"],
     hdrs = ["make_rule_set.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic/world",
         "//intrinsic/world/collision:collision_context_cc_proto",

@@ -38,6 +38,7 @@ cc_library(
     name = "transform_scene_object",
     srcs = ["transform_scene_object.cc"],
     hdrs = ["transform_scene_object.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_sdk/intrinsic/math:pose3",
         "//intrinsic_sdk/intrinsic/scene/processing/util:transform_util",
@@ -73,6 +74,7 @@ cc_library(
     name = "joint_editing",
     srcs = ["joint_editing.cc"],
     hdrs = ["joint_editing.h"],
+    tags = ["clang-tidy"],
     visibility = [
         ":__subpackages__",
         "//intrinsic_sdk/intrinsic/scene/tools/sotk:__pkg__",

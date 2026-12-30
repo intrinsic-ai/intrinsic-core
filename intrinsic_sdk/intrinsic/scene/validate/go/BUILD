@@ -21,6 +21,7 @@ cc_library(
     name = "scene_object_validation_c",
     srcs = ["scene_object_validation_c.cc"],
     hdrs = ["scene_object_validation_c.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_sdk/intrinsic/scene/validate:scene_object_validation",
         "@abseil-cpp//absl/base:core_headers",

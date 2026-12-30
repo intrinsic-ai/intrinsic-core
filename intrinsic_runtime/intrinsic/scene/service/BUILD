@@ -38,6 +38,7 @@ cc_library(
         "scene_object_and_mutex.h",
         "scene_object_edit_service_impl.h",
     ],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic/stats:scoped_span",
         "//intrinsic/stats:tracing_utils",
@@ -210,6 +211,7 @@ cc_library(
 cc_binary(
     name = "scene_object_import_main",
     srcs = ["scene_object_import_main.cc"],
+    tags = ["clang-tidy"],
     deps = [
         ":scene_object_import_server",
         "//intrinsic_control/intrinsic/icon/release/portable:init_intrinsic",
@@ -225,6 +227,7 @@ cc_library(
     name = "scene_object_import_server",
     srcs = ["scene_object_import_server.cc"],
     hdrs = ["scene_object_import_server.h"],
+    tags = ["clang-tidy"],
     deps = [
         ":scene_object_edit_service_impl",
         ":scene_object_import",

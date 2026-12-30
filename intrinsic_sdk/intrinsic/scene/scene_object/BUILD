@@ -18,6 +18,7 @@ cc_library(
     name = "scene_object_view",
     srcs = ["scene_object_view.cc"],
     hdrs = ["scene_object_view.h"],
+    tags = ["clang-tidy"],
     visibility = [
         "//intrinsic:intrinsic_internal",
     ],
@@ -83,6 +84,7 @@ cc_library(
     name = "entity_type_label",
     srcs = ["entity_type_label.cc"],
     hdrs = ["entity_type_label.h"],
+    tags = ["clang-tidy"],
     visibility = [
         "//intrinsic:intrinsic_internal",
     ],

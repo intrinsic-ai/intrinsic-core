@@ -43,6 +43,7 @@ cc_library(
     name = "entity_kinematic_utils",
     srcs = ["entity_kinematic_utils.cc"],
     hdrs = ["entity_kinematic_utils.h"],
+    tags = ["clang-tidy"],
     deps = [
         ":entity_world_interface",
         "//intrinsic/world:entity",
@@ -82,6 +83,7 @@ cc_library(
     name = "entity_grouping",
     srcs = ["entity_grouping.cc"],
     hdrs = ["entity_grouping.h"],
+    tags = ["clang-tidy"],
     deps = [
         ":entity_world_interface",
         "//intrinsic/world:entity",
@@ -103,6 +105,7 @@ cc_library(
     name = "entity_robot_cartesian_kinematic_view",
     srcs = ["entity_robot_cartesian_kinematic_view.cc"],
     hdrs = ["entity_robot_cartesian_kinematic_view.h"],
+    tags = ["clang-tidy"],
     deps = [
         ":entity_deferred_ik_problem",
         ":entity_dof_kinematic_view",
@@ -126,6 +129,7 @@ cc_library(
     name = "chained_robot_cartesian_kinematic_view",
     srcs = ["chained_robot_cartesian_kinematic_view.cc"],
     hdrs = ["chained_robot_cartesian_kinematic_view.h"],
+    tags = ["clang-tidy"],
     deps = [
         ":entity_deferred_ik_problem",
         ":entity_world_interface",

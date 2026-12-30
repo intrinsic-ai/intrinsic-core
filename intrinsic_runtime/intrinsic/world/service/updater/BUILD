@@ -135,6 +135,7 @@ cc_proto_library(
 cc_binary(
     name = "world_updater_main",
     srcs = ["world_updater_main.cc"],
+    tags = ["clang-tidy"],
     deps = [
         ":world_updater",
         ":world_updater_config_cc_proto",

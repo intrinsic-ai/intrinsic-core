@@ -20,6 +20,7 @@ cc_library(
     name = "collision_surface_conversion",
     srcs = ["collision_surface_conversion.cc"],
     hdrs = ["collision_surface_conversion.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/math:proto_conversion",
@@ -41,6 +42,7 @@ cc_library(
     name = "geometry_component_from_sdf",
     srcs = ["geometry_component_from_sdf.cc"],
     hdrs = ["geometry_component_from_sdf.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_sdk/intrinsic/geometry/api:affine_transform_of_geometry",
         "//intrinsic_sdk/intrinsic/geometry/api:io",
@@ -106,6 +108,7 @@ cc_library(
     name = "physics_component_from_sdf",
     srcs = ["physics_component_from_sdf.cc"],
     hdrs = ["physics_component_from_sdf.h"],
+    tags = ["clang-tidy"],
     deps = [
         ":collision_surface_conversion",
         "//intrinsic_sdk/intrinsic/eigenmath",

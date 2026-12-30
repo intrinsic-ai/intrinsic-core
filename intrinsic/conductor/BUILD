@@ -23,6 +23,7 @@ cc_library(
     name = "retry",
     srcs = ["retry.cc"],
     hdrs = ["retry.h"],
+    tags = ["clang-tidy"],
     visibility = ["//visibility:private"],
     deps = [
         "@abseil-cpp//absl/functional:function_ref",

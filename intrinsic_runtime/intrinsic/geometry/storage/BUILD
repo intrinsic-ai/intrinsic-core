@@ -22,6 +22,7 @@ cc_library(
     name = "cas_and_kvstore_storage",
     srcs = ["cas_and_kvstore_storage.cc"],
     hdrs = ["cas_and_kvstore_storage.h"],
+    tags = ["clang-tidy"],
     deps = [
         ":cas_storage",
         ":geo_cache",
@@ -133,6 +134,7 @@ cc_library(
     name = "geo_cache",
     srcs = ["geo_cache.cc"],
     hdrs = ["geo_cache.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic/util/proto:pb_hash",
         "//intrinsic_sdk/intrinsic/geometry/api:geometry",

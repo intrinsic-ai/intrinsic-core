@@ -38,6 +38,7 @@ cc_library(
     name = "walk_attachment_tree",
     srcs = ["walk_attachment_tree.cc"],
     hdrs = ["walk_attachment_tree.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic/world",
         "//intrinsic/world:entity",
@@ -57,6 +58,7 @@ cc_library(
     name = "kinematic_checks",
     srcs = ["kinematic_checks.cc"],
     hdrs = ["kinematic_checks.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic/world",
         "//intrinsic/world:kinematic_world_views",
@@ -75,6 +77,7 @@ cc_library(
     name = "kinematic_world_util",
     srcs = ["kinematic_world_util.cc"],
     hdrs = ["kinematic_world_util.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic/eigenmath:random_number_utils",
         "//intrinsic/world:kinematic_world_views",
@@ -194,6 +197,7 @@ cc_library(
     name = "ros_joint_state_util",
     srcs = ["ros_joint_state_util.cc"],
     hdrs = ["ros_joint_state_util.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic/world/objects:object_world",
         "//intrinsic_sdk/intrinsic/eigenmath",
@@ -209,6 +213,7 @@ cc_library(
     name = "download_world_util",
     srcs = ["download_world_util.cc"],
     hdrs = ["download_world_util.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic/world",
         "//intrinsic/world/conversion:world_from_object_proto",

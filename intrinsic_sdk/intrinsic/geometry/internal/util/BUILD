@@ -29,6 +29,7 @@ cc_library(
     hdrs = [
         "eigen_serialization.h",
     ],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/eigenmath:pose2",
@@ -100,6 +101,7 @@ cc_library(
     name = "timeout_predicate",
     srcs = ["timeout_predicate.cc"],
     hdrs = ["timeout_predicate.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_sdk/intrinsic/marshal:riegeli_coder",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",

@@ -43,6 +43,7 @@ cc_library(
     name = "physics_component",
     srcs = ["physics_component.cc"],
     hdrs = ["physics_component.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/math:pose3",

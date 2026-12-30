@@ -20,6 +20,7 @@ cc_library(
     name = "clean_mesh",
     srcs = ["clean_mesh.cc"],
     hdrs = ["clean_mesh.h"],
+    tags = ["clang-tidy"],
     visibility = [
         "//intrinsic_runtime/intrinsic/geometry:__subpackages__",
         "//intrinsic_sdk/intrinsic/geometry:__subpackages__",

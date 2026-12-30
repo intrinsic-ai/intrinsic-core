@@ -109,6 +109,7 @@ cc_library(
     name = "scene_object_from_zipped_sdf",
     srcs = ["scene_object_from_zipped_sdf.cc"],
     hdrs = ["scene_object_from_zipped_sdf.h"],
+    tags = ["clang-tidy"],
     visibility = ["//intrinsic_runtime/intrinsic/scene/service:__subpackages__"],
     deps = [
         "//intrinsic/util/archive:unzip",

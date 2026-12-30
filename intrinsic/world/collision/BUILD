@@ -26,6 +26,7 @@ cc_library(
     name = "collision_check_cache",
     srcs = ["collision_check_cache.cc"],
     hdrs = ["collision_check_cache.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_sdk/intrinsic/math:pose3",
         "//intrinsic_sdk/intrinsic/world:entity_id",
@@ -150,6 +151,7 @@ cc_library(
     name = "rule_matching",
     srcs = ["rule_matching.cc"],
     hdrs = ["rule_matching.h"],
+    tags = ["clang-tidy"],
     deps = [
         ":collision_context_cc_proto",
         "//intrinsic_sdk/intrinsic/world:entity_id",

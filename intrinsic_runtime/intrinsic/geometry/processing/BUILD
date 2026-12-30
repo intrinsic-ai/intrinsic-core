@@ -43,6 +43,7 @@ cc_library(
         "@platforms//cpu:x86_64": ["-frounding-math"],
         "//conditions:default": [],
     }),
+    tags = ["clang-tidy"],
     deps = [
         ":pipeline",
         ":processor",

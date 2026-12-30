@@ -22,6 +22,7 @@ cc_library(
     name = "robot_payload",
     srcs = ["robot_payload.cc"],
     hdrs = ["robot_payload.h"],
+    tags = ["clang-tidy"],
     deps = [
         ":robot_payload_base",
         "//intrinsic_kinematics/intrinsic/kinematics:validate_link_parameters",

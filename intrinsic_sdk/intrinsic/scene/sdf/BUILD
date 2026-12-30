@@ -59,6 +59,7 @@ cc_library(
     name = "sdf_sensor_pose",
     srcs = ["sdf_sensor_pose.cc"],
     hdrs = ["sdf_sensor_pose.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/math:pose3",
@@ -117,6 +118,7 @@ cc_library(
     name = "entity_from_sdf",
     srcs = ["entity_from_sdf.cc"],
     hdrs = ["entity_from_sdf.h"],
+    tags = ["clang-tidy"],
     deps = [
         ":custom_tags",
         ":sdf_path_resolver",
@@ -190,6 +192,7 @@ cc_library(
 cc_binary(
     name = "sdf_to_scene_object",
     srcs = ["sdf_to_scene_object.cc"],
+    tags = ["clang-tidy"],
     visibility = [
         "//intrinsic_sdk/intrinsic/scene/build_defs:__subpackages__",
     ],
@@ -236,6 +239,7 @@ cc_library(
     name = "sim_spec_from_sdf",
     srcs = ["sim_spec_from_sdf.cc"],
     hdrs = ["sim_spec_from_sdf.h"],
+    tags = ["clang-tidy"],
     visibility = ["//intrinsic_runtime/intrinsic/scene/sdf:__pkg__"],
     deps = [
         ":sdf_util",

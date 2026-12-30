@@ -35,6 +35,7 @@ cc_library(
     name = "user_data_conversion",
     srcs = ["user_data_conversion.cc"],
     hdrs = ["user_data_conversion.h"],
+    tags = ["clang-tidy"],
     deps = [
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",

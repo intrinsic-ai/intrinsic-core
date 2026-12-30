@@ -103,6 +103,7 @@ cc_library(
     name = "geometry_server",
     srcs = ["geometry_server.cc"],
     hdrs = ["geometry_server.h"],
+    tags = ["clang-tidy"],
     deps = [
         ":geometry_service_impl",
         "//intrinsic_runtime/intrinsic/geometry/storage:cas_and_kvstore_storage",
@@ -130,6 +131,7 @@ cc_library(
 cc_binary(
     name = "geometry_service",
     srcs = ["geometry_service.cc"],
+    tags = ["clang-tidy"],
     deps = [
         ":geometry_server",
         "//intrinsic/stats:opencensus",

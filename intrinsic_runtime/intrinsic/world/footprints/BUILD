@@ -45,6 +45,7 @@ cc_library(
     name = "entity_reservation",
     srcs = ["entity_reservation.cc"],
     hdrs = ["entity_reservation.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic/util/proto:pb_hash",
         "//intrinsic/world",

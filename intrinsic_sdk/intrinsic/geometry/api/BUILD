@@ -76,6 +76,7 @@ cc_library(
         "-fexceptions",
         "-frounding-math",
     ],
+    tags = ["clang-tidy"],
     deps = [
         ":exact_geometry",
         ":geometry",
@@ -128,6 +129,7 @@ cc_library(
         "-fexceptions",
         "-frounding-math",
     ],
+    tags = ["clang-tidy"],
     deps = [
         ":apply_transform",
         ":axis_aligned_bounding_box_3d",
@@ -174,6 +176,7 @@ cc_library(
     name = "geometric_transform",
     srcs = ["geometric_transform.cc"],
     hdrs = ["geometric_transform.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/eigenmath:rotation_utils",
@@ -190,6 +193,7 @@ cc_library(
     name = "geometry",
     srcs = ["geometry.cc"],
     hdrs = ["geometry.h"],
+    tags = ["clang-tidy"],
     deps = [
         ":exact_geometry",
         ":renderable",
@@ -207,6 +211,7 @@ cc_library(
     name = "geometry_fingerprint",
     srcs = ["geometry_fingerprint.cc"],
     hdrs = ["geometry_fingerprint.h"],
+    tags = ["clang-tidy"],
     deps = [
         ":exact_geometry",
         ":geometry",
@@ -279,6 +284,7 @@ cc_library(
     name = "oriented_bounding_box",
     srcs = ["oriented_bounding_box.cc"],
     hdrs = ["oriented_bounding_box.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/marshal:riegeli_proto_coder",
@@ -295,12 +301,14 @@ cc_library(
     name = "renderable",
     srcs = ["renderable.cc"],
     hdrs = ["renderable.h"],
+    tags = ["clang-tidy"],
 )
 
 cc_library(
     name = "renderable_generation",
     srcs = ["renderable_generation.cc"],
     hdrs = ["renderable_generation.h"],
+    tags = ["clang-tidy"],
     deps = [
         ":apply_material_properties",
         ":exact_geometry",

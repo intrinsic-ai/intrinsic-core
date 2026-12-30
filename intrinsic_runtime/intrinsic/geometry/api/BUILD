@@ -116,6 +116,7 @@ cc_library(
     name = "file_io",
     srcs = ["file_io.cc"],
     hdrs = ["file_io.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_runtime/intrinsic/geometry/internal/legacy/point_cloud:ai_scene_to_point_cloud",
         "//intrinsic_sdk/intrinsic/eigenmath",
@@ -159,6 +160,7 @@ cc_library(
     name = "fuse_geometries",
     srcs = ["fuse_geometries.cc"],
     hdrs = ["fuse_geometries.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_sdk/intrinsic/geometry/api:affine_transform_of",
         "//intrinsic_sdk/intrinsic/geometry/api:affine_transform_of_geometry",

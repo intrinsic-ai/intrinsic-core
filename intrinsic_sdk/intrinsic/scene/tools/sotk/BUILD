@@ -48,6 +48,7 @@ cc_library(
     hdrs = ["inspect_commands.h"],
     copts = ["-fexceptions"],
     features = ["-use_header_modules"],
+    tags = ["clang-tidy"],
     deps = [
         ":sotk_io",
         "//intrinsic_sdk/intrinsic/eigenmath",
@@ -74,6 +75,7 @@ cc_library(
     hdrs = ["edit_commands.h"],
     copts = ["-fexceptions"],
     features = ["-use_header_modules"],
+    tags = ["clang-tidy"],
     deps = [
         ":sotk_io",
         "//intrinsic_sdk/intrinsic/eigenmath",
@@ -102,12 +104,14 @@ cc_library(
         ":inspect_commands",
         "@cli11",
     ],
+    tags = ["clang-tidy"],
     deps = ["@abseil-cpp//absl/types:span"],
 )
 
 cc_binary(
     name = "sotk",
     srcs = ["sotk_main.cc"],
+    tags = ["clang-tidy"],
     deps = [
         ":sotk_cli",
         "//intrinsic_control/intrinsic/icon/release/portable:init_intrinsic",

@@ -18,6 +18,7 @@ cc_library(
     name = "transform_imported_scene",
     srcs = ["transform_imported_scene.cc"],
     hdrs = ["transform_imported_scene.h"],
+    tags = ["clang-tidy"],
     visibility = ["//intrinsic_runtime/intrinsic/scene/service:__pkg__"],
     deps = [
         "//intrinsic_runtime/intrinsic/scene/proto/v1:imported_scene_cc_proto",

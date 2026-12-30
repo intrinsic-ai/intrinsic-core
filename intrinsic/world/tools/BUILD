@@ -46,6 +46,7 @@ cc_binary(
 cc_binary(
     name = "check_objects",
     srcs = ["check_objects.cc"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic/world",
         "//intrinsic/world/objects:object_world",
@@ -65,6 +66,7 @@ cc_binary(
 cc_binary(
     name = "compose_world_check",
     srcs = ["compose_world_check.cc"],
+    tags = ["clang-tidy"],
     visibility = ["//intrinsic:intrinsic_internal"],
     deps = [
         "//intrinsic/resources/proto:geometric_resource_data_cc_proto",

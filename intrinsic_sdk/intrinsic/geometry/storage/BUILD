@@ -22,6 +22,7 @@ cc_library(
     name = "multi_loader_geometry_library",
     srcs = ["multi_loader_geometry_library.cc"],
     hdrs = ["multi_loader_geometry_library.h"],
+    tags = ["clang-tidy"],
     deps = [
         ":geometry_deserializer",
         ":geometry_library",
@@ -39,6 +40,7 @@ cc_library(
     name = "dummy_storage",
     srcs = ["dummy_storage.cc"],
     hdrs = ["dummy_storage.h"],
+    tags = ["clang-tidy"],
     deps = [
         ":geometry_deserializer",
         ":geometry_library",
@@ -119,6 +121,7 @@ cc_library(
         "-fexceptions",
         "-frounding-math",
     ],
+    tags = ["clang-tidy"],
     deps = [
         ":geometry_deserializer",
         ":geometry_library",
@@ -145,6 +148,7 @@ cc_library(
     name = "in_memory_storage",
     srcs = ["in_memory_storage.cc"],
     hdrs = ["in_memory_storage.h"],
+    tags = ["clang-tidy"],
     deps = [
         ":geometry_deserializer",
         ":geometry_library",
@@ -183,6 +187,7 @@ cc_library(
     name = "geometry_storage_uri",
     srcs = ["geometry_storage_uri.cc"],
     hdrs = ["geometry_storage_uri.h"],
+    tags = ["clang-tidy"],
     visibility = [
         "//intrinsic_runtime/intrinsic/geometry/storage:__pkg__",
         "//intrinsic_sdk/intrinsic/geometry/storage:__pkg__",
@@ -246,6 +251,7 @@ cc_library(
     name = "reserialize_geometry",
     srcs = ["reserialize_geometry.cc"],
     hdrs = ["reserialize_geometry.h"],
+    tags = ["clang-tidy"],
     deps = [
         ":geometry_deserializer",
         ":geometry_serializer",

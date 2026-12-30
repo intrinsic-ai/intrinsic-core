@@ -37,6 +37,7 @@ cc_library(
     name = "object_entity_filter",
     srcs = ["object_entity_filter.cc"],
     hdrs = ["object_entity_filter.h"],
+    tags = ["clang-tidy"],
     visibility = ["//intrinsic:public_api_users"],
     deps = [
         ":object_world_ids",
@@ -50,6 +51,7 @@ cc_library(
     name = "object_world_ids",
     srcs = ["object_world_ids.cc"],
     hdrs = ["object_world_ids.h"],
+    tags = ["clang-tidy"],
     visibility = ["//intrinsic:public_api_users"],
     deps = [
         "//intrinsic_sdk/intrinsic/util:string_type",
@@ -61,6 +63,7 @@ cc_library(
     name = "transform_node",
     srcs = ["transform_node.cc"],
     hdrs = ["transform_node.h"],
+    tags = ["clang-tidy"],
     visibility = ["//intrinsic:public_api_users"],
     deps = [
         ":object_world_ids",

@@ -36,6 +36,7 @@ cc_library(
     name = "get_bounding_box_from_point_cloud",
     srcs = ["get_bounding_box_from_point_cloud.cc"],
     hdrs = ["get_bounding_box_from_point_cloud.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_sdk/intrinsic/geometry/api:axis_aligned_bounding_box_3d",
         "//intrinsic_sdk/intrinsic/geometry/shapes",
@@ -46,6 +47,7 @@ cc_library(
     name = "validate_pts",
     srcs = ["validate_pts.cc"],
     hdrs = ["validate_pts.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/status",
@@ -76,6 +78,7 @@ cc_library(
     name = "pts_to_point_cloud",
     srcs = ["pts_to_point_cloud.cc"],
     hdrs = ["pts_to_point_cloud.h"],
+    tags = ["clang-tidy"],
     deps = [
         ":validate_pts",
         "//intrinsic_sdk/intrinsic/eigenmath",
@@ -93,6 +96,7 @@ cc_library(
     name = "point_cloud_riegeli_coder",
     srcs = ["point_cloud_riegeli_coder.cc"],
     hdrs = ["point_cloud_riegeli_coder.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/geometry/shapes",

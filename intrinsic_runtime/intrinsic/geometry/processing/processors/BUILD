@@ -40,6 +40,7 @@ cc_library(
         "@platforms//cpu:x86_64": ["-frounding-math"],
         "//conditions:default": [],
     }),
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_runtime/intrinsic/geometry/api:compute_convex_hull",
         "//intrinsic_runtime/intrinsic/geometry/processing:processor",
@@ -60,6 +61,7 @@ cc_library(
         "@platforms//cpu:x86_64": ["-frounding-math"],
         "//conditions:default": [],
     }),
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_runtime/intrinsic/geometry/api:construct_alpha_hull",
         "//intrinsic_runtime/intrinsic/geometry/processing:processor",
@@ -77,6 +79,7 @@ cc_library(
     name = "mesh_simplification_processor",
     srcs = ["mesh_simplification_processor.cc"],
     hdrs = ["mesh_simplification_processor.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_runtime/intrinsic/geometry/processing:processor",
         "//intrinsic_runtime/intrinsic/longrunning/cc:operation_context",
@@ -99,6 +102,7 @@ cc_library(
     name = "scale_processor",
     srcs = ["scale_processor.cc"],
     hdrs = ["scale_processor.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_runtime/intrinsic/geometry/processing:processor",
         "//intrinsic_runtime/intrinsic/longrunning/cc:operation_context",
@@ -123,6 +127,7 @@ cc_library(
         "@platforms//cpu:x86_64": ["-frounding-math"],
         "//conditions:default": [],
     }),
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_runtime/intrinsic/geometry/processing:processor",
         "//intrinsic_runtime/intrinsic/longrunning/cc:operation_context",
@@ -141,6 +146,7 @@ cc_library(
     name = "voxel_remeshing_processor",
     srcs = ["voxel_remeshing_processor.cc"],
     hdrs = ["voxel_remeshing_processor.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_runtime/intrinsic/geometry/processing:processor",
         "//intrinsic_runtime/intrinsic/longrunning/cc:operation_context",
@@ -162,6 +168,7 @@ cc_library(
     name = "visual_simplification_processor",
     srcs = ["visual_simplification_processor.cc"],
     hdrs = ["visual_simplification_processor.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_runtime/intrinsic/geometry/processing:processor",
         "//intrinsic_runtime/intrinsic/longrunning/cc:operation_context",
