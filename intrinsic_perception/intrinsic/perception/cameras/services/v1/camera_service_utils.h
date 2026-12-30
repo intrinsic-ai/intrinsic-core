@@ -202,12 +202,9 @@ ImageSourceInterface::CaptureCallback CreateDebugLogsCaptureCallback(
 // `InvalidArgumentError` (without mutating storage) if
 // `request.store_image_buffers_separately()` is true without
 // `request.has_capture_result_location()`, if
-// `request.capture_result_location().key()` is empty or malformed (leading or
-// trailing `/`, empty `//` segments, `.` or `..` segments, ASCII control bytes
-// `< 0x20` or `0x7f`, or `*?$#[]`), or if a non-empty
-// `request.capture_result_location().store()` is malformed or targets a
-// reserved Zenoh namespace (`"in"`, `"@*"`, `"interipc_ps"`, `"interipc_kv"`,
-// or `"kv_store_repl"`).
+// `request.capture_result_location()` fails `ValidateStorageLocation`
+// (canonical `kvstore/v1` rules plus perception's local-only rejection of
+// `"interipc_kv"` and `"kv_store_repl"`).
 //
 // Separate-buffer writes read prior `<key>` metadata, delete `<key>` and its
 // validated prior `<key>/...` sub-keys upfront (never wildcard `<key>/**`) to

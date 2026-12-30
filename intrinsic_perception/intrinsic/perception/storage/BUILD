@@ -64,6 +64,7 @@ cc_library(
         "//intrinsic_sdk/intrinsic/middleware/buffers/allocators:buffer_allocator",
         "//intrinsic_sdk/intrinsic/middleware/buffers/allocators:heap_buffer_allocator",
         "//intrinsic_sdk/intrinsic/platform/pubsub:kvstore",
+        "//intrinsic_sdk/intrinsic/platform/pubsub/kvstore/v1:validation",
         "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "//intrinsic_sdk/intrinsic/util/time:deadline_timeout",
         "@abseil-cpp//absl/base:nullability",

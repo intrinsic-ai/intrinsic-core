@@ -15,7 +15,6 @@
 #include "intrinsic/perception/storage/kvstore_utils.h"
 
 #include <algorithm>
-#include <cstddef>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -25,7 +24,6 @@
 #include "absl/log/log.h"
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
-#include "absl/strings/match.h"
 #include "absl/strings/str_cat.h"
 #include "absl/strings/string_view.h"
 #include "absl/time/clock.h"
@@ -38,11 +36,15 @@
 #include "intrinsic/perception/storage/kvstore_factory.h"
 #include "intrinsic/perception/storage/kvstore_options.h"
 #include "intrinsic/platform/pubsub/kvstore.h"
+#include "intrinsic/platform/pubsub/kvstore/v1/validation.h"
 #include "intrinsic/platform/pubsub/storage_location.pb.h"
 #include "intrinsic/util/status/status_macros.h"
 #include "intrinsic/util/time/deadline_timeout.h"
 
 namespace intrinsic::perception {
+
+using ::intrinsic_proto::kvstore::StorageLocation;
+
 namespace {
 
 // Shared bounded retry window and exponential backoff schedule for waiting on
@@ -58,50 +60,18 @@ constexpr double kRetryDelayFactor = 2.0;
 
 constexpr absl::Duration kDeletePollTimeout = absl::Milliseconds(100);
 
-absl::Status ValidateKeyValueStoreKey(absl::string_view key,
-                                      absl::string_view field_name) {
-  if (key.empty()) {
-    return absl::InvalidArgumentError(absl::StrCat(field_name, " is empty."));
-  }
-  const bool has_control_char =
-      std::any_of(key.begin(), key.end(), [](char ch) {
-        const auto byte = static_cast<unsigned char>(ch);
-        return byte < 0x20 || byte == 0x7f;
-      });
-  if (has_control_char ||
-      key.find_first_of("*?$#[]") != absl::string_view::npos) {
-    return absl::InvalidArgumentError(
-        absl::StrCat(field_name, " is invalid: ", key));
-  }
-  // Rejects leading/trailing `/`, empty `//` segments, and `.` / `..` segments.
-  for (absl::string_view remaining = key;;) {
-    const size_t slash = remaining.find('/');
-    const absl::string_view segment = remaining.substr(0, slash);
-    if (segment.empty() || segment == "." || segment == "..") {
-      return absl::InvalidArgumentError(
-          absl::StrCat(field_name, " is invalid: ", key));
-    }
-    if (slash == absl::string_view::npos) {
-      break;
-    }
-    remaining.remove_prefix(slash + 1);
-  }
-  return absl::OkStatus();
-}
-
-absl::Status ValidateKeyValueStoreName(absl::string_view store) {
-  if (store.empty()) {
-    return absl::OkStatus();
-  }
-  INTR_RETURN_IF_ERROR(
-      ValidateKeyValueStoreKey(store, "storage_location.store"));
+// Perception-only guard checked on the raw root before canonical resolution so
+// bare `"kv_store_repl"` gets this message instead of the canonical
+// `"specify 'kv_store_repl/<workcell>'"` hint (which perception also rejects).
+// Echoes only the matched constant root because `store` has not yet been
+// validated for control characters or UTF-8.
+absl::Status RejectSyncedStoreNamespace(absl::string_view store) {
   const absl::string_view root = store.substr(0, store.find('/'));
-  if (root == "in" || absl::StartsWith(root, "@") || root == "interipc_ps" ||
-      root == "interipc_kv" || root == "kv_store_repl") {
+  if (root == "interipc_kv" || root == "kv_store_repl") {
     return absl::InvalidArgumentError(absl::StrCat(
-        "storage_location.store must not target reserved Zenoh namespace "
-        "('in', '@*', 'interipc_ps', 'interipc_kv', or 'kv_store_repl'): ",
-        store));
+        "storage_location.store must not target synced Zenoh namespace "
+        "('interipc_kv' or 'kv_store_repl'): root '",
+        root, "'"));
   }
   return absl::OkStatus();
 }
@@ -152,17 +122,22 @@ absl::Status RetryOnTransientKeyNotFound(
 
 }  // namespace kvstore_utils_internal
 
-absl::Status ValidateStorageLocation(
-    const intrinsic_proto::kvstore::StorageLocation& location) {
-  INTR_RETURN_IF_ERROR(
-      ValidateKeyValueStoreKey(location.key(), "storage_location.key"));
-  return ValidateKeyValueStoreName(location.store());
+absl::Status ValidateStorageLocation(const StorageLocation& location) {
+  INTR_RETURN_IF_ERROR(RejectSyncedStoreNamespace(location.store()));
+  if (absl::Status status = kvstore::v1::ValidateStorageLocation(location);
+      !status.ok()) {
+    return absl::Status(
+        status.code(),
+        absl::StrCat("invalid storage_location: ", status.message()));
+  }
+  return absl::OkStatus();
 }
 
 absl::StatusOr<absl_nonnull std::shared_ptr<KeyValueStore>>
 ResolveKeyValueStore(absl::string_view store,
                      std::optional<KeyValueStoreFactoryRef> kvstore_factory) {
-  INTR_RETURN_IF_ERROR(ValidateKeyValueStoreName(store));
+  INTR_RETURN_IF_ERROR(RejectSyncedStoreNamespace(store));
+  INTR_RETURN_IF_ERROR(kvstore::v1::ResolveStoreName(store).status());
   INTR_ASSIGN_OR_RETURN(std::shared_ptr<KeyValueStore> kvstore,
                         kvstore_factory.has_value()
                             ? (*kvstore_factory)(store)
@@ -212,8 +187,7 @@ absl::StatusOr<int> WaitForKeyDeletion(
 }
 
 absl::StatusOr<ImmutableBuffer> GetRawBufferWithRetry(
-    const intrinsic_proto::kvstore::StorageLocation& location,
-    const KeyValueStoreReadOptions& options) {
+    const StorageLocation& location, const KeyValueStoreReadOptions& options) {
   INTR_RETURN_IF_ERROR(ValidateStorageLocation(location));
   if (options.timeout <= absl::ZeroDuration()) {
     return absl::DeadlineExceededError(
@@ -245,8 +219,7 @@ absl::Status SetRawBuffer(ImmutableBuffer buffer,
                           const KeyValueStoreWriteOptions& options) {
   INTR_RETURN_IF_ERROR(
       ValidateRawWriteOptions(options, buffer.valid(), "ImmutableBuffer"));
-  const intrinsic_proto::kvstore::StorageLocation& location =
-      *options.storage_location;
+  const StorageLocation& location = *options.storage_location;
   const absl::Time deadline = ToDeadline(options.timeout);
   INTR_ASSIGN_OR_RETURN(
       std::shared_ptr<KeyValueStore> kvstore,

@@ -31,6 +31,19 @@ cc_library(
 )
 
 cc_library(
+    name = "validation",
+    srcs = ["validation.cc"],
+    hdrs = ["validation.h"],
+    deps = [
+        ":key_validation",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings:string_view",
+        "@intrinsic_apis//intrinsic/platform/pubsub:storage_location_cc_proto",
+    ],
+)
+
+cc_library(
     name = "kvstore",
     srcs = ["kvstore.cc"],
     hdrs = [
