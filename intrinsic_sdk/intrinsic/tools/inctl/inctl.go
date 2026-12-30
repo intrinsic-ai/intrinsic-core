@@ -29,6 +29,7 @@ import (
 	_ "intrinsic/tools/inctl/cmd/ethercat/ethercat"
 	_ "intrinsic/tools/inctl/cmd/gpio"
 	_ "intrinsic/tools/inctl/cmd/icon"
+	_ "intrinsic/tools/inctl/cmd/kv"
 	_ "intrinsic/tools/inctl/cmd/logs/logs"
 	_ "intrinsic/tools/inctl/cmd/markdown"
 	_ "intrinsic/tools/inctl/cmd/notebook/notebook"

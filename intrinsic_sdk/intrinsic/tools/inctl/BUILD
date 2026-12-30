@@ -34,6 +34,7 @@ go_binary(
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd/device",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd/doctor",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd/ethercat",
+        "//intrinsic_sdk/intrinsic/tools/inctl/cmd/kv",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd/logs",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd/notebook",
         "//intrinsic_sdk/intrinsic/tools/inctl/cmd/organization",

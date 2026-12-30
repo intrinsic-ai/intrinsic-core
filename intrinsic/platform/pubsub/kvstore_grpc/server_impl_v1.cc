@@ -109,8 +109,9 @@ absl::StatusOr<v1::Target> TargetForKnownNamespace(KnownNamespace known_ns) {
   }
 }
 
-bool ShouldOmitPayload(int64_t value_size, std::optional<int64_t> threshold,
-                       GetResponse* response) {
+bool PopulateSizeMetadataAndCheckOmit(int64_t value_size,
+                                      std::optional<int64_t> threshold,
+                                      GetResponse* response) {
   const bool exceeds_threshold =
       threshold.has_value() && (value_size > *threshold);
   response->set_value_size_bytes(value_size);
@@ -288,7 +289,7 @@ grpc::Status KVStoreServerImplV1::Get(grpc::ServerContext* context,
                                         {.timeout = *any_timeout});
   if (any_result.ok()) {
     const int64_t value_size = static_cast<int64_t>(any_result->ByteSizeLong());
-    if (ShouldOmitPayload(value_size, threshold, response)) {
+    if (PopulateSizeMetadataAndCheckOmit(value_size, threshold, response)) {
       response->mutable_any_value()->set_type_url(any_result->type_url());
     } else {
       *response->mutable_any_value() = *std::move(any_result);
@@ -312,7 +313,7 @@ grpc::Status KVStoreServerImplV1::Get(grpc::ServerContext* context,
   }
 
   const int64_t value_size = static_cast<int64_t>(raw_result->size());
-  if (ShouldOmitPayload(value_size, threshold, response)) {
+  if (PopulateSizeMetadataAndCheckOmit(value_size, threshold, response)) {
     response->set_bytes_value("");
   } else {
     response->set_bytes_value(reinterpret_cast<const char*>(raw_result->data()),
