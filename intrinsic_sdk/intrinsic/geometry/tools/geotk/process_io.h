@@ -45,7 +45,7 @@ struct CommonIoOptions {
 
 // Binds required `-i,--input`, `-o,--output`, and `--exact_ref` flags onto
 // `cmd`.
-void BindCommonIoFlags(CLI::App& cmd, CommonIoOptions& io);
+void BindCommonIoFlags(CLI::App& cmd, CommonIoOptions& options);
 
 // Writes the saved `refs` (`exact_ref`, and `renderable_ref` if one was saved)
 // and, when `output` is a mesh, its size to `stdout`. The simplifiers return

@@ -133,7 +133,7 @@ absl::StatusOr<GeometryStore> GeometryStore::OpenGzf(
 absl::StatusOr<GeometryStore> GeometryStore::OpenDirectory(
     absl::string_view storage_path, OpenMode mode) {
   const bool read_only = mode == OpenMode::kReadOnly;
-  fs::path dir_path(storage_path);
+  const fs::path dir_path(storage_path);
   INTR_ASSIGN_OR_RETURN(const fs::file_type type, GetFileType(dir_path));
   if (type == fs::file_type::not_found) {
     if (read_only) {

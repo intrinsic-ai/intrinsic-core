@@ -47,14 +47,14 @@ void ThrowIfError(const absl::Status& status) {
   }
 }
 
-void BindCommonIoFlags(CLI::App& cmd, CommonIoOptions& io) {
-  cmd.add_option("-i,--input", io.input_path,
+void BindCommonIoFlags(CLI::App& cmd, CommonIoOptions& options) {
+  cmd.add_option("-i,--input", options.input_path,
                  "Input geometry storage directory or .gzf")
       ->required();
-  cmd.add_option("-o,--output", io.output_path,
+  cmd.add_option("-o,--output", options.output_path,
                  "Output geometry storage directory or .gzf")
       ->required();
-  cmd.add_option("--exact_ref", io.exact_ref,
+  cmd.add_option("--exact_ref", options.exact_ref,
                  "Input exact geometry storage reference")
       ->required();
 }

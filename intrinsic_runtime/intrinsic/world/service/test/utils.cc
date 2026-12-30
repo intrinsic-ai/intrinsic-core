@@ -89,7 +89,7 @@ absl::StatusOr<WorldServers> InitializeWorldService(
   } else {
     full_path = PathResolver::ResolveRunfilesPathForTest(world_gzf_path);
   }
-  INTR_ASSIGN_OR_RETURN(std::unique_ptr<intrinsic::GZFile> gzf,
+  INTR_ASSIGN_OR_RETURN(const std::unique_ptr<intrinsic::GZFile> gzf,
                         intrinsic::GZFile::Open(full_path));
   INTR_ASSIGN_OR_RETURN(World world, World::FromFile(*gzf));
   return InitializeWorldService(std::move(world));
@@ -97,7 +97,7 @@ absl::StatusOr<WorldServers> InitializeWorldService(
 
 absl::Status ApplyObjectWorldUpdatesFromFile(
     World& world, absl::string_view updates_pbtxt_path) {
-  std::string full_path =
+  const std::string full_path =
       absl::StartsWith(updates_pbtxt_path, "/")
           ? std::string(updates_pbtxt_path)
           : PathResolver::ResolveRunfilesPathForTest(updates_pbtxt_path);

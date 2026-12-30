@@ -23,8 +23,7 @@
 #include "mujoco/mjspec.h"
 #include "mujoco/mujoco.h"
 
-namespace intrinsic {
-namespace mjspec {
+namespace intrinsic::mjspec {
 
 absl::Status SetElementName(mjSpec* absl_nonnull spec,
                             mjsElement* absl_nonnull element,
@@ -38,5 +37,4 @@ absl::Status SetElementName(mjSpec* absl_nonnull spec,
   return absl::OkStatus();
 }
 
-}  // namespace mjspec
-}  // namespace intrinsic
+}  // namespace intrinsic::mjspec

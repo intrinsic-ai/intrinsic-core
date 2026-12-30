@@ -96,7 +96,6 @@ cc_library(
     deps = [
         "//intrinsic_sdk/intrinsic/scene/conversion:user_data",
         "//intrinsic_sdk/intrinsic/util/proto:descriptors",
-        "//intrinsic_sdk/intrinsic/util/status:status_macros",
         "@abseil-cpp//absl/base:core_headers",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/strings",

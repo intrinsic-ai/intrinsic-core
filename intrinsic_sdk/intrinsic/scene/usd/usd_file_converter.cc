@@ -31,7 +31,6 @@
 #include "intrinsic/scene/validate/scene_object_validate_geo.h"
 #include "intrinsic/scene/validate/scene_object_validation.h"
 #include "intrinsic/util/macros.h"
-#include "intrinsic/util/status/status_macros.h"
 #include "ortools/base/helpers.h"
 
 // `usd_file_converter` is an executable for converting a USD file to our

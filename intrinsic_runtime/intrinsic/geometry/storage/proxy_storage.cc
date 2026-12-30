@@ -22,6 +22,7 @@
 #include "intrinsic/geometry/api/geometry_options.h"
 #include "intrinsic/geometry/proto/geometry_storage_refs.pb.h"
 #include "intrinsic/geometry/proto/v1/geometry_storage_refs.pb.h"
+#include "intrinsic/geometry/proto/v1/material.pb.h"
 #include "intrinsic/geometry/storage/geometry_deserializer.h"
 #include "intrinsic/geometry/storage/geometry_library.h"
 #include "intrinsic/geometry/storage/geometry_serializer.h"

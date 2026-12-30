@@ -196,13 +196,14 @@ class FileSystemGeometryLibrary : public GeometryLibrary,
                           GenerateFingerprint(geometry.GetExactGeometry()));
     const std::filesystem::path exact_geo_file_path =
         prefix_ / std::filesystem::path(exact_geo_hash);
-    INTR_RETURN_IF_ERROR(WriteContentToFile(
-        exact_geo_file_path,
+    const auto serialize_exact_geometry =
         [&geometry]() -> absl::StatusOr<std::string> {
-          INTR_ASSIGN_OR_RETURN(const ExactGeometryProto exact_geo_proto,
-                                ToProto(geometry.GetExactGeometry()));
-          return exact_geo_proto.SerializeAsString();
-        }))
+      INTR_ASSIGN_OR_RETURN(const ExactGeometryProto exact_geo_proto,
+                            ToProto(geometry.GetExactGeometry()));
+      return exact_geo_proto.SerializeAsString();
+    };
+    INTR_RETURN_IF_ERROR(
+        WriteContentToFile(exact_geo_file_path, serialize_exact_geometry))
         << "Failed to upload exact geometry for hash: " << exact_geo_hash;
     geo_storage_refs.set_exact_geometry_ref(exact_geo_hash);
 

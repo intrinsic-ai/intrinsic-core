@@ -22,7 +22,8 @@ bool IsEmptyObjectReference(
     const intrinsic_proto::world::ObjectReference& ref) {
   if (ref.has_by_name()) {
     return ref.by_name().object_name().empty();
-  } else if (ref.has_id()) {
+  }
+  if (ref.has_id()) {
     return ref.id().empty();
   }
   return true;

@@ -52,6 +52,7 @@
 #include "intrinsic/world/objects/world_object_internal.h"
 #include "intrinsic/world/proto/object_world_refs.pb.h"
 #include "intrinsic/world/proto/object_world_service.pb.h"
+#include "intrinsic/world/proto/object_world_updates.pb.h"
 #include "intrinsic/world/proto/ppr_component.pb.h"
 #include "intrinsic/world/robot_payload/robot_payload.h"
 #include "intrinsic/world/world.h"

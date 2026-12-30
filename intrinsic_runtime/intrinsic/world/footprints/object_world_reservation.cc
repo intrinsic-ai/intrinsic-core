@@ -36,9 +36,8 @@ std::variant<WorldObjectName, FrameReferenceByName> ToVariant(
       intrinsic_proto::world::TransformNodeReferenceByName::kFrame) {
     return FrameReferenceByName(WorldObjectName(ref.frame().object_name()),
                                 FrameName(ref.frame().frame_name()));
-  } else {
-    return WorldObjectName(ref.object().object_name());
   }
+  return WorldObjectName(ref.object().object_name());
 }
 
 }  // namespace
@@ -156,23 +155,24 @@ bool ObjectWorldReservation::operator!=(
   return !(*this == other);
 }
 
-std::ostream& operator<<(std::ostream& os,
+std::ostream& operator<<(std::ostream& stream,
                          const ObjectWorldReservation& reservation) {
-  os << "ObjectWorldReservation(sharing_type="
-     << (reservation.sharing_type_ == ObjectWorldReservation::kSharingTypeRead
-             ? "READ"
-             : "WRITE")
-     << ", reservation=";
+  stream << "ObjectWorldReservation(sharing_type="
+         << (reservation.sharing_type_ ==
+                     ObjectWorldReservation::kSharingTypeRead
+                 ? "READ"
+                 : "WRITE")
+         << ", reservation=";
   std::visit(absl::Overload(
                  [&](const WorldObjectName& object) {
-                   os << "WorldObjectName(" << object << ")";
+                   stream << "WorldObjectName(" << object << ")";
                  },
                  [&](const FrameReferenceByName& frame) {
-                   os << "FrameReferenceByName(" << frame << ")";
+                   stream << "FrameReferenceByName(" << frame << ")";
                  }),
              reservation.reservation_);
-  os << ")";
-  return os;
+  stream << ")";
+  return stream;
 }
 
 }  // namespace intrinsic

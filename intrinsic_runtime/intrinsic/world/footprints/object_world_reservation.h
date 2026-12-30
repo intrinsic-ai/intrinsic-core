@@ -96,7 +96,7 @@ class ObjectWorldReservation {
   bool operator==(const ObjectWorldReservation& other) const;
   bool operator!=(const ObjectWorldReservation& other) const;
 
-  friend std::ostream& operator<<(std::ostream& os,
+  friend std::ostream& operator<<(std::ostream& stream,
                                   const ObjectWorldReservation& reservation);
 
  private:

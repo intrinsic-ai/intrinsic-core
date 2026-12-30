@@ -25,7 +25,7 @@
 namespace intrinsic::geo {
 absl::StatusOr<std::unique_ptr<NoOpGeometryProcessor>>
 NoOpGeometryProcessor::Create(
-    const intrinsic_proto::geometry::NoOpProcessorConfig& config) {
+    const intrinsic_proto::geometry::NoOpProcessorConfig& /*config*/) {
   return std::make_unique<NoOpGeometryProcessor>();
 }
 

@@ -32,8 +32,9 @@ InMemoryGeometryService::GetOperationsProxy() {
 InMemoryGeometryService::InMemoryGeometryService()
     : GeometryServiceImpl(
           std::make_shared<longrunning::OperationScheduler>(),
-          [&geo_storage = geometry_storage_](grpc::ServerContext* context,
-                                             GeometryFingerprintCache& cache) {
+          [&geo_storage = geometry_storage_](
+              grpc::ServerContext* /*context*/,
+              GeometryFingerprintCache& /*cache*/) {
             return std::make_unique<ProxyStorageLibrary>(geo_storage);
           }) {}
 

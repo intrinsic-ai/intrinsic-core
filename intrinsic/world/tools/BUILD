@@ -34,7 +34,6 @@ cc_binary(
         "@abseil-cpp//absl/log:check",
         "@abseil-cpp//absl/log:flags",
         "@abseil-cpp//absl/status",
-        "@abseil-cpp//absl/status:statusor",
         "@abseil-cpp//absl/strings",
         "@intrinsic_apis//intrinsic/world/proto:object_world_updates_cc_proto",
         "@or_tools//ortools/base:file",

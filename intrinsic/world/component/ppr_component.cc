@@ -16,6 +16,7 @@
 
 #include <memory>
 #include <optional>
+#include <utility>
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
@@ -28,8 +29,8 @@ namespace {
 
 class PPRComponentImpl : public PPRComponent {
  public:
-  explicit PPRComponentImpl(const intrinsic_proto::world::PPRComponent& proto)
-      : proto_(proto) {}
+  explicit PPRComponentImpl(intrinsic_proto::world::PPRComponent proto)
+      : proto_(std::move(proto)) {}
 
   absl::StatusOr<intrinsic_proto::world::PPRComponent> ToProto() const override;
   std::unique_ptr<PPRComponent> Clone() const override;

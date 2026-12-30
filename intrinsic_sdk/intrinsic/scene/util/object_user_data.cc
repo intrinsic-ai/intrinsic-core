@@ -25,7 +25,6 @@
 #include "intrinsic/scene/conversion/user_data.h"
 #include "intrinsic/scene/proto/v1/scene_object.pb.h"
 #include "intrinsic/scene/proto/v1/scene_object_updates.pb.h"
-#include "intrinsic/util/status/status_macros.h"
 
 namespace intrinsic::scene_object {
 namespace {
