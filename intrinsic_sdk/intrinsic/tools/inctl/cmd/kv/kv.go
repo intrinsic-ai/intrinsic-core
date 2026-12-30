@@ -186,7 +186,7 @@ and either --cluster or --solution.`
   inctl kv list --address=localhost:17080
 
   # Inspect key metadata without downloading the payload:
-  inctl kv get sensors/cam0 --org=<org> --cluster=<cluster> -o json`
+  inctl kv get sensors/cam0 --max_payload_size_bytes=0 --org=<org> --cluster=<cluster> -o json`
 
 	flags := cmdutils.NewCmdFlags()
 	flags.SetCommand(cmd)

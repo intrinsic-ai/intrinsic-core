@@ -17,6 +17,7 @@ package kv
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/base64"
 	"errors"
 	"fmt"
 	"io"
@@ -32,6 +33,8 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/reflect/protoregistry"
+	"google.golang.org/protobuf/types/known/anypb"
 	"gopkg.in/yaml.v3"
 
 	kvpb "intrinsic/platform/pubsub/kvstore_grpc/kvstore_go_proto"
@@ -39,30 +42,36 @@ import (
 )
 
 const (
-	// defaultMaxPayloadSizeBytes caps per-key downloads when --output_dir is
-	// set so large blobs require an explicit opt-in via --max_payload_size_bytes.
+	// defaultMaxPayloadSizeBytes caps per-key downloads so large blobs require
+	// an explicit opt-in via --max_payload_size_bytes.
 	defaultMaxPayloadSizeBytes int64 = 10_000
 	// maxConcurrentGetRPCs bounds parallel Get RPCs for variadic batch requests
 	// to avoid overwhelming the workcell KVStore gRPC server.
-	maxConcurrentGetRPCs = 8
-	maxNamespaceSlugLen  = 40
-	maxKeySlugLen        = 120
+	maxConcurrentGetRPCs  = 8
+	maxNamespaceSlugLen   = 40
+	maxKeySlugLen         = 120
+	outputFormatBinary    = "binary"
+	outputFormatTextproto = "textproto"
 )
 
 type getResult struct {
 	typeURL        string
 	size           int64
+	anyValue       *anypb.Any
 	data           []byte
 	payloadOmitted bool
 }
 
 type getOutput struct {
-	Key            string `yaml:"key" json:"key"`
-	Type           string `yaml:"type,omitempty" json:"type,omitempty"`
-	Size           *int64 `yaml:"size,omitempty" json:"size,omitempty"`
-	OutputPath     string `yaml:"output_path,omitempty" json:"output_path,omitempty"`
-	PayloadOmitted bool   `yaml:"payload_omitted,omitempty" json:"payload_omitted,omitempty"`
-	Error          string `yaml:"error,omitempty" json:"error,omitempty"`
+	Key              string  `yaml:"key" json:"key"`
+	Type             string  `yaml:"type,omitempty" json:"type,omitempty"`
+	Size             *int64  `yaml:"size,omitempty" json:"size,omitempty"`
+	OutputPath       string  `yaml:"output_path,omitempty" json:"output_path,omitempty"`
+	OutputFileFormat string  `yaml:"output_file_format,omitempty" json:"output_file_format,omitempty"`
+	ValueProto       *string `yaml:"value_proto,omitempty" json:"value_proto,omitempty"`
+	ValueRaw         *string `yaml:"value_raw,omitempty" json:"value_raw,omitempty"`
+	PayloadOmitted   bool    `yaml:"payload_omitted,omitempty" json:"payload_omitted,omitempty"`
+	Error            string  `yaml:"error,omitempty" json:"error,omitempty"`
 }
 
 type getJSONOutput struct {
@@ -86,6 +95,7 @@ type getOptions struct {
 	key                 string
 	outputDir           string
 	maxPayloadSizeBytes *int64
+	resolver            *protoregistry.Types
 	allowLegacyFallback bool
 	warnOnce            *sync.Once
 	errW                io.Writer
@@ -94,6 +104,7 @@ type getOptions struct {
 type getCmdFlags struct {
 	outputDir           string
 	maxPayloadSizeBytes int64
+	render              renderFlags
 }
 
 func validateKey(key string) error {
@@ -114,7 +125,7 @@ func validateKey(key string) error {
 
 func validateOutputDir(path string) error {
 	if path == "" {
-		return fmt.Errorf("--output_dir is required unless --max_payload_size_bytes=0 (metadata-only mode)")
+		return fmt.Errorf("--output_dir must not be empty")
 	}
 	clean := filepath.Clean(path)
 	for cur := clean; ; {
@@ -160,22 +171,28 @@ func sanitizeSlug(s string, maxLen int) string {
 	return slug
 }
 
-func outputFilename(namespaceLabel, key string) string {
+func outputFilename(namespaceLabel, key string, rendered bool) string {
 	sum := sha256.Sum256([]byte(namespaceLabel + "\x00" + key))
 	nsSlug := sanitizeSlug(namespaceLabel, maxNamespaceSlugLen)
 	keySlug := sanitizeSlug(key, maxKeySlugLen)
-	return fmt.Sprintf("%s__%s__%x.bin", nsSlug, keySlug, sum[:4])
+	ext := ".bin"
+	if rendered {
+		ext = ".txtpb"
+	}
+	return fmt.Sprintf("%s__%s__%x%s", nsSlug, keySlug, sum[:4], ext)
 }
 
 func parseV1GetResponse(v1Resp *kvv1pb.GetResponse, key string, maxPayloadSizeBytes *int64) (*getResult, error) {
 	omitted := v1Resp.GetValueSizeExceedsThreshold() || (maxPayloadSizeBytes != nil && *maxPayloadSizeBytes == 0)
 
 	var typeURL string
+	var anyVal *anypb.Any
 	var data []byte
 	switch v := v1Resp.GetValue().(type) {
 	case *kvv1pb.GetResponse_AnyValue:
 		typeURL = v.AnyValue.GetTypeUrl()
 		if !omitted {
+			anyVal = v.AnyValue
 			var err error
 			data, err = proto.Marshal(v.AnyValue)
 			if err != nil {
@@ -203,9 +220,10 @@ func parseV1GetResponse(v1Resp *kvv1pb.GetResponse, key string, maxPayloadSizeBy
 		size = int64(len(data))
 	}
 	return &getResult{
-		typeURL: typeURL,
-		size:    size,
-		data:    data,
+		typeURL:  typeURL,
+		size:     size,
+		anyValue: anyVal,
+		data:     data,
 	}, nil
 }
 
@@ -255,9 +273,10 @@ func getLegacyValue(ctx context.Context, conn *grpc.ClientConn, opts getOptions)
 		}, nil
 	}
 	return &getResult{
-		typeURL: anyVal.GetTypeUrl(),
-		size:    size,
-		data:    data,
+		typeURL:  anyVal.GetTypeUrl(),
+		size:     size,
+		anyValue: anyVal,
+		data:     data,
 	}, nil
 }
 
@@ -287,11 +306,11 @@ func getValue(ctx context.Context, conn *grpc.ClientConn, opts getOptions) (*get
 	return getLegacyValue(ctx, conn, opts)
 }
 
-func savePayloadToDir(outputDir, namespaceLabel, key string, data []byte) (string, error) {
+func savePayloadToDir(outputDir, namespaceLabel, key string, data []byte, rendered bool) (string, error) {
 	if err := os.MkdirAll(outputDir, 0o755); err != nil {
 		return "", fmt.Errorf("failed to create --output_dir %q: %w", outputDir, err)
 	}
-	outPath := filepath.Join(outputDir, outputFilename(namespaceLabel, key))
+	outPath := filepath.Join(outputDir, outputFilename(namespaceLabel, key, rendered))
 	tmpFile, err := os.CreateTemp(outputDir, ".inctl-kv-*.tmp")
 	if err != nil {
 		return "", fmt.Errorf("failed to create temp file in %q: %w", outputDir, err)
@@ -337,6 +356,34 @@ func writeGetOutputs(prtr printer.CommandPrinter, outputType printer.OutputType,
 	}
 }
 
+func populateEntryValue(entry *getOutput, opts getOptions, res *getResult) error {
+	textproto, rendered, err := renderAnyAsTextproto(res.anyValue, opts.resolver)
+	if err != nil {
+		return err
+	}
+	if opts.outputDir != "" {
+		fileBytes := res.data
+		entry.OutputFileFormat = outputFormatBinary
+		if rendered {
+			fileBytes = []byte(textproto)
+			entry.OutputFileFormat = outputFormatTextproto
+		}
+		outPath, err := savePayloadToDir(opts.outputDir, opts.nsLabel, opts.key, fileBytes, rendered)
+		if err != nil {
+			return err
+		}
+		entry.OutputPath = outPath
+		return nil
+	}
+	if rendered {
+		entry.ValueProto = &textproto
+		return nil
+	}
+	raw := base64.StdEncoding.EncodeToString(res.data)
+	entry.ValueRaw = &raw
+	return nil
+}
+
 func fetchKeyEntry(ctx context.Context, conn *grpc.ClientConn, opts getOptions) (getOutput, error) {
 	res, err := getValue(ctx, conn, opts)
 	if err != nil {
@@ -350,12 +397,10 @@ func fetchKeyEntry(ctx context.Context, conn *grpc.ClientConn, opts getOptions) 
 		PayloadOmitted: res.payloadOmitted,
 	}
 	if !res.payloadOmitted {
-		outPath, err := savePayloadToDir(opts.outputDir, opts.nsLabel, opts.key, res.data)
-		if err != nil {
+		if err := populateEntryValue(&entry, opts, res); err != nil {
 			entry.Error = err.Error()
 			return entry, err
 		}
-		entry.OutputPath = outPath
 	}
 	return entry, nil
 }
@@ -395,7 +440,7 @@ func fetchKeys(ctx context.Context, conn *grpc.ClientConn, keys []string, baseOp
 	return entries, errs
 }
 
-func resolveGetThreshold(flags *getCmdFlags, outputDirExplicit, maxPayloadExplicit bool) (int64, error) {
+func resolveGetThreshold(flags *getCmdFlags, outputDirExplicit bool) (int64, error) {
 	if flags.maxPayloadSizeBytes < 0 {
 		return 0, fmt.Errorf("--max_payload_size_bytes must be non-negative, got %d", flags.maxPayloadSizeBytes)
 	}
@@ -403,10 +448,7 @@ func resolveGetThreshold(flags *getCmdFlags, outputDirExplicit, maxPayloadExplic
 		if outputDirExplicit {
 			return 0, fmt.Errorf("--output_dir must not be empty")
 		}
-		if maxPayloadExplicit && flags.maxPayloadSizeBytes > 0 {
-			return 0, fmt.Errorf("--output_dir is required when --max_payload_size_bytes is greater than 0 (omit --max_payload_size_bytes or set it to 0 for metadata-only mode)")
-		}
-		return 0, nil
+		return flags.maxPayloadSizeBytes, nil
 	}
 	if flags.maxPayloadSizeBytes > 0 {
 		if err := validateOutputDir(flags.outputDir); err != nil {
@@ -443,12 +485,17 @@ func runGet(cmd *cobra.Command, kf *kvFlags, flags *getCmdFlags, keys []string) 
 	}
 
 	maxPayloadExplicit := cmd.Flags().Changed("max_payload_size_bytes")
-	threshold, err := resolveGetThreshold(flags, cmd.Flags().Changed("output_dir"), maxPayloadExplicit)
+	threshold, err := resolveGetThreshold(flags, cmd.Flags().Changed("output_dir"))
 	if err != nil {
 		return err
 	}
 
 	ns, allowLegacyFallback, err := kf.resolveNamespace()
+	if err != nil {
+		return err
+	}
+
+	resolver, err := flags.render.buildResolver(cmd)
 	if err != nil {
 		return err
 	}
@@ -477,6 +524,7 @@ func runGet(cmd *cobra.Command, kf *kvFlags, flags *getCmdFlags, keys []string) 
 		nsFlagHint:          kf.namespaceFlagHint(),
 		outputDir:           flags.outputDir,
 		maxPayloadSizeBytes: &threshold,
+		resolver:            resolver,
 		allowLegacyFallback: allowLegacyFallback,
 		warnOnce:            warnOnce,
 		errW:                cmd.ErrOrStderr(),
@@ -496,33 +544,38 @@ func newGetCmd(kf *kvFlags) *cobra.Command {
 		Short: "Get the values of one or more keys from the KV store.",
 		Long: `Get the values and metadata of one or more keys from the KV store on a workcell.
 
-When --output_dir is omitted, metadata only (type and size) is fetched without
-writing payload files. When --output_dir is provided, payloads up to 10,000 bytes
-are fetched and saved using flat collision-free filenames
-(<namespace>__<slug>__<hash>.bin) containing serialized google.protobuf.Any wire
-bytes for protobuf values, or raw bytes. Missing directories in --output_dir are
-created automatically. Pass --max_payload_size_bytes to raise the limit or set it
-to 0 for metadata-only mode.
+Payloads up to 10,000 bytes are fetched by default (pass --max_payload_size_bytes
+to raise the limit, or 0 for metadata-only mode). Protobuf google.protobuf.Any
+values whose descriptor is available (bundled google.protobuf well-known types
+or files passed via --descriptor_set) are rendered as textproto unless
+--enable_textproto_rendering=false.
+
+When --output_dir is omitted, values are included inline in stdout (value_proto
+for textproto, or base64-encoded value_raw for binary/unknown types). When
+--output_dir is provided, payloads are saved using flat collision-free filenames
+(<namespace>__<slug>__<hash>.txtpb for textproto or .bin for binary) and
+missing directories in --output_dir are created automatically.
 When multiple keys are requested, keys are fetched concurrently (up to 8 in-flight
 RPCs) best-effort and any per-key errors are reported in input order before
 exiting non-zero.
 Supports global -o/--output formats: text (YAML list, default), json, and ndjson.`,
 		Example: `  # Inspect key metadata (type and size) without downloading payloads:
-  inctl kv get sensors/cam0 sensors/cam1 --org=<org> --cluster=<cluster> -o json
+  inctl kv get sensors/cam0 sensors/cam1 --max_payload_size_bytes=0 --org=<org> --cluster=<cluster> -o json
 
-  # Fetch one or more keys (up to 10,000 bytes each) into a directory:
-  inctl kv get sensors/cam0 sensors/cam1 --address=localhost:17080 --output_dir=./kv_dump
+  # Fetch one or more keys (up to 10,000 bytes each) inline to stdout:
+  inctl kv get sensors/cam0 sensors/cam1 --address=localhost:17080
 
-  # Fetch a larger payload up to 5 MiB from the global replicated namespace:
-  inctl kv get calibration/rig --org=<org> --solution=<solution> --namespace=global_replicated --max_payload_size_bytes=5242880 --output_dir=./kv_dump`,
+  # Fetch keys into a directory with custom proto descriptors for textproto rendering:
+  inctl kv get calibration/rig --org=<org> --solution=<solution> --namespace=global_replicated --max_payload_size_bytes=5242880 --descriptor_set=./types.fds --output_dir=./kv_dump`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runGet(cmd, kf, flags, args)
 		},
 	}
 
-	cmd.Flags().StringVar(&flags.outputDir, "output_dir", "", "Directory where fetched values will be saved (created if missing; omit for metadata-only mode).")
-	cmd.Flags().Int64Var(&flags.maxPayloadSizeBytes, "max_payload_size_bytes", defaultMaxPayloadSizeBytes, "Maximum value size in bytes to fetch per key when --output_dir is set. If exceeded (or 0), payload is omitted and only metadata is printed.")
+	cmd.Flags().StringVar(&flags.outputDir, "output_dir", "", "Directory where fetched values will be saved (created if missing; if omitted, values are included inline in stdout).")
+	cmd.Flags().Int64Var(&flags.maxPayloadSizeBytes, "max_payload_size_bytes", defaultMaxPayloadSizeBytes, "Maximum value size in bytes to fetch per key. If exceeded (or 0), payload is omitted and only metadata is printed.")
+	flags.render.addFlags(cmd)
 
 	return cmd
 }
