@@ -74,6 +74,7 @@ message IconMainConfig {
   // The resolved dependency for the Intrinsic runtime.
   intrinsic_proto.assets.v1.ResolvedDependency intrinsic_runtime = 17
       [(intrinsic_proto.assets.field_metadata).dependency = {
+        requires: "grpc://intrinsic_proto.assets.v1.InstalledAssets"
         requires: "grpc://intrinsic_proto.data_logger.DataLogger"
         requires: "grpc://intrinsic_proto.geometry.GeometryService"
         requires: "grpc://intrinsic_proto.world.ObjectWorldService"

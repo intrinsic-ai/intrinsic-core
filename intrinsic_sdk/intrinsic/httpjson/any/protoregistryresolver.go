@@ -20,6 +20,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"sync"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -40,7 +41,9 @@ const ProtoRegistryTypePrefix = "type.intrinsic.ai/"
 
 // ProtoRegistryResolver implements protoregistry.MessageTypeResolver, returning types retrieved from the ProtoRegistry service.
 type ProtoRegistryResolver struct {
-	client    protoregistrygrpcpb.ProtoRegistryClient
+	client protoregistrygrpcpb.ProtoRegistryClient
+	// Guards typeCache, which HTTP handlers read and write concurrently.
+	mu        sync.RWMutex
 	typeCache map[string]*protoregistry.Types
 }
 
@@ -91,8 +94,9 @@ func (r *ProtoRegistryResolver) addDescriptorToCache(url string, fileDescriptorS
 		return nil, fmt.Errorf("failed to populate types: %w", err)
 	}
 
-	// Insert into cache (No lock)
+	r.mu.Lock()
 	r.typeCache[url] = types
+	r.mu.Unlock()
 
 	return types, nil
 }
@@ -130,8 +134,10 @@ func (r *ProtoRegistryResolver) FindMessageByName(message protoreflect.FullName)
 //
 // This returns (nil, NotFound) if not found.
 func (r *ProtoRegistryResolver) FindMessageByURL(url string) (protoreflect.MessageType, error) {
-	// Check Cache (No lock)
-	if cachedType, found := r.typeCache[url]; found {
+	r.mu.RLock()
+	cachedType, found := r.typeCache[url]
+	r.mu.RUnlock()
+	if found {
 		return cachedType.FindMessageByURL(url)
 	}
 
@@ -142,12 +148,12 @@ func (r *ProtoRegistryResolver) FindMessageByURL(url string) (protoreflect.Messa
 	}
 
 	// Add to cache
-	cachedType, err := r.addDescriptorToCache(url, fds)
+	types, err := r.addDescriptorToCache(url, fds)
 	if err != nil {
 		return nil, err
 	}
 
-	return cachedType.FindMessageByURL(url)
+	return types.FindMessageByURL(url)
 }
 
 // FindExtensionByName looks up an extension field by the field's full name.

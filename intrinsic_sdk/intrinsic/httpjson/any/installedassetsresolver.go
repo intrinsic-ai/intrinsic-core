@@ -34,11 +34,15 @@ import (
 
 	"intrinsic/assets/proto/id_go_proto"
 	iagrpcpb "intrinsic/assets/proto/installed_assets_go_proto"
+	rdpb "intrinsic/assets/proto/v1/resolved_dependency_go_proto"
 	viewpb "intrinsic/assets/proto/view_go_proto"
 	"intrinsic/util/proto/registryutil"
 )
 
 const (
+	// InstalledAssetsInterface is the interface URI for the InstalledAssets service.
+	InstalledAssetsInterface = "grpc://intrinsic_proto.assets.v1.InstalledAssets"
+
 	// Update cached data regularly for Solution Builders who are sideloading
 	// assets with new versions of proto messages as they build a solution.
 	cacheRefreshMinInterval = 30 * time.Second
@@ -79,6 +83,19 @@ func NewInstalledAssetsResolver(installedAssetsAddress string) (*InstalledAssets
 	grpcClient, err := grpc.NewClient(installedAssetsAddress, options...)
 	if err != nil {
 		return nil, fmt.Errorf("grpc.NewClient(%q) failed: %w", installedAssetsAddress, err)
+	}
+
+	return &InstalledAssetsResolver{
+		client:    iagrpcpb.NewInstalledAssetsClient(grpcClient),
+		typeCache: make(map[string]cacheEntry),
+	}, nil
+}
+
+// NewInstalledAssetsResolverFromDependency returns a new InstalledAssetsResolver instance connected via the given dependency.
+func NewInstalledAssetsResolverFromDependency(ctx context.Context, dep *rdpb.ResolvedDependency) (*InstalledAssetsResolver, error) {
+	grpcClient, err := connectDependency(ctx, dep, InstalledAssetsInterface, grpc.WithDefaultCallOptions(grpc.MaxCallRecvMsgSize(math.MaxInt32)))
+	if err != nil {
+		return nil, fmt.Errorf("failed to connect to %q: %w", InstalledAssetsInterface, err)
 	}
 
 	return &InstalledAssetsResolver{

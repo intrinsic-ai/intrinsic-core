@@ -249,7 +249,7 @@ message SkillOrServiceConfig {
   4. **Package final skill bundle (`inbuild skill bundle`)**: Validates message types against the `FileDescriptorSet` registry and outputs the `.bundle.tar` archive.
 - **Data assets (`inbuild data bundle`) and HTTP/JSON bridges (`inbuild httpjson generatemain`)**:
   - `inbuild data bundle` automatically merges built-in descriptors (`ReferencedDataStruct`, `DataManifest`) and resolves payload file paths relative to the manifest directory.
-  - `inbuild httpjson generatemain` generates an HTTP-to-gRPC reverse proxy bridge using repeatable `--http_service "<service_fqn>:<go_import_path>"` mappings and an OpenAPI spec (`--openapi_path`).
+  - `inbuild httpjson generatemain` generates an HTTP-to-gRPC reverse proxy bridge using repeatable `--http_service "<service_fqn>:<go_import_path>"` mappings, required (repeatable) `--service_descriptor_set` files, and an OpenAPI spec (`--openapi_path`). When an HTTP-annotated RPC uses `google.protobuf.Any` (and `--incompatible_disallow_installed_assets_resolver` is not set), it also requires `--config_descriptor_set`, `--config_direct_descriptor_set`, and `--intrinsic_runtime_field "<config_fqn>.<field_path>"`. Also pass those three flags to enable runtime resolution of gRPC error details (`google.rpc.Status.details`) whose types aren't in the bridged service protos or their dependencies (packed as `google.protobuf.Any` at runtime, so not caught by the build check): this resolves `type.intrinsic.ai/` types via `ProtoRegistry` (already enabled if an HTTP-annotated RPC uses `Any`), plus types in installed assets' descriptors when `--incompatible_disallow_installed_assets_resolver` is not set.
 
 ---
 

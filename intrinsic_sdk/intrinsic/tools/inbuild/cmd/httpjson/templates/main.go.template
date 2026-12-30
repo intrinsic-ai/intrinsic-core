@@ -25,11 +25,19 @@ import (
 	"net/http"
 
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
-	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
+	{{- if .UseInstalledAssetsResolver }}
+	descriptorpb "google.golang.org/protobuf/types/descriptorpb"
+	{{- end }}
+	{{- if not .UseProtoRegistryResolver }}
+	"google.golang.org/protobuf/reflect/protoregistry"
+	{{- end }}
 
 	// Internal Intrinsic dependencies
+	{{- if .UseProtoRegistryResolver }}
 	"intrinsic/httpjson/any"
+	{{- end }}
 	"intrinsic/httpjson/cachecontrol"
 	"intrinsic/httpjson/serialization"
 	oah "intrinsic/httpjson/openapi/handlers"
@@ -43,8 +51,15 @@ import (
 )
 
 const (
-	runtimeContextPath = "/etc/intrinsic/runtime_config.pb"
-	ingressAddress     = "istio-ingressgateway.app-ingress.svc.cluster.local:80"
+	runtimeContextPath      = "/etc/intrinsic/runtime_config.pb"
+	{{- if .UseProtoRegistryResolver }}
+	ingressAddress          = "istio-ingressgateway.app-ingress.svc.cluster.local:80"
+	{{- end }}
+	{{- if .UseInstalledAssetsResolver }}
+	configDescriptorSetPath = "/opt/intrinsic/config_descriptor_set.pb"
+	intrinsicRuntimeField   = "{{ .IntrinsicRuntimeField }}"
+	runtimeDependencyHint   = "set " + intrinsicRuntimeField + ".name to \"intrinsic_runtime\" in the Service Asset instance config"
+	{{- end }}
 )
 
 var openAPIContentBase64 = "{{ .OpenAPIB64 }}"
@@ -58,24 +73,41 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	// Enable resolving Any messages
 	{{- if .UseInstalledAssetsResolver }}
+	// Enable resolving Any messages
 	anyRes, err := any.NewAnyResolver(ingressAddress)
 	if err != nil {
 		log.Fatalf("Failed to create AnyResolver: %v", err)
 	}
-	iaRes, err := any.NewInstalledAssetsResolver(ingressAddress)
+	fds := new(descriptorpb.FileDescriptorSet)
+	if err := protoio.ReadBinaryProto(configDescriptorSetPath, fds); err != nil {
+		log.Fatalf("Failed to read config descriptor set: %v", err)
+	}
+	dep, err := any.ExtractResolvedDependency(rc.GetConfig(), fds, intrinsicRuntimeField)
 	if err != nil {
-		log.Fatalf("Failed to create InstalledAssetsResolver: %v", err)
+		log.Fatalf("Failed to extract %s from the Service Asset config: %v", intrinsicRuntimeField, err)
+	}
+	if dep == nil {
+		log.Printf("WARNING: %s is not set; %s", intrinsicRuntimeField, runtimeDependencyHint)
+	}
+	for iface := range dep.GetInterfaces() {
+		log.Printf("Runtime dependency %s provides %s", intrinsicRuntimeField, iface)
+	}
+	iaRes, err := any.NewInstalledAssetsResolverFromDependency(ctx, dep)
+	if err != nil {
+		log.Fatalf("Failed to create InstalledAssetsResolver from %s (%s): %v", intrinsicRuntimeField, runtimeDependencyHint, err)
 	}
 	iaRes.StartBackgroundRefresh(ctx)
 	defer iaRes.Close()
 	resolver := any.NewGreedyResolver([]any.Resolver{anyRes, iaRes})
-	{{- else }}
+	{{- else if .UseProtoRegistryResolver }}
+	// Enable resolving Any messages
 	resolver, err := any.NewAnyResolver(ingressAddress)
 	if err != nil {
 		log.Fatalf("Failed to create AnyResolver: %v", err)
 	}
+	{{- else }}
+	resolver := protoregistry.GlobalTypes
 	{{- end }}
 
 	mux := runtime.NewServeMux(serialization.NewGatewayMarshalerOptions(resolver)...)
