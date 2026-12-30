@@ -22,12 +22,6 @@ _LISTS = {
         "//intrinsic/assets/data/build_defs/tests:data_test_exclude_file",
         # keep-sorted end
     ],
-    # TODO: b/402283805 - migrate users of resource_set_shim to other
-    # alternatives, such as intrinsic_solution or other offline processing.
-    "resource_set_shim": [
-        # keep-sorted start
-        # keep-sorted end
-    ],
     # TODO(b/406857001): migrate users of the old equipment-based dependencies
     # to the new model where dependencies are declared in the skill's parameter.
     "skill_manifest_deps": [
