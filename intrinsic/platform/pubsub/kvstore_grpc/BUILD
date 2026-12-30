@@ -26,17 +26,26 @@ filegroup(
 )
 
 cc_library(
-    name = "server_impl",
-    srcs = [
-        "metrics.cc",
-        "server_impl.cc",
-    ],
-    hdrs = [
-        "metrics.h",
-        "server_impl.h",
-    ],
+    name = "metrics",
+    srcs = ["metrics.cc"],
+    hdrs = ["metrics.h"],
     deps = [
         "//intrinsic/stats:metrics_utils",
+        "//intrinsic_sdk/intrinsic/util/status:status_conversion_grpc",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/time",
+        "@com_github_grpc_grpc//:grpc++",
+        "@io_opentelemetry_cpp//api",
+    ],
+)
+
+cc_library(
+    name = "server_impl",
+    srcs = ["server_impl.cc"],
+    hdrs = ["server_impl.h"],
+    deps = [
+        ":metrics",
         "//intrinsic_sdk/intrinsic/platform/pubsub",
         "//intrinsic_sdk/intrinsic/platform/pubsub:kvstore",
         "//intrinsic_sdk/intrinsic/util/status:status_conversion_grpc",
@@ -44,13 +53,38 @@ cc_library(
         "@abseil-cpp//absl/log",
         "@abseil-cpp//absl/status",
         "@abseil-cpp//absl/status:statusor",
-        "@abseil-cpp//absl/strings:string_view",
         "@abseil-cpp//absl/time",
         "@com_github_grpc_grpc//:grpc++",
         "@com_google_protobuf//:protobuf",
         "@intrinsic_apis//intrinsic/platform/pubsub/kvstore_grpc:kvstore_cc_grpc_proto",
         "@intrinsic_apis//intrinsic/platform/pubsub/kvstore_grpc:kvstore_cc_proto",
-        "@io_opentelemetry_cpp//api",
+    ],
+)
+
+cc_library(
+    name = "server_impl_v1",
+    srcs = ["server_impl_v1.cc"],
+    hdrs = ["server_impl_v1.h"],
+    deps = [
+        ":metrics",
+        "//intrinsic_sdk/intrinsic/middleware/buffers:buffer_factory",
+        "//intrinsic_sdk/intrinsic/middleware/buffers:immutable_buffer",
+        "//intrinsic_sdk/intrinsic/platform/pubsub",
+        "//intrinsic_sdk/intrinsic/platform/pubsub/kvstore/v1:kvstore",
+        "@abseil-cpp//absl/base:core_headers",
+        "@abseil-cpp//absl/container:flat_hash_map",
+        "@abseil-cpp//absl/log",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/strings:string_view",
+        "@abseil-cpp//absl/synchronization",
+        "@abseil-cpp//absl/time",
+        "@com_github_grpc_grpc//:grpc++",
+        "@com_google_protobuf//:protobuf",
+        "@intrinsic_apis//intrinsic/platform/pubsub/kvstore_grpc/v1:kvstore_grpc_common_cc_proto",
+        "@intrinsic_apis//intrinsic/platform/pubsub/kvstore_grpc/v1:kvstore_grpc_onprem_cc_grpc_proto",
+        "@intrinsic_apis//intrinsic/platform/pubsub/kvstore_grpc/v1:kvstore_grpc_onprem_cc_proto",
     ],
 )
 
@@ -58,7 +92,9 @@ cc_binary(
     name = "server_main",
     srcs = ["server_main.cc"],
     deps = [
+        ":metrics",
         ":server_impl",
+        ":server_impl_v1",
         "//intrinsic/stats:opencensus",
         "//intrinsic_control/intrinsic/icon/release/portable:init_intrinsic",
         "@abseil-cpp//absl/flags:flag",

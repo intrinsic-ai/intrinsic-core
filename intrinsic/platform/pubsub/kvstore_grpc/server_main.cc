@@ -30,6 +30,7 @@
 #include "intrinsic/icon/release/portable/init_intrinsic.h"
 #include "intrinsic/platform/pubsub/kvstore_grpc/metrics.h"
 #include "intrinsic/platform/pubsub/kvstore_grpc/server_impl.h"
+#include "intrinsic/platform/pubsub/kvstore_grpc/server_impl_v1.h"
 #include "intrinsic/stats/opencensus.h"
 
 ABSL_FLAG(int, port, 8080, "Port to listen on.");
@@ -42,6 +43,9 @@ int main(int argc, char* argv[]) {
   intrinsic::kvstore::KVStoreServerImpl kvstore;
   CHECK_OK(kvstore.Init());
 
+  intrinsic::kvstore::KVStoreServerImplV1 kvstore_v1;
+  CHECK_OK(kvstore_v1.Init());
+
   grpc::ServerBuilder builder;
   const std::string server_address =
       absl::StrFormat("0.0.0.0:%d", absl::GetFlag(FLAGS_port));
@@ -52,6 +56,7 @@ int main(int argc, char* argv[]) {
   builder.SetResourceQuota(grpc::ResourceQuota().SetMaxThreads(200));
   builder.AddChannelArgument(GRPC_ARG_ALLOW_REUSEPORT, 0);
   builder.RegisterService(&kvstore);
+  builder.RegisterService(&kvstore_v1);
 
   builder.SetSyncServerOption(
       grpc::ServerBuilder::SyncServerOption::MAX_POLLERS, 25);

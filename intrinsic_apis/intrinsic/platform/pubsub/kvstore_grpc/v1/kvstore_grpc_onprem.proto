@@ -1,0 +1,118 @@
+// Copyright 2026 Intrinsic Innovation LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto3";
+
+package intrinsic_proto.kvstore.v1;
+
+import "google/protobuf/any.proto";
+import "intrinsic/kubernetes/generator/proto/auth_options.proto";
+import "intrinsic/platform/pubsub/kvstore_grpc/v1/kvstore_grpc_common.proto";
+
+option go_package = "intrinsic/platform/pubsub/kvstore_grpc/v1/kvstore_grpc_onprem_go_proto";
+
+enum KnownNamespace {
+  // Defaults to KNOWN_NAMESPACE_DEFAULT.
+  KNOWN_NAMESPACE_UNSPECIFIED = 0;
+  KNOWN_NAMESPACE_DEFAULT = 1;              // kv_store/
+  KNOWN_NAMESPACE_WORKCELL_REPLICATED = 2;  // kv_store_repl/<workcell id>
+  KNOWN_NAMESPACE_GLOBAL_REPLICATED = 3;    // kv_store_repl/global
+  KNOWN_NAMESPACE_INTERIPC_KV = 4;          // interipc_kv/
+}
+
+message Namespace {
+  oneof namespace {
+    KnownNamespace known_namespace = 1;
+    // Arbitrary Zenoh key prefix (strict allowlist; no wildcards or reserved
+    // chars).
+    string custom_prefix = 2;
+  }
+}
+
+message GetRequest {
+  Namespace namespace = 1;
+  // Key relative to namespace.
+  string key = 2;
+  // If unset, return value regardless of size.
+  // If 0, return metadata only (omit payload).
+  // If > 0, omit payload when value_size_bytes exceeds this threshold.
+  // Negative values return INVALID_ARGUMENT.
+  optional int64 payload_size_threshold_bytes = 3;
+}
+
+message GetResponse {
+  // Serialized size in bytes (for Any, full serialized Any proto size).
+  int64 value_size_bytes = 1;
+  bool value_size_exceeds_threshold = 2;
+  // Explicit presence identifies the stored type even when payload is omitted:
+  // - If any_value exceeds threshold, type_url is preserved and value bytes are
+  //   empty.
+  // - If bytes_value exceeds threshold, bytes_value is set to an empty slice.
+  oneof value {
+    google.protobuf.Any any_value = 3;
+    bytes bytes_value = 4;
+  }
+}
+
+message ListRequest {
+  Namespace namespace = 1;
+  // Zenoh key expression relative to namespace (supports `*`, `**`, and
+  // in-segment `$*` wildcards). If omitted or empty, all keys are returned
+  // (equivalent to "**").
+  string key_expr = 2;
+}
+
+message ListResponse {
+  repeated string keys = 1;
+}
+
+message SetRequest {
+  Namespace namespace = 1;
+  // Key relative to namespace.
+  string key = 2;
+  oneof value {
+    google.protobuf.Any any_value = 3;
+    bytes bytes_value = 4;
+  }
+
+  // Specifies the consistency policy to use when setting the value.
+  Consistency consistency = 5;
+}
+
+message SetResponse {}
+
+message DeleteRequest {
+  Namespace namespace = 1;
+  // Key relative to namespace.
+  string key = 2;
+}
+
+message DeleteResponse {}
+
+// A gRPC wrapper around the zenohd key-value store.
+service KVStore {
+  // Auth annotations for consumption by the following helm_chart:
+  //   //intrinsic/kubernetes/api_relay/cloud:api-relay
+  option (intrinsic_proto.auth.service_options).auth_methods =
+      AUTH_METHOD_API_KEY;
+
+  // Get a value from the store.
+  rpc Get(GetRequest) returns (GetResponse) {}
+  // List keys in the store matching key_expr (or all keys if omitted).
+  rpc List(ListRequest) returns (ListResponse) {}
+  // Set a value in the store.
+  rpc Set(SetRequest) returns (SetResponse) {}
+  // Delete a value from the store.
+  rpc Delete(DeleteRequest) returns (DeleteResponse) {}
+}

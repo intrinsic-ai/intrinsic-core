@@ -71,6 +71,8 @@ spec:
     - match:
         - uri:
             prefix: /intrinsic_proto.kvstore.KVStore/
+        - uri:
+            prefix: /intrinsic_proto.kvstore.v1.KVStore/
       route:
         - destination:
             host: kvstore-service
