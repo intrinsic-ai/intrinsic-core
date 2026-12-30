@@ -166,6 +166,7 @@ cc_library(
     name = "proxy_storage",
     srcs = ["proxy_storage.cc"],
     hdrs = ["proxy_storage.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_sdk/intrinsic/geometry/api:geometry",
         "//intrinsic_sdk/intrinsic/geometry/api:geometry_options",

@@ -59,6 +59,7 @@ cc_library(
         "@abseil-cpp//absl/cleanup",
         "@abseil-cpp//absl/strings:str_format",
     ],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_sdk/intrinsic/geometry/api:geometry",
         "//intrinsic_sdk/intrinsic/geometry/storage:geometry_store",

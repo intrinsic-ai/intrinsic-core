@@ -93,6 +93,7 @@ cc_library(
     name = "object_user_data",
     srcs = ["object_user_data.cc"],
     hdrs = ["object_user_data.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_sdk/intrinsic/scene/conversion:user_data",
         "//intrinsic_sdk/intrinsic/util/proto:descriptors",

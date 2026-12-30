@@ -147,6 +147,7 @@ cc_library(
     name = "ppr_component",
     srcs = ["ppr_component.cc"],
     hdrs = ["ppr_component.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_runtime/intrinsic/world/proto:ppr_component_cc_proto",
         "@abseil-cpp//absl/status",

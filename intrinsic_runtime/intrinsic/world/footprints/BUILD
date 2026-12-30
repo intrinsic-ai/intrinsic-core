@@ -69,6 +69,7 @@ cc_library(
     name = "object_world_reservation",
     srcs = ["object_world_reservation.cc"],
     hdrs = ["object_world_reservation.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_sdk/intrinsic/world/objects:object_world_ids",
         "@abseil-cpp//absl/functional:overload",

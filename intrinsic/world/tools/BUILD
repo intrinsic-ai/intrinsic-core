@@ -19,6 +19,7 @@ package(default_visibility = ["//visibility:public"])
 cc_binary(
     name = "update_world",
     srcs = ["update_world.cc"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic/world",
         "//intrinsic/world:print_world_lib",

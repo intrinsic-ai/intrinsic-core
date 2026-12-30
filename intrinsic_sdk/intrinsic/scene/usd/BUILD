@@ -120,6 +120,7 @@ cc_binary(
         "@openusd//:plugin_files",
     ],
     output_licenses = ["unencumbered"],
+    tags = ["clang-tidy"],
     visibility = [
         "//intrinsic_sdk/intrinsic/scene:__subpackages__",
     ],

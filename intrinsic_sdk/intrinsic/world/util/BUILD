@@ -20,6 +20,7 @@ cc_library(
     name = "object_reference_utils",
     srcs = ["object_reference_utils.cc"],
     hdrs = ["object_reference_utils.h"],
+    tags = ["clang-tidy"],
     deps = [
         "@intrinsic_apis//intrinsic/world/proto:object_world_refs_cc_proto",
     ],

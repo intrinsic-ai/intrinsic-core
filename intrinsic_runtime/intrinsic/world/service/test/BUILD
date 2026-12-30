@@ -58,6 +58,7 @@ cc_library(
     testonly = True,
     srcs = ["utils.cc"],
     hdrs = ["utils.h"],
+    tags = ["clang-tidy"],
     deps = [
         ":world_service_fake",
         "//intrinsic/production/external/tsl:net",

@@ -22,6 +22,7 @@ cc_library(
     name = "noop_processor",
     srcs = ["noop_processor.cc"],
     hdrs = ["noop_processor.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_runtime/intrinsic/geometry/processing:processor",
         "//intrinsic_runtime/intrinsic/longrunning/cc:operation_context",

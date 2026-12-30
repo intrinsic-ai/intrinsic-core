@@ -24,6 +24,7 @@ cc_library(
     name = "mjspec_utils",
     srcs = ["mjspec_utils.cc"],
     hdrs = ["mjspec_utils.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic_sdk/intrinsic/util/status:status_builder",
         "@abseil-cpp//absl/base:nullability",

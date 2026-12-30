@@ -22,6 +22,7 @@ cc_library(
     name = "object_world_to_proto",
     srcs = ["object_world_to_proto.cc"],
     hdrs = ["object_world_to_proto.h"],
+    tags = ["clang-tidy"],
     deps = [
         "//intrinsic/world",
         "//intrinsic/world:entity",
