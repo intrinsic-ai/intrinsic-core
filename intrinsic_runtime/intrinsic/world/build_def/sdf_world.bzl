@@ -14,7 +14,6 @@
 
 """Custom rules for creating World from SDF."""
 
-load("//intrinsic_sdk/bazel:sh_macros.bzl", "sh_test")
 load("//bazel:xacro.bzl", "xacro_file")
 
 def _sdf_world_impl(ctx):
@@ -49,6 +48,8 @@ def _sdf_world_impl(ctx):
     if len(ctx.files.sdf_assets) > 0:
         raw_gzf_args.add("--additional_sdf_assets", "|".join([sdf_asset.path for sdf_asset in ctx.files.sdf_assets]))
 
+    raw_gzf_args.add("--sdf_to_object_world_authoring_hints")
+
     ctx.actions.run(
         outputs = [raw_gzf],
         inputs = [ctx.file.src],
@@ -74,31 +75,13 @@ def _sdf_world_impl(ctx):
             executable = ctx.file._update_world,
         )
 
-    validation_outputs = []
-
-    ## Check for object-world compatibility as part of the build chain.
-    if ctx.attr.enable_object_world:
-        # Since the check_objects tool returns success/fail via exit code, we write a file from the same commandline to signal success. That file is put into the special _validation output group to indicate that it must be built even if it's not depended on. (See https://bazel.build/extending/rules#validation_actions.)
-        check_objects_out = ctx.actions.declare_file(ctx.label.name + "_check_objects_out")
-        ctx.actions.run_shell(
-            inputs = [output_gzf],
-            tools = [ctx.file._check_objects],
-            outputs = [check_objects_out],
-            mnemonic = "CheckObjects",
-            command = "%s --nocolor --sdf_to_object_world_authoring_hints --world_gzf_filename %s && echo 'OK' > %s" % (ctx.file._check_objects.path, output_gzf.path, check_objects_out.path),
-        )
-
-        validation_outputs = [check_objects_out]
-
     return [
         DefaultInfo(files = depset([output_gzf]), runfiles = ctx.runfiles(files = [output_gzf])),
-        OutputGroupInfo(_validation = depset(validation_outputs)),
     ]
 
 _sdf_world = rule(
     implementation = _sdf_world_impl,
     attrs = {
-        "enable_object_world": attr.bool(),
         "generate_group_ids": attr.bool(),
         "large_mesh_checks_max_mesh_diagonal": attr.bool(),
         "model_resource_names": attr.string_dict(
@@ -111,14 +94,6 @@ _sdf_world = rule(
         "set_default_model_aliases": attr.bool(),
         "src": attr.label(allow_single_file = True),
         "updates_pbtxts": attr.label_list(allow_files = True),
-        "_check_objects": attr.label(
-            default = Label(
-                "//intrinsic/world/tools:check_objects",
-            ),
-            cfg = "exec",
-            allow_single_file = True,
-            executable = True,
-        ),
         "_sdf_to_world": attr.label(
             default = Label("//intrinsic/world/conversion/sdf:sdf_to_world"),
             cfg = "exec",
@@ -141,7 +116,6 @@ def sdf_world(
         updates_pbtxts = None,
         xacro_data = [],
         xacro_args = {},
-        enable_object_world = True,
         large_mesh_checks_max_mesh_diagonal = None,
         generate_group_ids = False,  # TODO(b/283374158): Remove this option
         set_default_model_aliases = False,
@@ -151,6 +125,9 @@ def sdf_world(
         testonly = False,
         visibility = None):
     """Creates World from SDF file and optionally ObjectWorldUpdates proto files.
+
+    The generated world is validated for ObjectWorld compatibility at build
+    time.
 
     Args:
       name: The name of the World to be created.
@@ -162,10 +139,6 @@ def sdf_world(
       xacro_data: include files for xacro processing
       xacro_args: additional arguments for xacro, in particular arguments
         for conditionals, e.g., 'myflag:=true'.
-      enable_object_world: Whether to ensure that the world is compatible with
-        the object based-view and, e.g., can be accessed through the object
-        world service. This might involve automated world edits and will add a
-        test that checks compatibility.
       large_mesh_checks_max_mesh_diagonal: The maximum allowable size for the
         diagonal of any single mesh. The conversion will stop with an error if
         any mesh has a bounding box that exceeds this value. Setting to a value
@@ -215,7 +188,6 @@ def sdf_world(
         src = sdf_src,
         sdf_assets = sdf_assets,
         updates_pbtxts = updates_pbtxts,
-        enable_object_world = enable_object_world,
         large_mesh_checks_max_mesh_diagonal = large_mesh_checks_max_mesh_diagonal,
         generate_group_ids = generate_group_ids,
         set_default_model_aliases = set_default_model_aliases,
@@ -233,22 +205,3 @@ def sdf_world(
         testonly = testonly,
         visibility = visibility,
     )
-
-    # Add a separate unit test that can be used when editing the SDF to run quick object-world
-    # compatibility checks with full verbosity.
-    if enable_object_world:
-        sh_test(
-            name = name + "_objects_test",
-            srcs = ["//intrinsic/world/tools:check_objects_test.sh"],
-            data = [
-                "//intrinsic/world/tools:check_objects",
-                name,
-            ],
-            args = [
-                "--world_gzf_filename=$(rootpath %s)" % name,
-                "--additional_check_objects_args='--sdf_to_object_world_authoring_hints'",
-            ],
-            compatible_with = compatible_with,
-            target_compatible_with = target_compatible_with,
-            visibility = ["//visibility:private"],
-        )

@@ -39,6 +39,7 @@ cc_binary(
         ":world_from_sdf",
         "//intrinsic/world",
         "//intrinsic/world:entity",
+        "//intrinsic/world/objects:object_world",
         "//intrinsic_control/intrinsic/icon/release/portable:init_intrinsic",
         "//intrinsic_sdk/intrinsic/eigenmath",
         "//intrinsic_sdk/intrinsic/geometry/api:affine_transform_of_geometry",

@@ -104,6 +104,9 @@ absl::Status MainImpl() {
         "--input_updates_proto_filenames not specified");
   }
 
+  // Validates that the updated world remains compatible with ObjectWorld.
+  INTR_RETURN_IF_ERROR(object_world::ObjectWorld::CreateView(world).status());
+
   if (!absl::GetFlag(FLAGS_skip_kinematic_checks)) {
     INTR_RETURN_IF_ERROR(CheckKinematics(world));
   }

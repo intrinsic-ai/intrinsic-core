@@ -16,8 +16,6 @@ load("//bazel:cc_macros.bzl", "cc_binary")
 
 package(default_visibility = ["//visibility:public"])
 
-exports_files(["check_objects_test.sh"])
-
 cc_binary(
     name = "update_world",
     srcs = ["update_world.cc"],
@@ -40,26 +38,6 @@ cc_binary(
         "@abseil-cpp//absl/strings",
         "@intrinsic_apis//intrinsic/world/proto:object_world_updates_cc_proto",
         "@or_tools//ortools/base:file",
-    ],
-)
-
-cc_binary(
-    name = "check_objects",
-    srcs = ["check_objects.cc"],
-    tags = ["clang-tidy"],
-    deps = [
-        "//intrinsic/world",
-        "//intrinsic/world/objects:object_world",
-        "//intrinsic/world/objects:print_object_world",
-        "//intrinsic_control/intrinsic/icon/release/portable:init_intrinsic",
-        "//intrinsic_sdk/intrinsic/scene/gzfile",
-        "//intrinsic_sdk/intrinsic/util/status:status_macros",
-        "@abseil-cpp//absl/flags:flag",
-        "@abseil-cpp//absl/log",
-        "@abseil-cpp//absl/log:check",
-        "@abseil-cpp//absl/log:flags",
-        "@abseil-cpp//absl/status",
-        "@abseil-cpp//absl/strings",
     ],
 )
 

@@ -99,26 +99,11 @@ def _scene_object_world_impl(ctx):
         progress_message = "Composing World %s" % ctx.label.name,
     )
 
-    check_objects_out = ctx.actions.declare_file(ctx.label.name + "_check_objects_out")
-    ctx.actions.run_shell(
-        inputs = [output_gzf],
-        tools = [ctx.attr._check_objects[DefaultInfo].files_to_run],
-        outputs = [check_objects_out],
-        mnemonic = "CheckObjects",
-        command = '"$1" --nocolor --world_gzf_filename "$2" && echo OK > "$3"',
-        arguments = [
-            ctx.executable._check_objects.path,
-            output_gzf.path,
-            check_objects_out.path,
-        ],
-    )
-
     return [
         DefaultInfo(
             files = depset([output_gzf]),
             runfiles = ctx.runfiles(files = [output_gzf]),
         ),
-        OutputGroupInfo(_validation = depset([check_objects_out])),
     ]
 
 _scene_object_world = rule(
@@ -131,11 +116,6 @@ _scene_object_world = rule(
         "unique_configs": attr.label_list(allow_files = [".pbtxt", ".textproto"]),
         "unique_scene_objects": attr.label_list(allow_files = True),
         "updates_pbtxts": attr.label_list(allow_files = [".pbtxt", ".textproto"]),
-        "_check_objects": attr.label(
-            default = Label("//intrinsic/world/tools:check_objects"),
-            cfg = "exec",
-            executable = True,
-        ),
         "_compose_scene_object_world": attr.label(
             default = Label("//intrinsic/world/tools:compose_scene_object_world"),
             cfg = "exec",

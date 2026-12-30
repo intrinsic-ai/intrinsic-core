@@ -40,6 +40,7 @@
 #include "intrinsic/world/entity.h"
 #include "intrinsic/world/entity_id.h"
 #include "intrinsic/world/hashing/hashing.h"
+#include "intrinsic/world/objects/object_world.h"
 #include "intrinsic/world/world.h"
 #include "ortools/base/helpers.h"
 #include "ortools/base/options.h"
@@ -219,6 +220,9 @@ void MainImpl() {
   if (max_mesh_diagonal > 0) {
     QCHECK_OK(CheckForLargeMeshes(*world, max_mesh_diagonal));
   }
+
+  // Validates that the converted world is compatible with ObjectWorld.
+  QCHECK_OK(object_world::ObjectWorld::CreateView(*world).status());
 
   LOG(INFO) << "Writing world in gzfile format to: " << output_world_gz_file;
   QCHECK_OK(
