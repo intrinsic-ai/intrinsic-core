@@ -50,143 +50,6 @@
 #include "intrinsic/util/status/status_macros.h"
 
 namespace intrinsic {
-namespace {
-
-// Matches a single path segment pattern against a concrete path segment.
-// In Zenoh key expressions:
-// - `*` matches the entire segment.
-// - `$*` matches zero or more characters within the segment (e.g. `foo$*bar`).
-// - literal characters match exactly.
-bool MatchesSegment(absl::string_view pattern, absl::string_view segment) {
-  if (pattern == "*" || pattern == "$*") {
-    return true;
-  }
-  if (!absl::StrContains(pattern, "$*")) {
-    return pattern == segment;
-  }
-  std::vector<absl::string_view> sub_patterns = absl::StrSplit(pattern, "$*");
-
-  // Segment must start with the prefix before the first $*
-  if (!absl::StartsWith(segment, sub_patterns.front())) {
-    return false;
-  }
-  segment.remove_prefix(sub_patterns.front().size());
-
-  // Segment must end with the suffix after the last $*
-  if (!absl::EndsWith(segment, sub_patterns.back())) {
-    return false;
-  }
-  segment.remove_suffix(sub_patterns.back().size());
-
-  // Match all intermediate sub-patterns greedily from left to right.
-  for (size_t i = 1; i + 1 < sub_patterns.size(); ++i) {
-    absl::string_view sub = sub_patterns[i];
-    if (sub.empty()) {
-      continue;
-    }
-    size_t pos = segment.find(sub);
-    if (pos == absl::string_view::npos) {
-      return false;
-    }
-    segment.remove_prefix(pos + sub.size());
-  }
-
-  return true;
-}
-
-// Recursive segment matcher that handles `**` (matching zero or more segments).
-bool MatchesSegments(const std::vector<absl::string_view>& p_segs, size_t p_idx,
-                     const std::vector<absl::string_view>& k_segs,
-                     size_t k_idx) {
-  if (p_idx == p_segs.size()) {
-    return k_idx == k_segs.size();
-  }
-
-  if (p_segs[p_idx] == "**") {
-    // `**` can match 0 to (k_segs.size() - k_idx) segments.
-    for (size_t skip = 0; k_idx + skip <= k_segs.size(); ++skip) {
-      if (MatchesSegments(p_segs, p_idx + 1, k_segs, k_idx + skip)) {
-        return true;
-      }
-    }
-    return false;
-  }
-
-  if (k_idx == k_segs.size()) {
-    return false;
-  }
-
-  if (!MatchesSegment(p_segs[p_idx], k_segs[k_idx])) {
-    return false;
-  }
-
-  return MatchesSegments(p_segs, p_idx + 1, k_segs, k_idx + 1);
-}
-
-// Returns whether two single-segment Zenoh patterns share at least one
-// concrete segment (supporting `*` and `$*` on either side).
-bool SegmentPatternsIntersect(absl::string_view a, absl::string_view b) {
-  if (a == "*" || a == "$*" || b == "*" || b == "$*") {
-    return true;
-  }
-  const bool a_has_wild = absl::StrContains(a, "$*");
-  const bool b_has_wild = absl::StrContains(b, "$*");
-  if (!a_has_wild && !b_has_wild) {
-    return a == b;
-  }
-  if (!b_has_wild) {
-    return MatchesSegment(a, b);
-  }
-  if (!a_has_wild) {
-    return MatchesSegment(b, a);
-  }
-  // Both segments contain at least one `$*`. Any interior literals can be
-  // satisfied in an arbitrarily long middle substring, so the two patterns
-  // intersect iff their literal prefixes and suffixes are mutually compatible.
-  const absl::string_view a_prefix = a.substr(0, a.find("$*"));
-  const absl::string_view b_prefix = b.substr(0, b.find("$*"));
-  const absl::string_view a_suffix = a.substr(a.rfind("$*") + 2);
-  const absl::string_view b_suffix = b.substr(b.rfind("$*") + 2);
-  const bool prefixes_compatible = absl::StartsWith(a_prefix, b_prefix) ||
-                                   absl::StartsWith(b_prefix, a_prefix);
-  const bool suffixes_compatible =
-      absl::EndsWith(a_suffix, b_suffix) || absl::EndsWith(b_suffix, a_suffix);
-  return prefixes_compatible && suffixes_compatible;
-}
-
-// Returns whether two Zenoh key expressions (split into `/` segments) share at
-// least one concrete key, handling `*`, `$*`, and `**` on either side.
-bool SegmentsIntersect(const std::vector<absl::string_view>& a_segs,
-                       const std::vector<absl::string_view>& b_segs) {
-  const size_t n = a_segs.size();
-  const size_t m = b_segs.size();
-  std::vector<bool> prev(m + 1, false);
-  std::vector<bool> curr(m + 1, false);
-  prev[0] = true;
-  for (size_t j = 1; j <= m && b_segs[j - 1] == "**"; ++j) {
-    prev[j] = true;
-  }
-  for (size_t i = 1; i <= n; ++i) {
-    curr.assign(m + 1, false);
-    if (a_segs[i - 1] == "**") {
-      curr[0] = prev[0];
-    }
-    for (size_t j = 1; j <= m; ++j) {
-      if (a_segs[i - 1] == "**" || b_segs[j - 1] == "**") {
-        // `**` can match zero segments (advance its own side) or consume one
-        // segment from the other side while remaining active.
-        curr[j] = prev[j] || curr[j - 1];
-      } else {
-        curr[j] = prev[j - 1] &&
-                  SegmentPatternsIntersect(a_segs[i - 1], b_segs[j - 1]);
-      }
-    }
-    prev.swap(curr);
-  }
-  return prev[m];
-}
-
-}  // namespace
 
 FakeKeyValueStore::FakeKeyValueStore()
     : FakeKeyValueStore(/*prefix_override=*/std::nullopt) {}
@@ -304,8 +167,9 @@ absl::Status FakeKeyValueStore::Delete(absl::string_view key) {
       const std::vector<absl::string_view> pattern_segments =
           absl::StrSplit(key, '/');
       absl::erase_if(store_, [&](const auto& entry) {
-        return MatchesSegments(pattern_segments, 0,
-                               absl::StrSplit(entry.first, '/'), 0);
+        const std::vector<absl::string_view> entry_segments =
+            absl::StrSplit(entry.first, '/');
+        return MatchesZenohKeyExprSegments(pattern_segments, entry_segments);
       });
     }
   }
@@ -358,8 +222,9 @@ absl::StatusOr<std::vector<std::string>> FakeKeyValueStore::ExecuteList(
   absl::MutexLock lock(&mutex_);
   for (const auto& [entry_key, unused_val] : store_) {
     std::string prefixed_key = absl::StrCat(key_prefix(), "/", entry_key);
-    if (MatchesSegments(pattern_segments, 0, absl::StrSplit(prefixed_key, '/'),
-                        0)) {
+    const std::vector<absl::string_view> key_segments =
+        absl::StrSplit(prefixed_key, '/');
+    if (MatchesZenohKeyExprSegments(pattern_segments, key_segments)) {
       keys.push_back(std::move(prefixed_key));
     }
   }
@@ -408,9 +273,10 @@ void FakeKeyValueStore::DispatchMatchingSubscriptions(
     const std::vector<absl::string_view> key_segments =
         absl::StrSplit(key, '/');
     for (const auto& [id, record] : registry->subscriptions) {
+      const std::vector<absl::string_view> sub_segments =
+          absl::StrSplit(record->key_expression, '/');
       if (extract_callback(*record) != nullptr &&
-          SegmentsIntersect(absl::StrSplit(record->key_expression, '/'),
-                            key_segments)) {
+          ZenohKeyExprSegmentsIntersect(sub_segments, key_segments)) {
         matching_ids.push_back(id);
       }
     }
@@ -500,9 +366,10 @@ absl::StatusOr<KVQuery> FakeKeyValueStore::CollectMatches(
   {
     absl::MutexLock lock(&mutex_);
     for (const auto& [entry_key, entry_val] : store_) {
+      const std::vector<absl::string_view> entry_segments =
+          absl::StrSplit(entry_key, '/');
       if (std::holds_alternative<T>(entry_val) &&
-          MatchesSegments(pattern_segments, 0, absl::StrSplit(entry_key, '/'),
-                          0)) {
+          MatchesZenohKeyExprSegments(pattern_segments, entry_segments)) {
         matches.emplace_back(absl::StrCat(key_prefix(), "/", entry_key),
                              std::get<T>(entry_val));
       }

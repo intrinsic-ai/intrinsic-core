@@ -15,16 +15,31 @@
 #ifndef INTRINSIC_PLATFORM_PUBSUB_ZENOH_UTIL_ZENOH_HELPERS_H_
 #define INTRINSIC_PLATFORM_PUBSUB_ZENOH_UTIL_ZENOH_HELPERS_H_
 
-#include <string>
-
 #include "absl/status/status.h"
 #include "absl/strings/string_view.h"
+#include "absl/types/span.h"
 
 namespace intrinsic {
 
 bool RunningUnderTest();
 
 bool RunningInKubernetes();
+
+// Matches a single Zenoh key-expression segment (`*`, `$*`, or literal text
+// containing `$*` wildcards) against a concrete segment.
+bool MatchesZenohKeyExprSegment(absl::string_view pattern,
+                                absl::string_view segment);
+
+// Matches pre-split Zenoh key-expression segments (supporting `*`, `$*`, and
+// `**`) against pre-split concrete key segments in O(P * K) worst-case time.
+bool MatchesZenohKeyExprSegments(
+    absl::Span<const absl::string_view> pattern_segs,
+    absl::Span<const absl::string_view> key_segs);
+
+// Returns whether two pre-split Zenoh key expressions share at least one
+// concrete key, handling `*`, `$*`, and `**` on either side.
+bool ZenohKeyExprSegmentsIntersect(absl::Span<const absl::string_view> a_segs,
+                                   absl::Span<const absl::string_view> b_segs);
 
 // Returns OkStatus if the given keyexpr follows the Zenoh keyexpr format
 // listed at https://zenoh.io/docs/manual/abstractions/.
