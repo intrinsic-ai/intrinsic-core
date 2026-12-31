@@ -569,3 +569,85 @@ go_proto_library(
         "@intrinsic_apis//intrinsic/world/proto:object_world_refs_go_proto",
     ],
 )
+
+proto_library(
+    name = "validate_camera_to_robot_calibration_proto",
+    srcs = ["validate_camera_to_robot_calibration.proto"],
+    deps = [
+        "@intrinsic_apis//intrinsic/assets/proto:field_metadata_proto",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:resolved_dependency_proto",
+        "@intrinsic_apis//intrinsic/perception/proto/v1:camera_setup_proto",
+        "@intrinsic_apis//intrinsic/perception/proto/v1:camera_to_robot_calibration",
+    ],
+)
+
+go_proto_library(
+    name = "validate_camera_to_robot_calibration_go_proto",
+    importpath = "intrinsic/perception/skills/calibration/validate_camera_to_robot_calibration_go_proto",
+    proto = ":validate_camera_to_robot_calibration_proto",
+    deps = [
+        "@intrinsic_apis//intrinsic/assets/proto:field_metadata_go_proto",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:resolved_dependency_go_proto",
+        "@intrinsic_apis//intrinsic/perception/proto/v1:camera_setup_go_proto",
+        "@intrinsic_apis//intrinsic/perception/proto/v1:camera_to_robot_calibration_go_proto",
+    ],
+)
+
+py_proto_library(
+    name = "validate_camera_to_robot_calibration_py_pb2",
+    deps = [":validate_camera_to_robot_calibration_proto"],
+)
+
+cc_proto_library(
+    name = "validate_camera_to_robot_calibration_cc_proto",
+    deps = [":validate_camera_to_robot_calibration_proto"],
+)
+
+cc_library(
+    name = "validate_camera_to_robot_calibration",
+    srcs = ["validate_camera_to_robot_calibration.cc"],
+    hdrs = ["validate_camera_to_robot_calibration.h"],
+    deps = [
+        ":validate_camera_to_robot_calibration_cc_proto",
+        "//intrinsic_perception/intrinsic/perception/core:math_utils",
+        "//intrinsic_perception/intrinsic/perception/core:pose_utils",
+        "//intrinsic_sdk/intrinsic/assets/dependencies:utils_cc",
+        "//intrinsic_sdk/intrinsic/math:pose3",
+        "//intrinsic_sdk/intrinsic/math:proto_conversion",
+        "//intrinsic_sdk/intrinsic/skills/cc:equipment_pack",
+        "//intrinsic_sdk/intrinsic/skills/cc:skill_interface",
+        "//intrinsic_sdk/intrinsic/util/status:status_conversion_grpc",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "//intrinsic_sdk/intrinsic/world/objects:frame",
+        "//intrinsic_sdk/intrinsic/world/objects:kinematic_object",
+        "//intrinsic_sdk/intrinsic/world/objects:object_world_client",
+        "//intrinsic_sdk/intrinsic/world/objects:world_object",
+        "@abseil-cpp//absl/log",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@abseil-cpp//absl/strings",
+        "@abseil-cpp//absl/strings:str_format",
+        "@com_github_grpc_grpc//:grpc++",
+        "@com_google_protobuf//:protobuf",
+        "@intrinsic_apis//intrinsic/perception/proto/v1:calibration_service_cc_grpc_proto",
+        "@intrinsic_apis//intrinsic/perception/proto/v1:calibration_service_cc_proto",
+        "@intrinsic_apis//intrinsic/perception/proto/v1:camera_setup_cc_proto",
+        "@intrinsic_apis//intrinsic/resources/proto:resource_handle_cc_proto",
+        "@intrinsic_apis//intrinsic/skills/proto:footprint_cc_proto",
+    ],
+)
+
+skill_manifest(
+    name = "validate_camera_to_robot_calibration_manifest",
+    src = "validate_camera_to_robot_calibration_manifest.textproto",
+    deps = [":validate_camera_to_robot_calibration_proto"],
+)
+
+cc_skill(
+    name = "validate_camera_to_robot_calibration_skill",
+    manifest = ":validate_camera_to_robot_calibration_manifest",
+    deps = [
+        ":validate_camera_to_robot_calibration",
+        ":validate_camera_to_robot_calibration_cc_proto",
+    ],
+)

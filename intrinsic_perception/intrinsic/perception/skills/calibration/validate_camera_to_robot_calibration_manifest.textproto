@@ -1,0 +1,80 @@
+# proto-file: intrinsic/skills/proto/skill_manifest.proto
+# proto-message: SkillManifest
+
+# Copyright 2026 Intrinsic Innovation LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+
+id {
+  package: "ai.intrinsic"
+  name: "validate_camera_to_robot_calibration"
+}
+display_name: "Validate camera-to-robot calibration"
+vendor {
+  display_name: "Intrinsic"
+}
+documentation {
+  description:
+  "The `validate_camera_to_robot_calibration` skill checks whether an existing camera-to-robot (hand-eye) "
+  "calibration is still valid by evaluating the closed-loop kinematic consistency on a validation dataset, "
+  "without re-running the hand-eye solver.\n"
+  "\n"
+  "Note that this does not guarantee absolute physical calibration accuracy. It checks whether the existing "
+  "kinematic chain and mathematical model are still valid and consistent on the given test set.\n"
+  "\n"
+  "Prerequisites:\n"
+  "1. Run `initialize_calibration` before this skill in order to select the cameras and the calibration "
+  "pattern.\n"
+  "2. Run `collect_calibration_data` to capture the validation poses. This requires robot motion. Use "
+  "different robot poses than the ones which were used for the camera-to-robot calibration itself. Unlike "
+  "the intrinsic and camera-to-camera validation, this skill cannot validate externally provided captures "
+  "(e.g. from `capture_images`), because the robot pose at the time of each capture is required and is only "
+  "recorded by `collect_calibration_data`.\n"
+  "3. Set `calibration_type` to match the camera setup: `CAMERA_SETUP_STATIONARY` for a camera mounted in "
+  "the workcell, or `CAMERA_SETUP_MOVING` for a camera mounted on the robot.\n"
+  "\n"
+  "The skill performs the following steps:\n"
+  "1. It gathers the validation poses captured by `collect_calibration_data`.\n"
+  "2. For every pose, it detects the calibration pattern and, using the camera-to-robot calibration stored "
+  "in the world, computes the pose of the calibration target in the kinematic chain.\n"
+  "3. For every camera it computes the maximum and the root-mean-square (RMS) translation and rotation "
+  "error of the calibration target pose across all validation poses.\n"
+  "4. It reports the result of every camera individually, as well as the worst value of each metric across "
+  "all cameras.\n"
+  "5. If the maximum translation error of any camera exceeds `translation_maximum_error_threshold` (by "
+  "default, 1 mm) or the maximum rotation error exceeds `rotation_maximum_error_threshold_in_degrees` (by "
+  "default, 0.2 degrees), the skill returns a `FailedPrecondition` error naming the cameras which failed. "
+  "This usually means that the camera has moved, or that the dataset contains outliers or not enough poses."
+}
+options {
+  cancellation_ready_timeout {
+    seconds: 30
+  }
+  cc_config {
+    create_skill: "::intrinsic::skills::ValidateCameraToRobotCalibration::CreateSkill"
+  }
+}
+parameter {
+  message_full_name: "intrinsic_proto.skills.ValidateCameraToRobotCalibrationParams"
+  default_value {
+    [type.googleapis.com/intrinsic_proto.skills.ValidateCameraToRobotCalibrationParams] {
+      calibration_type: CAMERA_SETUP_STATIONARY
+      translation_maximum_error_threshold: 0.001
+      rotation_maximum_error_threshold_in_degrees: 0.2
+    }
+  }
+}
+return_type {
+  message_full_name: "intrinsic_proto.skills.ValidateCameraToRobotCalibrationResult"
+}

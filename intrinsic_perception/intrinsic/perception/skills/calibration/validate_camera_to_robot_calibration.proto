@@ -1,0 +1,73 @@
+// Copyright 2026 Intrinsic Innovation LLC
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     https://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+syntax = "proto3";
+
+package intrinsic_proto.skills;
+
+import "intrinsic/assets/proto/field_metadata.proto";
+import "intrinsic/assets/proto/v1/resolved_dependency.proto";
+import "intrinsic/perception/proto/v1/camera_setup.proto";
+import "intrinsic/perception/proto/v1/camera_to_robot_calibration.proto";
+
+option go_package = "intrinsic/perception/skills/calibration/validate_camera_to_robot_calibration_go_proto";
+
+message ValidateCameraToRobotCalibrationParams {
+  // The camera setup for camera-to-robot calibration.
+  intrinsic_proto.perception.v1.CameraSetup calibration_type = 1;
+
+  // The calibration service dependency used to run the validation.
+  intrinsic_proto.assets.v1.ResolvedDependency calibration_service = 9
+      [(intrinsic_proto.assets.field_metadata).dependency = {
+        requires: "grpc://intrinsic_proto.perception.v1.CalibrationService"
+      }];
+
+  reserved 2, 3, 4, 5, 6;
+  reserved "translation_root_mean_square_error_threshold",
+      "rotation_root_mean_square_error_threshold",
+      "camera_translation_error_threshold", "camera_rotation_error_threshold",
+      "calibration_object_params";
+
+  // Threshold on the translation error in meters (computed as the maximum error
+  // across all validation poses). If the error of any camera exceeds this
+  // threshold, the skill returns a FAILED_PRECONDITION error.
+  optional double translation_maximum_error_threshold = 7;
+
+  // Threshold on the rotation error in degrees (computed as the maximum error
+  // across all validation poses). If the error of any camera exceeds this
+  // threshold, the skill returns a FAILED_PRECONDITION error.
+  optional double rotation_maximum_error_threshold_in_degrees = 8;
+}
+
+message ValidateCameraToRobotCalibrationResult {
+  reserved 1;
+  reserved "camera_to_robot_calibration_result";
+
+  // The following four values represent the highest value of each metric
+  // across all cameras which were passed to `initialize_calibration`.
+
+  // Mean translation error in meters.
+  double translation_root_mean_square_error = 2;
+  // Maximum translation error in meters.
+  double translation_maximum_error = 3;
+  // Mean rotation error in degrees.
+  double rotation_root_mean_square_error_in_degrees = 4;
+  // Maximum rotation error in degrees.
+  double rotation_maximum_error_in_degrees = 5;
+
+  // The individual validation result of every camera which was passed to
+  // `initialize_calibration`, including the camera name.
+  repeated intrinsic_proto.perception.v1.CameraToRobotValidationResult
+      per_camera_results = 6;
+}
