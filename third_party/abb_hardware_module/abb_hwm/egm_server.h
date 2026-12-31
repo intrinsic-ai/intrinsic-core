@@ -1,6 +1,7 @@
 #ifndef ABB_HARDWARE_MODULE_ABB_HWM_EGM_SERVER_H_
 #define ABB_HARDWARE_MODULE_ABB_HWM_EGM_SERVER_H_
 
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -8,6 +9,7 @@
 
 #include "absl/status/status.h"
 #include "absl/status/statusor.h"
+#include "absl/time/time.h"
 #include "intrinsic/icon/testing/realtime_annotations.h"
 #include "intrinsic/icon/utils/async_buffer.h"
 #include "intrinsic/icon/utils/fixed_str_cat.h"
@@ -16,10 +18,20 @@
 #include "intrinsic/icon/utils/realtime_status_or.h"
 #include "intrinsic/util/thread/thread.h"
 #include "intrinsic/util/thread/thread_options.h"
+#include "third_party/abb_egm/egm.pb.h"
 #include "third_party/abb_hardware_module/abb_hwm/egm_data.h"
 #include "third_party/abb_hardware_module/abb_hwm/udp_server_interface.h"
 
 namespace abb_hardware_module {
+
+// Signed step from `last` to `current`, treating both as a uint32 sequence
+// number that can wrap around: a step is only ever a huge magnitude if it
+// really is one (e.g. decoded tolerance violations), never merely because
+// `current` wrapped past 0 or the two arrived out of order.
+inline int32_t SignedSeqnoStep(uint32_t current, uint32_t last)
+    INTRINSIC_CHECK_REALTIME_SAFE {
+  return static_cast<int32_t>(current - last);
+}
 
 // The EGM communication is not realtime safe, so we run it with normal
 // priority. The system must be able to handle this anyway.
@@ -40,6 +52,23 @@ inline intrinsic::ThreadOptions kEgmCommunicationThreadOptions() {
 // normally 250 Hz but can be configured to run slower from the ABB side.
 // Typical usage is to create an instance of the class, and then repeatedly call
 // GetDataFromRobot and SetDataToRobot in a loop.
+// Timing of the EGM messages received from the robot over one logging period.
+// Large gaps in the controller's send times mean the controller paused;
+// regular send times with large gaps between arrivals mean late delivery
+// (controller sending, network, or this receiving thread).
+struct EgmLinkStats {
+  absl::Time window_start = absl::InfinitePast();
+  absl::Time last_arrival = absl::InfinitePast();
+  uint32_t last_send_time_ms = 0;
+  uint32_t last_seqno = 0;
+  int messages = 0;
+  absl::Duration max_arrival_gap;
+  uint32_t max_send_time_gap_ms = 0;
+  uint32_t max_seqno_step = 0;
+  // Number of arrival gaps up to 6, 12, 20, 40 and 100 ms, and above.
+  std::array<int, 6> arrival_gap_counts = {};
+};
+
 class EgmServer {
  private:
   intrinsic::AsyncBuffer<egm_data::EgmSensor> to_robot_;
@@ -49,6 +78,11 @@ class EgmServer {
   intrinsic::ThreadOptions thread_options_;
   std::string HandleEgmMessage(const std::string& message)
       INTRINSIC_NON_REALTIME_ONLY;
+  // Records the timing of a received message and logs it every
+  // kEgmLinkStatsPeriod.
+  void RecordLinkStats(const abb::egm::EgmHeader& header, absl::Time arrival)
+      INTRINSIC_NON_REALTIME_ONLY;
+  EgmLinkStats link_stats_;
 
  public:
   EgmServer(std::unique_ptr<UDPServerInterface> udp_server,
@@ -88,7 +122,7 @@ class EgmSequenceChecker {
 
   inline intrinsic::icon::RealtimeStatus CheckSequenceNumber(uint32_t seqno)
       INTRINSIC_CHECK_REALTIME_SAFE {
-    int64_t seq_diff = static_cast<int32_t>(seqno - last_seqno_);
+    int64_t seq_diff = SignedSeqnoStep(seqno, last_seqno_);
 
     intrinsic::icon::RealtimeStatus status = intrinsic::icon::OkStatus();
     if (seq_diff < 0) {
