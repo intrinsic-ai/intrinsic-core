@@ -183,9 +183,9 @@ struct OpenOptions {
   bool operator==(const OpenOptions&) const = default;
 };
 
-// Write acknowledgement policy for `Set()` and `SetRaw()`.
+// Write acknowledgement policy for `SetProto()` and `SetRaw()`.
 // Verified modes require a positive `timeout` (`> absl::ZeroDuration()`; read
-// timeouts accept zero), validated in `Set()` and `SetRaw()`: non-positive
+// timeouts accept zero), validated in `SetProto()` and `SetRaw()`: non-positive
 // returns `InvalidArgumentError`, read-back timeout returns
 // `DeadlineExceededError`, and `HighConsistency()` conflict returns
 // `AbortedError`. Default construction is private so `WriteVerification{}` is
@@ -230,7 +230,7 @@ class WriteVerification {
   absl::Duration verification_timeout_ = absl::ZeroDuration();
 };
 
-// Per-operation write options for `Set()` and `SetRaw()`.
+// Per-operation write options for `SetProto()` and `SetRaw()`.
 // Intentionally non-`constexpr` so future non-literal fields stay
 // source-compatible.
 struct SetOptions {
@@ -239,14 +239,14 @@ struct SetOptions {
   bool operator==(const SetOptions&) const = default;
 };
 
-// Per-operation read options for `Get()` and `GetRaw()`.
+// Per-operation read options for `GetProto()` and `GetRaw()`.
 struct GetOptions {
   absl::Duration timeout = kDefaultGetTimeout;
 
   bool operator==(const GetOptions&) const = default;
 };
 
-// Per-operation query options for `GetAll()` and `GetAllRaw()`.
+// Per-operation query options for `GetAllProto()` and `GetAllRaw()`.
 struct GetAllOptions {
   absl::Duration timeout = kDefaultGetTimeout;
 
@@ -282,18 +282,18 @@ using DeletionCallback = std::function<void(absl::string_view key)>;
 using SubscriptionErrorCallback =
     std::function<void(absl::string_view key, absl::Status error)>;
 
-// Per-operation options for `CreateSubscription<google::protobuf::Any>()` and
-// `CreateRawSubscription()`.
+// Per-operation options for `CreateProtoSubscription<google::protobuf::Any>()`
+// and `CreateRawSubscription()`.
 struct SubscriptionOptions {
   // Invoked when any matching key is deleted, regardless of whether the deleted
   // entry held a Protobuf or raw-byte payload.
   DeletionCallback on_delete = nullptr;
 };
 
-// Per-operation options for typed `CreateSubscription<T>()`. Kept flat rather
-// than inheriting from or nesting `SubscriptionOptions` so C++20 designated
-// initializers (`{.on_delete = ..., .on_error = ...}`) work directly; keep
-// shared fields in sync with `SubscriptionOptions`.
+// Per-operation options for typed `CreateProtoSubscription<T>()`. Kept flat
+// rather than inheriting from or nesting `SubscriptionOptions` so C++20
+// designated initializers (`{.on_delete = ..., .on_error = ...}`) work
+// directly; keep shared fields in sync with `SubscriptionOptions`.
 struct TypedSubscriptionOptions {
   // Invoked when any matching key is deleted, regardless of whether the deleted
   // entry held a Protobuf or raw-byte payload.
@@ -382,11 +382,12 @@ class KeyValueStore {
   // `{.verification = WriteVerification::HighConsistency(...)}` for verified
   // writes. Rejects wildcards and reserved prefixes. See `WriteVerification`
   // for verified-write preconditions and errors.
-  absl::Status Set(absl::string_view key, const google::protobuf::Any& value,
-                   const SetOptions& options = {}) const;
-  absl::Status Set(absl::string_view key,
-                   const google::protobuf::Message& value,
-                   const SetOptions& options = {}) const;
+  absl::Status SetProto(absl::string_view key,
+                        const google::protobuf::Any& value,
+                        const SetOptions& options = {}) const;
+  absl::Status SetProto(absl::string_view key,
+                        const google::protobuf::Message& value,
+                        const SetOptions& options = {}) const;
 
   // Writes raw bytes to `key`. Defaults to fire-and-forget
   // (`WriteVerification::Unverified()`). Leaves `MutableBuffer` untouched if
@@ -399,14 +400,14 @@ class KeyValueStore {
   absl::Status SetRaw(absl::string_view key, const MutableBuffer&,
                       const SetOptions& = {}) const = delete;
 
-  // Reads and unpacks the Protobuf value stored at `key` (or returns the raw
+  // Reads and unpacks the Protobuf value stored at `key` (or returns the packed
   // `google::protobuf::Any` directly when `T` is `google::protobuf::Any`).
   // Returns `InvalidArgumentError` on type mismatch, wrong encoding, invalid
   // key, or negative timeout, `NotFoundError` if missing, or
   // `DeadlineExceededError` on timeout.
   template <typename T>
-  absl::StatusOr<T> Get(absl::string_view key,
-                        const GetOptions& options = {}) const
+  absl::StatusOr<T> GetProto(absl::string_view key,
+                             const GetOptions& options = {}) const
     requires internal::ConcreteProtoMessage<T>
   {
     INTR_ASSIGN_OR_RETURN(google::protobuf::Any any_value,
@@ -444,11 +445,13 @@ class KeyValueStore {
       const BufferAllocator&&) const = delete;
 
   // Synchronously queries all Protobuf entries matching `keyexpr`, returning a
-  // map keyed by unprefixed keys. Non-Protobuf and corrupt entries are skipped.
+  // map keyed by unprefixed keys. Entries whose stored bytes cannot be parsed
+  // as `google.protobuf.Any` are skipped; inner payloads are not unpacked.
   // Returns `InvalidArgumentError` on invalid `keyexpr` or negative timeout, or
   // `DeadlineExceededError` on timeout (discarding any partial replies).
   absl::StatusOr<absl::flat_hash_map<std::string, google::protobuf::Any>>
-  GetAll(absl::string_view keyexpr, const GetAllOptions& options = {}) const;
+  GetAllProto(absl::string_view keyexpr,
+              const GetAllOptions& options = {}) const;
 
   // Synchronously queries all raw-byte entries matching `keyexpr`, returning a
   // map keyed by unprefixed keys. Non-raw entries are skipped; allocation
@@ -483,7 +486,7 @@ class KeyValueStore {
   // unset). `options.on_delete` fires for any matching key deletion regardless
   // of payload encoding.
   template <typename T>
-  absl::StatusOr<Subscription> CreateSubscription(
+  absl::StatusOr<Subscription> CreateProtoSubscription(
       absl::string_view key_expression,
       std::type_identity_t<ValueCallback<T>> value_callback,
       TypedSubscriptionOptions options = {}) const
@@ -491,7 +494,7 @@ class KeyValueStore {
   {
     if (value_callback == nullptr) {
       return absl::InvalidArgumentError(
-          "CreateSubscription requires a non-null value_callback");
+          "CreateProtoSubscription requires a non-null value_callback");
     }
     internal::SplitSubscriptionOptions split =
         internal::SplitTypedSubscriptionOptions(std::move(options));
@@ -522,7 +525,7 @@ class KeyValueStore {
   // non-Protobuf encodings are silently ignored; `options.on_delete` fires for
   // any matching key deletion regardless of payload encoding.
   template <typename T>
-  absl::StatusOr<Subscription> CreateSubscription(
+  absl::StatusOr<Subscription> CreateProtoSubscription(
       absl::string_view key_expression,
       std::type_identity_t<ValueCallback<T>> value_callback,
       SubscriptionOptions options = {}) const
@@ -530,7 +533,7 @@ class KeyValueStore {
   {
     if (value_callback == nullptr) {
       return absl::InvalidArgumentError(
-          "CreateSubscription requires a non-null value_callback");
+          "CreateProtoSubscription requires a non-null value_callback");
     }
     return CreateAnySubscriptionImpl(key_expression, std::move(value_callback),
                                      std::move(options));

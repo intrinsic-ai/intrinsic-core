@@ -380,8 +380,8 @@ class ZenohBackend final : public internal::StoreBackend {
   }
 
   absl::StatusOr<absl::flat_hash_map<std::string, google::protobuf::Any>>
-  GetAll(absl::string_view keyexpr,
-         const GetAllOptions& options) const override {
+  GetAllAny(absl::string_view keyexpr,
+            const GetAllOptions& options) const override {
     INTR_ASSIGN_OR_RETURN(
         (absl::flat_hash_map<std::string, google::protobuf::Any> prefixed_map),
         v0_store_->GetAllSynchronous(keyexpr, options.timeout));
@@ -549,18 +549,18 @@ void Subscription::Unsubscribe() {
 KeyValueStore::KeyValueStore(std::shared_ptr<internal::StoreBackend> backend)
     : backend_(std::move(backend)) {}
 
-absl::Status KeyValueStore::Set(absl::string_view key,
-                                const google::protobuf::Any& value,
-                                const SetOptions& options) const {
+absl::Status KeyValueStore::SetProto(absl::string_view key,
+                                     const google::protobuf::Any& value,
+                                     const SetOptions& options) const {
   INTR_RETURN_IF_ERROR(
       internal::WriteVerificationAccess::Validate(options.verification));
   INTR_RETURN_IF_ERROR(internal::ValidateKey(key, backend_->StorePrefix()));
   return backend_->SetAny(key, value, options);
 }
 
-absl::Status KeyValueStore::Set(absl::string_view key,
-                                const google::protobuf::Message& value,
-                                const SetOptions& options) const {
+absl::Status KeyValueStore::SetProto(absl::string_view key,
+                                     const google::protobuf::Message& value,
+                                     const SetOptions& options) const {
   INTR_RETURN_IF_ERROR(
       internal::WriteVerificationAccess::Validate(options.verification));
   INTR_RETURN_IF_ERROR(internal::ValidateKey(key, backend_->StorePrefix()));
@@ -606,12 +606,12 @@ absl::StatusOr<ImmutableBuffer> KeyValueStore::GetRaw(
 }
 
 absl::StatusOr<absl::flat_hash_map<std::string, google::protobuf::Any>>
-KeyValueStore::GetAll(absl::string_view keyexpr,
-                      const GetAllOptions& options) const {
+KeyValueStore::GetAllProto(absl::string_view keyexpr,
+                           const GetAllOptions& options) const {
   INTR_RETURN_IF_ERROR(ValidateNonNegativeTimeout(options.timeout));
   INTR_RETURN_IF_ERROR(
       internal::ValidateKeyExpr(keyexpr, backend_->StorePrefix()));
-  return backend_->GetAll(keyexpr, options);
+  return backend_->GetAllAny(keyexpr, options);
 }
 
 absl::StatusOr<absl::flat_hash_map<std::string, ImmutableBuffer>>

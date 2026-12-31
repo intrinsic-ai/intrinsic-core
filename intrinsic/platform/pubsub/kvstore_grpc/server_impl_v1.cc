@@ -173,7 +173,7 @@ absl::Status KVStoreServerImplV1::Init() {
         store_opener_(v1::Local(), v1::OpenOptions{});
     absl::Status status = kvstore.status();
     if (kvstore.ok()) {
-      status = kvstore->Set(
+      status = kvstore->SetProto(
           "grpc_kvstore_ready", google::protobuf::Any(),
           {.verification = v1::WriteVerification::HighConsistency()});
       if (status.ok()) {
@@ -285,8 +285,8 @@ grpc::Status KVStoreServerImplV1::Get(grpc::ServerContext* context,
     return scope.CaptureAndReturnGrpcStatus(any_timeout.status());
   }
   absl::StatusOr<google::protobuf::Any> any_result =
-      store->Get<google::protobuf::Any>(request->key(),
-                                        {.timeout = *any_timeout});
+      store->GetProto<google::protobuf::Any>(request->key(),
+                                             {.timeout = *any_timeout});
   if (any_result.ok()) {
     const int64_t value_size = static_cast<int64_t>(any_result->ByteSizeLong());
     if (PopulateSizeMetadataAndCheckOmit(value_size, threshold, response)) {
@@ -377,7 +377,7 @@ grpc::Status KVStoreServerImplV1::Set(grpc::ServerContext* context,
                 << (high_consistency ? " with high consistency" : "")
                 << ", payload size: " << payload_size << " bytes";
       return scope.CaptureAndReturnGrpcStatus(
-          store->Set(request->key(), request->any_value(), set_options));
+          store->SetProto(request->key(), request->any_value(), set_options));
     }
     case SetRequest::kBytesValue: {
       const std::string& bytes = request->bytes_value();

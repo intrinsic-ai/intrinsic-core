@@ -38,6 +38,9 @@ absl::Status ValidateKey(absl::string_view key);
 // (?, #, [, ]), allowing only canonical '*', '**', and in-segment '$*'
 // wildcards, and rejecting built-in store prefixes ("kv_store",
 // "kv_store_repl"). Returns `absl::InvalidArgumentError` on invalid input.
+// Custom-store double-prefixing is not checked here (unlike `ValidateKey()`,
+// `ValidateStorageLocation()` rejects wildcards); `KeyValueStore`
+// key-expression methods enforce it internally against their store prefix.
 absl::Status ValidateKeyExpr(absl::string_view key_expr);
 
 // Validates a single-segment workcell replication namespace: non-empty valid

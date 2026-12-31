@@ -79,7 +79,7 @@ class StoreBackend {
 
   virtual absl::StatusOr<
       absl::flat_hash_map<std::string, google::protobuf::Any>>
-  GetAll(absl::string_view keyexpr, const GetAllOptions& options) const = 0;
+  GetAllAny(absl::string_view keyexpr, const GetAllOptions& options) const = 0;
 
   virtual absl::StatusOr<absl::flat_hash_map<std::string, ImmutableBuffer>>
   GetAllRaw(absl::string_view keyexpr, const GetAllOptions& options) const = 0;
