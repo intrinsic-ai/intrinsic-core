@@ -1,7 +1,9 @@
 #include "third_party/abb_hardware_module/abb_hwm/egm_serialization.h"
 
+#include <algorithm>
 #include <cstddef>
 
+#include "absl/log/log.h"
 #include "third_party/abb_hardware_module/abb_hwm/egm_data.h"
 
 namespace abb_hardware_module {
@@ -353,8 +355,16 @@ void FromProto(const abb::egm::EgmRAPIDdata& src, egm_data::EgmRAPIDdata* dst) {
   if (src.has_digval()) {
     dst->digVal = src.digval();
   }
-  dst->dnum.resize(src.dnum_size());
-  for (size_t k = 0; k < src.dnum_size(); ++k) {
+  // The controller never sends more than kEgmMaxRapidDnum values; guard
+  // against a malformed message rather than overflowing the fixed capacity.
+  const int dnum_size = std::min(src.dnum_size(), egm_data::kEgmMaxRapidDnum);
+  if (dnum_size < src.dnum_size()) {
+    LOG_EVERY_N_SEC(WARNING, 10)
+        << "EgmRAPIDdata has " << src.dnum_size() << " dnum values, only the "
+        << "first " << egm_data::kEgmMaxRapidDnum << " are used.";
+  }
+  dst->dnum.resize(dnum_size);
+  for (int k = 0; k < dnum_size; ++k) {
     dst->dnum(k) = src.dnum(k);
   }
 }
