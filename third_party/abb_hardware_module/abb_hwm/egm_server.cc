@@ -74,7 +74,10 @@ absl::Status EgmServer::Init() {
 
 void EgmServer::Stop() {
   udp_server_->Stop();
-  abb_communication_thread_.join();
+  // Stop() is called by Shutdown and again by the destructor; join only once.
+  if (abb_communication_thread_.joinable()) {
+    abb_communication_thread_.join();
+  }
 }
 
 absl::StatusOr<std::unique_ptr<EgmServer>> CreateEgmServer(

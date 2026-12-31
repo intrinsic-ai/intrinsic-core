@@ -342,6 +342,15 @@ TEST(AbbElogTest, ParseAll) {
   ASSERT_EQ(entries_or->size(), 15);
 }
 
+TEST(AbbElogTest, ParsesSequenceNumber) {
+  auto entries_or =
+      ParseAbbEventLog(json::parse(event_log_json), AbbEventLogEntry::Level::INFO);
+  ASSERT_TRUE(entries_or.ok());
+  ASSERT_FALSE(entries_or->empty());
+  EXPECT_EQ(entries_or->front().sequence_number, 76);
+  EXPECT_EQ(entries_or->front().code, 10125);
+}
+
 TEST(AbbElogTest, ParseWarningsAndErrors) {
   json event_list = json::parse(event_log_json);
   auto entries_or =

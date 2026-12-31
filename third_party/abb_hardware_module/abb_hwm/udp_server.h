@@ -6,6 +6,7 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <cstring>
 #include <functional>
 #include <iostream>
@@ -41,7 +42,7 @@ class UDPServer : public UDPServerInterface {
   in_addr_t allowed_client_ip_;
   int port_;
   MessageHandler handler_;
-  bool bShouldDie = false;
+  std::atomic<bool> bShouldDie = false;
 };
 
 }  // namespace abb_hardware_module

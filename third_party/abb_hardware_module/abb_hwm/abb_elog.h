@@ -29,6 +29,9 @@ struct AbbEventLogEntry {
   std::string code_description;
   std::string tstamp;
   Level msgtype;
+  // Sequence number of the entry in the event log, increasing with every new
+  // entry. 0 if unknown.
+  int sequence_number = 0;
 
   // Add a ToString method for string representation
   std::string ToString() const INTRINSIC_NON_REALTIME_ONLY;

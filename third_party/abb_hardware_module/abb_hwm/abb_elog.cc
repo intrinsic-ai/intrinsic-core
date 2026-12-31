@@ -43,6 +43,11 @@ absl::StatusOr<abb_hardware_module::AbbEventLogEntry> ParseEventLogEntry(
   log_entry.code = std::stoi(entry["code"].get<std::string>());
   log_entry.tstamp = entry["tstamp"];
   INTR_ASSIGN_OR_RETURN(log_entry.msgtype, ParseMessageType(entry["msgtype"]));
+  // The title is the resource path, e.g. "/rw/elog/0/76".
+  if (entry.contains("_title")) {
+    const std::string title = entry["_title"];
+    log_entry.sequence_number = std::stoi(title.substr(title.rfind('/') + 1));
+  }
   return log_entry;
 }
 
