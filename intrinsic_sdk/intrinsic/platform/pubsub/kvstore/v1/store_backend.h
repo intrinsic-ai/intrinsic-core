@@ -54,6 +54,8 @@ class SubscriptionHandle {
 // Internal polymorphic backend shared by the Zenoh façade (`kvstore.cc`) and
 // `FakeBackend` (`fake_kvstore.cc`). All key/keyexpr validation and typed
 // protobuf packing/unpacking happen in `kv::KeyValueStore` above this seam.
+// Methods are named `*Any` (not `*Proto`) because `StoreBackend` carries packed
+// `google::protobuf::Any` values, reserving `*Proto` for `kv::KeyValueStore`.
 class StoreBackend {
  public:
   StoreBackend(const StoreBackend&) = delete;
