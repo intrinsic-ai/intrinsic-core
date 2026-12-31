@@ -261,6 +261,19 @@ message FanucConfig {
   // an unsuitable value can lead to an unstable real-time loop!
   optional google.protobuf.Duration desired_cycle_phase_shift = 19;
 
+  message EmbeddedForceTorqueConfig {
+    // Cutoff frequency in Hz of the second-order Butterworth low-pass filter
+    // applied to the force/torque estimate. Must be in [0, 0.45 * control_hz);
+    // 0 disables filtering. Defaults to 10 Hz.
+    optional double lowpass_cutoff_hz = 1;
+  }
+  // Selects the force/torque estimate that the robot controller computes from
+  // its joint torque sensors (for example on CRX robots) with Stream Motion
+  // packet 205, and publishes it through the `force_torque_status` hardware
+  // interface. Requires `AUTO_CLAMPING_STREAM_MOTION_PROTOCOL`. If not set, the
+  // hardware module never changes the controller's force sensor selection.
+  optional EmbeddedForceTorqueConfig embedded_force_torque = 20;
+
   // LINT.ThenChange(//intrinsic_control/intrinsic/icon/hardware_modules/fanuc/fanuc_hardware_module.cc:proto_defaults)
 
   reserved 2, 3 to 9;

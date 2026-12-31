@@ -15,12 +15,15 @@
 #ifndef INTRINSIC_ICON_HARDWARE_MODULES_FANUC_FANUC_HARDWARE_MODULE_H_
 #define INTRINSIC_ICON_HARDWARE_MODULES_FANUC_FANUC_HARDWARE_MODULE_H_
 
+#include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <deque>
 #include <memory>
+#include <optional>
 #include <utility>
 
 #include "absl/base/thread_annotations.h"
@@ -34,6 +37,7 @@
 #include "intrinsic/icon/hal/hardware_module_init_context.h"
 #include "intrinsic/icon/hal/hardware_module_interface.h"
 #include "intrinsic/icon/hal/hardware_module_util.h"
+#include "intrinsic/icon/hal/interfaces/force_torque.fbs.h"
 #include "intrinsic/icon/hal/interfaces/joint_command.fbs.h"
 #include "intrinsic/icon/hal/interfaces/joint_limits.fbs.h"
 #include "intrinsic/icon/hal/interfaces/joint_state.fbs.h"
@@ -58,6 +62,7 @@
 #include "intrinsic/icon/utils/realtime_status.h"
 #include "intrinsic/icon/utils/realtime_status_or.h"
 #include "intrinsic/kinematics/types/joint_limits.h"
+#include "intrinsic/math/signals/butter_filter2.h"
 #include "intrinsic/platform/common/buffers/realtime_write_queue.h"
 #include "intrinsic/platform/common/buffers/rt_queue.h"
 #include "intrinsic/util/invalid_until_set.h"
@@ -145,9 +150,141 @@ class FanucHardwareModule final
           previous_packet,
       bool motion_enabled, absl::Duration cycle_duration);
 
+  // Real-time safe state machine for software taring and optional 2nd-order
+  // Butterworth low-pass filtering on the FANUC embedded force/torque
+  // interface.
+  struct ForceTorqueProcessor {
+    // Upper bound on cutoff_hz / sample_rate_hz to stay below Nyquist.
+    static constexpr double kMaxLowpassCutoffRatio = 0.45;
+
+    // Configures a 2nd-order Butterworth low-pass filter for `cutoff_hz` at
+    // `sample_rate_hz`. Non-positive, non-finite, or >= 0.45 * sample_rate_hz
+    // cutoffs disable filtering (passthrough).
+    void ConfigureLowpass(double cutoff_hz, double sample_rate_hz) {
+      filter_initialized = false;
+      if (!std::isfinite(cutoff_hz) || !std::isfinite(sample_rate_hz) ||
+          cutoff_hz <= 0.0 || sample_rate_hz <= 0.0 ||
+          cutoff_hz >= kMaxLowpassCutoffRatio * sample_rate_hz) {
+        lpf_enabled = false;
+        return;
+      }
+      lpf_enabled = lpf.Init(intrinsic::eigenmath::Vector6d::Zero(),
+                             sample_rate_hz, cutoff_hz);
+    }
+
+    // Resets filter delay lines so the next valid reading starts bump-free.
+    void ResetFilter() INTRINSIC_CHECK_REALTIME_SAFE {
+      filter_initialized = false;
+    }
+
+    // Aborts any in-progress tare window while preserving the last completed
+    // tare offset.
+    void CancelTare() INTRINSIC_CHECK_REALTIME_SAFE {
+      taring_in_progress = false;
+      remaining_taring_cycles = 0;
+      tare_count = 0;
+      tare_accum.setZero();
+    }
+
+    // Resets filter delay lines and tare state while preserving configured
+    // low-pass filter coefficients.
+    void Reset() INTRINSIC_CHECK_REALTIME_SAFE {
+      ResetFilter();
+      CancelTare();
+      tare_offset.setZero();
+    }
+
+    // Starts a multi-cycle tare averaging window over unfiltered raw readings.
+    void StartTare(int32_t num_taring_cycles) INTRINSIC_CHECK_REALTIME_SAFE {
+      taring_in_progress = true;
+      remaining_taring_cycles = std::max<int32_t>(1, num_taring_cycles);
+      tare_accum.setZero();
+      tare_count = 0;
+    }
+
+    // Processes one raw 6-DoF [Fx, Fy, Fz, Tx, Ty, Tz] packet reading
+    // (un-negated, because ICON's ForceTorqueSensorFeature negates once) and
+    // returns the tared, optionally low-pass-filtered 6-DoF wrench.
+    intrinsic::eigenmath::Vector6d ProcessReading(
+        const std::array<float, 3>& raw_force,
+        const std::array<float, 3>& raw_torque) INTRINSIC_CHECK_REALTIME_SAFE {
+      intrinsic::eigenmath::Vector6d raw;
+      raw << static_cast<double>(raw_force[0]),
+          static_cast<double>(raw_force[1]), static_cast<double>(raw_force[2]),
+          static_cast<double>(raw_torque[0]),
+          static_cast<double>(raw_torque[1]),
+          static_cast<double>(raw_torque[2]);
+      if (taring_in_progress) {
+        tare_accum += raw;
+        ++tare_count;
+        --remaining_taring_cycles;
+        if (remaining_taring_cycles <= 0) {
+          tare_offset = tare_accum / static_cast<double>(tare_count);
+          taring_in_progress = false;
+          // Snap filter state bump-free to the freshly zeroed reading.
+          filter_initialized = false;
+        }
+      }
+      const intrinsic::eigenmath::Vector6d tared = raw - tare_offset;
+      if (!lpf_enabled) {
+        return tared;
+      }
+      if (!filter_initialized) {
+        lpf.Reset(tared);
+        filter_initialized = true;
+        return tared;
+      }
+      lpf.Update(tared);
+      return lpf.GetOutput();
+    }
+
+    bool taring_in_progress = false;
+    int32_t remaining_taring_cycles = 0;
+    int32_t tare_count = 0;
+    intrinsic::eigenmath::Vector6d tare_accum =
+        intrinsic::eigenmath::Vector6d::Zero();
+    intrinsic::eigenmath::Vector6d tare_offset =
+        intrinsic::eigenmath::Vector6d::Zero();
+
+    bool lpf_enabled = false;
+    bool filter_initialized = false;
+    intrinsic::ButterFilter2<intrinsic::eigenmath::Vector6d> lpf;
+  };
+
+  static constexpr int kFtReconfigureCooldownCycles = 250;
+  static constexpr int kMaxIdleFtReconfigureAttempts = 5;
+
   void SetControlLoopSynchronizerTestOnly(
       std::shared_ptr<ControlLoopSynchronizer> control_loop_synchronizer) {
     control_loop_synchronizer_ = control_loop_synchronizer;
+  }
+
+  void SetMotionClientTestOnly(
+      std::unique_ptr<stream_motion::StreamMotionClientInterface>
+          motion_client) {
+    motion_client_ = std::move(motion_client);
+  }
+
+  void SetMotionEnabledTestOnly(bool enabled) { motion_enabled_ = enabled; }
+
+  bool ForceTorqueReconfigureRequestedTestOnly() const {
+    return ft_reconfigure_requested_.load(std::memory_order_acquire);
+  }
+
+  intrinsic::icon::RealtimeStatus ReadMotionStatusTestOnly() {
+    std::optional<absl::Time> receive_time;
+    return control_loop_synchronizer_->ReadMotionStatus(
+        intrinsic::icon::OkStatus(), receive_time);
+  }
+
+  void ProcessForceTorqueCommandTestOnly() INTRINSIC_CHECK_REALTIME_SAFE {
+    ProcessForceTorqueCommand();
+  }
+
+  void UpdateForceTorqueStatusTestOnly(
+      const stream_motion::GeneralizedStatus& status_packet)
+      INTRINSIC_CHECK_REALTIME_SAFE {
+    UpdateForceTorqueStatus(status_packet);
   }
 
  private:
@@ -207,6 +344,18 @@ class FanucHardwareModule final
           current_alarm_state,
       std::vector<FanucOpcuaClient::Alarm>& active_alarms);
 
+  // Resets F/T processor, retry counters, inspection flags, and status handle
+  // while preserving the configured low-pass filter coefficients.
+  void ResetForceTorqueState();
+
+  // Handles incoming ForceTorqueCommand tare requests from ICON.
+  void ProcessForceTorqueCommand() INTRINSIC_CHECK_REALTIME_SAFE;
+
+  // Populates the ForceTorqueStatus HAL interface from a Stream Motion status
+  // packet when the embedded 6-DoF force/torque sensor (kEmbedded) is active.
+  void UpdateForceTorqueStatus(const stream_motion::GeneralizedStatus&
+                                   status_packet) INTRINSIC_CHECK_REALTIME_SAFE;
+
   // Configuration options hidden from the user since they are only needed for
   // testing.
   Configuration configuration_;
@@ -246,6 +395,25 @@ class FanucHardwareModule final
       payload_command_;
   intrinsic::icon::MutableHardwareInterfaceHandle<intrinsic_fbs::PayloadState>
       payload_state_;
+  intrinsic::icon::HardwareInterfaceHandle<intrinsic_fbs::ForceTorqueCommand>
+      ft_command_;
+  intrinsic::icon::MutableHardwareInterfaceHandle<
+      intrinsic_fbs::ForceTorqueStatus>
+      ft_status_;
+
+  int64_t last_ft_command_updates_ = 0;
+  ForceTorqueProcessor ft_processor_;
+  // True if `FanucConfig.embedded_force_torque` is set, i.e. the hardware
+  // module may select the embedded force sensor with packet 205.
+  bool embedded_force_torque_enabled_ = false;
+  std::optional<uint32_t> last_logged_force_sensor_type_;
+  int ft_reconfigure_cooldown_cycles_ = 0;
+  int ft_reconfigure_attempts_ = 0;
+  // Set by Prepare()/ClearFaults() after StartCommunication() so ReadStatus()
+  // sends packet 205 immediately on the first confirmed packet 204 without
+  // blocking sleeps.
+  std::atomic<bool> ft_reconfigure_requested_ = false;
+  static_assert(decltype(ft_reconfigure_requested_)::is_always_lock_free);
 
   // Clock that drives the ICON. Will be ticked from the reader thread
   // if `Activate()` was called.
@@ -269,6 +437,12 @@ class FanucHardwareModule final
   // Time of the last stream motion UDP packet received from the robot.
   std::atomic<int64_t> udp_packet_received_ns_ = 0;
   static_assert(decltype(udp_packet_received_ns_)::is_always_lock_free);
+  // Latest embedded F/T activation state and packet 204 sensor type, mirrored
+  // lock-free from ReadStatus() for ProvideInspectionData().
+  std::atomic<bool> embedded_force_torque_active_ = false;
+  static_assert(decltype(embedded_force_torque_active_)::is_always_lock_free);
+  std::atomic<uint32_t> force_sensor_type_ = 0;
+  static_assert(decltype(force_sensor_type_)::is_always_lock_free);
 
   // The limits reported by the FANUC controller. Unit is degree!
   stream_motion::Limits fanuc_limits_;
