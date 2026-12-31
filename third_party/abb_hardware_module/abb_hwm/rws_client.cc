@@ -34,6 +34,8 @@ constexpr char kContentTypeHeader[] =
     "Content-Type: application/x-www-form-urlencoded;v=2.0";
 constexpr char kAcceptXmlHeader[] = "accept: application/xhtml+xml;v=2.0";
 
+constexpr absl::string_view kLogoutUrl = "/logout";
+
 constexpr absl::string_view kStartExecutionDataParameters =
     "regain=continue&execmode=continue&cycle=asis&condition=none&stopatbp="
     "enabled&alltaskbytsp=true";
@@ -68,6 +70,10 @@ constexpr absl::string_view kGetElogsUrl =
 
 constexpr absl::string_view kRapidStateMachineCurrentStateSymbolPath =
     "/RAPID/T_ROB1/TRobMain/current_state";
+constexpr absl::string_view kRapidEgmCurrentActionSymbolPath =
+    "/RAPID/T_ROB1/TRobEGM/current_action";
+// TRobEGM's ACTION_START_STREAM: kept while the position stream runs.
+constexpr int kRapidEgmActionStartStream = 4;
 
 absl::StatusOr<int> SearchForErrorCodeInXml(absl::string_view xml) {
   std::regex description_regex(R"(<span class="code">([^<]+)</span>)");
@@ -525,11 +531,28 @@ absl::Status RwsClient::StartEgmStream() {
           .LogError()
           .SetPrepend()
       << "Failed to start EGM stream: ";
-  INTR_RETURN_IF_ERROR(
-      WaitForStateMachineState(StateMachineState::kRunEgmRoutine))
+  // TRobEGM passes through the RunEgmRoutine state only briefly while it
+  // starts the stream, and is back in Idle while streaming, so polling can miss
+  // that state. The stream running (its action kept) counts as well.
+  INTR_RETURN_IF_ERROR(WaitFor(
+      [this]() -> absl::StatusOr<bool> {
+        INTR_ASSIGN_OR_RETURN(
+            std::string state,
+            GetSymbolValue(kRapidStateMachineCurrentStateSymbolPath));
+        if (static_cast<StateMachineState>(std::stoi(state)) ==
+            StateMachineState::kRunEgmRoutine) {
+          return true;
+        }
+        INTR_ASSIGN_OR_RETURN(std::string action,
+                              GetSymbolValue(kRapidEgmCurrentActionSymbolPath));
+        return std::stoi(action) == kRapidEgmActionStartStream;
+      },
+      absl::Seconds(1), absl::Milliseconds(100),
+      absl::DeadlineExceededError(
+          "Timeout waiting for the state machine to start the EGM stream.")))
           .LogError()
           .SetPrepend()
-      << "Could not verify RunEgmRoutine state achieved on controller: ";
+      << "Could not verify that the EGM stream was started on controller: ";
   return absl::OkStatus();
 }
 
@@ -715,5 +738,14 @@ void RwsClient::StopConnectionCheckThread() {
 }
 
 bool RwsClient::IsConnected() { return is_connected_; }
+
+absl::Status RwsClient::Logout() {
+  // Stop the connection check first: its next request would log back in and
+  // open a new session.
+  StopConnectionCheckThread();
+  INTR_ASSIGN_OR_RETURN(auto response, Get(kLogoutUrl),
+                        _.LogError().SetPrepend() << "Failed to log out: ");
+  return absl::OkStatus();
+}
 
 }  // namespace abb_hardware_module

@@ -110,7 +110,7 @@ enum class StateMachineState : uint8_t {
 // docstrings contain information about mastership requirements.
 class RwsClient {
  public:
-  RwsClient(const std::string& base_url) : base_url_(base_url) {};
+  RwsClient(const std::string& base_url) : base_url_(base_url) {}
   ~RwsClient();
   absl::Status Init() INTRINSIC_NON_REALTIME_ONLY;
 
@@ -189,10 +189,16 @@ class RwsClient {
   absl::StatusOr<std::string> GetSymbolValue(absl::string_view symbol_path)
       INTRINSIC_NON_REALTIME_ONLY;
   // Required mastership.
-  absl::Status SetSymbolValue(absl::string_view symbol, absl::string_view value)
+  absl::Status SetSymbolValue(absl::string_view symbol,
+                              absl::string_view value)
       INTRINSIC_NON_REALTIME_ONLY;
 
   bool IsConnected() INTRINSIC_CHECK_REALTIME_SAFE;
+
+  // Ends the RWS session. The controller only allows a limited number of
+  // sessions, so clients that are not used for the lifetime of the process
+  // should log out. The client must not be used afterwards.
+  absl::Status Logout() INTRINSIC_NON_REALTIME_ONLY;
 
   // Get event logs from the ABB controller. You can specify the desiderd level
   // of severeity, default errors only.

@@ -9,6 +9,7 @@
 #include <utility>
 #include <vector>
 
+#include "absl/cleanup/cleanup.h"
 #include "absl/container/flat_hash_map.h"
 #include "absl/log/log.h"
 #include "absl/status/status.h"
@@ -458,7 +459,7 @@ absl::Status AbbHardwareModule::ParseConfig(
       if (!robot_type.has_value()) {
         return absl::InvalidArgumentError(
             "Robot type must be provided to use default advanced control.");
-      };
+      }
       INTR_ASSIGN_OR_RETURN(
           pid_config,
           GetDefaultJointCollectionPrefilterConfig(robot_type.value()));
@@ -569,6 +570,17 @@ absl::Status AbbHardwareModule::PrepareForMotion() {
     }
   }
 
+  // Release mastership again if any step below fails, so a failed Prepare
+  // doesn't block other RWS clients (e.g. RobotStudio) from the controller
+  // until the module is shut down. Cancelled just before the success return.
+  absl::Cleanup release_mastership_on_failure = [this] {
+    if (auto status = rws_client_->ReleaseMastership(); !status.ok()) {
+      LOG(ERROR) << "Failed to release mastership after a failed "
+                    "PrepareForMotion: "
+                 << status;
+    }
+  };
+
   INTR_RETURN_IF_ERROR(rws_client_->StartStateMachine()).LogError().SetPrepend()
       << "PrepareForMotion: Failed StartStateMachine: ";
 
@@ -594,6 +606,7 @@ absl::Status AbbHardwareModule::PrepareForMotion() {
   ready_for_motion_ = true;
   LOG(INFO) << "Prepare for motion finished.";
 
+  std::move(release_mastership_on_failure).Cancel();
   return absl::OkStatus();
 }
 
@@ -807,6 +820,10 @@ absl::Status AbbHardwareModule::Shutdown() {
   INTR_RETURN_IF_ERROR(rws_client_->StopExecution());
   INTR_RETURN_IF_ERROR(rws_client_->ReleaseMastership());
   egm_server_->Stop();
+  // End the RWS session: the controller only allows a limited number (70).
+  if (absl::Status status = rws_client_->Logout(); !status.ok()) {
+    LOG(WARNING) << "Shutdown: Failed to log out of RWS: " << status;
+  }
   return absl::OkStatus();
 }
 
@@ -940,23 +957,5 @@ RealtimeStatus AbbHardwareModule::ReadStatus() {
 }
 
 }  // namespace abb_hardware_module
-
-// Register the interfaces we use.
-namespace intrinsic::icon {
-namespace hardware_interface_traits {
-INTRINSIC_ADD_HARDWARE_INTERFACE(intrinsic_fbs::JointPositionCommand,
-                                 intrinsic_fbs::BuildJointPositionCommand,
-                                 "intrinsic_fbs.JointPositionCommand")
-
-INTRINSIC_ADD_HARDWARE_INTERFACE(intrinsic_fbs::JointPositionState,
-                                 intrinsic_fbs::BuildJointPositionState,
-                                 "intrinsic_fbs.JointPositionState")
-
-INTRINSIC_ADD_HARDWARE_INTERFACE(intrinsic_fbs::JointVelocityState,
-                                 intrinsic_fbs::BuildJointVelocityState,
-                                 "intrinsic_fbs.JointVelocityState")
-
-}  // namespace hardware_interface_traits
-}  // namespace intrinsic::icon
 
 REGISTER_HARDWARE_MODULE(abb_hardware_module::AbbHardwareModule)

@@ -18,7 +18,9 @@
 #include "intrinsic/icon/hal/hardware_module_init_context.h"
 #include "intrinsic/icon/hal/hardware_module_interface.h"
 #include "intrinsic/icon/hal/interfaces/joint_command.fbs.h"
+#include "intrinsic/icon/hal/interfaces/joint_command_utils.h"
 #include "intrinsic/icon/hal/interfaces/joint_state.fbs.h"
+#include "intrinsic/icon/hal/interfaces/joint_state_utils.h"
 #include "intrinsic/icon/hal/module_config.h"
 #include "intrinsic/icon/testing/realtime_annotations.h"
 #include "intrinsic/icon/utils/realtime_status.h"
@@ -145,9 +147,19 @@ class AbbHardwareModule final
 
 }  // namespace abb_hardware_module
 
-// Register the additional interfaces we use.
+// Register the interfaces we use. In the header, so that code accessing the
+// module's interfaces (e.g. tests) sees the same registrations.
 namespace intrinsic::icon {
 namespace hardware_interface_traits {
+INTRINSIC_ADD_HARDWARE_INTERFACE(intrinsic_fbs::JointPositionCommand,
+                                 intrinsic_fbs::BuildJointPositionCommand,
+                                 "intrinsic_fbs.JointPositionCommand")
+INTRINSIC_ADD_HARDWARE_INTERFACE(intrinsic_fbs::JointPositionState,
+                                 intrinsic_fbs::BuildJointPositionState,
+                                 "intrinsic_fbs.JointPositionState")
+INTRINSIC_ADD_HARDWARE_INTERFACE(intrinsic_fbs::JointVelocityState,
+                                 intrinsic_fbs::BuildJointVelocityState,
+                                 "intrinsic_fbs.JointVelocityState")
 INTRINSIC_ADD_HARDWARE_INTERFACE(intrinsic_fbs::SafetyStatusMessage,
                                  intrinsic_fbs::BuildSafetyStatusMessage,
                                  "intrinsic_fbs.SafetyStatus")
