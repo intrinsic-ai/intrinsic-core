@@ -24,6 +24,64 @@ package(default_visibility = [
 ])
 
 cc_library(
+    name = "calibrate_camera_to_camera",
+    srcs = ["calibrate_camera_to_camera.cc"],
+    hdrs = ["calibrate_camera_to_camera.h"],
+    deps = [
+        ":calibrate_camera_to_camera_cc_proto",
+        "//intrinsic_sdk/intrinsic/assets/dependencies:utils_cc",
+        "//intrinsic_sdk/intrinsic/connect/cc/grpc:channel",
+        "//intrinsic_sdk/intrinsic/skills/cc:skill_interface",
+        "//intrinsic_sdk/intrinsic/util/status:status_conversion_grpc",
+        "//intrinsic_sdk/intrinsic/util/status:status_macros",
+        "@abseil-cpp//absl/log",
+        "@abseil-cpp//absl/status",
+        "@abseil-cpp//absl/status:statusor",
+        "@com_github_grpc_grpc//:grpc++",
+        "@com_google_protobuf//:protobuf",
+        "@intrinsic_apis//intrinsic/perception/proto/v1:calibration_service_cc_grpc_proto",
+        "@intrinsic_apis//intrinsic/skills/proto:footprint_cc_proto",
+    ],
+)
+
+proto_library(
+    name = "calibrate_camera_to_camera_proto",
+    srcs = ["calibrate_camera_to_camera.proto"],
+    deps = [
+        "@intrinsic_apis//intrinsic/assets/proto:field_metadata_proto",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:resolved_dependency_proto",
+        "@intrinsic_apis//intrinsic/perception/proto/v1:calibration_service_proto",
+    ],
+)
+
+cc_proto_library(
+    name = "calibrate_camera_to_camera_cc_proto",
+    deps = [":calibrate_camera_to_camera_proto"],
+)
+
+py_proto_library(
+    name = "calibrate_camera_to_camera_py_pb2",
+    deps = [":calibrate_camera_to_camera_proto"],
+)
+
+skill_manifest(
+    name = "calibrate_camera_to_camera_manifest",
+    src = "calibrate_camera_to_camera_manifest.textproto",
+    deps = [
+        ":calibrate_camera_to_camera_proto",
+        "@com_google_protobuf//:empty_proto",
+    ],
+)
+
+cc_skill(
+    name = "calibrate_camera_to_camera_skill",
+    manifest = ":calibrate_camera_to_camera_manifest",
+    deps = [
+        ":calibrate_camera_to_camera",
+    ],
+)
+
+cc_library(
     name = "calibrate_camera_to_robot",
     srcs = ["calibrate_camera_to_robot.cc"],
     hdrs = ["calibrate_camera_to_robot.h"],
@@ -512,6 +570,17 @@ go_proto_library(
     name = "save_calibration_result_go_proto",
     importpath = "intrinsic/perception/skills/calibration/save_calibration_result_go_proto",
     proto = ":save_calibration_result_proto",
+    deps = [
+        "@intrinsic_apis//intrinsic/assets/proto:field_metadata_go_proto",
+        "@intrinsic_apis//intrinsic/assets/proto/v1:resolved_dependency_go_proto",
+        "@intrinsic_apis//intrinsic/perception/proto/v1:calibration_service_go_proto",
+    ],
+)
+
+go_proto_library(
+    name = "calibrate_camera_to_camera_go_proto",
+    importpath = "intrinsic/perception/skills/calibration/calibrate_camera_to_camera_go_proto",
+    proto = ":calibrate_camera_to_camera_proto",
     deps = [
         "@intrinsic_apis//intrinsic/assets/proto:field_metadata_go_proto",
         "@intrinsic_apis//intrinsic/assets/proto/v1:resolved_dependency_go_proto",

@@ -35,31 +35,6 @@ import (
 //go:embed skill_services_provided_to_platform_transitive_set_sci.proto.bin
 var providedToPlatformFDSBytes []byte
 
-var serviceVersionsProvidedToPlatform = []smpb.SkillServicesConfig_ServiceVersion{
-	smpb.SkillServicesConfig_INTRINSIC_PROTO_SKILLS_PROJECTOR,
-	smpb.SkillServicesConfig_INTRINSIC_PROTO_SKILLS_EXECUTOR,
-	smpb.SkillServicesConfig_INTRINSIC_PROTO_SKILLS_SKILL_INFORMATION,
-}
-
-// populateServiceVersions adds the services the skill provides to the platform.
-func populateServiceVersions(m *smpb.SkillManifest) error {
-	// We do not add anything if the manifest already contains service versions.
-	if len(m.GetOptions().GetSkillServicesConfig().GetServiceVersions()) != 0 {
-		return nil
-	}
-	if m.GetOptions() == nil {
-		m.Options = &smpb.Options{}
-	}
-	if m.GetOptions().GetSkillServicesConfig() == nil {
-		m.Options.SkillServicesConfig = &smpb.SkillServicesConfig{}
-	}
-	config := m.GetOptions().GetSkillServicesConfig()
-	for _, sv := range serviceVersionsProvidedToPlatform {
-		config.ServiceVersions = append(config.ServiceVersions, sv)
-	}
-	return nil
-}
-
 func supportedLanguages() []string {
 	return []string{"cpp", "python"}
 }
@@ -140,7 +115,7 @@ func run(cmd *cobra.Command, args []string) error {
 	}
 	fds = augmentedFDS
 
-	populateServiceVersions(manifest)
+	skillmanifest.PopulateServiceVersions(manifest)
 	if err := skillmanifest.PruneSourceCodeInfo(manifest, fds); err != nil {
 		return fmt.Errorf("failed to prune source code info: %v", err)
 	}
