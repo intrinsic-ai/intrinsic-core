@@ -457,6 +457,28 @@ func (ps *Handle) LivelinessGetAllSynchronous(keyExpr string) ([]string, error) 
 	return result, nil
 }
 
+func (ps *Handle) createMessageSubscription(
+	topicName, fullTopicName, topicQos string,
+	callback func(sub *subscriptionHandle, key string, bytes []byte, isDelete bool),
+) (*subscriptionHandle, error) {
+	sub := &subscriptionHandle{
+		topicName:       topicName,
+		fullTopicName:   fullTopicName,
+		zenohHandle:     ps.zenohHandle,
+		acceptEncoding:  isProtobufEncoding,
+		messageCallback: callback,
+	}
+	sub.subHandle = cgo.NewHandle(sub)
+
+	messageSubCtx, err := ps.zenohHandle.ImwCreateMessageSubscription(fullTopicName, sub, topicQos)
+	if err != nil {
+		sub.subHandle.Delete()
+		return nil, err
+	}
+	sub.messageSubscriptionContext = messageSubCtx
+	return sub, nil
+}
+
 // NewKVStoreSubscription creates a subscription to the given key that is stored in the KV store.
 //
 // This function differs from other NewXXXXSubscription functions in the following ways:
@@ -473,12 +495,11 @@ func (ps *Handle) NewKVStoreSubscription(key string, config pubsubinterface.Topi
 		return nil, err
 	}
 
-	subscription := &subscriptionHandle{
-		topicName:      key,
-		fullTopicName:  key, // Not adding a prefix
-		zenohHandle:    ps.zenohHandle,
-		acceptEncoding: isProtobufEncoding,
-		messageCallback: func(sub *subscriptionHandle, key string, bytes []byte, isDelete bool) {
+	sub, err := ps.createMessageSubscription(
+		key,
+		key, // Not adding a prefix
+		topicQos,
+		func(_ *subscriptionHandle, key string, bytes []byte, isDelete bool) {
 			if isDelete {
 				if deletionCallback != nil {
 					deletionCallback(key)
@@ -494,18 +515,11 @@ func (ps *Handle) NewKVStoreSubscription(key string, config pubsubinterface.Topi
 				msgCallback(key, anyVal)
 			}
 		},
-	}
-	subh := cgo.NewHandle(subscription)
-	subscription.subHandle = subh
-
-	messageSubCtx, err := ps.zenohHandle.ImwCreateMessageSubscription(key, subscription, topicQos)
+	)
 	if err != nil {
-		subscription.subHandle.Delete()
 		return nil, err
 	}
-	subscription.messageSubscriptionContext = messageSubCtx
-
-	return subscription, nil
+	return sub, nil
 }
 
 // KVStore returns an interface to the KVStore associated with this pubsub
@@ -713,6 +727,17 @@ func wrapContextDeadlineErr(ctx context.Context, deadlinePrefix string, key stri
 	return fmt.Errorf("context canceled while waiting for %q: %w", key, err)
 }
 
+func marshalAnyWithSizeWarning(key string, valueAny *anypb.Any) ([]byte, error) {
+	valueBytes, err := proto.Marshal(valueAny)
+	if err != nil {
+		return nil, err
+	}
+	if len(valueBytes) > payloadByteSizeWarningThreshold {
+		log.Warningf("Setting value with large byte size (actual: %d, threshold: %d) for key %q. This can lead to performance issues.", len(valueBytes), payloadByteSizeWarningThreshold, key)
+	}
+	return valueBytes, nil
+}
+
 func (kv *kvStoreHandle) SetAnyWithVerification(ctx context.Context, key string, valueAny *anypb.Any, opts ...kvstore.SetWithVerificationOption) error {
 	if ctx == nil {
 		ctx = context.Background()
@@ -744,12 +769,9 @@ func (kv *kvStoreHandle) SetAnyWithVerification(ctx context.Context, key string,
 
 	prefixedKey := kv.addKeyPrefix(key)
 	log.Infof("KVStore SetWithVerification for key: %s", prefixedKey)
-	valueBytes, err := proto.Marshal(valueAny)
+	valueBytes, err := marshalAnyWithSizeWarning(key, valueAny)
 	if err != nil {
 		return err
-	}
-	if len(valueBytes) > payloadByteSizeWarningThreshold {
-		log.Warningf("Setting value with large byte size (actual: %d, threshold: %d) for key %q. This can lead to performance issues.", len(valueBytes), payloadByteSizeWarningThreshold, key)
 	}
 
 	var initial rawKeyState
@@ -824,12 +846,9 @@ func (kv *kvStoreHandle) SetAny(key string, valueAny *anypb.Any, highConsistency
 
 	prefixedKey := kv.addKeyPrefix(key)
 	log.Infof("KVStore Set for key: %s", prefixedKey)
-	valueBytes, err := proto.Marshal(valueAny)
+	valueBytes, err := marshalAnyWithSizeWarning(key, valueAny)
 	if err != nil {
 		return err
-	}
-	if len(valueBytes) > payloadByteSizeWarningThreshold {
-		log.Warningf("Setting value with large byte size (actual: %d, threshold: %d) for key %q. This can lead to performance issues.", len(valueBytes), payloadByteSizeWarningThreshold, key)
 	}
 
 	return kv.zenohHandle.ImwSet(prefixedKey, valueBytes)
@@ -1097,6 +1116,21 @@ func (kv *kvStoreHandle) Get(key string, timeout *time.Duration) (*anypb.Any, er
 	return kv.getRaw(prefixedKey, timeout)
 }
 
+// decodeProtoAny validates protobuf encoding and unmarshals `msg` into an Any.
+func decodeProtoAny(key string, msg encodedMessage) (*anypb.Any, error) {
+	if !msg.isProto {
+		if msg.encoding == imwEncodingApplicationOctetStream {
+			return nil, fmt.Errorf("key %q stores raw bytes, not a protobuf message: %w", key, kvstore.ErrWrongEncoding)
+		}
+		return nil, fmt.Errorf("key %q has unsupported non-protobuf encoding (%d): %w", key, msg.encoding, kvstore.ErrWrongEncoding)
+	}
+	val := &anypb.Any{}
+	if err := proto.Unmarshal(msg.bytes, val); err != nil {
+		return nil, fmt.Errorf("failed to unmarshal value for %q: %w", key, err)
+	}
+	return val, nil
+}
+
 // getRaw returns the value for the given key.
 // The key is used as-is, i.e. no prefixes are added to it.
 //
@@ -1107,17 +1141,7 @@ func (kv *kvStoreHandle) getRaw(rawKey string, timeout *time.Duration) (*anypb.A
 	if err != nil {
 		return nil, err
 	}
-	if !msg.isProto {
-		if msg.encoding == imwEncodingApplicationOctetStream {
-			return nil, fmt.Errorf("key %q stores raw bytes, not a protobuf message: %w", rawKey, kvstore.ErrWrongEncoding)
-		}
-		return nil, fmt.Errorf("key %q has unsupported non-protobuf encoding (%d): %w", rawKey, msg.encoding, kvstore.ErrWrongEncoding)
-	}
-	val := &anypb.Any{}
-	if err := proto.Unmarshal(msg.bytes, val); err != nil {
-		return nil, fmt.Errorf("failed to unmarshal value for %q: %w", rawKey, err)
-	}
-	return val, nil
+	return decodeProtoAny(rawKey, msg)
 }
 
 type encodedQueryResult struct {

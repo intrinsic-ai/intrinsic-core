@@ -33,7 +33,10 @@ cc_library(
 
 go_library(
     name = "pubsub",
-    srcs = ["pubsub.go"],
+    srcs = [
+        "kvstore_v1_backend.go",
+        "pubsub.go",
+    ],
     cdeps = [
         ":pubsub_c",
     ],
@@ -42,6 +45,7 @@ go_library(
     deps = [
         ":kvstore",
         ":pubsubinterface",
+        "//intrinsic_sdk/intrinsic/platform/pubsub/golang/internal/kvstorev1",
         "@com_github_cenkalti_backoff_v4//:backoff",
         "@com_github_golang_glog//:go_default_library",
         "@intrinsic_apis//intrinsic/platform/common/proto:workcell_info_go_proto",
